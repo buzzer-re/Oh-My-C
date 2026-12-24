@@ -1895,8 +1895,6 @@ static void test_focus(void) {
     close_h(h);
 }
 
-extern void tui_widget_define(const char *kind, const tui_widget_t *w) __attribute__((weak));
-
 static int g_widget_rows;
 
 static bool widget_key(tui_node_t *n, const tui_key_t *k, tui_surface_t *s, int page_rows) {
@@ -1911,7 +1909,6 @@ static bool widget_paste(tui_node_t *n, const char *text, size_t len, tui_surfac
 
 /* the terminal forwards keys raw: the focused node's widget edits */
 static void test_widgets(void) {
-    if (!tui_widget_define) return; /* the painters' half is not linked */
     tui_widget_define("editor", &(tui_widget_t){.key = widget_key, .paste = widget_paste});
     h_t *h = open_h("widgets", (opt_t){0});
     tui_node_t *n = N("editor", NULL, "{\"text\":\"\"}");

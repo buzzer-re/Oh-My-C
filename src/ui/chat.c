@@ -120,6 +120,7 @@ static void step_caption_row(strvec_t *o, const char *caption, int width) {
 typedef struct {
     tui_container_t c;
     bool lead_gap;
+    bool any, prev_compact; /* the pass so far: a block drew, and the last one packs against its neighbour */
 } transcript_t;
 
 static bool plain_blank(const char *s) {
@@ -137,67 +138,80 @@ static bool mv_is_prompt(tui_component_t *c);
  * screen leaves above the dock keeps its head (through its first non-blank row: the titled edge) over its newest rows;
  * rows that draw nothing spend no room. Cut to fewer than 3 rows it keeps its tail. */
 static bool mv_live_card(tui_component_t *c);
-static void cut_live_card(tui_component_t *ch, strvec_t *rows, size_t *a, size_t *b, tui_t *tui, bool gap) {
-    if (!mv_live_card(ch) || tui_fullscreen(tui)) return; /* fullscreen blocks paint at natural height */
-    int room = tui_screen_rows_above_dock(tui); (void)gap; /* the separator above scrolls into history */
-    size_t n = *b - *a;
-    if (room < 3 || (int)n <= room) return;
+static bool cut_live_card(tui_component_t *ch, const strvec_t *rows, size_t a, size_t b, tui_t *tui, strvec_t *out) {
+    if (!mv_live_card(ch) || tui_fullscreen(tui)) return false; /* fullscreen blocks paint at natural height */
+    int room = tui_screen_rows_above_dock(tui); /* the separator above scrolls into history */
+    size_t n = b - a;
+    if (room < 3 || (int)n <= room) return false;
     size_t head = 1; /* rows [a, a+head) */
-    size_t keep_from = *b;
+    size_t keep_from = b;
     int left = room - (int)head;
-    strvec_t out = {0};
-    for (size_t i = *b; i > *a + head && left > 0; i--) {
+    for (size_t i = b; i > a + head && left > 0; i--) {
         if (plain_blank(rows->v[i - 1])) continue;
         keep_from = i - 1;
         left--;
     }
-    for (size_t i = *a; i < *a + head; i++) strvec_push(&out, rows->v[i]);
-    for (size_t i = keep_from; i < *b; i++)
-        if (!plain_blank(rows->v[i])) strvec_push(&out, rows->v[i]);
-    for (size_t i = 0; i < rows->n; i++) free(rows->v[i]);
-    free(rows->v);
-    *rows = out;
-    *a = 0;
-    *b = rows->n;
+    for (size_t i = a; i < a + head; i++) strvec_push(out, rows->v[i]);
+    for (size_t i = keep_from; i < b; i++)
+        if (!plain_blank(rows->v[i])) strvec_push(out, rows->v[i]);
+    return true;
 }
 
+/* appends a block's rows [first to last non-blank] with the separator above them; `ch` NULL starts a pass */
+static void transcript_lay(tui_container_t *c, tui_component_t *ch, const strvec_t *rows, strvec_t *out) {
+    transcript_t *t = (transcript_t *)c;
+    if (!ch) {
+        t->any = t->prev_compact = false;
+        return;
+    }
+    tui_t *tui = c->base.tui;
+    bool main_chat = g_ui && c == g_ui->chat;
+    if (main_chat) tui_mark_block(tui, out->n, ch); /* its separator row is its first */
+    size_t a = 0, b = rows->n;
+    while (a < b && plain_blank(rows->v[a])) a++;
+    while (b > a && plain_blank(rows->v[b - 1])) b--;
+    if (a == b) return;
+    strvec_t cut = {0};
+    if (main_chat && ch == vec_last(&c->children) && cut_live_card(ch, rows, a, b, tui, &cut)) {
+        rows = &cut;
+        a = 0;
+        b = cut.n;
+    }
+    /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
+    bool compact = mv_compact(ch);
+    /* a prompt's entry starts at its leading separator (omp entry.top includes the lead) */
+    if (main_chat && mv_is_prompt(ch)) tui_mark_prompt(tui, out->n);
+    if (t->any ? !(compact && t->prev_compact) : t->lead_gap) strvec_push(out, "");
+    t->prev_compact = compact;
+    t->any = true;
+    /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
+     * never retire into history) */
+    int unsettled = mv_unsettled_from(ch, rows, a, b);
+    if (unsettled >= 0) tui_hold_history(tui, out->n + (size_t)unsettled);
+    if (ch->vt == &MV_VT) ((msgview_t *)ch)->frame_row = (int)out->n;
+    for (size_t k = a; k < b; k++) strvec_push(out, rows->v[k]);
+    strvec_free(&cut);
+}
+
+/* a transcript inside another component (a hub's session view); the main one is mounted block by block */
 static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
-    transcript_t *t = (transcript_t *)cp;
-    bool main_chat = g_ui && cp == &g_ui->chat->base;
+    tui_container_t *c = (tui_container_t *)cp;
+    bool main_chat = g_ui && c == g_ui->chat;
     if (main_chat) width = tui_main_width(cp->tui, width);
-    bool any = false, prev_compact = false;
-    for (size_t i = 0; i < t->c.children.n; i++) {
-        tui_component_t *ch = t->c.children.v[i];
-        if (main_chat) tui_mark_block(cp->tui, out->n, ch); /* its separator row is its first */
-        if (ch->hidden) continue;
+    transcript_lay(c, NULL, NULL, out);
+    for (size_t i = 0; i < c->children.n; i++) {
         strvec_t rows = {0};
-        tui_component_render(ch, width, &rows);
-        size_t a = 0, b = rows.n;
-        while (a < b && plain_blank(rows.v[a])) a++;
-        while (b > a && plain_blank(rows.v[b - 1])) b--;
-        if (a < b && i + 1 == t->c.children.n && main_chat) cut_live_card(ch, &rows, &a, &b, cp->tui, any);
-        if (a < b) {
-            /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
-            bool compact = mv_compact(ch);
-            /* a prompt's entry starts at its leading separator (omp entry.top includes the lead) */
-            if (main_chat && mv_is_prompt(ch)) tui_mark_prompt(cp->tui, out->n);
-            if ((any && !(compact && prev_compact)) || (!any && t->lead_gap)) strvec_push(out, "");
-            prev_compact = compact;
-            /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
-             * never retire into history) */
-            int unsettled = mv_unsettled_from(ch, &rows, a, b);
-            if (unsettled >= 0) tui_hold_history(cp->tui, out->n + (size_t)unsettled);
-            if (ch->vt == &MV_VT) ((msgview_t *)ch)->frame_row = (int)out->n;
-            for (size_t k = a; k < b; k++) {
-                strvec_push_own(out, rows.v[k]);
-                rows.v[k] = NULL;
-            }
-            any = true;
-        }
+        tui_component_render(c->children.v[i], width, &rows);
+        transcript_lay(c, c->children.v[i], &rows, out);
         strvec_free(&rows);
     }
     /* the dock (working row, composer chrome) starts under the main transcript */
     if (main_chat) tui_mark_dock(cp->tui, out->n);
+}
+
+void ui_transcript_mount(tui_t *t, tui_container_t *c) {
+    tui_container_add(tui_root(t), &c->base);
+    tui_set_transcript(t, c, transcript_lay);
 }
 
 static void transcript_invalidate(tui_component_t *cp) {
@@ -1718,11 +1732,15 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
     return v;
 }
 
+static bool mv_cache_holds(const msgview_t *v, int width) {
+    bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking;
+    return !v->dirty && v->cache_w == width && !animated;
+}
+
 static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     msgview_t *v = (msgview_t *)c;
     if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return; /* ToolActivityComponent hidden: no rows */
-    bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking;
-    if (!v->dirty && v->cache_w == width && !animated) {
+    if (mv_cache_holds(v, width)) {
         for (size_t i = 0; i < v->cache.n; i++) strvec_push(out, v->cache.v[i]);
         return;
     }
@@ -1741,9 +1759,18 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     case MV_SKILL: render_skill(v, width, o); break;
     case MV_IRC: render_irc(v, width, o); break;
     }
+    static uint64_t seq = 1;
+    v->cache_seq = ++seq;
     v->cache_w = width;
     v->dirty = false;
     for (size_t i = 0; i < v->cache.n; i++) strvec_push(out, v->cache.v[i]);
+}
+
+/* hidden activity draws nothing (1); else the cached rows' number, 0 when they are to be rendered again */
+static uint64_t mv_version(tui_component_t *c, int width) {
+    const msgview_t *v = (const msgview_t *)c;
+    if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return 1;
+    return mv_cache_holds(v, width) ? v->cache_seq : 0;
 }
 
 static void mv_invalidate(tui_component_t *c) { ((msgview_t *)c)->dirty = true; }
@@ -1805,6 +1832,7 @@ static bool mv_live_card(tui_component_t *c) {
 msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));
     tui_component_init(&v->base, &MV_VT);
+    v->base.version = mv_version;
     v->kind = k;
     v->dirty = true;
     v->activity = k == MV_TOOL || k == MV_TTSR || k == MV_TODO;

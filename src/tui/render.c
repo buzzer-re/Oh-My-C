@@ -3,6 +3,7 @@
 #include "tui/fsview.h"
 #include "tui/motion.h"
 #include "tui/notify.h"
+#include "tui/paint.h"
 #include "tui/termcaps.h"
 #include "tui/wtcell.h"
 
@@ -34,12 +35,9 @@ bool tui_component_handle_key(tui_component_t *c, const tui_key_t *k) {
     return c->vt->handle_key(c, k);
 }
 
-void tui_component_invalidate(tui_component_t *c) {
-    if (c && c->vt && c->vt->invalidate) c->vt->invalidate(c);
-}
-
 void tui_component_destroy(tui_component_t *c) {
     if (!c) return;
+    if (c->node) tui_node_remove(tui_node_parent(c->node), c->node);
     if (c->tui && tui_focus(c->tui) == c) tui_set_focus(c->tui, NULL);
     if (c->vt && c->vt->destroy) c->vt->destroy(c);
     else free(c);
@@ -128,6 +126,7 @@ size_t tui_container_count(const tui_container_t *c) { return c->children.n; }
 
 typedef struct {
     tui_component_t *comp;
+    tui_node_t *node; /* the `overlay` in the surface's layer, holding comp's canvas */
     tui_overlay_opts_t opts;
     tui_component_t *prev_focus;
     bool fill;
@@ -162,6 +161,13 @@ struct tui {
     tui_container_t *root;
     tui_component_t *focus;
     VEC(overlay_t) overlays;
+    tui_surface_t *surface;  /* the components as nodes (tui_surface) */
+    tui_paint_env_t *paint;
+    tui_container_t *flow;   /* the transcript (tui_set_transcript), NULL without one */
+    tui_lay_fn lay;
+    size_t base;             /* tui_frame_base */
+    struct mount *mounting;  /* the component being drawn: a hold keeps its node unsettled */
+    unsigned mount_pass;
 
     /* renderer state */
     strvec_t prev;
@@ -276,6 +282,12 @@ struct tui {
     int start_screen_row; /* 0-based screen row where content row 0 starts */
 };
 
+void tui_component_invalidate(tui_component_t *c) {
+    if (!c) return;
+    if (c->tui && c == &c->tui->root->base) tui_paint_env_bump(c->tui->paint);
+    if (c->vt && c->vt->invalidate) c->vt->invalidate(c);
+}
+
 static bool on_ui_thread(tui_t *t) { return t->ui_thread_set && pthread_equal(pthread_self(), t->ui_thread); }
 
 static void wake(tui_t *t) {
@@ -290,6 +302,8 @@ tui_t *tui_new(tui_term_t *term) {
     t->term = term ? term : tui_term_new(STDIN_FILENO, STDOUT_FILENO);
     t->root = tui_container_new();
     t->root->base.tui = t;
+    t->surface = tui_surface_new();
+    t->paint = tui_paint_env_new();
     t->hold = INT_MAX;
     t->dock = -1;
     t->dock_span = INT_MAX;
@@ -321,7 +335,9 @@ void tui_free(tui_t *t) {
     tui_shutdown(t);
     t->focus = NULL;
     vec_free(&t->overlays);
+    tui_surface_free(t->surface);
     tui_component_destroy(&t->root->base);
+    tui_paint_env_free(t->paint);
     strvec_free(&t->prev);
     strvec_free(&t->normal.prev);
     vec_free(&t->blocks);
@@ -406,7 +422,168 @@ const strvec_t *tui_prev_lines(const tui_t *t) { return &t->prev; }
 int tui_render_count(const tui_t *t) { return t->render_count; }
 int tui_full_redraw_count(const tui_t *t) { return t->full_count; }
 
+/* ---------- the surface: components mounted as canvas nodes ---------- */
+
+/* a mounted component; its canvas node owns this */
+typedef struct mount {
+    tui_component_t *comp;
+    strvec_t rows;    /* what a component without versions drew last, at `width` */
+    int width;        /* -1: not drawn yet */
+    uint64_t version; /* of the rows a paint took last, 0: none */
+    unsigned pass;    /* the last frame that found it among the components */
+    bool held;        /* the frame being drawn may still change it (tui_hold_history) */
+} mount_t;
+
+static mount_t *mount_of(const tui_node_t *n) { return tui_node_canvas_of(n)->ud; }
+
+static void mount_free(void *ud) {
+    mount_t *m = ud;
+    m->comp->node = NULL;
+    strvec_free(&m->rows);
+    free(m);
+}
+
+static void mount_paint(tui_node_t *n, int width, strvec_t *out, void *ud) {
+    mount_t *m = ud;
+    if (!m->comp->version && m->width == width) {
+        for (size_t i = 0; i < m->rows.n; i++) strvec_push(out, m->rows.v[i]);
+        return;
+    }
+    tui_component_render(m->comp, width, out);
+    if (m->comp->version && m->width == width) m->version = m->comp->version(m->comp, width);
+}
+
+static tui_node_t *mount_node(tui_component_t *c) {
+    if (!c->node) {
+        mount_t *m = xcalloc(1, sizeof *m);
+        m->comp = c;
+        m->width = -1;
+        c->node = tui_node_canvas(&(tui_canvas_t){.paint = mount_paint, .free_ud = mount_free, .ud = m});
+    }
+    return c->node;
+}
+
+/* `region`'s nodes from `at` on are those of `comps` */
+static void mount_place(tui_node_t *region, size_t at, tui_component_t *const *comps, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        tui_node_t *node = comps[i]->node;
+        if (tui_node_at(region, at + i) != node) {
+            if (tui_node_parent(node)) tui_node_ref(node); /* it moves: its place now drops one */
+            tui_node_insert(region, at + i, node);
+        }
+        if (tui_node_hidden(node) != comps[i]->hidden) tui_node_set(node, "hidden", comps[i]->hidden ? json_bool(true) : NULL);
+    }
+}
+
+static void mount_stamp(tui_t *t, tui_component_t *const *comps, size_t n) {
+    for (size_t i = 0; i < n; i++) mount_of(mount_node(comps[i]))->pass = t->mount_pass;
+}
+
+/* The main and dock regions follow the component tree: the root's children up to the transcript, whose own children
+ * stand for it, then the dock. Without a transcript everything is main. */
+static void mount_sync(tui_t *t) {
+    tui_component_t *const *root = t->root->children.v;
+    size_t n = t->root->children.n, at = 0;
+    while (at < n && !(t->flow && root[at] == &t->flow->base)) at++;
+    const tui_container_t *flow = at < n ? t->flow : NULL;
+    size_t after = flow ? at + 1 : at;
+    t->mount_pass++;
+    mount_stamp(t, root, at);
+    if (flow) mount_stamp(t, flow->children.v, flow->children.n);
+    mount_stamp(t, root + after, n - after);
+    for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
+        tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
+        for (size_t i = tui_node_count(region); i-- > 0;)
+            if (mount_of(tui_node_at(region, i))->pass != t->mount_pass) tui_node_remove(region, tui_node_at(region, i));
+    }
+    tui_node_t *main_ = tui_surface_region(t->surface, TUI_REGION_MAIN);
+    mount_place(main_, 0, root, at);
+    if (flow) mount_place(main_, at, flow->children.v, flow->children.n);
+    mount_place(tui_surface_region(t->surface, TUI_REGION_DOCK), 0, root + after, n - after);
+    tui_surface_focus(t->surface, t->focus ? t->focus->node : NULL);
+}
+
+/* The component's rows at `width` are on its node: rendered again unless its version says they hold, and the node touched
+ * when they differ. */
+static void mount_refresh(tui_component_t *c, int width) {
+    mount_t *m = mount_of(c->node);
+    if (c->hidden) return;
+    width = MAX(1, width);
+    if (c->version) {
+        uint64_t v = c->version(c, width);
+        if (v && v == m->version && m->width == width) return;
+        m->width = width;
+        tui_node_touch(c->node);
+        return;
+    }
+    strvec_t rows = {0};
+    tui_component_render(c, width, &rows);
+    bool same = m->width == width && m->rows.n == rows.n;
+    for (size_t i = 0; same && i < rows.n; i++) same = strcmp(m->rows.v[i], rows.v[i]) == 0;
+    m->width = width;
+    strvec_t old = same ? rows : m->rows;
+    if (!same) {
+        m->rows = rows;
+        tui_node_touch(c->node);
+    }
+    strvec_free(&old);
+}
+
+/* the rows of a mounted component; they start at frame row `base` */
+static const strvec_t *mount_rows(tui_t *t, tui_component_t *c, int width, size_t base) {
+    mount_t *m = mount_of(c->node);
+    m->held = false;
+    t->mounting = m;
+    t->base = base;
+    mount_refresh(c, width);
+    const tui_block_t *b = tui_paint_node(t->paint, c->node, MAX(1, width), -1);
+    t->base = 0;
+    t->mounting = NULL;
+    return &b->rows;
+}
+
+/* appends every row of the main and dock regions */
+static void draw_regions(tui_t *t, int width, strvec_t *out) {
+    tui_node_t *main_ = tui_surface_region(t->surface, TUI_REGION_MAIN), *dock = tui_surface_region(t->surface, TUI_REGION_DOCK);
+    size_t n = tui_node_count(main_), flow_n = t->flow ? t->flow->children.n : 0;
+    for (size_t i = 0; i < n; i++) {
+        tui_node_t *node = tui_node_at(main_, i);
+        mount_t *m = mount_of(node);
+        size_t from = out->n;
+        if (i + flow_n >= n) { /* a transcript block */
+            if (i + flow_n == n) t->lay(t->flow, NULL, NULL, out);
+            const strvec_t *rows = mount_rows(t, m->comp, tui_main_width(t, width), out->n);
+            t->mounting = m;
+            t->lay(t->flow, m->comp, rows, out);
+            t->mounting = NULL;
+        } else {
+            const strvec_t *rows = mount_rows(t, m->comp, width, out->n);
+            for (size_t r = 0; r < rows->n; r++) strvec_push(out, rows->v[r]);
+        }
+        if (!m->held && out->n > from) tui_node_settle(node);
+    }
+    if (t->flow) tui_mark_dock(t, out->n);
+    for (size_t i = 0; i < tui_node_count(dock); i++) {
+        const strvec_t *rows = mount_rows(t, mount_of(tui_node_at(dock, i))->comp, width, out->n);
+        for (size_t r = 0; r < rows->n; r++) strvec_push(out, rows->v[r]);
+    }
+}
+
+tui_surface_t *tui_surface(tui_t *t) { return t->surface; }
+size_t tui_frame_base(const tui_t *t) { return t ? t->base : 0; }
+
+void tui_set_transcript(tui_t *t, tui_container_t *c, tui_lay_fn lay) {
+    t->flow = c;
+    t->lay = lay;
+}
+
 /* ---------- overlays ---------- */
+
+static int overlay_width(const tui_overlay_opts_t *o, int width) {
+    if (o->width > 0) return MIN(width, o->width);
+    if (o->width < 0) return MAX(1, width * MIN(100, -o->width) / 100);
+    return MAX(1, width - 2 * MAX(0, o->margin_x));
+}
 
 void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *opts) {
     overlay_t o;
@@ -414,6 +591,18 @@ void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *op
     o.comp = c;
     if (opts) o.opts = *opts;
     o.prev_focus = t->focus;
+    /* a page (tui_alt_screen) is a full-size overlay */
+    o.node = tui_node_new("overlay");
+    if (t->alt) {
+        tui_node_set_str(o.node, "size", "full");
+        tui_node_set(o.node, "page", json_obj());
+    } else {
+        tui_node_set_str(o.node, "anchor",
+                         o.opts.anchor == TUI_ANCHOR_TOP ? "top" : o.opts.anchor == TUI_ANCHOR_CENTER ? "center" : "bottom");
+    }
+    tui_node_set_bool(o.node, "modal", true);
+    tui_node_add(o.node, mount_node(c));
+    tui_node_add(tui_surface_region(t->surface, TUI_REGION_LAYER), o.node);
     c->tui = t;
     vec_push(&t->overlays, o);
     tui_set_focus(t, c);
@@ -435,6 +624,7 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
     for (size_t i = 0; i < t->overlays.n; i++) {
         if (t->overlays.v[i].comp != c) continue;
         tui_component_t *pf = t->overlays.v[i].prev_focus;
+        tui_node_remove(tui_surface_region(t->surface, TUI_REGION_LAYER), t->overlays.v[i].node);
         memmove(t->overlays.v + i, t->overlays.v + i + 1, (t->overlays.n - i - 1) * sizeof(overlay_t));
         t->overlays.n--;
         /* fix up later overlays that remembered c as their previous focus */
@@ -447,6 +637,17 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
 }
 
 bool tui_overlay_visible(const tui_t *t) { return t->overlays.n > 0; }
+
+void tui_surface_sync(tui_t *t) {
+    int width = MAX(1, t->term->cols);
+    mount_sync(t);
+    for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
+        tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
+        for (size_t i = 0; i < tui_node_count(region); i++) mount_refresh(mount_of(tui_node_at(region, i))->comp, width);
+    }
+    for (size_t i = 0; i < t->overlays.n; i++)
+        mount_refresh(t->overlays.v[i].comp, overlay_width(&t->overlays.v[i].opts, width));
+}
 
 void tui_focus_forget(tui_t *t, tui_component_t *c) {
     for (size_t i = 0; i < t->overlays.n; i++)
@@ -478,19 +679,12 @@ static char *composite_line(const char *base, const char *ol, int col, int ow, i
 static void composite_overlays(tui_t *t, strvec_t *lines, int width, int height) {
     for (size_t oi = 0; oi < t->overlays.n; oi++) {
         overlay_t *o = &t->overlays.v[oi];
-        int ow;
-        if (o->opts.width > 0) ow = MIN(width, o->opts.width);
-        else if (o->opts.width < 0) ow = MAX(1, width * MIN(100, -o->opts.width) / 100);
-        else ow = MAX(1, width - 2 * MAX(0, o->opts.margin_x));
+        int ow = overlay_width(&o->opts, width);
         int col = o->opts.width != 0 ? (width - ow) / 2 : MIN(MAX(0, o->opts.margin_x), width - 1);
-        strvec_t ol = {0};
-        tui_component_render(o->comp, ow, &ol);
+        const strvec_t *ol = mount_rows(t, o->comp, ow, 0);
         int maxh = o->opts.max_height > 0 ? MIN(o->opts.max_height, height) : height;
-        int oh = MIN((int)ol.n, maxh);
-        if (oh <= 0) {
-            strvec_free(&ol);
-            continue;
-        }
+        int oh = MIN((int)ol->n, maxh);
+        if (oh <= 0) continue;
         int off = MAX(0, o->opts.offset_y);
         /* region: last `vh` rows of content (padding content when shorter than the overlay) */
         int need = o->fill ? height : oh + off;
@@ -504,11 +698,10 @@ static void composite_overlays(tui_t *t, strvec_t *lines, int width, int height)
         if (row < 0) row = 0;
         for (int i = 0; i < oh && row + i < vh; i++) {
             size_t idx = (size_t)(vstart + row + i);
-            char *nl = composite_line(lines->v[idx], ol.v[i], col, ow, width);
+            char *nl = composite_line(lines->v[idx], ol->v[i], col, ow, width);
             free(lines->v[idx]);
             lines->v[idx] = nl;
         }
-        strvec_free(&ol);
     }
 }
 
@@ -671,7 +864,7 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 
 /* the TuiPaint of the frame just written */
 static void emit_paint(tui_t *t, const strvec_t *lines, int width, int height) {
-    tui_paint_t p = {.columns = width, .rows = height, .alt = t->alt};
+    tui_painted_t p = {.columns = width, .rows = height, .alt = t->alt};
     int n = (int)lines->n;
     if (t->alt) {
         p.viewport = (const char *const *)lines->v;
@@ -1645,7 +1838,10 @@ static void do_render(tui_t *t) {
     t->dock = -1;
     t->blocks.n = 0;
     t->fs.prompts.n = 0;
-    tui_component_render(&t->root->base, width, &lines);
+    tui_paint_env_set_now(t->paint, now_ms());
+    tui_paint_env_set_motion(t->paint, !tui_motion_effects_enabled(), tui_spinner_interval());
+    mount_sync(t);
+    if (!t->root->base.hidden) draw_regions(t, width, &lines);
     if (t->fs.on && !t->alt) {
         fs_paint(t, &lines, width, height);
         return;
@@ -1903,7 +2099,10 @@ void tui_alt_screen(tui_t *t, bool on) {
 bool tui_alt_screen_active(const tui_t *t) { return t->alt; }
 
 void tui_hold_history(tui_t *t, size_t row) {
-    if (t && row < (size_t)t->hold) t->hold = (int)row;
+    if (!t) return;
+    row += t->base;
+    if (row < (size_t)t->hold) t->hold = (int)row;
+    if (t->mounting) t->mounting->held = true;
 }
 
 int tui_history_hold(const tui_t *t) { return t ? t->hold : INT_MAX; }
@@ -1933,17 +2132,18 @@ void tui_request_render(tui_t *t) {
 }
 
 void tui_mark_prompt(tui_t *t, size_t row) {
-    if (t && t->fs.on) vec_push(&t->fs.prompts, (int)row);
+    if (t && t->fs.on) vec_push(&t->fs.prompts, (int)(t->base + row));
 }
 
 void tui_mark_dock(tui_t *t, size_t row) {
     if (!t || t->dock >= 0) return;
+    row += t->base;
     t->dock = (int)row;
     if (t->blocks.n) vec_push(&t->blocks, ((block_mark_t){(int)row, t}));
 }
 
 void tui_mark_block(tui_t *t, size_t row, const void *key) {
-    if (t) vec_push(&t->blocks, ((block_mark_t){(int)row, key}));
+    if (t) vec_push(&t->blocks, ((block_mark_t){(int)(t->base + row), key}));
 }
 
 void tui_set_dock_hold(tui_t *t, bool (*held)(void *ud), void *ud) {

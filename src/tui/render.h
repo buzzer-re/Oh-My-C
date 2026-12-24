@@ -32,6 +32,7 @@
 #include "core/core.h"
 #include "tui/ansi.h"
 #include "tui/keys.h"
+#include "tui/node.h"
 #include "tui/term.h"
 #include "tui/theme.h"
 
@@ -57,6 +58,10 @@ struct tui_component {
     bool hidden;   /* hidden components render nothing */
     void *user;    /* free for application use */
     bool wants_mouse; /* receives SGR mouse reports (TUI_KEY_MOUSE) while it is the top overlay */
+    tui_node_t *node; /* the canvas it is mounted as (borrowed); NULL while another component draws it */
+    /* Optional: a number for the rows it keeps for `width`, 0 when it has to render them again. A mounted component is
+     * not rendered while the number stays the same; one without it is rendered every frame. */
+    uint64_t (*version)(tui_component_t *c, int width);
 };
 
 void tui_component_init(tui_component_t *c, const tui_component_vt *vt);
@@ -118,6 +123,19 @@ tui_term_t *tui_term(tui_t *t);
 /* frame row shown on 1-based screen row `screen_row` (mouse reports), or -1 outside the frame */
 int tui_frame_row_at(tui_t *t, int screen_row);
 tui_container_t *tui_root(tui_t *t);
+/* The UI as nodes. Every frame the components are mounted as canvas nodes: the root's children up to and including the
+ * transcript in `main` (the transcript's one node per block, settled once final), those after it in `dock`, the overlays
+ * in `layer`, each the only child of an `overlay` node. The frame is drawn from these nodes. */
+tui_surface_t *tui_surface(tui_t *t);
+/* Names the transcript, a child of the root: its children are mounted one by one instead of as one block. `lay` appends
+ * the rows of `child` (none when it draws nothing) below what the frame has, with the separators, holds and marks that
+ * belong to them; `child` NULL starts a frame. */
+typedef void (*tui_lay_fn)(tui_container_t *c, tui_component_t *child, const strvec_t *rows, strvec_t *out);
+void tui_set_transcript(tui_t *t, tui_container_t *c, tui_lay_fn lay);
+/* brings the nodes up to date without drawing (a native backend's frame): only canvases whose rows changed are touched */
+void tui_surface_sync(tui_t *t);
+/* the frame row a component being rendered starts at: its `out` holds its own rows only */
+size_t tui_frame_base(const tui_t *t);
 
 void tui_set_focus(tui_t *t, tui_component_t *c);
 tui_component_t *tui_focus(tui_t *t);
@@ -261,8 +279,8 @@ typedef struct {
     size_t nviewport;
     bool reset, alt;
     int columns, rows;
-} tui_paint_t;
-typedef void (*tui_paint_fn)(void *ud, const tui_paint_t *p);
+} tui_painted_t;
+typedef void (*tui_paint_fn)(void *ud, const tui_painted_t *p);
 void tui_set_paint_listener(tui_t *t, tui_paint_fn fn, void *ud);
 
 /* Introspection (tests): previous frame lines and the hardware cursor row. */

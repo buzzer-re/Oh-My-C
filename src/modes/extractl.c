@@ -97,7 +97,7 @@ static void rec_flush(void *ud) {
     if (g_rec) record_writer_flush(g_rec);
 }
 
-static void rec_paint(void *ud, const tui_paint_t *p) {
+static void rec_paint(void *ud, const tui_painted_t *p) {
     ui_t *u = ud;
     if (!g_rec) return;
     record_paint_t rp = {p->history, p->nhistory, p->viewport, p->nviewport, p->reset, p->alt, p->columns, p->rows};

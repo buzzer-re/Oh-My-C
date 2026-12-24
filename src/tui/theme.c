@@ -500,3 +500,115 @@ char *tui_italic(const char *text) { return wrap_attr(tui_em_on(), text, tui_em_
 char *tui_underline(const char *text) { return wrap_attr("\x1b[4m", text, "\x1b[24m"); }
 char *tui_dim(const char *text) { return wrap_attr("\x1b[2m", text, "\x1b[22m"); }
 char *tui_inverse(const char *text) { return wrap_attr("\x1b[7m", text, "\x1b[27m"); }
+
+/* ---------- span tokens (theme.ts ResolvedTheme.style) ---------- */
+
+typedef struct {
+    const char *token, *open, *close;
+} attr_t;
+
+/* innermost first */
+static const attr_t ATTRS[] = {{"em", "\x1b[3m", "\x1b[23m"},     {"underline", "\x1b[4m", "\x1b[24m"},
+                               {"strike", "\x1b[9m", "\x1b[29m"}, {"inverse", "\x1b[7m", "\x1b[27m"},
+                               {"faint", "\x1b[2m", "\x1b[22m"},  {"strong", "\x1b[1m", "\x1b[22m"}};
+enum { ATTR_EM, ATTR_UNDERLINE };
+
+static const struct {
+    const char *token;
+    tui_tc_t slot;
+} TONES[] = {{"neutral", TUI_TC_TEXT},    {"info", TUI_TC_ACCENT}, {"pending", TUI_TC_WARNING},
+             {"user", TUI_TC_CUSTOM_MESSAGE_LABEL}};
+
+/* drawn when no color token is given; of several, the more specific wins (`ins num` is an insertion) */
+static const struct {
+    const char *token;
+    tui_tc_t slot;
+    int rank;
+} SEMANTIC[] = {{"ins", TUI_TC_TOOL_DIFF_ADDED, 5}, {"del", TUI_TC_TOOL_DIFF_REMOVED, 5}, {"link", TUI_TC_MD_LINK, 4},
+                {"code", TUI_TC_MD_CODE, 3},        {"path", TUI_TC_ACCENT, 2},           {"num", TUI_TC_ACCENT, 1}};
+
+static bool background_slot(int slot) {
+    switch (slot) {
+    case TUI_TC_SELECTED_BG:
+    case TUI_TC_USER_MESSAGE_BG:
+    case TUI_TC_CUSTOM_MESSAGE_BG:
+    case TUI_TC_TOOL_PENDING_BG:
+    case TUI_TC_TOOL_SUCCESS_BG:
+    case TUI_TC_TOOL_ERROR_BG:
+    case TUI_TC_STATUS_LINE_BG: return true;
+    default: return false;
+    }
+}
+
+/* withAttribute: a nested close opens the attribute again; it ends before each line break and opens after it */
+static char *with_attr(const attr_t *a, char *text) {
+    if (!*text) return text;
+    size_t cl = strlen(a->close);
+    sb_t b = SB_INIT;
+    sb_append(&b, a->open);
+    for (const char *p = text; *p;) {
+        if (*p == '\x1b' && !strncmp(p, a->close, cl)) {
+            sb_append(&b, a->close);
+            sb_append(&b, a->open);
+            p += cl;
+        } else if (*p == '\n' || (*p == '\r' && p[1] == '\n')) {
+            size_t n = *p == '\n' ? 1 : 2;
+            sb_append(&b, a->close);
+            sb_appendn(&b, p, n);
+            sb_append(&b, a->open);
+            p += n;
+        } else {
+            sb_putc(&b, *p++);
+        }
+    }
+    sb_append(&b, a->close);
+    free(text);
+    return sb_detach(&b);
+}
+
+char *tui_style(const tui_theme_t *th, const char *tokens, const char *text) {
+    if (!text) text = "";
+    if (!tokens || !*tokens) return xstrdup(text);
+    int color = -1, background = -1, semantic = -1, rank = 0;
+    unsigned attrs = 0;
+    for (const char *p = tokens; *p;) {
+        size_t n = strcspn(p, " ");
+        char tok[32];
+        if (n && n < sizeof tok) {
+            memcpy(tok, p, n);
+            tok[n] = 0;
+            if (!strcmp(tok, "hide")) return xstrdup("");
+            bool known = false;
+            for (size_t i = 0; i < ARRAY_LEN(ATTRS); i++)
+                if (!strcmp(tok, ATTRS[i].token)) attrs |= 1u << i, known = true;
+            if (!strcmp(tok, "typo")) attrs |= 1u << ATTR_UNDERLINE, known = true;
+            int slot = known ? -1 : tui_theme_slot_from_name(tok);
+            for (size_t i = 0; slot < 0 && i < ARRAY_LEN(TONES); i++)
+                if (!strcmp(tok, TONES[i].token)) slot = TONES[i].slot;
+            if (slot < 0 && !strcmp(tok, "mark")) slot = TUI_TC_SELECTED_BG;
+            if (background_slot(slot)) background = slot;
+            else if (slot >= 0) color = slot;
+            else
+                for (size_t i = 0; i < ARRAY_LEN(SEMANTIC); i++)
+                    if (!strcmp(tok, SEMANTIC[i].token) && SEMANTIC[i].rank > rank)
+                        semantic = SEMANTIC[i].slot, rank = SEMANTIC[i].rank;
+        }
+        p += n;
+        while (*p == ' ') p++;
+    }
+    char *out = xstrdup(text);
+    for (size_t i = 0; i < ARRAY_LEN(ATTRS); i++)
+        if ((attrs & (1u << i)) && (i != ATTR_EM || tui_italics())) out = with_attr(&ATTRS[i], out);
+    if (color < 0) color = semantic;
+    if (color >= 0) {
+        char *c = tui_fgs(th, (tui_tc_t)color, out);
+        free(out);
+        out = c;
+    }
+    if (background >= 0) {
+        char *c = tui_bgs(th, (tui_tc_t)background, out);
+        free(out);
+        out = c;
+    }
+    return out;
+}

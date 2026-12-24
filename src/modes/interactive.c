@@ -5066,7 +5066,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
         tui_add_timer(u.tui, 1, false, whats_new_cb, &u);
     }
     u.chat = ui_transcript_new(false); /* the welcome banner brings its own trailing spacer */
-    tui_container_add(root, &u.chat->base);
+    ui_transcript_mount(u.tui, u.chat);
     u.pending_shell = tui_container_new();
     tui_container_add(root, &u.pending_shell->base);
     tui_container_add(root, ui_todo_hud_new(&u)); /* omp dock slot "todo": the plan above the subagents */

@@ -54,6 +54,9 @@ int tui_paint_spinner_interval(tui_paint_t *cx); /* ms per frame; 0: spinners st
 const tui_block_t *tui_paint_child(tui_paint_t *cx, tui_node_t *child, int width, int height);
 /* appends a child's block below what `out` has, `col` columns in: rows, cursor, hits, stable, covering and heading */
 void tui_block_append(tui_block_t *out, const tui_block_t *child, int col);
+/* a mouse target (`item` and `act` copied), and all of a child's, moved down and right */
+void tui_block_hit(tui_block_t *out, int row, int col, int width, int height, tui_node_t *n, const char *item, const char *act);
+void tui_block_hits(tui_block_t *out, const tui_block_t *child, int row, int col);
 
 /* ---------- the backend's side ---------- */
 

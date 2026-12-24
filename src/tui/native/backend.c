@@ -7,9 +7,6 @@
 /* how soon a full output queue is asked again */
 #define BACKLOG_POLL_MS 10
 
-/* the painters' half of the tree may be missing from a test that links the native half alone */
-extern const tui_widget_t *tui_widget_for(const tui_node_t *n) __attribute__((weak));
-
 typedef struct {
     int64_t s, at;
 } sent_t;
@@ -537,7 +534,7 @@ static void on_message(void *ud, const char *verb, const json_t *e) {
 
 /* Tern forwards keys raw (it leaves editing to the program): the focused node's widget edits, moves or selects as in a
  * terminal, its events bubbling like the terminal's own. */
-static const tui_widget_t *widget_of(const tui_node_t *n) { return n && tui_widget_for ? tui_widget_for(n) : NULL; }
+static const tui_widget_t *widget_of(const tui_node_t *n) { return n ? tui_widget_for(n) : NULL; }
 
 bool tsp_backend_key(tsp_backend_t *b, const tui_key_t *k) {
     if (!b->running) return false;
