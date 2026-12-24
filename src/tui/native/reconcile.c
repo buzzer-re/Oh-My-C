@@ -148,12 +148,12 @@ void tsp_op_write(sb_t *b, const tsp_op_t *op) {
     sb_putc(b, ']');
 }
 
-static char *dup(const char *s) { return s ? xstrdup(s) : NULL; }
+static char *str_dup(const char *s) { return s ? xstrdup(s) : NULL; }
 
 /* `rest` is consumed */
 static void push_placed(tsp_ops_t *ops, tsp_op_kind_t kind, const char *id, const char *parent, const char *before, sb_t *rest) {
     size_t len = rest ? rest->len : 0;
-    vec_push(ops, ((tsp_op_t){kind, dup(id), dup(parent), dup(before), rest ? sb_detach(rest) : NULL, len}));
+    vec_push(ops, ((tsp_op_t){kind, str_dup(id), str_dup(parent), str_dup(before), rest ? sb_detach(rest) : NULL, len}));
 }
 
 static void push_op(tsp_ops_t *ops, tsp_op_kind_t kind, const char *id, sb_t *rest) {
@@ -1392,7 +1392,7 @@ void tsp_recon_frame(tsp_recon_t *r, tsp_ops_t *ops, strvec_t *blobs) {
     if (!str_eq(focus, r->sent_focus)) {
         push_op(&r->late, TSP_OP_FOCUS, focus, NULL);
         free(r->sent_focus);
-        r->sent_focus = dup(focus);
+        r->sent_focus = str_dup(focus);
     }
     for (size_t i = 0; i < r->late.n; i++) vec_push(ops, r->late.v[i]);
     r->late.n = 0;
@@ -1570,7 +1570,7 @@ void tsp_recon_forget(tsp_recon_t *r, const strvec_t *ids, hmap_t *gone) {
     const char *next = NULL;
     for (size_t i = main->kids.n; gone && i-- > 0;) {
         const rec_t *kid = main->kids.v[i];
-        if (kid->released) free(hmap_put(gone, kid->id, dup(next)));
+        if (kid->released) free(hmap_put(gone, kid->id, str_dup(next)));
         else next = kid->id;
     }
     /* they are already absent: neither delete them nor use them as `before` siblings */
