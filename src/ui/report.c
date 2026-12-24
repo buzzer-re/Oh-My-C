@@ -144,7 +144,7 @@ static const tui_component_vt REPORT_VT = {"report-panel", report_render, report
 static void slot_render(tui_component_t *c, int width, strvec_t *out) {
     size_t start = out->n;
     if (R.docked) tui_component_render(&R.docked->base, width, out);
-    R.start = (int)start;
+    R.start = (int)(tui_frame_base(c->tui) + start);
     R.height = (int)(out->n - start);
     R.seen = true;
 }
