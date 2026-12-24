@@ -33,6 +33,10 @@ void tui_native_start(tui_native_t *n, bool held);
 void tui_native_release(tui_native_t *n);
 /* closes the surfaces (exit, an external editor, falling back to cells) */
 void tui_native_stop(tui_native_t *n);
+/* A number that moves whenever a surface opens or closes, and what closes the open ones: the `x` messages, for a signal
+ * handler to write when nothing else can (host.c). */
+unsigned tui_native_surfaces_rev(const tui_native_t *n);
+void tui_native_closing(const tui_native_t *n, sb_t *out);
 /* Sends what changed if a frame may go out; returns ms until it must be called again, -1: only when something changes.
  * Call it once per round of the main loop, after input was handled: what changed since a key, a paste or an event of the
  * terminal then counts as its echo, which may go out ahead of a slow terminal's acknowledgements. */

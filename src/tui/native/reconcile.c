@@ -665,6 +665,7 @@ static wprops_t wire_props(tsp_recon_t *r, rec_t *rec) {
     const tui_canvas_t *canvas = tui_node_canvas_of(node);
     if (canvas) {
         int cols = MAX(1, r->env.cols(r->env.ud));
+        cols = (int)MAX(1, MIN(cols, json_get_int(raw, "cols", cols)));
         strvec_t rows = {0};
         canvas->paint(node, cols, &rows, canvas->ud);
         json_t *lines = json_arr();

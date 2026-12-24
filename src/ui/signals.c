@@ -7,6 +7,7 @@
 
 #include "config/settings.h"
 #include "tui/ansi.h"
+#include "tui/native/backend.h"
 #include "tui/notify.h"
 #include "ui/ui.h"
 
@@ -185,6 +186,8 @@ static struct {
     bool claimed, disposed;
     /* title */
     char *label;
+    char *session; /* the session's name alone, NULL without one */
+    bool handoff;  /* another program has the terminal */
     run_state_t title_state;
     int frame;
     int timer;
@@ -249,9 +252,12 @@ static void load_prefix(void) {
     S.prefix = ui_title_sanitize(settings_str("tui.titlePrefix", ""));
 }
 
+/* a Tern terminal draws the UI: it shows the run state itself */
+static bool native_title(void) { return tui_native_rendering() && !S.handoff; }
+
 static void emit_title(void) {
-    /* tui.spinnerInterval 0 pins the working separator too */
-    char *t = ui_title_compose(S.label, S.title_state, S.frame, title_state_enabled(), S.style, static_host() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC);
+    /* buildNativeTerminalTitle; else tui.spinnerInterval 0 pins the working separator too */
+    char *t = native_title() ? xstrdup(S.session ? S.session : "omp") : ui_title_compose(S.label, S.title_state, S.frame, title_state_enabled(), S.style, static_host() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC);
     if (S.prefix) { /* prefixTerminalTitle: `🔵 π > label` */
         char *p = xasprintf("%s %s", S.prefix, t);
         free(t);
@@ -275,7 +281,7 @@ static void stop_spinner(void) {
 }
 
 static void start_spinner(void) {
-    if (static_host() || S.disposed || S.timer || !term() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC) return;
+    if (tui_native_rendering() || static_host() || S.disposed || S.timer || !term() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC) return;
     S.interval = tui_title_spinner_interval();
     S.timer = tui_add_timer(S.u->tui, S.interval, true, spinner_tick, NULL);
 }
@@ -382,7 +388,22 @@ void ui_signals_session_title(void) {
     app_t *a = S.u->app;
     char *name = ui_title_sanitize(ui_session_title(S.u));
     free(S.label);
+    free(S.session);
+    S.session = name ? xstrdup(name) : NULL;
     S.label = name ? name : cwd_label(a ? a->cwd : NULL);
+    emit_title();
+}
+
+void ui_signals_renderer_changed(void) {
+    if (!S.u || S.disposed) return;
+    if (tui_native_rendering()) stop_spinner();
+    else if (S.title_state == RUN_WORKING && title_state_enabled()) start_spinner();
+    emit_title();
+}
+
+void ui_signals_handoff(bool on) {
+    if (!S.u || S.handoff == on) return;
+    S.handoff = on;
     emit_title();
 }
 
@@ -482,7 +503,8 @@ void ui_signals_dispose(void) {
     free(S.kind);
     free(S.msg);
     free(S.prefix);
-    S.label = S.kind = S.msg = S.prefix = NULL;
+    free(S.session);
+    S.label = S.session = S.kind = S.msg = S.prefix = NULL;
     drop_holds();
     free(S.holds.v);
     memset(&S.holds, 0, sizeof S.holds);

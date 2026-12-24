@@ -28,6 +28,7 @@
 #include "tools/toolcmd.h"
 #include "tools/tools.h"
 #include "tools/shell.h"
+#include "tui/host.h"
 #include "tui/term.h"
 
 #include <ctype.h>
@@ -1441,6 +1442,7 @@ int omc_main(int argc, char **argv) {
 #endif
     /* a session tool command run inside a bash call (toolcmd.h): hand it to the omc process, nothing else */
     if (argc >= 2 && !strcmp(argv[1], "__tool-command")) return toolcmd_client_main(argc, argv);
+    tui_capture_hibernation_wake(); /* before anything can start a child */
     proc_ignore_sigpipe();
     launch_remember_argv(argc, argv);
     install_crash_handler();

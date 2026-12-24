@@ -1,6 +1,7 @@
 /* termcaps.c - hyperlink policy, image protocols and inline image rendering (see termcaps.h). */
 #include "tui/termcaps.h"
 #include "tui/native/apc.h"
+#include "tui/native/connection.h"
 
 #include "core/fs.h"
 #include "core/proc.h"
@@ -186,7 +187,12 @@ tui_img_proto_t tui_resolve_image_protocol(const char *id, bool is_tty) {
 
 static int g_proto = -1;
 
+static bool g_native; /* tui_image_set_native */
+
+void tui_image_set_native(bool on) { g_native = on; }
+
 tui_img_proto_t tui_image_protocol(void) {
+    if (g_native) return TUI_IMG_NATIVE;
     if (g_proto < 0) {
         int f = forced_protocol();
         g_proto = f >= 0 ? f : (int)tui_resolve_image_protocol(tui_terminal_id(), isatty(STDOUT_FILENO));
@@ -760,9 +766,32 @@ char *tui_image_fallback(const char *mime, int w, int h, const char *filename) {
     return sb_detach(&b);
 }
 
+/* a native image's row, never written anywhere: NATIVE_ROW <blob> ; <w> ; <h> ; <alt> ESC \ */
+#define NATIVE_ROW "\x1b_omc:image;"
+
+static char *native_row(const uint8_t *raw, size_t n, const char *mime, int w, int h, const char *alt) {
+    char id[65];
+    tsp_blob_register(raw, n, mime, id);
+    char *a = xstrdup(alt ? alt : "");
+    for (char *p = a; *p; p++)
+        if ((unsigned char)*p < 0x20 || *p == 0x7f) *p = ' ';
+    char *row = xasprintf(NATIVE_ROW "%s;%d;%d;%s\x1b\\", id, w, h, a);
+    free(a);
+    return row;
+}
+
+bool tui_image_native_parse(const char *row, tui_native_image_t *out) {
+    int at = 0;
+    size_t n = strlen(row);
+    if (sscanf(row, NATIVE_ROW "%64[0-9a-f];%d;%d;%n", out->blob, &out->w, &out->h, &at) != 3 || !at || n < (size_t)at + 2) return false;
+    out->alt = xstrndup(row + at, n - 2 - (size_t)at);
+    return true;
+}
+
 bool tui_is_image_line(const char *line) {
     tui_img_proto_t p = tui_image_protocol();
     if (!p || !line) return false;
+    if (p == TUI_IMG_NATIVE) return strncmp(line, NATIVE_ROW, sizeof NATIVE_ROW - 1) == 0;
     size_t n = strnlen(line, p == TUI_IMG_SIXEL ? 128 : 512);
     for (size_t i = 0; i < n; i++) {
         const char *s = line + i;
@@ -879,6 +908,8 @@ static void fallback_lines(const char *mime, int w, int h, const char *filename,
     free(t);
 }
 
+#define NATIVE_BLOB_MAX ((size_t)16 << 20)
+
 void tui_image_render(const char *b64, const char *mime, const char *key, const char *filename, int width,
                       const tui_image_opts_t *o, const char *sgr, strvec_t *out) {
     size_t n = 0;
@@ -889,6 +920,12 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
     tui_img_proto_t p = tui_image_protocol();
     if (!p || !raw) {
         fallback_lines(mime, sniffed ? m.w : 0, sniffed ? m.h : 0, filename, sgr, out);
+        free(raw);
+        return;
+    }
+    if (p == TUI_IMG_NATIVE) { /* Tern takes the formats omc sniffs, up to 16 MiB each, and fits them itself */
+        if (n > NATIVE_BLOB_MAX) fallback_lines(mime, iw, ih, filename, sgr, out);
+        else strvec_push_own(out, native_row(raw, n, mime, sniffed ? iw : 0, sniffed ? ih : 0, filename));
         free(raw);
         return;
     }

@@ -13,6 +13,9 @@ const char *tui_sym(const char *key);
 void tui_sym_set_emoji(bool vs16_wide, bool bare_fits);
 /* "unicode" (default), "nerd" or "ascii"; returns false for an unknown preset */
 bool tui_sym_set_preset(const char *preset);
+/* setTerminalSymbolPreset: the terminal draws with this preset whatever tui_sym_set_preset() asks for (a Tern terminal,
+ * which ships the Nerd Font); NULL gives the asked one back */
+void tui_sym_set_terminal_preset(const char *preset);
 /* the glyph for `key` in the named preset, whatever the active one ("" when unknown) */
 const char *tui_sym_in(const char *preset, const char *key);
 const char *tui_sym_preset(void);

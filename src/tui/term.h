@@ -86,6 +86,11 @@ bool tui_term_hello_sent(const tui_term_t *t);
  * hello (tspExpected). */
 bool tui_term_tsp_expected(const tui_term_t *t);
 
+/* What closes the native surfaces open right now ("" or NULL: none): written first by whatever gives the terminal back
+ * without the host having closed them (a fatal signal, exit()). At most TUI_TERM_CLOSING_MAX bytes. */
+#define TUI_TERM_CLOSING_MAX 512
+void tui_term_set_closing(const char *seq);
+
 /* async-signal-safe: undo the started terminal's modes and termios (a fatal-signal handler, before it reports) */
 void tui_term_emergency_restore(void);
 

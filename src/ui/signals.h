@@ -43,6 +43,11 @@ void ui_signals_hold_accepted(void);
 void ui_signals_run_status(run_state_t state, const char *kind, const char *msg);
 /* back from a suspend (Ctrl+Z / fg): re-send an idle / working / blocked record */
 void ui_signals_resumed(void);
+/* the UI is drawn natively by a Tern terminal from now on, or by omc again (tui_native_rendering()) */
+void ui_signals_renderer_changed(void);
+/* setTerminalTitleHandoff: another program has the terminal, or gave it back. No surface shows meanwhile, so a Tern tab gets the
+ * title of a plain terminal */
+void ui_signals_handoff(bool on);
 /* the settings may have changed (tui.titleState, tui.titleSpinner, terminal.programStatus) */
 void ui_signals_settings_changed(void);
 

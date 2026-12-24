@@ -9,6 +9,7 @@
 #include "tui/motion.h"
 #include "ui/ui.h"
 #include "tui/mention.h"
+#include "tui/native/backend.h"
 #include "modes/interactive.h"
 #include "tui/termcaps.h"
 #include "ui/signals.h"
@@ -816,7 +817,8 @@ static bool msg_has_tools(const json_t *msg) {
     return false;
 }
 
-static bool smooth_streaming(void) { return settings_bool("display.smoothStreaming", true); }
+/* a terminal that draws the UI itself gets the text as it arrives: pacing it here, too, is wasted work */
+static bool smooth_streaming(void) { return settings_bool("display.smoothStreaming", true) && !tui_native_rendering(); }
 
 static size_t visible_units(const json_t *msg, bool hide) {
     size_t total = 0;

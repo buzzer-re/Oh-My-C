@@ -2,6 +2,7 @@
 #include "tui/render.h"
 #include "tui/fsview.h"
 #include "tui/motion.h"
+#include "tui/native/rows.h"
 #include "tui/notify.h"
 #include "tui/paint.h"
 #include "tui/termcaps.h"
@@ -168,6 +169,13 @@ struct tui {
     size_t base;             /* tui_frame_base */
     struct mount *mounting;  /* the component being drawn: a hold keeps its node unsettled */
     unsigned mount_pass;
+    tui_host_t *host;        /* tui_set_host, NULL: always cells */
+    bool native;             /* a Tern terminal draws the surface; nothing below about cells applies */
+    int64_t host_due;        /* mono ms the host is needed again; 0: when something changes */
+    int reflow_timer;        /* the width changed and settled blocks wait for it to stay; 0: none */
+    bool handed_page;        /* tui_handoff() closed a page's alternate screen */
+    bool stopped_self;       /* tui_suspend()'s own SIGCONT is still to be read */
+    VEC(tui_key_t) early;    /* keys typed while the renderer was chosen */
 
     /* renderer state */
     strvec_t prev;
@@ -335,6 +343,9 @@ void tui_free(tui_t *t) {
     tui_shutdown(t);
     t->focus = NULL;
     vec_free(&t->overlays);
+    tui_host_free(t->host);
+    for (size_t i = 0; i < t->early.n; i++) tui_key_free(&t->early.v[i]);
+    vec_free(&t->early);
     tui_surface_free(t->surface);
     tui_component_destroy(&t->root->base);
     tui_paint_env_free(t->paint);
@@ -416,7 +427,10 @@ static int frame_interval(const tui_t *t) {
     return (int)ms;
 }
 
-static int render_gap(const tui_t *t) { return MAX(frame_interval(t), MIN(200, 2 * t->last_cost)); }
+static int render_gap(const tui_t *t) {
+    if (t->native && t->input_render_pending) return 0; /* the terminal's credits pace native frames */
+    return MAX(frame_interval(t), MIN(200, 2 * t->last_cost));
+}
 
 const strvec_t *tui_prev_lines(const tui_t *t) { return &t->prev; }
 int tui_render_count(const tui_t *t) { return t->render_count; }
@@ -424,27 +438,55 @@ int tui_full_redraw_count(const tui_t *t) { return t->full_count; }
 
 /* ---------- the surface: components mounted as canvas nodes ---------- */
 
-/* a mounted component; its canvas node owns this */
+/* A mounted component; its node owns this. The node is a canvas; natively one that shows images is a `col` of canvases and
+ * `image` nodes (native/rows.h). */
 typedef struct mount {
+    tui_t *tui;
     tui_component_t *comp;
-    strvec_t rows;    /* what a component without versions drew last, at `width` */
+    strvec_t rows;    /* what a component without versions drew last, at `width`; natively what any drew, while `kept` */
     int width;        /* -1: not drawn yet */
     uint64_t version; /* of the rows a paint took last, 0: none */
     unsigned pass;    /* the last frame that found it among the components */
     bool held;        /* the frame being drawn may still change it (tui_hold_history) */
+    bool flow;        /* a transcript block */
+    bool blank;       /* natively: nothing shows in its rows, the node is hidden */
+    bool kept;        /* natively: `rows` are those of `width` */
+    bool moving;      /* its node is being replaced */
 } mount_t;
 
-static mount_t *mount_of(const tui_node_t *n) { return tui_node_canvas_of(n)->ud; }
+static const char MOUNT_SLOT;
+
+static mount_t *mount_of(const tui_node_t *n) { return tui_node_slot(n, &MOUNT_SLOT); }
 
 static void mount_free(void *ud) {
     mount_t *m = ud;
+    if (m->moving) return;
     m->comp->node = NULL;
     strvec_free(&m->rows);
     free(m);
 }
 
+static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out);
+
+/* what the native backend sends for a component without images. A settled block's rows are not kept once they are sent:
+ * the component has them. */
+static void native_paint(tui_node_t *n, mount_t *m, int width, strvec_t *out) {
+    if (!m->kept || m->width != width) native_rows(m->tui, m, width, out);
+    else if (m->comp->version && tui_node_settled(n)) {
+        *out = m->rows;
+        m->rows = (strvec_t){0};
+        m->kept = false;
+    } else {
+        for (size_t i = 0; i < m->rows.n; i++) strvec_push(out, m->rows.v[i]);
+    }
+}
+
 static void mount_paint(tui_node_t *n, int width, strvec_t *out, void *ud) {
     mount_t *m = ud;
+    if (m->tui->native) {
+        native_paint(n, m, width, out);
+        return;
+    }
     if (!m->comp->version && m->width == width) {
         for (size_t i = 0; i < m->rows.n; i++) strvec_push(out, m->rows.v[i]);
         return;
@@ -453,12 +495,14 @@ static void mount_paint(tui_node_t *n, int width, strvec_t *out, void *ud) {
     if (m->comp->version && m->width == width) m->version = m->comp->version(m->comp, width);
 }
 
-static tui_node_t *mount_node(tui_component_t *c) {
+static tui_node_t *mount_node(tui_t *t, tui_component_t *c) {
     if (!c->node) {
         mount_t *m = xcalloc(1, sizeof *m);
+        m->tui = t;
         m->comp = c;
         m->width = -1;
-        c->node = tui_node_canvas(&(tui_canvas_t){.paint = mount_paint, .free_ud = mount_free, .ud = m});
+        c->node = tui_node_canvas(&(tui_canvas_t){.paint = mount_paint, .ud = m});
+        tui_node_set_slot(c->node, &MOUNT_SLOT, m, mount_free);
     }
     return c->node;
 }
@@ -471,12 +515,17 @@ static void mount_place(tui_node_t *region, size_t at, tui_component_t *const *c
             if (tui_node_parent(node)) tui_node_ref(node); /* it moves: its place now drops one */
             tui_node_insert(region, at + i, node);
         }
-        if (tui_node_hidden(node) != comps[i]->hidden) tui_node_set(node, "hidden", comps[i]->hidden ? json_bool(true) : NULL);
+        bool hidden = comps[i]->hidden || mount_of(node)->blank;
+        if (tui_node_hidden(node) != hidden) tui_node_set(node, "hidden", hidden ? json_bool(true) : NULL);
     }
 }
 
-static void mount_stamp(tui_t *t, tui_component_t *const *comps, size_t n) {
-    for (size_t i = 0; i < n; i++) mount_of(mount_node(comps[i]))->pass = t->mount_pass;
+static void mount_stamp(tui_t *t, tui_component_t *const *comps, size_t n, bool flow) {
+    for (size_t i = 0; i < n; i++) {
+        mount_t *m = mount_of(mount_node(t, comps[i]));
+        m->pass = t->mount_pass;
+        m->flow = flow;
+    }
 }
 
 /* The main and dock regions follow the component tree: the root's children up to the transcript, whose own children
@@ -488,9 +537,9 @@ static void mount_sync(tui_t *t) {
     const tui_container_t *flow = at < n ? t->flow : NULL;
     size_t after = flow ? at + 1 : at;
     t->mount_pass++;
-    mount_stamp(t, root, at);
-    if (flow) mount_stamp(t, flow->children.v, flow->children.n);
-    mount_stamp(t, root + after, n - after);
+    mount_stamp(t, root, at, false);
+    if (flow) mount_stamp(t, flow->children.v, flow->children.n, true);
+    mount_stamp(t, root + after, n - after, false);
     for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
         tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
         for (size_t i = tui_node_count(region); i-- > 0;)
@@ -569,6 +618,104 @@ static void draw_regions(tui_t *t, int width, strvec_t *out) {
     }
 }
 
+/* ---------- the surface as a Tern terminal gets it ---------- */
+
+/* the component's rows for the terminal: a transcript block without its blank edges, which Tern's own spacing replaces.
+ * Tells `m->held`; false when nothing shows in them. */
+static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out) {
+    strvec_t drawn = {0};
+    m->held = false;
+    t->mounting = m;
+    tui_component_render(m->comp, width, &drawn);
+    if (m->flow) {
+        t->lay(t->flow, NULL, NULL, out);
+        t->lay(t->flow, m->comp, &drawn, out);
+        strvec_free(&drawn);
+    } else {
+        *out = drawn;
+    }
+    t->mounting = NULL;
+    return tsp_rows_clean(out, width);
+}
+
+/* the component's node becomes the `col` that takes image nodes */
+static void mount_to_col(mount_t *m) {
+    tui_node_t *old = m->comp->node, *parent = tui_node_parent(old), *col = tui_node_new("col");
+    size_t at = 0;
+    while (tui_node_at(parent, at) != old) at++;
+    m->moving = true;
+    tui_node_set_slot(col, &MOUNT_SLOT, m, mount_free);
+    m->comp->node = col;
+    tui_node_insert(parent, at, col);
+    tui_node_remove(parent, old);
+    m->moving = false;
+}
+
+/* brings a mounted component's node up to date at `width`; `transcript`: a block of `main`, settled once final */
+static void native_mount(tui_t *t, tui_component_t *c, int width, bool transcript) {
+    mount_t *m = mount_of(c->node);
+    bool settled = tui_node_settled(c->node), stale = m->width != width;
+    uint64_t v = !c->hidden && c->version ? c->version(c, width) : 0;
+    if (c->hidden || (settled && stale && t->reflow_timer)) {
+        /* nothing to describe, or not at this width yet */
+    } else if (!v || v != m->version || stale || (transcript && !settled)) {
+        strvec_t rows = {0};
+        m->blank = !native_rows(t, m, width, &rows);
+        if (c->version) v = c->version(c, width); /* the number of the rows just drawn */
+        bool same = !stale && m->kept ? m->rows.n == rows.n : !stale && v && v == m->version;
+        for (size_t i = 0; same && m->kept && i < rows.n; i++) same = strcmp(m->rows.v[i], rows.v[i]) == 0;
+        m->version = v;
+        if (same) {
+            strvec_free(&rows);
+        } else {
+            strvec_free(&m->rows);
+            m->rows = rows;
+            m->kept = true;
+            m->width = width;
+            if (!tui_node_canvas_of(c->node) || tsp_rows_have_images(&rows)) {
+                if (tui_node_canvas_of(c->node)) mount_to_col(m);
+                tsp_rows_describe(c->node, &m->rows, width);
+            } else {
+                tui_node_set_int(c->node, "cols", width);
+                tui_node_touch(c->node);
+            }
+        }
+        if (transcript && !m->held && !m->blank) tui_node_settle(c->node);
+    }
+    bool hidden = c->hidden || m->blank;
+    if (tui_node_hidden(c->node) != hidden) tui_node_set(c->node, "hidden", hidden ? json_bool(true) : NULL);
+}
+
+static void native_sync(tui_t *t) {
+    /* marks for the cell renderer: components leave them wherever they are drawn */
+    t->hold = INT_MAX;
+    t->dock = -1;
+    t->blocks.n = t->fs.prompts.n = 0;
+    mount_sync(t);
+    for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
+        const tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
+        int width = tui_host_cols(t->host, r == TUI_REGION_MAIN ? TUI_PLACE_MAIN : TUI_PLACE_DOCK);
+        for (size_t i = 0; i < tui_node_count(region); i++)
+            native_mount(t, mount_of(tui_node_at(region, i))->comp, width, r == TUI_REGION_MAIN);
+    }
+    for (size_t i = 0; i < t->overlays.n; i++) {
+        const overlay_t *o = &t->overlays.v[i];
+        bool page = json_get(tui_node_props(o->node), "page") != NULL;
+        native_mount(t, o->comp, tui_host_cols(t->host, page ? TUI_PLACE_PAGE : TUI_PLACE_SHEET), false);
+    }
+    tui_surface_focus(t->surface, t->focus ? t->focus->node : NULL); /* a node may have been replaced */
+}
+
+/* the other renderer takes over: nodes and what is kept of their rows start afresh */
+static void surface_remount(tui_t *t) {
+    tui_node_clear(tui_surface_region(t->surface, TUI_REGION_MAIN));
+    tui_node_clear(tui_surface_region(t->surface, TUI_REGION_DOCK));
+    for (size_t i = 0; i < t->overlays.n; i++) {
+        tui_node_clear(t->overlays.v[i].node);
+        tui_node_add(t->overlays.v[i].node, mount_node(t, t->overlays.v[i].comp));
+    }
+}
+
 tui_surface_t *tui_surface(tui_t *t) { return t->surface; }
 size_t tui_frame_base(const tui_t *t) { return t ? t->base : 0; }
 
@@ -591,17 +738,20 @@ void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *op
     o.comp = c;
     if (opts) o.opts = *opts;
     o.prev_focus = t->focus;
-    /* a page (tui_alt_screen) is a full-size overlay */
+    /* omp selector-views.tsx: a page on the alternate screen (fullscreenMenuView), or a sheet (bottomSheetView), here also
+     * one over a page */
     o.node = tui_node_new("overlay");
-    if (t->alt) {
+    tui_node_set_str(o.node, "role", "omp.app.screen");
+    if (t->alt && o.opts.anchor == TUI_ANCHOR_TOP && !o.opts.width && !o.opts.max_height) {
         tui_node_set_str(o.node, "size", "full");
         tui_node_set(o.node, "page", json_obj());
     } else {
         tui_node_set_str(o.node, "anchor",
                          o.opts.anchor == TUI_ANCHOR_TOP ? "top" : o.opts.anchor == TUI_ANCHOR_CENTER ? "center" : "bottom");
+        tui_node_set_str(o.node, "size", "lg");
+        tui_node_set_bool(o.node, "modal", true);
     }
-    tui_node_set_bool(o.node, "modal", true);
-    tui_node_add(o.node, mount_node(c));
+    tui_node_add(o.node, mount_node(t, c));
     tui_node_add(tui_surface_region(t->surface, TUI_REGION_LAYER), o.node);
     c->tui = t;
     vec_push(&t->overlays, o);
@@ -637,17 +787,6 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
 }
 
 bool tui_overlay_visible(const tui_t *t) { return t->overlays.n > 0; }
-
-void tui_surface_sync(tui_t *t) {
-    int width = MAX(1, t->term->cols);
-    mount_sync(t);
-    for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
-        tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
-        for (size_t i = 0; i < tui_node_count(region); i++) mount_refresh(mount_of(tui_node_at(region, i))->comp, width);
-    }
-    for (size_t i = 0; i < t->overlays.n; i++)
-        mount_refresh(t->overlays.v[i].comp, overlay_width(&t->overlays.v[i].opts, width));
-}
 
 void tui_focus_forget(tui_t *t, tui_component_t *c) {
     for (size_t i = 0; i < t->overlays.n; i++)
@@ -1370,7 +1509,26 @@ static void wt_cell_reread(void *ud) {
     tui_request_full_render(t);
 }
 
+static void reflow_settled(void *ud) {
+    tui_t *t = ud;
+    t->reflow_timer = 0;
+    tui_request_render(t);
+}
+
+/* The width may have changed: what is live follows at once, the settled transcript when the size has been quiet, since it is
+ * sent whole again. */
+static void native_resize(tui_t *t) {
+    if (t->reflow_timer) tui_remove_timer(t, t->reflow_timer);
+    t->reflow_timer = tui_add_timer(t, RESIZE_SETTLE_MS, false, reflow_settled, t);
+    tui_request_render(t);
+}
+
 void tui_handle_resize(tui_t *t) {
+    if (t->native) {
+        tui_host_resized(t->host);
+        native_resize(t);
+        return;
+    }
     if (t->wt_cell && t->started) {
         if (t->wt_cell_timer) tui_remove_timer(t, t->wt_cell_timer);
         t->wt_cell_timer = tui_add_timer(t, WT_CELL_REREAD_MS, false, wt_cell_reread, t);
@@ -1687,7 +1845,7 @@ void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript)
     tui_request_render(t);
 }
 
-bool tui_fullscreen(const tui_t *t) { return t && t->fs.on; }
+bool tui_fullscreen(const tui_t *t) { return t && t->fs.on && !t->native; }
 
 void tui_set_before_stop(tui_t *t, void (*fn)(void *ud), void *ud) {
     t->before_stop = fn;
@@ -1698,10 +1856,10 @@ void tui_set_clear_on_start(tui_t *t, bool on) {
     if (t) t->clear_first = on;
 }
 
-int tui_main_width(const tui_t *t, int width) { return t && t->fs.on && t->fs.scrollbar && width > 1 ? width - 1 : width; }
+int tui_main_width(const tui_t *t, int width) { return tui_fullscreen(t) && t->fs.scrollbar && width > 1 ? width - 1 : width; }
 
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n) {
-    if (!t || !t->fs.on || t->alt) return false;
+    if (!tui_fullscreen(t) || t->alt) return false;
     int room = MAX(1, t->fs.rows), max_top = MAX(0, t->fs.total - t->fs.rows);
     int cur = t->fs.top < 0 ? max_top : t->fs.top, next = cur;
     switch (kind) {
@@ -1832,6 +1990,13 @@ static void do_render(tui_t *t) {
     strvec_t lines = {0};
     t->last_render = mono_ms();
     t->input_render_pending = false;
+    if (t->native) { /* host_round() sends what changed */
+        native_sync(t);
+        t->full_pending = t->keep_dock = t->release_dock = false;
+        t->render_count++;
+        t->last_cost = (int)(mono_ms() - t->last_render);
+        return;
+    }
     /* an in-place resize burst: the normal-screen anchor is stale until the settle, which paints */
     if (t->resize_inplace && !t->alt) return;
     t->hold = INT_MAX;
@@ -2036,6 +2201,10 @@ static void do_render(tui_t *t) {
 void tui_alt_screen(tui_t *t, bool on) {
     if (on == t->alt) return;
     t->alt = on;
+    if (t->native) { /* the page is an overlay of the surface */
+        tui_request_render(t);
+        return;
+    }
     if (on) {
         if (t->resize_alt || t->resize_alt_exit_fused) {
             /* a fullscreen page opening while a resize borrow holds the alternate screen takes it over; the
@@ -2107,19 +2276,22 @@ void tui_hold_history(tui_t *t, size_t row) {
 
 int tui_history_hold(const tui_t *t) { return t ? t->hold : INT_MAX; }
 
-int tui_committed_rows(const tui_t *t) { return t && !t->alt ? t->committed : 0; }
+int tui_committed_rows(const tui_t *t) { return t && !t->alt && !t->native ? t->committed : 0; }
 
 int tui_screen_rows_above_dock(const tui_t *t) {
-    if (!t || t->alt) return 0;
+    if (!t || t->alt || t->native) return 0;
     int h = t->term ? t->term->rows : 0;
     return h > 0 ? MAX(0, h - t->dock_rows) : 0;
 }
+
+static void host_round(tui_t *t);
 
 void tui_render_now(tui_t *t) {
     pthread_mutex_lock(&t->mu);
     t->render_pending = false;
     pthread_mutex_unlock(&t->mu);
     do_render(t);
+    host_round(t);
 }
 
 void tui_request_render(tui_t *t) {
@@ -2253,6 +2425,7 @@ static void run_timers(tui_t *t, int64_t now) {
 /* ---------- input & lifecycle ---------- */
 
 int tui_frame_row_at(tui_t *t, int screen_row) {
+    if (t->native) return -1; /* Tern lays the rows out */
     if (screen_row < 1 || screen_row > t->term->rows) return -1;
     if (fs_live(t)) { /* the window over the transcript, then the dock pinned under it */
         int r = screen_row - 1, row = r < t->fs.rows ? t->fs.offset + r : t->fs.dock_first < 0 ? -1 : t->fs.dock_first + r - t->fs.rows;
@@ -2261,6 +2434,24 @@ int tui_frame_row_at(tui_t *t, int screen_row) {
     }
     int row = t->viewport_top + screen_row - 1;
     return row >= 0 && row < (int)t->prev.n ? row : -1;
+}
+
+/* a key no node takes: the global hook, then the focused component; false when neither did */
+static bool component_key(tui_t *t, const tui_key_t *k) {
+    if (t->key_hook && t->key_hook(t, k, t->key_hook_ud)) {
+        tui_request_render(t);
+        return true;
+    }
+    tui_component_t *target = t->overlays.n ? t->overlays.v[t->overlays.n - 1].comp : t->focus;
+    if (k->kind == TUI_KEY_MOUSE && target && target->wants_mouse && t->overlays.n) {
+        tui_component_handle_key(target, k);
+        tui_request_render(t);
+        return true;
+    }
+    if (k->kind == TUI_KEY_FOCUS_IN || k->kind == TUI_KEY_FOCUS_OUT || k->kind == TUI_KEY_MOUSE) return false;
+    bool taken = target && tui_component_handle_key(target, k);
+    tui_request_render(t);
+    return taken;
 }
 
 void tui_dispatch_key(tui_t *t, const tui_key_t *k) {
@@ -2279,23 +2470,20 @@ void tui_dispatch_key(tui_t *t, const tui_key_t *k) {
         }
         return;
     }
-    if (t->key_hook && t->key_hook(t, k, t->key_hook_ud)) {
-        tui_request_render(t);
-        return;
-    }
-    tui_component_t *target = t->overlays.n ? t->overlays.v[t->overlays.n - 1].comp : t->focus;
-    if (k->kind == TUI_KEY_MOUSE && target && target->wants_mouse && t->overlays.n) {
-        tui_component_handle_key(target, k);
-        tui_request_render(t);
-        return;
-    }
-    if (k->kind == TUI_KEY_FOCUS_IN || k->kind == TUI_KEY_FOCUS_OUT || k->kind == TUI_KEY_MOUSE) return;
-    if (target) tui_component_handle_key(target, k);
-    tui_request_render(t);
+    if (!t->native) component_key(t, k);
+    else if (k->kind == TUI_KEY_PASTE ? !tui_host_paste(t->host, k->text ? k->text : "", k->text_len) : k->kind == TUI_KEY_MOUSE)
+        component_key(t, k);
+    else if (k->kind != TUI_KEY_PASTE) tui_host_key(t->host, k); /* comes back to component_key() */
 }
 
 static void process_keys(tui_t *t, int64_t now) {
     tui_key_t k;
+    for (size_t i = 0; i < t->early.n; i++) {
+        k = t->early.v[i];
+        if (!t->stop_requested) tui_dispatch_key(t, &k);
+        tui_key_free(&k);
+    }
+    vec_free(&t->early);
     t->dec.inband = tui_termcaps_inband();
     while (!t->stop_requested && tui_keydec_next(&t->dec, &k, now)) {
         tui_dispatch_key(t, &k);
@@ -2315,65 +2503,190 @@ static void take_typeahead(tui_term_t *tm, char *buf, size_t n) {
     tui_term_restore_cooked_enter(buf, n);
 }
 
+/* the row of a cursor report `ESC [ row ; col R` at s[0..n), its length in *len; 0: none. *partial: it may still become one */
+static int cursor_report(const char *s, size_t n, size_t *len, bool *partial) {
+    int v[2] = {0, 0}, k = 0;
+    size_t i = 2, from = 2;
+    *partial = n < 2 || (s[1] == '[' && n == 2);
+    if (n < 3 || s[1] != '[') return 0;
+    for (; i < n; i++) {
+        if (s[i] >= '0' && s[i] <= '9' && v[k] <= 100000) v[k] = v[k] * 10 + (s[i] - '0');
+        else if (s[i] == ';' && k == 0 && i > from) k = 1, from = i + 1;
+        else break;
+    }
+    *partial = i == n;
+    if (i == n || s[i] != 'R' || k != 1 || i == from) return 0;
+    *len = i + 1;
+    return v[0];
+}
+
 /* Ask the terminal where the cursor is (CPR) so inline content starting mid-screen is
- * tracked correctly. Other bytes received meanwhile are kept as input. */
+ * tracked correctly. Other bytes received meanwhile are kept as input, however many: a Tern terminal's hello reply, over
+ * 1 KB, comes ahead of the report. */
 static int query_cursor_row_ms(tui_t *t, int timeout_ms) {
     tui_term_t *tm = t->term;
     if (!tm->is_tty) return 0;
     tui_term_puts(tm, "\x1b[6n");
     tui_term_flush(tm);
-    char buf[256];
-    size_t len = 0;
+    sb_t got = SB_INIT;
+    size_t at = 0; /* everything before it was searched */
     int64_t deadline = mono_ms() + timeout_ms;
     int row = 0;
-    while (len < sizeof buf - 1) {
+    while (!row) {
         int left = (int)(deadline - mono_ms());
         if (left <= 0) break;
         struct pollfd p = {tm->in_fd, POLLIN, 0};
         if (poll(&p, 1, left) <= 0) break;
-        ssize_t r = read(tm->in_fd, buf + len, sizeof buf - 1 - len);
+        char buf[4096];
+        ssize_t r = read(tm->in_fd, buf, sizeof buf);
         if (r <= 0) break;
-        take_typeahead(tm, buf + len, (size_t)r);
-        len += (size_t)r;
-        buf[len] = 0;
-        /* find ESC [ digits ; digits R */
-        for (size_t i = 0; i + 1 < len; i++) {
-            if (buf[i] != '\x1b' || buf[i + 1] != '[') continue;
-            size_t j = i + 2;
-            int a = 0, b = 0;
-            bool semi = false, ok = true, da = false, db = false;
-            while (j < len && ((buf[j] >= '0' && buf[j] <= '9') || buf[j] == ';')) {
-                if (buf[j] == ';') {
-                    if (semi) { ok = false; break; }
-                    semi = true;
-                } else if (!semi) {
-                    a = a * 10 + (buf[j] - '0');
-                    da = true;
-                } else {
-                    b = b * 10 + (buf[j] - '0');
-                    db = true;
-                }
-                if (a > 100000 || b > 100000) { ok = false; break; }
-                j++;
+        take_typeahead(tm, buf, (size_t)r);
+        sb_appendn(&got, buf, (size_t)r);
+        const char *esc;
+        while ((esc = memchr(got.s + at, '\x1b', got.len - at))) {
+            at = (size_t)(esc - got.s);
+            size_t len = 0;
+            bool partial;
+            row = cursor_report(esc, got.len - at, &len, &partial);
+            if (row) { /* what came before and after it is input */
+                tui_keydec_feed(&t->dec, got.s, at);
+                tui_keydec_feed(&t->dec, got.s + at + len, got.len - at - len);
+                break;
             }
-            if (ok && semi && da && db && j < len && buf[j] == 'R') {
-                row = a;
-                tui_keydec_feed(&t->dec, buf, i);
-                tui_keydec_feed(&t->dec, buf + j + 1, len - j - 1);
-                return row;
-            }
+            if (partial) break;
+            at++;
         }
+        if (!esc) at = got.len;
     }
-    tui_keydec_feed(&t->dec, buf, len);
-    return 0;
+    if (!row && got.len) tui_keydec_feed(&t->dec, got.s, got.len);
+    sb_free(&got);
+    return row;
 }
 
 static int query_cursor_row(tui_t *t) { return query_cursor_row_ms(t, 200); }
+
+/* ---------- the host ---------- */
+
+static bool host_key(void *ud, const tui_key_t *k) { return component_key(ud, k); }
+static void host_env(void *ud) { native_resize(ud); }
+
+void tui_set_host(tui_t *t, const tui_host_opts_t *opts) {
+    tui_host_free(t->host);
+    t->host = tui_host_new(t->term, t->surface, opts, &(tui_host_ui_t){.key = host_key, .env = host_env, .ud = t});
+}
+
+void tui_release_first_frame(tui_t *t) {
+    if (t->native) tui_host_release(t->host);
+}
+
+void tui_renew(tui_t *t) {
+    if (t->native) tui_host_renew(t->host);
+}
+
+/* Reads until the terminal said whether it takes a surface, or for as long as the host waits. Its replies count at once;
+ * keys typed meanwhile are kept for the renderer. */
+static void host_wait(tui_t *t) {
+    for (;;) {
+        tui_key_t k;
+        t->dec.inband = tui_termcaps_inband();
+        while (tui_keydec_next(&t->dec, &k, mono_ms())) {
+            if (k.kind != TUI_KEY_RESPONSE) {
+                vec_push(&t->early, k);
+                continue;
+            }
+            tui_dispatch_key(t, &k);
+            tui_key_free(&k);
+        }
+        int left = tui_host_wait_ms(t->host);
+        if (left <= 0) return;
+        int held = tui_keydec_timeout_ms(&t->dec, mono_ms());
+        struct pollfd p = {t->term->in_fd, POLLIN, 0};
+        int r = poll(&p, 1, held >= 0 ? MIN(left, MAX(held, 1)) : left);
+        if (r < 0 && errno != EINTR) return;
+        if (r <= 0) continue;
+        char buf[4096];
+        ssize_t n = read(t->term->in_fd, buf, sizeof buf);
+        if (n <= 0) return; /* the loop meets it again */
+        take_typeahead(t->term, buf, (size_t)n);
+        tui_keydec_feed(&t->dec, buf, (size_t)n);
+    }
+}
+
+/* the renderer of this run, before its first frame */
+static void host_open(tui_t *t) {
+    bool tern = tui_tern_pane();
+    host_wait(t);
+    t->native = tui_host_open(t->host);
+    if (!t->native) {
+        if (tern) tui_host_changed(t->host); /* not what the environment promised */
+        return;
+    }
+    surface_remount(t);
+    tui_host_changed(t->host);
+    native_sync(t);
+    tui_host_opened(t->host);
+}
+
+/* omp fallBack: cells from here on, in a frame of their own at the cursor */
+static void host_fall_back(tui_t *t) {
+    t->native = false;
+    t->host_due = 0;
+    if (t->reflow_timer) tui_remove_timer(t, t->reflow_timer);
+    t->reflow_timer = 0;
+    surface_remount(t);
+    strvec_free(&t->prev);
+    t->have_frame = t->clear_first = false;
+    int row = query_cursor_row(t);
+    t->start_screen_row = row > 0 ? MIN(row - 1, t->term->rows - 1) : 0;
+    tui_host_changed(t->host);
+    if (t->alt) { /* a page is up */
+        t->alt = false;
+        tui_alt_screen(t, true);
+    }
+    tui_component_invalidate(&t->root->base);
+    tui_request_render(t);
+}
+
+static void host_round(tui_t *t) {
+    if (!t->native || !t->started) return;
+    write_transmits(t->term); /* mode switches the image layer queued */
+    bool lost;
+    int wait = tui_host_tick(t->host, &lost);
+    t->host_due = wait < 0 ? 0 : mono_ms() + wait;
+    if (lost) host_fall_back(t);
+}
+
+void tui_handoff(tui_t *t) {
+    if (t->native) tui_host_suspend(t->host);
+    /* a fullscreen page gives the alternate screen back and takes it again after: only that page is repainted, the parked
+     * transcript is untouched */
+    t->handed_page = t->alt && !t->native;
+    if (t->handed_page) tui_alt_screen(t, false);
+    tui_term_stop(t->term);
+    tui_term_set_loop_active(false);
+}
+
+void tui_take_back(tui_t *t) {
+    tui_term_set_loop_active(true);
+    tui_term_start(t->term);
+    tui_term_query_size(t->term);
+    if (t->native) {
+        tui_host_resized(t->host);
+        native_sync(t);
+        tui_host_resume(t->host);
+    } else if (t->handed_page) {
+        tui_alt_screen(t, true);
+    } else {
+        tui_request_full_render(t);
+    }
+    t->handed_page = false;
+}
 
 void tui_start(tui_t *t) {
     if (t->started) return;
     t->ui_thread = pthread_self();
     t->ui_thread_set = true;
+    if (t->host) tui_host_starting(t->host);
     tui_term_install_signals(t->term);
     tui_term_start(t->term);
     tui_term_query_size(t->term);
@@ -2391,6 +2704,7 @@ void tui_start(tui_t *t) {
         if (t->wt_cell) tui_set_cell_aspect(tui_wt_cell_aspect());
     }
     t->started = true;
+    if (t->host) host_open(t);
     tui_request_render(t);
 }
 
@@ -2407,6 +2721,13 @@ static void move_below_content(tui_t *t) {
 
 void tui_shutdown(tui_t *t) {
     if (!t->started) return;
+    if (t->native) { /* the surface goes with the program, nothing is left on the screen */
+        tui_host_stop(t->host);
+        tui_term_stop(t->term);
+        t->started = t->native = false;
+        surface_remount(t);
+        return;
+    }
     resize_abort(t);
     if (t->before_stop && t->have_frame) { /* the frame left on the terminal (and the exit transcript) is this one */
         void (*fn)(void *) = t->before_stop;
@@ -2422,6 +2743,13 @@ void tui_shutdown(tui_t *t) {
 
 int tui_suspend(tui_t *t) {
     if (!t->started) return 0;
+    if (t->native) {
+        tui_handoff(t);
+        int err = kill(0, SIGSTOP) == 0 ? 0 : -errno;
+        t->stopped_self = !err;
+        tui_take_back(t);
+        return err;
+    }
     resize_abort(t);
     if (t->fs.entered) fs_leave(t, false); /* the next frame enters the alternate screen again */
     else move_below_content(t);
@@ -2454,6 +2782,15 @@ static void handle_signal(tui_t *t, int sig) {
         tui_suspend(t);
         return;
     }
+    if (sig == SIGCONT && t->native) {
+        /* stopped from outside: the shell's prompt discarded the surface; after tui_suspend() it is open again already */
+        if (!t->stopped_self) {
+            tui_host_suspend(t->host);
+            tui_host_resume(t->host);
+        }
+        t->stopped_self = false;
+        return;
+    }
     if (sig == SIGCONT) {
         if (t->started && !t->term->raw) tui_term_enter_raw(t->term);
         tui_request_full_render(t);
@@ -2482,6 +2819,8 @@ bool tui_run_once(tui_t *t, int timeout_ms) {
         if (!t->timers.v[i].removed) CLAMP_TO(t->timers.v[i].due - now);
     int kt = tui_keydec_timeout_ms(&t->dec, now);
     if (kt >= 0) CLAMP_TO(kt);
+    if (t->early.n) to = 0;
+    if (t->native && t->host_due) CLAMP_TO(t->host_due - now);
     pthread_mutex_lock(&t->mu);
     bool rp = t->render_pending, stop = t->stop_requested;
     size_t npost = t->posted.n;
@@ -2551,6 +2890,7 @@ bool tui_run_once(tui_t *t, int timeout_ms) {
     stop = t->stop_requested;
     pthread_mutex_unlock(&t->mu);
     if (do_it && t->started) do_render(t);
+    host_round(t);
     return !stop;
 }
 
@@ -2565,7 +2905,7 @@ int tui_run(tui_t *t) {
     }
     tui_term_set_loop_active(false);
     /* final frame so the last state is visible in scrollback */
-    if (t->render_pending) tui_render_now(t);
+    if (t->render_pending && !t->native) tui_render_now(t);
     tui_shutdown(t);
     return t->stop_code;
 }

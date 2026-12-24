@@ -12,6 +12,8 @@ static json_t *g_table;
 static const json_t *g_active;   /* presets.<name> */
 static const json_t *g_spinners; /* spinners.<name> */
 static char g_preset[16] = "unicode";
+static char g_asked[16] = "unicode"; /* tui_sym_set_preset(), while the terminal's own choice rules */
+static bool g_terminal_rules;        /* tui_sym_set_terminal_preset() */
 static VEC(const char *) g_frames[2];
 /* omc extension (statusLine.contextIcon): the Nerd Font context icon as the OS logo; NULL keeps the preset's glyph */
 static const char *g_context_icon;
@@ -54,9 +56,8 @@ static void rebuild_frames(void) {
     }
 }
 
-bool tui_sym_set_preset(const char *preset) {
-    pthread_once(&g_once, load);
-    const json_t *p = json_get(json_get(g_table, "presets"), preset ? preset : "");
+static bool use_preset(const char *preset) {
+    const json_t *p = json_get(json_get(g_table, "presets"), preset);
     if (!p) return false;
     snprintf(g_preset, sizeof g_preset, "%s", preset);
     pthread_mutex_lock(&g_form_mu);
@@ -66,6 +67,20 @@ bool tui_sym_set_preset(const char *preset) {
     g_spinners = json_get(json_get(g_table, "spinners"), preset);
     rebuild_frames();
     return true;
+}
+
+bool tui_sym_set_preset(const char *preset) {
+    pthread_once(&g_once, load);
+    if (!preset) return false;
+    if (g_terminal_rules ? !json_get(json_get(g_table, "presets"), preset) : !use_preset(preset)) return false;
+    snprintf(g_asked, sizeof g_asked, "%s", preset);
+    return true;
+}
+
+void tui_sym_set_terminal_preset(const char *preset) {
+    pthread_once(&g_once, load);
+    g_terminal_rules = preset != NULL;
+    use_preset(preset ? preset : g_asked);
 }
 
 const char *tui_sym_preset(void) { return g_preset; }

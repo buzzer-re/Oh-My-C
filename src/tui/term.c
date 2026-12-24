@@ -25,6 +25,9 @@ static volatile sig_atomic_t g_alt_scroll; /* DEC 1007 owned (reported reset, se
 #ifdef _WIN32
 static volatile sig_atomic_t g_w32im; /* win32-input-mode requested (CSI ? 9001 h) */
 #endif
+/* tui_term_set_closing */
+static char g_closing[TUI_TERM_CLOSING_MAX + 2];
+static volatile sig_atomic_t g_closing_n;
 static int g_restore_fd = -1;
 static int g_tty_fd = -1;
 static struct termios g_saved_tio;
@@ -54,6 +57,8 @@ static void emergency_restore(void) {
     g_restore_needed = 0;
     if (g_restore_fd >= 0) {
         static const char base[] = "\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[0m\x1b[?25h\r\n";
+        write_all_raw(g_restore_fd, g_closing, (size_t)g_closing_n);
+        g_closing_n = 0;
         if (g_kitty_pushed) write_all_raw(g_restore_fd, "\x1b[<u", 4);
         if (g_mok) write_all_raw(g_restore_fd, "\x1b[>4;0m", 7);
         if (g_alt_scroll) write_all_raw(g_restore_fd, "\x1b[?1007l", 8);
@@ -63,6 +68,16 @@ static void emergency_restore(void) {
         write_all_raw(g_restore_fd, base, sizeof base - 1);
     }
     if (g_tty_fd >= 0) tcsetattr(g_tty_fd, TCSAFLUSH, &g_saved_tio);
+}
+
+void tui_term_set_closing(const char *seq) {
+    size_t n = seq ? strlen(seq) : 0;
+    g_closing_n = 0;
+    if (!n || n > TUI_TERM_CLOSING_MAX) return;
+    /* a write may have been cut inside a message: its terminator first, which alone means nothing */
+    memcpy(g_closing, "\x1b\\", 2);
+    memcpy(g_closing + 2, seq, n);
+    g_closing_n = (sig_atomic_t)(n + 2);
 }
 
 void tui_term_emergency_restore(void) { emergency_restore(); }
@@ -369,6 +384,10 @@ void tui_term_set_mouse_mode(tui_term_t *t, int mode) {
 
 void tui_term_stop(tui_term_t *t) {
     if (!t->started) return;
+    if (g_closing_n) {
+        tui_term_write(t, g_closing, (size_t)g_closing_n);
+        g_closing_n = 0;
+    }
     tui_term_sync_end(t);
     if (t->kitty_active) tui_term_kitty_pop(t);
     if (t->modify_other_keys) {

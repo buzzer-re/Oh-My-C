@@ -34,6 +34,7 @@
 #include "tui/components.h"
 #include "tui/editor.h"
 #include "tui/markdown.h"
+#include "tui/native/backend.h"
 #include "tui/render.h"
 #include "tui/theme.h"
 
@@ -1845,12 +1846,8 @@ char *ui_external_edit(ui_t *u, const char *text, const char *ext, bool *no_edit
 }
 
 int ui_editor_on_path(ui_t *u, const char *ed, const char *path) {
-    /* a fullscreen page (plan review) gives the alternate screen back to the editor and takes it again
-     * after: only that page is repainted, the parked transcript is untouched */
-    bool page = tui_alt_screen_active(u->tui);
-    if (page) tui_alt_screen(u->tui, false);
-    tui_term_stop(tui_term(u->tui));
-    tui_term_set_loop_active(false);
+    ui_signals_handoff(true);
+    tui_handoff(u->tui);
 #ifdef _WIN32
     /* resolveEditorSpawnCommand (win32): cmd.exe /d /s /c "<editor> "<file>"", the quotes passed verbatim (cmd strips the
      * outer pair); the path with Windows separators, as path.join gives it there */
@@ -1877,11 +1874,8 @@ int ui_editor_on_path(ui_t *u, const char *ed, const char *path) {
     if (pid > 0)
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
-    tui_term_set_loop_active(true);
-    tui_term_start(tui_term(u->tui));
-    tui_term_query_size(tui_term(u->tui));
-    if (page) tui_alt_screen(u->tui, true);
-    else tui_request_full_render(u->tui);
+    tui_take_back(u->tui);
+    ui_signals_handoff(false);
     free(cmd);
     if (pid < 0) return -1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
@@ -4650,7 +4644,7 @@ static void copy_selection_cb(void *ud, const char *text) {
 
 /* apply tui.screen and its fullscreen options (startup and /settings) */
 void ui_apply_screen_mode(ui_t *u) {
-    bool fs = str_eq(settings_str("tui.screen", "inline"), "fullscreen");
+    bool fs = !tui_native_rendering() && str_eq(settings_str("tui.screen", "inline"), "fullscreen"); /* Tern scrolls by itself */
     tui_set_fullscreen(u->tui, fs, settings_bool("tui.scrollbar", true), settings_bool("tui.exitTranscript", true));
     /* shell.ts: fullscreen owns button drags (any motion when tui.mouse asks for it), tui.fullscreenMouse off leaves
      * the mouse to the terminal; inline, tui.mouse */
@@ -4779,7 +4773,9 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         return true;
     }
     if (tui_kb(k, "app.suspend")) {
+        ui_signals_handoff(true);
         int rc = tui_suspend(t);
+        ui_signals_handoff(false);
         if (rc >= 0) ui_signals_resumed(); /* the shell prompt meanwhile dropped working / blocked records */
         if (rc < 0) {
             char *m = xasprintf("Failed to suspend: %s", strerror(-rc));
@@ -4877,6 +4873,31 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
 }
 
 static void signals_init_cb(void *ud) { ui_signals_init(ud); }
+
+/* the resumed transcript is part of the UI from the start; what startup posted ahead of this has been added to it (main.ts
+ * releaseFirstFrame) */
+static void first_frame_cb(void *ud) { tui_release_first_frame(ud); }
+
+static void apply_emoji_support(void) { /* emoji glyph forms per terminal (omp c589710b61) */
+    bool vs16 = false, bare = true;
+    tui_emoji_support(tui_terminal_id(), &vs16, &bare);
+    tui_sym_set_emoji(vs16, bare);
+}
+
+/* host.onChange (shell.ts, frame.tsx start, title-generator.ts): the renderer was chosen, or an unconfirmed Tern start fell
+ * back to rows. Tern draws with its own Nerd Font whatever symbolPreset says, animates by itself and names the tab after the
+ * session; the cells get the settings back. */
+static void renderer_changed(void *ud) {
+    ui_t *u = ud;
+    bool native = tui_native_rendering();
+    tui_sym_set_terminal_preset(native ? "nerd" : NULL);
+    apply_emoji_support();
+    if (native && u->welcome) ui_welcome_skip_intro(u->welcome);
+    ui_apply_screen_mode(u);
+    ui_signals_renderer_changed();
+    tui_component_invalidate(&tui_root(u->tui)->base);
+    tui_request_render(u->tui);
+}
 
 static bool editor_faint(void *ud) { return ui_ask_holds_keys(ud); }
 static bool editor_up_from_top(void *ud) { return ui_ask_focus(ud); } /* ↑ on the first line: to the ask above */
@@ -4998,17 +5019,14 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.tool_activity = ui_tool_activity_mode(settings_str("display.toolActivity", "detailed"));
     tokrate_init(&u.tokrate);
     tui_set_tight(settings_bool("tui.tight", false));
-    { /* emoji glyph forms per terminal (omp c589710b61) */
-        bool vs16 = false, bare = true;
-        tui_emoji_support(tui_terminal_id(), &vs16, &bare);
-        tui_sym_set_emoji(vs16, bare);
-    }
+    apply_emoji_support();
     tui_md_set_colorful(settings_bool("tui.colorfulMarkdown", true));
     tui_md_set_link_urls(settings_bool("tui.showLinkUrl", true));
     tui_md_set_code_frame(settings_bool("tui.codeFrame", false));
     ui_apply_motion();
     tui_hyperlinks_apply_setting(settings_str("tui.hyperlinks", "auto")); /* applyHyperlinkSetting */
-    tui_set_terminal_background_light(str_eq(tui_detect_theme_name(), "light"));
+    bool light = str_eq(tui_detect_theme_name(), "light");
+    tui_set_terminal_background_light(light);
     kbcfg_init_global(); /* KeybindingsManager.create(): agent-dir keybindings.yml (+ legacy .json migration) */
     pthread_mutex_init(&u.mu, NULL);
     pthread_cond_init(&u.ask_cv, NULL);
@@ -5019,6 +5037,11 @@ int run_interactive_mode(app_t *a, const char *initial) {
         fprintf(stderr, "omc: cannot initialize terminal (not a TTY?). Use -p for print mode.\n");
         return 1;
     }
+    /* Tern knows omp's chat session by this role, and names every omp surface "omp". A pane it woke from hibernation keeps its
+     * frozen transcript until the resumed one is drawn, but a picker has to show */
+    bool woke = tui_take_hibernation_wake() && !(g_start && g_start->resume_picker);
+    tui_set_host(u.tui, &(tui_host_opts_t){.title = "omp", .role = "omp.session", .dark = !light, .hold_first_frame = woke,
+                                           .on_change = renderer_changed, .ud = &u});
     tui_container_t *root = tui_root(u.tui);
     ui_apply_screen_mode(&u); /* tui.screen (fullscreen) and the mouse capture it and tui.mouse need */
     /* main.ts clearInitialTerminalHistory: an inline session starts on an erased display, resumed ones too */
@@ -5201,7 +5224,9 @@ int run_interactive_mode(app_t *a, const char *initial) {
         if (u.welcome) ui_welcome_play_intro(u.welcome, u.tui);
         if (init_job) tui_post(u.tui, initial_prompt_cb, init_job);
     }
+    tui_post(u.tui, first_frame_cb, u.tui);
     int code = tui_run(u.tui);
+    tui_sym_set_terminal_preset(NULL);
     updatectl_shutdown(); /* nothing more may be posted to the TUI freed below */
     wt_hooks_shutdown();
     ui_model_picker_shutdown();

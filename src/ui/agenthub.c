@@ -2485,6 +2485,7 @@ bool ui_focus_agent(ui_t *u, const char *id, char **err) {
     ix_view_subscribe(u, child, true);
     set_working(u, child);
     ui_chat_rebuild(u);
+    tui_renew(u->tui);
     /* omp's "Viewing agent <id> — ⎋ returns to main, ←← hops to parent" status never reaches the rebuilt
      * transcript (showStatus lands before the replay settles), so nothing is added here */
     tui_request_render(u->tui);
@@ -2501,6 +2502,7 @@ void ui_unfocus(ui_t *u, const char *status) {
     ix_view_subscribe(u, u->app, true);
     set_working(u, u->app);
     ui_chat_rebuild(u);
+    tui_renew(u->tui);
     UNUSED(status); /* omp's "Returned to main session" status is not visible after the rebuild either */
     tui_request_render(u->tui);
 }

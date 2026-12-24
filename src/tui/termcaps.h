@@ -29,7 +29,13 @@ bool tui_hyperlinks_enabled(void);                  /* TERMINAL.hyperlinks */
 bool tui_hyperlinks_off(void);                      /* the host pushed the explicit `off` policy */
 
 /* ---------- image protocol ---------- */
-typedef enum { TUI_IMG_NONE = 0, TUI_IMG_KITTY, TUI_IMG_ITERM2, TUI_IMG_SIXEL } tui_img_proto_t;
+typedef enum {
+    TUI_IMG_NONE = 0,
+    TUI_IMG_KITTY,
+    TUI_IMG_ITERM2,
+    TUI_IMG_SIXEL,
+    TUI_IMG_NATIVE, /* a Tern terminal draws the UI: an image is one row naming it, described as an `image` node */
+} tui_img_proto_t;
 
 tui_img_proto_t tui_image_protocol(void);
 void tui_set_image_protocol(tui_img_proto_t p);
@@ -108,6 +114,15 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
 /* Image.release: an owner closing for good (a form) retires the image drawn under `key`; on Kitty its placements and
  * data are deleted before the next frame, since repainting rows never removes an id'd placement */
 void tui_image_release(const char *key);
+/* The UI is drawn natively from now on, or by the cell renderer again: tui_image_render() registers a blob and gives a row
+ * tui_image_native_parse() reads back. */
+void tui_image_set_native(bool on);
+typedef struct {
+    char blob[65];
+    int w, h;  /* pixels; 0 when unknown */
+    char *alt; /* owned */
+} tui_native_image_t;
+bool tui_image_native_parse(const char *row, tui_native_image_t *out);
 /* queued one-time Kitty transmits, written before the next frame (owned; NULL when none) */
 char *tui_image_take_pending(void);
 bool tui_image_pending(void); /* whether a transmit is queued */

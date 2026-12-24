@@ -14,6 +14,7 @@
 #include "core/fs.h"
 #include "tui/fuzzy.h"
 #include "tui/motion.h"
+#include "tui/native/backend.h"
 
 #include <math.h>
 #include <ctype.h>
@@ -1395,6 +1396,11 @@ static void complete(wizard_t *w) {
     if (done) done(ud);
 }
 
+/* TERMINAL_ONLY_SCENES (modes/setup.ts): how rows look is no question where Tern draws */
+static bool terminal_only(const scene_def_t *s) {
+    return str_eq(s->id, "glyph-mode") || str_eq(s->id, "composer-shape") || str_eq(s->id, "theme");
+}
+
 static void setup_start(ui_t *u, bool providers_only, void (*done)(void *ud), void *ud) {
     wizard_t *w = xcalloc(1, sizeof *w);
     tui_component_init(&w->base, &WIZARD_VT);
@@ -1404,8 +1410,15 @@ static void setup_start(ui_t *u, bool providers_only, void (*done)(void *ud), vo
     w->no_mark = providers_only;
     int stored = (int)settings_int("setupVersion", 0);
     for (size_t i = 0; i < ARRAY_LEN(SCENES); i++)
-        if (providers_only ? str_eq(SCENES[i].id, "providers") : SCENES[i].min_version > stored)
+        if ((providers_only ? str_eq(SCENES[i].id, "providers") : SCENES[i].min_version > stored) &&
+            !(tui_native_rendering() && terminal_only(&SCENES[i])))
             w->scenes[w->nscenes++] = &SCENES[i];
+    if (!w->nscenes && tui_native_rendering()) { /* nothing to show, but it counts as done */
+        free(w);
+        if (!providers_only) settings_set_global("setupVersion", json_int(UI_SETUP_VERSION));
+        if (done) done(ud);
+        return;
+    }
     w->animate = tui_motion_effects_enabled();
     w->phase = w->nscenes ? PH_SPLASH : PH_OUTRO;
     w->phase_start = mono_ms();

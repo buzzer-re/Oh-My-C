@@ -183,6 +183,7 @@ char *ui_debug_terminal_state(int cols, int rows, bool sync_output) {
     tui_cell_dims(&cw, &ch);
     const char *img;
     switch (tui_image_protocol()) {
+    case TUI_IMG_NATIVE:
     case TUI_IMG_KITTY: img = "Kitty graphics"; break;
     case TUI_IMG_ITERM2: img = "iTerm2 inline images"; break;
     case TUI_IMG_SIXEL: img = "Sixel"; break;

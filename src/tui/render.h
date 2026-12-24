@@ -31,6 +31,7 @@
 
 #include "core/core.h"
 #include "tui/ansi.h"
+#include "tui/host.h"
 #include "tui/keys.h"
 #include "tui/node.h"
 #include "tui/term.h"
@@ -132,8 +133,18 @@ tui_surface_t *tui_surface(tui_t *t);
  * belong to them; `child` NULL starts a frame. */
 typedef void (*tui_lay_fn)(tui_container_t *c, tui_component_t *child, const strvec_t *rows, strvec_t *out);
 void tui_set_transcript(tui_t *t, tui_container_t *c, tui_lay_fn lay);
-/* brings the nodes up to date without drawing (a native backend's frame): only canvases whose rows changed are touched */
-void tui_surface_sync(tui_t *t);
+/* Lets a Tern terminal draw the UI (host.h); call before tui_start(). Without it no byte of the protocol is ever written.
+ * While the UI is native nothing is painted: tui.screen's fullscreen mode, scrollback, tui_alt_screen()'s screen switch,
+ * resize replays and the paint listener do nothing, and overlays and pages are nodes of the `layer` region. */
+void tui_set_host(tui_t *t, const tui_host_opts_t *opts);
+/* the resumed session is drawn: a held first frame may go out (tui_host_opts_t.hold_first_frame) */
+void tui_release_first_frame(tui_t *t);
+/* the transcript shows another session from the next frame on (omp Host.renew): Tern starts at its end */
+void tui_renew(tui_t *t);
+/* Hand the terminal to another program and take it back (an external editor): the surface or page closes, the terminal is
+ * restored, and everything is drawn again afterwards. */
+void tui_handoff(tui_t *t);
+void tui_take_back(tui_t *t);
 /* the frame row a component being rendered starts at: its `out` holds its own rows only */
 size_t tui_frame_base(const tui_t *t);
 

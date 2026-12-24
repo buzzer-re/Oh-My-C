@@ -23,6 +23,7 @@ struct tui_native {
     tsp_backend_t *screen; /* NULL while nothing covers the inline surface */
     bool screen_page;      /* it shows a page, else the parked transcript's replacement */
     bool started, held;
+    unsigned rev; /* tui_native_surfaces_rev */
 };
 
 /* the one drawing right now */
@@ -123,6 +124,7 @@ static void sync_screen(tui_native_t *n) {
         tsp_backend_stop(n->screen, false);
         tsp_backend_free(n->screen);
         n->screen = NULL;
+        n->rev++;
     }
     page_t page = {0};
     bool paged = top_page(n, &page);
@@ -134,6 +136,7 @@ static void sync_screen(tui_native_t *n) {
                                 &(tsp_backend_cfg_t){.role = page.role, .screen = true, .in_place = !paged, .views = screen_views,
                                                      .active = screen_active, .keys = page_keys, .ud = n});
     tsp_backend_start(n->screen, n->held);
+    n->rev++;
 }
 
 /* ---------- the program's side ---------- */
@@ -164,6 +167,7 @@ void tui_native_start(tui_native_t *n, bool held) {
     if (n->started) return;
     n->started = true;
     n->held = held;
+    n->rev++;
     g_drawing = n;
     tsp_backend_start(n->inline_, held);
     sync_screen(n);
@@ -178,6 +182,7 @@ void tui_native_release(tui_native_t *n) {
 void tui_native_stop(tui_native_t *n) {
     if (!n->started) return;
     n->started = false;
+    n->rev++;
     if (g_drawing == n) g_drawing = NULL;
     if (n->screen) {
         tsp_backend_stop(n->screen, false);
@@ -185,6 +190,15 @@ void tui_native_stop(tui_native_t *n) {
         n->screen = NULL;
     }
     tsp_backend_stop(n->inline_, false);
+}
+
+unsigned tui_native_surfaces_rev(const tui_native_t *n) { return n->rev; }
+
+void tui_native_closing(const tui_native_t *n, sb_t *out) {
+    if (!n->started) return;
+    const tsp_backend_t *open[] = {n->screen, n->inline_};
+    for (size_t i = 0; i < ARRAY_LEN(open); i++)
+        if (open[i]) sb_appendf(out, "\x1b_tsp;x;{\"id\":\"%s\",\"keep\":false}\x1b\\", tsp_backend_id(open[i]));
 }
 
 int tui_native_flush(tui_native_t *n) {

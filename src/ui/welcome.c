@@ -6,6 +6,7 @@
 
 #include "core/embed.h"
 #include "tui/color.h"
+#include "tui/native/backend.h"
 
 #include <ctype.h>
 
@@ -569,9 +570,12 @@ static void intro_tick(void *ud) {
     tui_request_render(t);
 }
 
+void ui_welcome_skip_intro(tui_component_t *c) { stop_intro((welcome_t *)c); }
+
 void ui_welcome_play_intro(tui_component_t *c, tui_t *tui) {
     welcome_t *w = (welcome_t *)c;
     stop_intro(w);
+    if (tui_native_rendering()) return; /* playWelcomeIntro: Tern animates its own mark */
     w->tui = tui;
     w->anim_start = mono_ms();
     if (!w->anim_start) w->anim_start = 1;

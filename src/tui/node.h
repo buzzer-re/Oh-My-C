@@ -75,7 +75,8 @@ typedef struct {
 } tui_scroll_req_t;
 
 /* Terminal drawing TSP cannot express, and the bridge for components not described yet: the native backend sends the
- * same rows as a `rows` node. `paint` appends owned rows, none wider than `width`. */
+ * same rows as a `rows` node. `paint` appends owned rows, none wider than `width`. A canvas narrower than the terminal
+ * names its width in a `cols` prop (natively only: a terminal's painters give it its room). */
 typedef struct {
     void (*paint)(tui_node_t *n, int width, strvec_t *out, void *ud);
     bool (*mouse)(tui_node_t *n, const tui_key_t *k, int row, int col, void *ud); /* optional; zero-based canvas cell */
