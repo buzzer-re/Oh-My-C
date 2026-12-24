@@ -2337,6 +2337,22 @@ bool tui_math_span_at(const char *s, size_t n, size_t at, size_t from, size_t li
     return true;
 }
 
+bool tui_math_closer_end(const char *s, size_t n, size_t at, size_t *end) {
+    if (at + 1 >= n || escaped_at(s, at, 0)) return false;
+    size_t ol = 2, close;
+    if (s[at] == '$') {
+        ol = s[at + 1] == '$' ? 2 : 1;
+        close = ol == 1 ? scan_dollar(s, n, at) : closer_index(s, n, "$$", at + 2);
+    } else if (s[at] == '\\' && (s[at + 1] == '(' || s[at + 1] == '[')) {
+        close = closer_index(s, n, s[at + 1] == '(' ? "\\)" : "\\]", at + 2);
+    } else {
+        return false;
+    }
+    if (close == SIZE_MAX) return false;
+    *end = close + ol;
+    return true;
+}
+
 /* an own-line `$$` / `\[` opener or closer: up to three spaces, the delimiter, spaces or tabs */
 static bool delim_line(const char *l, const char *d) {
     size_t sp = 0;

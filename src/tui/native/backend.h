@@ -20,6 +20,7 @@ typedef struct {
     /* output is backed up: no frames until it returns false; optional */
     bool (*backlog)(void *ud);
     int (*rows)(void *ud); /* the pane's height in cells */
+    int64_t (*now_ms)(void *ud); /* NULL: the monotonic clock */
     void *ud;
 } tui_native_opts_t;
 
@@ -32,7 +33,9 @@ void tui_native_start(tui_native_t *n, bool held);
 void tui_native_release(tui_native_t *n);
 /* closes the surfaces (exit, an external editor, falling back to cells) */
 void tui_native_stop(tui_native_t *n);
-/* sends what changed if a frame may go out; returns ms until it must be called again, -1: only when something changes */
+/* Sends what changed if a frame may go out; returns ms until it must be called again, -1: only when something changes.
+ * Call it once per round of the main loop, after input was handled: what changed since a key, a paste or an event of the
+ * terminal then counts as its echo, which may go out ahead of a slow terminal's acknowledgements. */
 int tui_native_flush(tui_native_t *n);
 
 /* raw keys and pastes the terminal forwards: they go to the focused node's widget, as in a text terminal */
