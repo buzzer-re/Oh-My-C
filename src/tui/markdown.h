@@ -51,6 +51,12 @@ void tui_md_extract_blocks(const char *text, tui_md_block_fn fn, void *ud);
 void tui_md_hold_pending_bullet(char *text);
 /* lexDocument(text).findLast(non-space).type === "paragraph" */
 bool tui_md_ends_in_paragraph(const char *text);
+/* streamingFence: the text ends inside a top-level fenced code block that names a language and whose opening line has ended.
+ * The offset of its last line (it can still grow or turn out to be the closing fence), or -1 */
+ssize_t tui_md_open_fence_last_line(const char *text);
+/* How many of `rows` (what tui_md_render drew for a growing `text`) no text appended later can change: the blocks before the
+ * one being written and the blank row after them, or the finished lines of an open fence (renderMarkdownFrame's stable) */
+int tui_md_stable_rows(const char *text, int width, const tui_md_opts_t *opts, const strvec_t *rows);
 /* Render inline markdown (no wrapping) into an ANSI string (owned). */
 char *tui_md_inline(const char *text, const tui_md_opts_t *opts);
 

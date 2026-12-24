@@ -4828,3 +4828,150 @@ void tui_md_hold_pending_bullet(char *text) {
     strvec_free(&lines);
     (void)n;
 }
+
+/* a same-marker item could still continue `list` at the line `tail`, now or after more text (pi-utils listMayContinueAt) */
+static bool list_may_continue(const lines_t *L, const tok_t *list, const char *tail) {
+    char kind;
+    size_t indent, content, digits = 0;
+    if (*tail == ' ' || *tail == '\t' || !*tail || !list_item(L->v[list->from], &indent, &kind, NULL, NULL, &content)) return true;
+    if (kind == '-' || kind == '*' || kind == '+') {
+        if (*tail++ != kind) return false;
+    } else {
+        while (digits < 10 && isdigit((unsigned char)tail[digits])) digits++;
+        if (digits == 0 || digits > 9) return false;
+        tail += digits;
+        if (!*tail) return true;
+        if (*tail++ != kind) return false;
+    }
+    return !*tail || *tail == ' ' || *tail == '\t';
+}
+
+/* text from the line of `next` on can still join the block `before` it, after blank lines */
+static bool may_join(const lines_t *L, const tok_t *before, size_t next) {
+    const char *tail = L->v[next];
+    if (before->t == T_DIRECTIVE && before->implicit) return next + 1 == L->n && indent_of(tail) < 4 && (*skip_ws(tail) == ':' || is_blank(tail));
+    if (before->t == T_LIST) return list_may_continue(L, before, tail);
+    return before->t == T_CODE && !before->fenced && (indent_of(tail) > 3 || is_blank(tail));
+}
+
+/* a display math opener starts a line of `t`: a closer arriving later pairs with it across blank lines */
+static bool opens_math(const lines_t *L, const tok_t *t) {
+    for (size_t i = t->from; i < t->to; i++) {
+        const char *s = L->v[i] + strspn(L->v[i], " \t>");
+        if (str_starts(s, "$$") || str_starts(s, "\\[") || str_starts(s, "\\begin{")) return true;
+    }
+    return false;
+}
+
+/* the lines before the last block, when nothing appended later can change them (render.ts settledCount) */
+static size_t settled_lines(const lines_t *L, const toks_t *T) {
+    size_t cut = T->n;
+    while (cut > 0 && T->v[cut - 1].t == T_SPACE) cut--;
+    if (cut-- <= 1) return 0;
+    for (size_t i = 0; i < cut; i++) {
+        const tok_t *t = &T->v[i];
+        bool bounded = t->t == T_SPACE || t->t == T_MATH || t->t == T_CODE || (t->t == T_DIRECTIVE && t->closed);
+        if (!bounded && opens_math(L, t)) cut = i;
+    }
+    for (;;) {
+        size_t head = cut;
+        while (head > 0 && T->v[head - 1].t == T_SPACE) head--;
+        if (head == 0) return 0;
+        const tok_t *before = &T->v[head - 1], *after = &T->v[head];
+        bool separated = head < cut || before->t == T_HEADING || before->t == T_HR || before->t == T_MATH ||
+                         ((before->t == T_CODE || before->t == T_DIRECTIVE) && before->closed) ||
+                         (before->t == T_PARA && ((after->t == T_CODE && after->fenced) ||
+                                                  (after->t == T_DIRECTIVE && after->dsrc == DSRC_COLON && after->from + 1 < L->n)));
+        if (!separated) return 0;
+        if (!may_join(L, before, T->v[cut].from)) return T->v[cut].from;
+        cut = head - 1; /* the block before may still grow: it is no part of the head either */
+    }
+}
+
+/* the offset of line `line` of `s` */
+static size_t line_offset(const char *s, size_t line) {
+    const char *p = s;
+    for (; line > 0 && (p = strchr(p, '\n')); line--) p++;
+    return p ? (size_t)(p - s) : strlen(s);
+}
+
+/* streamingFence (omp 5085a0b7e4, 7b7d34b5a9): `t` ends inside a top-level fenced code block whose opening line has
+ * ended and that names a language (a bare fence may still be dropped as an orphan closer; svg and mermaid draw
+ * differently once closed). Returns the offset of its last line (the one that can still grow or turn out to be the
+ * closing fence), or -1. */
+ssize_t tui_md_open_fence_last_line(const char *t) {
+    bool open = false;
+    char fc = 0;
+    size_t flen = 0;
+    ssize_t opener_end = -1;
+    for (const char *p = t; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        size_t ind = 0;
+        while (ind < n && ind < 4 && p[ind] == ' ') ind++;
+        const char *q = p + ind;
+        size_t run = 0;
+        if (ind < 4 && (*q == '`' || *q == '~'))
+            while (run < n - ind && q[run] == *q) run++;
+        if (!open && run >= 3) {
+            const char *info = q + run;
+            size_t il = n - ind - run;
+            if (*q == '`' && memchr(info, '`', il)) {
+                /* a backtick fence's info string has no backticks */
+            } else {
+                open = true, fc = *q, flen = run;
+                while (il && (*info == ' ' || *info == '\t')) info++, il--;
+                size_t ll = 0;
+                while (ll < il && !isspace((unsigned char)info[ll])) ll++;
+                bool lang = ll > 0 && !(ll == 3 && !strncmp(info, "svg", 3)) && !(ll == 7 && !strncmp(info, "mermaid", 7));
+                opener_end = lang && e ? (ssize_t)(e + 1 - t) : -2;
+            }
+        } else if (open && run >= flen && *q == fc) {
+            const char *rest = q + run;
+            size_t rl = n - ind - run;
+            while (rl && (*rest == ' ' || *rest == '\t')) rest++, rl--;
+            if (!rl) open = false;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    if (!open || opener_end < 0) return -1;
+    const char *last = strrchr(t, '\n');
+    ssize_t off = last ? (ssize_t)(last + 1 - t) : 0;
+    return off >= opener_end ? off : -1;
+}
+
+int tui_md_stable_rows(const char *text, int width, const tui_md_opts_t *opts, const strvec_t *rows) {
+    char *clean = tui_replace_tabs(text);
+    strvec_t lines = str_split_lines(clean, strlen(clean));
+    lines_t L = {(const char *const *)lines.v, lines.n};
+    toks_t T = {0};
+    lex_blocks(&L, 0, L.n, &T);
+    const tok_t *last = T.n ? &vec_last(&T) : NULL;
+    ssize_t fence = tui_md_open_fence_last_line(text);
+    /* the frame label and the line classes of a diff depend on lines still to come */
+    if (last && last->t == T_CODE && (!strcmp(last->lang, "diff") || !strcmp(last->lang, "patch"))) fence = -1;
+    char *head = NULL;
+    if (fence > 0) { /* only once a line of its body is finished */
+        head = xstrndup(text, (size_t)fence - 1);
+        if (tui_md_open_fence_last_line(head) < 0) fence = -1;
+    }
+    if (fence <= 0) {
+        free(head);
+        head = xstrndup(text, line_offset(text, settled_lines(&L, &T)));
+    }
+    vec_free(&T);
+    strvec_free(&lines);
+    free(clean);
+    size_t stable = 0;
+    if (*head) {
+        strvec_t settled = {0};
+        tui_md_render(head, width, opts, &settled);
+        stable = settled.n;
+        if (fence > 0) stable -= stable > 0; /* that render's closing fence row */
+        else if (stable > 0 && stable < rows->n) stable++; /* the blank row before the next block */
+        strvec_free(&settled);
+    }
+    free(head);
+    return (int)MIN(stable, rows->n);
+}
