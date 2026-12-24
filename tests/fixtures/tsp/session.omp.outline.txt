@@ -1,0 +1,41 @@
+== start
+surface inline title=omp role=omp.session
+  dock: composer
+== typed
+surface inline title=omp role=omp.session
+  dock: composer
+== answer
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  dock: composer
+== bash-running
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: live block
+  dock: composer
+== bash
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: settled block
+  main: settled block
+  dock: composer
+== edit
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: settled block
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: settled block
+  main: settled block
+  dock: composer

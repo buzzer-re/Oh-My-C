@@ -66,7 +66,10 @@ def words(v):
     return ""
 
 
-def shown(n): return words(n.get("p") or {}) + "".join(shown(c) for c in n.get("c") or []) if not (n.get("p") or {}).get("hidden") else ""
+def shown(n):
+    p = n.get("p") or {}
+    if p.get("hidden"): return ""
+    return words([v for k, v in p.items() if k not in ("role", "key", "actions")]) + "".join(shown(c) for c in n.get("c") or [])
 
 
 def outline(s, prompts, out):
@@ -76,7 +79,7 @@ def outline(s, prompts, out):
     while main and main[0]["id"] not in settled and not any(p in shown(main[0]) for p in left): main = main[1:]  # the welcome
     for n in main:
         text = shown(n)
-        what = "prompt" if left and left[0] in text else "block" if n.get("c") or text else "empty"
+        what = "prompt" if left and left[0] in text else "block" if text else "empty"
         if what == "prompt": left.pop(0)
         out.append("  main: %s %s" % ("settled" if n["id"] in settled else "live", what))
     out.append("  dock: %s" % ("composer" if any(shown(n) for n in kids.get("dock", [])) else "empty"))

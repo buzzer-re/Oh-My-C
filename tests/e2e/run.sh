@@ -1978,6 +1978,8 @@ fi
 check "mock tern" "mock tern ok"  timeout 60 python3 -I "$ROOT/tests/e2e/mock_tern_check.py"
 # omc drawn natively in it (native_tui.py: one process per case)
 check "native tern" "native ok"  timeout 280 python3 -I "$ROOT/tests/e2e/native_tui.py" "$B" "$T/agent/models.yml" "$T/native"
+# and beside omp: the same surface, regions, order of blocks and settling (tests/fixtures/tsp/session.omp.outline.txt)
+check "native outline" "outlines: identical"  env -u OMC_CODING_AGENT_DIR OMC_BIN="$B" TSPD_DIR="$T/tspd" timeout 280 bash "$ROOT/tests/parity/tsp_diff.sh" outline
 # editor I/O (WP-6) under a pty: Ctrl+G, Ctrl+R, paste chip / menu, raw paste, `#` actions and refs, `@` mentions
 mkdir -p "$T/eio"
 check "editor io" "editor io ok"  python3 -I "$ROOT/tests/e2e/editor_io.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/fake_editor.sh" "$T/eio"

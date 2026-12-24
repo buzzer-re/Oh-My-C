@@ -6,6 +6,7 @@ usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run th
 Prints "native ok (N cases)" or what failed."""
 import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mock_tern import MockTern, tern_env
 
