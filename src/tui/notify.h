@@ -33,6 +33,11 @@ typedef struct {
 const char *tui_terminal_id(void);
 /* the same detection, uncached and without the tmux client query (tests) */
 const char *tui_terminal_id_detect(bool query_tmux);
+/* isTernPane: Tern names itself in TERM_PROGRAM; a multiplexer started in a Tern pane may leave it behind */
+bool tui_tern_pane(void);
+/* A Tern pane left the TSP hello unanswered: TERM_PROGRAM=tern was inherited by an emulator launched from a Tern shell (an
+ * editor's xterm.js terminal), which must not get Tern's profile. Identifies the terminal again without that name. */
+void tui_terminal_program_inherited(void);
 tui_notify_proto_t tui_terminal_notify_protocol(const char *terminal_id);
 /* a multiplexer owns the screen grid (isInsideTerminalMultiplexer) */
 bool tui_inside_multiplexer(void);

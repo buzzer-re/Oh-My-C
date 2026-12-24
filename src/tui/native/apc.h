@@ -44,6 +44,8 @@ typedef struct {
     size_t body_n;
 } tsp_raw_t;
 
+/* `s` starts a TSP message (either framing), whole or not */
+bool tsp_is_message(const char *s, size_t n);
 /* Split one complete `ESC _ tsp;... ESC \` or `ESC ] 877;tsp;... BEL|ST`; false when `s` is none. */
 bool tsp_split(const char *s, size_t n, tsp_raw_t *out);
 bool tsp_verb_is(const tsp_raw_t *m, const char *verb);

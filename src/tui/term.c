@@ -1,9 +1,15 @@
 /* term.c - terminal control */
 #include "tui/term.h"
 #include "tui/ansi.h"
+#include "tui/native/apc.h"
+#include "tui/notify.h"
+#include "tui/termcaps.h"
+#include "core/fs.h"
+#include "core/proc.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <time.h>
@@ -180,6 +186,132 @@ void tui_term_leave_raw(tui_term_t *t) {
     if (g_tty_fd == t->in_fd) g_tty_fd = -1;
 }
 
+/* ---------- Tern Surface Protocol ---------- */
+
+void tui_term_set_tsp(tui_term_t *t, const tui_term_tsp_t *tsp) { t->tsp = tsp ? *tsp : (tui_term_tsp_t){0}; }
+
+/* `tmux <args>`: its trimmed output (owned), NULL when it failed */
+static char *run_tmux(const char *const *args) {
+    char *tmux = which("tmux");
+    if (!tmux) return NULL;
+    const char *argv[10] = {tmux};
+    for (size_t i = 0; args[i] && i + 2 < ARRAY_LEN(argv); i++) argv[i + 1] = args[i];
+    char *out = proc_capture(argv, NULL, 500);
+    free(tmux);
+    return out;
+}
+
+/* tmuxSessionSpeaksTsp: the terminal hosting the session sets its user option while it watches it */
+static bool tmux_speaks_tsp(void) {
+    char *v = run_tmux((const char *const[]){"show-options", "-qv", "@tern-tsp", NULL});
+    bool yes = v && *v;
+    free(v);
+    return yes;
+}
+
+/* setTmuxPaneApcTitles: tmux makes the pane's APC strings its title, which swallows every TSP message */
+static void tmux_apc_titles(bool on) {
+    const char *pane = env_get("TMUX_PANE");
+    if (!pane) return;
+    free(on ? run_tmux((const char *const[]){"set-option", "-pu", "-t", pane, "allow-set-title", NULL})
+            : run_tmux((const char *const[]){"set-option", "-p", "-t", pane, "allow-set-title", "off", NULL}));
+}
+
+const char *tui_term_tsp_blocker(void) {
+    const char *override = env_get("PI_TUI_NATIVE");
+    if (str_eq(override, "0")) return "PI_TUI_NATIVE=0";
+    /* Tern's own per-run switch; PI_TUI_NATIVE=1 doesn't override it */
+    if (str_eq(env_get("TERN_TSP"), "0")) return "TERN_TSP=0";
+    if (tui_inside_tmux()) return tmux_speaks_tsp() ? NULL : "inside a tmux session without the @tern-tsp option";
+    if (str_eq(override, "1")) return NULL;
+    if (tui_tern_pane()) { /* only a session marker counts: Tern panes often inherit a multiplexer TERM */
+        static const char *const OWNERS[] = {"herdr", "screen", "zellij", "cmux", "wmux"};
+        for (size_t i = 0; i < ARRAY_LEN(OWNERS); i++)
+            if (tui_multiplexer_session(OWNERS[i])) return "inside a multiplexer session, which swallows APC";
+    } else if (tui_inside_multiplexer()) {
+        return "inside a multiplexer session, which swallows APC";
+    }
+    if (env_get("DEVENV_RELOAD_FILE")) return "inside devenv's reloading shell, which redraws the pane and drops APC";
+    return NULL;
+}
+
+bool tui_term_hello_sent(const tui_term_t *t) { return t->hello_sent; }
+
+bool tui_term_tsp_expected(const tui_term_t *t) {
+    return t->started && t->hello_sent && !t->hello_unanswered && tui_tern_pane();
+}
+
+/* the hello, last of the probes, right before their DA1 */
+static bool send_hello(tui_term_t *t) {
+    const char *blocker = tui_term_tsp_blocker();
+    if (blocker) {
+        LOGD("TSP: hello not sent: %s", blocker);
+        return false;
+    }
+    if (str_eq(tui_classify_multiplexer(), "tmux")) {
+        tmux_apc_titles(false);
+        t->tmux_titles_off = true;
+    }
+    tui_term_puts(t, t->tsp.hello);
+    t->hello_sent = true;
+    return true;
+}
+
+static void on_tsp_message(tui_term_t *t, const char *s, size_t n) {
+    tsp_raw_t m;
+    if (t->hello_sent && !t->hello_answered && tsp_split(s, n, &m) && tsp_verb_is(&m, "r")) {
+        json_t *r = tsp_decode_reply(m.body, m.body_n);
+        if (str_eq(json_get_str(r, "r"), "hello")) t->hello_answered = true;
+        json_free(r);
+    }
+    if (t->tsp.message) t->tsp.message(t->tsp.ud, s, n);
+}
+
+/* DA1 of the hello's batch: Tern answers the hello ahead of it; tmux answers DA1 itself, so its DA1 says nothing */
+static void hello_settled(tui_term_t *t, const char *da1, size_t n) {
+    if (!t->hello_sent || t->hello_settled || str_eq(tui_classify_multiplexer(), "tmux")) return;
+    t->hello_settled = true;
+    if (!t->hello_answered) {
+        t->hello_unanswered = true;
+        tui_terminal_program_inherited();
+        bool changed;
+        tui_termcaps_response(da1, n, &changed); /* its SIXEL attribute, read under the old identity */
+    }
+    if (t->tsp.settled) t->tsp.settled(t->tsp.ud);
+}
+
+/* omp drainInput: a native surface has replies in flight when it closes. Echo stays off and input is consumed until the
+ * terminal answered a DA1 written behind everything else and then stayed quiet, so none of them reach the shell. */
+#define DRAIN_MAX_MS 1000
+#define DRAIN_IDLE_MS 50
+
+static void drain_replies(tui_term_t *t) {
+    int waiting = t->da1_waiting, matched = 0; /* characters of `ESC [ ?` ... `c` seen */
+    int64_t deadline = mono_ms() + DRAIN_MAX_MS;
+    for (;;) {
+        int64_t left = deadline - mono_ms();
+        if (left <= 0) return;
+        struct pollfd p = {t->in_fd, POLLIN, 0};
+        int r = poll(&p, 1, (int)(waiting > 0 ? left : MIN(left, DRAIN_IDLE_MS)));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return;
+        char buf[4096];
+        ssize_t n = read(t->in_fd, buf, sizeof buf);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n <= 0) return;
+        for (ssize_t i = 0; i < n; i++) {
+            char c = buf[i];
+            if (c == '\x1b') matched = 1;
+            else if (matched == 1) matched = c == '[' ? 2 : 0;
+            else if (matched == 2) matched = c == '?' ? 3 : 0;
+            else if (matched == 3 && c == 'c') {
+                waiting--;
+                matched = 0;
+            } else if (matched == 3 && c != ';' && (c < '0' || c > '9')) matched = 0;
+        }
+    }
+}
+
 static const char *mouse_on_seq(const tui_term_t *t) { return t->mouse_drag ? "\x1b[?1002h\x1b[?1006h" : TUI_MOUSE_ON; }
 static const char *mouse_off_seq(const tui_term_t *t) { return t->mouse_drag ? "\x1b[?1006l\x1b[?1002l" : TUI_MOUSE_OFF; }
 
@@ -198,10 +330,15 @@ void tui_term_start(tui_term_t *t) {
     /* DEC 1007 (alternate scroll: wheel → arrow keys on the alternate screen): reported reset means ours to set while
      * a full-screen page without mouse reporting is up (omp 4c0007d573, 00212a772e) */
     if (t->is_tty) tui_term_puts(t, "\x1b[?1007$p");
-    if (t->is_tty && !env_truthy("OMC_TUI_NO_KITTY")) {
-        /* query kitty keyboard support, then DA1 as a sentinel */
-        tui_term_puts(t, "\x1b[?u\x1b[c");
-        t->kitty_queried = true;
+    if (t->is_tty) {
+        /* query kitty keyboard support (and the Tern Surface Protocol), then DA1 as a sentinel */
+        t->kitty_queried = !env_truthy("OMC_TUI_NO_KITTY");
+        if (t->kitty_queried) tui_term_puts(t, "\x1b[?u");
+        bool hello = t->tsp.hello && send_hello(t);
+        if (t->kitty_queried || hello) {
+            tui_term_puts(t, "\x1b[c");
+            t->da1_waiting++;
+        }
     }
     tui_term_cursor_show(t, false);
     if (t->mouse_capture && t->is_tty) tui_term_puts(t, mouse_on_seq(t));
@@ -260,7 +397,16 @@ void tui_term_stop(tui_term_t *t) {
     }
     tui_term_puts(t, "\x1b[0m");
     tui_term_cursor_show(t, true);
+    bool drain = t->hello_answered || tui_term_tsp_expected(t);
+    if (drain) {
+        tui_term_puts(t, "\x1b[c");
+        t->da1_waiting++;
+    }
     tui_term_flush(t);
+    if (drain) drain_replies(t);
+    if (t->tmux_titles_off) tmux_apc_titles(true);
+    t->tmux_titles_off = t->hello_sent = t->hello_answered = t->hello_settled = false;
+    t->da1_waiting = 0;
     tui_term_leave_raw(t);
     t->started = false;
     t->kitty_queried = false;
@@ -289,7 +435,36 @@ void tui_term_set_size(tui_term_t *t, int cols, int rows) {
     t->size_fixed = true;
 }
 
+/* the keyboard probe's sentinel */
+static void keyboard_settled(tui_term_t *t) {
+    bool fallback = t->started && t->kitty_queried && !t->kitty_active;
+    t->kitty_queried = false;
+    if (!fallback) return;
+#ifdef _WIN32
+    /* terminal.ts #enableModifyOtherKeysFallback on a local ConPTY: the console host ignores modifyOtherKeys and folds
+     * Shift+Enter into a bare CR, so it is asked for win32-input-mode instead, which it answers itself (the records are
+     * decoded in plat/win/fd.c). Under sshd the console host is fed the remote terminal's VT and the mode splits keys
+     * apart, so a remote session keeps modifyOtherKeys. */
+    if (!g_w32im && !env_get("SSH_CONNECTION") && !env_get("SSH_CLIENT") && !env_get("SSH_TTY")) {
+        tui_term_puts(t, "\x1b[?9001h");
+        g_w32im = 1;
+        tui_term_flush(t);
+        return;
+    }
+#endif
+    /* no kitty reply arrived first -> modifyOtherKeys fallback */
+    if (t->modify_other_keys) return;
+    tui_term_puts(t, "\x1b[>4;2m");
+    t->modify_other_keys = true;
+    g_mok = 1;
+    tui_term_flush(t);
+}
+
 bool tui_term_handle_response(tui_term_t *t, const char *seq, size_t n) {
+    if (tsp_is_message(seq, n)) {
+        on_tsp_message(t, seq, n);
+        return true;
+    }
     if (n < 4 || seq[0] != '\x1b' || seq[1] != '[' || seq[2] != '?') return false;
     char fin = seq[n - 1];
     if (fin == 'y' && n == 11 && !memcmp(seq, "\x1b[?1007;", 8) && seq[9] == '$') { /* DECRPM for DEC 1007 */
@@ -318,28 +493,9 @@ bool tui_term_handle_response(tui_term_t *t, const char *seq, size_t n) {
         return true;
     }
     if (fin == 'c') {
-#ifdef _WIN32
-        /* terminal.ts #enableModifyOtherKeysFallback on a local ConPTY: the console host ignores modifyOtherKeys and
-         * folds Shift+Enter into a bare CR, so it is asked for win32-input-mode instead, which it answers itself (the
-         * records are decoded in plat/win/fd.c). Under sshd the console host is fed the remote terminal's VT and the
-         * mode splits keys apart, so a remote session keeps modifyOtherKeys. */
-        if (t->started && t->kitty_queried && !t->kitty_active && !g_w32im && !env_get("SSH_CONNECTION") &&
-            !env_get("SSH_CLIENT") && !env_get("SSH_TTY")) {
-            tui_term_puts(t, "\x1b[?9001h");
-            g_w32im = 1;
-            tui_term_flush(t);
-            t->kitty_queried = false;
-            return true;
-        }
-#endif
-        /* DA1 sentinel: no kitty reply arrived first -> modifyOtherKeys fallback */
-        if (t->started && t->kitty_queried && !t->kitty_active && !t->modify_other_keys) {
-            tui_term_puts(t, "\x1b[>4;2m");
-            t->modify_other_keys = true;
-            g_mok = 1;
-            tui_term_flush(t);
-        }
-        t->kitty_queried = false;
+        if (t->da1_waiting > 0) t->da1_waiting--;
+        keyboard_settled(t);
+        hello_settled(t, seq, n);
         return true;
     }
     return false;

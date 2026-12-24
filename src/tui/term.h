@@ -21,6 +21,15 @@
 
 #include <termios.h>
 
+/* The host's end of the Tern Surface Protocol (tui_term_set_tsp) */
+typedef struct {
+    const char *hello; /* the query sent with the startup probes: tsp_hello_query()'s, borrowed while it is set */
+    void (*message)(void *ud, const char *s, size_t n); /* one whole inbound message, as tsp_conn_feed() takes it */
+    void (*settled)(void *ud); /* the batch that carried the hello got its DA1 answer: no reply can come any more. Never
+                                * inside tmux, which answers DA1 itself */
+    void *ud;
+} tui_term_tsp_t;
+
 typedef struct tui_term {
     int in_fd, out_fd;
     bool is_tty;      /* in_fd and out_fd are terminals */
@@ -42,6 +51,13 @@ typedef struct tui_term {
     bool mouse_drag;    /* the capture reports button drags only (DEC 1002: the fullscreen transcript) */
     bool alt_scroll;    /* DEC 1007 was reported reset: ours to set while the alternate screen is up */
     bool alt_up;        /* the renderer has the alternate screen up (a page or the fullscreen transcript) */
+    tui_term_tsp_t tsp;    /* .hello NULL: no TSP host, nothing about it is ever written */
+    bool hello_sent;       /* the hello went out with this start's probes */
+    bool hello_answered;   /* its reply came */
+    bool hello_unanswered; /* DA1 came without it: no Tern reads this pane */
+    bool hello_settled;
+    bool tmux_titles_off;  /* tmux was told to leave this pane's APC strings alone (restored on stop) */
+    int da1_waiting;       /* DA1 queries sent and not answered yet */
     sb_t out;
 } tui_term_t;
 
@@ -59,6 +75,17 @@ void tui_term_restore_cooked_enter(char *data, size_t n);
 void tui_term_start(tui_term_t *t);
 /* Undo everything tui_term_start did (pop kitty, disable modes, show cursor, restore termios). */
 void tui_term_stop(tui_term_t *t);
+
+/* ---------- Tern Surface Protocol (omp driver/process/terminal-input.ts, mux/tmux.ts) ---------- */
+/* Before tui_term_start; NULL: no host any more. Without a host the hello is never sent. */
+void tui_term_set_tsp(tui_term_t *t, const tui_term_tsp_t *tsp);
+/* why a hello cannot reach the terminal from here, NULL when it can (asks tmux; static string) */
+const char *tui_term_tsp_blocker(void);
+bool tui_term_hello_sent(const tui_term_t *t);
+/* A Tern pane (tui_tern_pane()) whose hello went out and was not declined: the surface may open at once, on an assumed
+ * hello (tspExpected). */
+bool tui_term_tsp_expected(const tui_term_t *t);
+
 /* async-signal-safe: undo the started terminal's modes and termios (a fatal-signal handler, before it reports) */
 void tui_term_emergency_restore(void);
 
@@ -75,7 +102,7 @@ void tui_term_set_loop_active(bool active);
 
 /* Feed a terminal reply (TUI_KEY_RESPONSE text). Handles the kitty flags reply (pushes
  * the progressive enhancement flags) and DA1 (modifyOtherKeys fallback). Returns true
- * if consumed. */
+ * if consumed. TSP messages go to the host (tui_term_set_tsp). */
 bool tui_term_handle_response(tui_term_t *t, const char *seq, size_t n);
 
 /* Buffered output */

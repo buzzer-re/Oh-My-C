@@ -1,13 +1,17 @@
 /* test_tsp.c - the Tern Surface Protocol wire: message codec, connection, input decoding, startup probe (the cases of omp
  * packages/tui/test/native/apc.test.ts and the handshake part of host-optimistic.test.tsx) */
 #include "core/core.h"
+#include "core/fs.h"
 #include "core/json.h"
 #include "tui/keys.h"
 #include "tui/native/apc.h"
 #include "tui/native/blobs.h"
 #include "tui/native/connection.h"
+#include "tui/notify.h"
 #include "tui/term.h"
+#include "tui/termcaps.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int failures, checks;
@@ -694,6 +698,200 @@ static void test_input(void) {
     EXPECT("<r:7>a<alt+up><alt+escape>");
 }
 
+/* ---------- startup probe (terminal-input.test.ts) ---------- */
+
+static const char *const ENV[] = {"TERM_PROGRAM", "TERM", "COLORTERM", "PI_TUI_NATIVE", "TERN_TSP", "TMUX", "TMUX_PANE", "STY",
+                                  "ZELLIJ", "HERDR_ENV", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID", "CMUX_WORKSPACE_ID",
+                                  "CMUX_SURFACE_ID", "CMUX_REMOTE_TRANSPORT", "WMUX", "WMUX_SURFACE_ID", "DEVENV_RELOAD_FILE",
+                                  "KITTY_WINDOW_ID", "KITTY_PID", "ORCA_PANE_KEY", "ORCA_WORKTREE_ID", "WT_SESSION", "GHOSTTY_RESOURCES_DIR",
+                                  "WEZTERM_PANE", "ITERM_SESSION_ID", "VSCODE_PID", "ALACRITTY_WINDOW_ID", "LC_TERMINAL",
+                                  "PI_FORCE_IMAGE_PROTOCOL", "OMC_TUI_NO_KITTY"};
+
+/* exactly these `K=V` of the terminal's variables */
+static void set_env(const char *vars) {
+    for (size_t i = 0; i < ARRAY_LEN(ENV); i++) unsetenv(ENV[i]);
+    strvec_t v = str_split(vars, " ");
+    for (size_t i = 0; i < v.n; i++) {
+        char *eq = strchr(v.v[i], '=');
+        if (!eq) continue;
+        *eq = 0;
+        setenv(v.v[i], eq + 1, 1);
+    }
+    strvec_free(&v);
+}
+
+typedef struct {
+    tui_term_t *t;
+    int in[2], out[2];
+    strvec_t messages;
+    int settled;
+} probe_t;
+
+static void probe_message(void *ud, const char *s, size_t n) { strvec_push_own(&((probe_t *)ud)->messages, xstrndup(s, n)); }
+static void probe_settled(void *ud) { ((probe_t *)ud)->settled++; }
+
+#define QUERY "\x1b_tsp;q;{}\x1b\\"
+
+/* a terminal on pipes that believes it is a tty */
+static void probe_start(probe_t *p, const char *env, bool host) {
+    set_env(env);
+    memset(p, 0, sizeof *p);
+    CHECK(pipe(p->in) == 0 && pipe(p->out) == 0);
+    p->t = tui_term_new(p->in[0], p->out[1]);
+    p->t->is_tty = true;
+    if (host) tui_term_set_tsp(p->t, &(tui_term_tsp_t){QUERY, probe_message, probe_settled, p});
+    tui_term_start(p->t);
+}
+
+/* everything written so far (owned) */
+static char *probe_out(probe_t *p) {
+    char buf[4096];
+    CHECK(write(p->out[1], "\n", 1) == 1); /* never blocks on an empty pipe */
+    ssize_t n = read(p->out[0], buf, sizeof buf);
+    return xstrndup(buf, n > 1 ? (size_t)n - 1 : 0);
+}
+
+static void probe_reply(probe_t *p, const char *s) { CHECK(tui_term_handle_response(p->t, s, strlen(s))); }
+
+static void probe_end(probe_t *p) {
+    tui_term_free(p->t);
+    for (int i = 0; i < 2; i++) {
+        close(p->in[i]);
+        close(p->out[i]);
+    }
+    strvec_free(&p->messages);
+}
+
+static bool hello_goes(const char *env) {
+    probe_t p;
+    probe_start(&p, env, true);
+    char *out = probe_out(&p);
+    bool sent = strstr(out, QUERY) != NULL;
+    CHECK(sent == tui_term_hello_sent(p.t) && sent == (tui_term_tsp_blocker() == NULL));
+    CHECK(!sent || strstr(out, "\x1b[?u" QUERY "\x1b[c")); /* last of the probes, right before DA1 */
+    free(out);
+    p.t->hello_unanswered = true; /* nothing to drain at the end */
+    probe_end(&p);
+    return sent;
+}
+
+#define HELLO_REPLY "\x1b_tsp;r;" HELLO "\x1b\\"
+#define DA1 "\x1b[?62;4c"
+
+static void test_probe(void) {
+    probe_t p, plain;
+    /* without a host not one byte changes, whatever the terminal */
+    probe_start(&plain, "TERM=xterm-256color", false);
+    char *want = probe_out(&plain);
+    CHECK_STR(want, "\x1b[?2004h\x1b[?1007$p\x1b[?u\x1b[c\x1b[?25l");
+    probe_end(&plain);
+    probe_start(&p, "TERM_PROGRAM=tern", false);
+    char *out = probe_out(&p);
+    CHECK_STR(out, want);
+    CHECK(!tui_term_hello_sent(p.t) && !tui_term_tsp_expected(p.t));
+    probe_reply(&p, DA1);
+    probe_reply(&p, HELLO_REPLY);
+    free(out);
+    free(want);
+    probe_end(&p);
+
+    CHECK(hello_goes(""));
+    CHECK(!hello_goes("PI_TUI_NATIVE=0"));
+    CHECK(!hello_goes("TERM_PROGRAM=tern PI_TUI_NATIVE=0"));
+    CHECK(!hello_goes("TERM_PROGRAM=tern TERN_TSP=0"));
+    CHECK(!hello_goes("TERN_TSP=0 PI_TUI_NATIVE=1"));
+    CHECK(hello_goes("TERN_TSP=1"));
+    CHECK(!hello_goes("STY=1.pts"));
+    CHECK(!hello_goes("TERM=screen-256color"));
+    CHECK(hello_goes("ZELLIJ=0 PI_TUI_NATIVE=1"));
+    CHECK(!hello_goes("DEVENV_RELOAD_FILE=/tmp/r"));
+    CHECK(hello_goes("DEVENV_RELOAD_FILE=/tmp/r PI_TUI_NATIVE=1"));
+    CHECK(hello_goes("TERM_PROGRAM=Tern TERM=screen-256color")); /* a TERM it inherited */
+    CHECK(!hello_goes("TERM_PROGRAM=tern HERDR_ENV=1"));
+    CHECK(!hello_goes("TERM_PROGRAM=tern ZELLIJ=0"));
+    CHECK(!hello_goes("TERM_PROGRAM=tern DEVENV_RELOAD_FILE=/tmp/r"));
+
+    /* the reply before DA1: this is Tern; messages reach the host whole */
+    probe_start(&p, "TERM_PROGRAM=tern TERM=xterm-256color", true);
+    CHECK(tui_term_tsp_expected(p.t));
+    probe_reply(&p, HELLO_REPLY);
+    CHECK(p.messages.n == 1 && str_eq(p.messages.v[0], HELLO_REPLY) && p.settled == 0);
+    probe_reply(&p, DA1);
+    probe_reply(&p, DA1); /* a later probe's */
+    CHECK(p.settled == 1 && tui_term_tsp_expected(p.t));
+    CHECK(!tui_term_handle_response(p.t, "\x1b_Gi=1;OK\x1b\\", 11));
+    free(probe_out(&p));
+    /* closing: replies in flight are consumed behind a DA1 of its own */
+    static const char late[] = "\x1b_tsp;e;{\"ev\":\"ack\",\"sf\":\"s:1\",\"s\":2}\x1b\\" "\x1b[?62;4c" "\x1b_tsp;e;{}\x1b\\";
+    CHECK(write(p.in[1], late, sizeof late - 1) == (ssize_t)sizeof late - 1);
+    int64_t t0 = mono_ms();
+    tui_term_stop(p.t);
+    int64_t took = mono_ms() - t0;
+    CHECK(took >= 45 && took < 900 && p.messages.n == 1);
+    out = probe_out(&p);
+    CHECK(str_ends(out, "\x1b[c") && !tui_term_hello_sent(p.t));
+    CHECK(write(p.in[1], "z", 1) == 1);
+    char z[8];
+    CHECK(read(p.in[0], z, sizeof z) == 1 && z[0] == 'z');
+    free(out);
+    probe_end(&p);
+
+    /* no reply: TERM_PROGRAM=tern was inherited, the terminal loses Tern's profile */
+    probe_start(&p, "TERM_PROGRAM=tern TERM=xterm-256color COLORTERM=truecolor KITTY_WINDOW_ID=1", true);
+    CHECK_STR(tui_terminal_id(), "tern");
+    CHECK(tui_hyperlinks_detected() && tui_tern_pane());
+    probe_reply(&p, DA1);
+    CHECK(p.settled == 1 && !tui_term_tsp_expected(p.t));
+    CHECK_STR(tui_terminal_id(), "trueColor");
+    CHECK(!tui_hyperlinks_detected() && tui_image_protocol() == TUI_IMG_SIXEL); /* DA1's attribute 4 stands */
+    free(probe_out(&p));
+    t0 = mono_ms();
+    tui_term_stop(p.t);
+    CHECK(mono_ms() - t0 < 40); /* nothing to wait for */
+    out = probe_out(&p);
+    CHECK(!strstr(out, "\x1b[c"));
+    free(out);
+    probe_end(&p);
+}
+
+#ifndef _WIN32
+/* tmux: only when the hosting terminal set `@tern-tsp`, whatever PI_TUI_NATIVE says; its APC titles are off meanwhile */
+static void test_probe_tmux(void) {
+    char *dir = xasprintf("%s/tsp-tmux-XXXXXX", env_get("TMPDIR") ? env_get("TMPDIR") : "/tmp");
+    CHECK(mkdtemp(dir) != NULL);
+    char *bin = xasprintf("%s/tmux", dir), *log = xasprintf("%s/log", dir), *old = xstrdup(getenv("PATH"));
+    char *script = xasprintf("#!/bin/sh\necho \"$*\" >>%s\n[ \"$3\" != @tern-tsp ] || echo \"$TSP_OPTION\"\n", log);
+    CHECK(fs_write(bin, script, strlen(script)) == 0 && chmod(bin, 0755) == 0);
+    char *path = xasprintf("%s:%s", dir, old);
+    setenv("PATH", path, 1);
+    unsetenv("TSP_OPTION");
+    CHECK(!hello_goes("TMUX=/tmp/t,1,0 TMUX_PANE=%3 PI_TUI_NATIVE=1 TERM_PROGRAM=tmux"));
+    unlink(log);
+    setenv("TSP_OPTION", "1", 1);
+    probe_t p;
+    probe_start(&p, "TMUX=/tmp/t,1,0 TMUX_PANE=%3 TERM_PROGRAM=tmux", true);
+    CHECK(tui_term_hello_sent(p.t) && !tui_term_tsp_expected(p.t));
+    probe_reply(&p, DA1); /* tmux's own answer says nothing */
+    CHECK(p.settled == 0);
+    tui_term_stop(p.t);
+    probe_end(&p);
+    size_t n;
+    char *calls = fs_read(log, &n);
+    CHECK_STR(calls, "show-options -qv @tern-tsp\nset-option -p -t %3 allow-set-title off\nset-option -pu -t %3 allow-set-title\n");
+    free(calls);
+    setenv("PATH", old, 1);
+    unlink(log);
+    unlink(bin);
+    rmdir(dir);
+    free(path);
+    free(script);
+    free(old);
+    free(log);
+    free(bin);
+    free(dir);
+}
+#endif
+
 int main(void) {
     test_chunking();
     test_split();
@@ -704,6 +902,10 @@ int main(void) {
     test_events();
     test_blobs();
     test_input();
+    test_probe();
+#ifndef _WIN32
+    test_probe_tmux();
+#endif
     printf("test_tsp: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

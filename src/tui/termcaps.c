@@ -1,5 +1,6 @@
 /* termcaps.c - hyperlink policy, image protocols and inline image rendering (see termcaps.h). */
 #include "tui/termcaps.h"
+#include "tui/native/apc.h"
 
 #include "core/fs.h"
 #include "core/proc.h"
@@ -79,10 +80,11 @@ bool tui_hyperlinks_detect(const char *terminal_id) {
     return !mux_term;
 }
 
+static int g_links_detected = -1;
+
 bool tui_hyperlinks_detected(void) {
-    static int cached = -1;
-    if (cached < 0) cached = tui_hyperlinks_detect(tui_terminal_id());
-    return cached;
+    if (g_links_detected < 0) g_links_detected = tui_hyperlinks_detect(tui_terminal_id());
+    return g_links_detected;
 }
 
 static int g_link_mode = -1; /* -1 no policy pushed yet, 0 off, 1 auto, 2 always */
@@ -212,11 +214,14 @@ bool tui_kitty_placeholders_detect(const char *id) {
            str_eq(id, "tern") || str_eq(id, "rex");
 }
 
+static int g_placeholders = -1;
+
 bool tui_kitty_placeholders(void) {
-    static int cached = -1;
-    if (cached < 0) cached = tui_kitty_placeholders_detect(tui_terminal_id());
-    return cached;
+    if (g_placeholders < 0) g_placeholders = tui_kitty_placeholders_detect(tui_terminal_id());
+    return g_placeholders;
 }
+
+void tui_termcaps_redetect(void) { g_links_detected = g_proto = g_placeholders = -1; }
 
 static int g_cell_w = 9, g_cell_h = 18;
 static bool g_iterm_cell; /* an iTerm2 ReportCellSize answer set the cell size */
@@ -268,7 +273,7 @@ static void enable_sixel(bool *changed) {
 
 bool tui_termcaps_response(const char *seq, size_t n, bool *changed) {
     *changed = false;
-    if (n < 4 || seq[0] != '\x1b') return false;
+    if (n < 4 || seq[0] != '\x1b' || tsp_is_message(seq, n)) return false;
     char *s = xstrndup(seq, n);
     bool used = false;
     int a, b, c;

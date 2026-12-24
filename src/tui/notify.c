@@ -1,5 +1,6 @@
 /* notify.c - terminal identity and desktop notifications (see notify.h). */
 #include "tui/notify.h"
+#include "tui/termcaps.h"
 
 #include "core/fs.h"
 #include "core/proc.h"
@@ -145,11 +146,14 @@ static bool any_multiplexer(void) {
 /* detectTerminalId (omp 3b79b0da39, ddf1dfeb4d): Kitty and Alacritty set no TERM_PROGRAM of their own, so their marker
  * wins only beside their own TERM; then a known TERM_PROGRAM outranks the other emulator markers, which leak into apps
  * launched from that emulator's shell; an unknown TERM_PROGRAM outside a multiplexer ignores those markers */
+static bool g_program_inherited; /* TERM_PROGRAM names the emulator whose shell launched this one, not this one */
+static const char *g_terminal_id;
+
 static const char *detect(bool query_tmux) {
     const char *term_env = env_get("TERM");
     if (env_get("KITTY_WINDOW_ID") && str_eq(term_env, "xterm-kitty")) return "kitty";
     if (env_get("ALACRITTY_WINDOW_ID") && str_eq(term_env, "alacritty")) return "alacritty";
-    const char *id = from_program(env_get("TERM_PROGRAM"));
+    const char *id = g_program_inherited ? NULL : from_program(env_get("TERM_PROGRAM"));
     if (id) return id;
     if (!env_get("TERM_PROGRAM") || any_multiplexer()) {
         if (env_get("KITTY_WINDOW_ID")) return "kitty";
@@ -183,10 +187,18 @@ static const char *detect(bool query_tmux) {
 const char *tui_terminal_id_detect(bool query_tmux) { return detect(query_tmux); }
 
 const char *tui_terminal_id(void) {
-    static const char *cached;
-    if (!cached) cached = detect(true);
-    return cached;
+    if (!g_terminal_id) g_terminal_id = detect(true);
+    return g_terminal_id;
 }
+
+void tui_terminal_program_inherited(void) {
+    if (!str_eq(tui_terminal_id(), "tern")) return;
+    g_program_inherited = true;
+    g_terminal_id = detect(true);
+    tui_termcaps_redetect();
+}
+
+bool tui_tern_pane(void) { return str_ieq(env_get("TERM_PROGRAM"), "tern"); }
 
 /* KNOWN_TERMINALS notifyProtocol */
 tui_notify_proto_t tui_terminal_notify_protocol(const char *id) {

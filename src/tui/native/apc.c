@@ -164,18 +164,18 @@ static size_t param_len(const char *s, size_t n) {
     return semi ? (size_t)(semi - s) + 1 : 0;
 }
 
+static size_t opener(const char *s, size_t n) {
+    if (n >= sizeof APC_PREFIX - 1 && !memcmp(s, APC_PREFIX, sizeof APC_PREFIX - 1)) return sizeof APC_PREFIX - 1;
+    if (n >= sizeof OSC_PREFIX - 1 && !memcmp(s, OSC_PREFIX, sizeof OSC_PREFIX - 1)) return sizeof OSC_PREFIX - 1;
+    return 0;
+}
+
+bool tsp_is_message(const char *s, size_t n) { return opener(s, n) > 0; }
+
 bool tsp_split(const char *s, size_t n, tsp_raw_t *out) {
-    size_t head, tail;
-    bool st = n >= 2 && s[n - 2] == '\x1b' && s[n - 1] == '\\';
-    if (n >= sizeof APC_PREFIX - 1 && !memcmp(s, APC_PREFIX, sizeof APC_PREFIX - 1)) {
-        head = sizeof APC_PREFIX - 1;
-        tail = st ? 2 : 0;
-    } else if (n >= sizeof OSC_PREFIX - 1 && !memcmp(s, OSC_PREFIX, sizeof OSC_PREFIX - 1)) {
-        head = sizeof OSC_PREFIX - 1;
-        tail = st ? 2 : s[n - 1] == '\a' ? 1 : 0;
-    } else {
-        return false;
-    }
+    size_t head = opener(s, n);
+    if (!head) return false;
+    size_t tail = s[n - 2] == '\x1b' && s[n - 1] == '\\' ? 2 : s[1] == ']' && s[n - 1] == '\a' ? 1 : 0;
     if (!tail || n < head + tail) return false;
     s += head;
     n -= head + tail;

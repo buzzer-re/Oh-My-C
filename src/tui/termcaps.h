@@ -61,6 +61,9 @@ bool tui_termcaps_inband(void);
 /* Startup probes to write (owned, may be ""): XTSMGRAPHICS when no protocol is known, CSI 16 t when one is */
 char *tui_termcaps_probes(void);
 
+/* the terminal's identity changed (tui_terminal_program_inherited): what was derived from it is detected again */
+void tui_termcaps_redetect(void);
+
 /* ---------- encoders ---------- */
 char *tui_kitty_encode(const char *b64, int cols, int rows);  /* a=T transmit-and-display */
 char *tui_kitty_transmit(const char *b64, uint32_t image_id); /* a=t, chunked */
