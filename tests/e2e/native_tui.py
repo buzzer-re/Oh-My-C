@@ -161,6 +161,13 @@ def ask():
     q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
     r.do({"paste": "calls:" + json.dumps([["ask", q]])}, {"key": "enter"}, {"wait": {"text": "Submit"}}, {"sleep": 0.3})
     r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "idle": 0.7}})
+    # a hidden pane does not get the working row's animation, but the session goes on in it
+    r.do({"paste": "bash:sleep 3; echo unseen"}, {"wait": {"text": "sleep 3"}}, {"key": "enter"}, {"wait": {"text": "Working"}},
+         {"event": {"ev": "visible", "visible": False}}, {"sleep": 0.2})
+    frames = len(r.sent("f"))
+    r.do({"sleep": 2})
+    r.expect(len(r.sent("f")) - frames <= 4, "%d frames to a hidden pane" % (len(r.sent("f")) - frames))
+    r.do({"wait": {"text": "Tool said: unseen"}}, {"event": {"ev": "visible", "visible": True}}, {"wait": {"idle": 0.7}})
     r.quit()
 
 

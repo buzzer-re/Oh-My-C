@@ -431,8 +431,12 @@ static int frame_interval(const tui_t *t) {
     return (int)ms;
 }
 
+/* a hidden pane keeps up with the session, but omc's own animations need not run in it */
+#define HIDDEN_FRAME_MS 1000
+
 static int render_gap(const tui_t *t) {
     if (t->native && t->input_render_pending) return 0; /* the terminal's credits pace native frames */
+    if (t->native && !tui_host_visible(t->host)) return HIDDEN_FRAME_MS;
     return MAX(frame_interval(t), MIN(200, 2 * t->last_cost));
 }
 

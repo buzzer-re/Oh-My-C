@@ -12,6 +12,7 @@ import difflib, fcntl, json, os, pty, re, select, shutil, signal, struct, subpro
 
 BASE, OMC, D = sys.argv[1:4]
 WANT = sys.argv[4:]
+if os.path.realpath(BASE) == os.path.realpath(OMC): sys.exit("the same binary twice: for a control run compare it with a copy")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIZES = [(100, 20), (140, 40)]
 MAX_RUNS = int(os.environ.get("BYTEDIFF_RUNS", "4"))

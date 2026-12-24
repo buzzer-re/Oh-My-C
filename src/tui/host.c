@@ -212,6 +212,8 @@ void tui_host_renew(tui_host_t *h) {
     if (h->native) tui_native_renew(h->native);
 }
 
+bool tui_host_visible(const tui_host_t *h) { return tsp_conn_visible(h->conn); }
+
 void tui_host_suspend(tui_host_t *h) {
     h->suspended = true;
     tui_native_stop(h->native);
