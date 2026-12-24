@@ -2449,7 +2449,8 @@ static void render_hidden(fd_t *v, int width, strvec_t *out) {
 
 static void fd_render(tui_component_t *c, int width, strvec_t *out) {
     fd_t *v = (fd_t *)c;
-    v->frame_row = (int)out->n;
+    size_t first = out->n;
+    v->frame_row = (int)(tui_frame_base(v->o.tui) + out->n);
     v->frame_rows = 0;
     if (v->hidden) {
         render_hidden(v, width, out);
@@ -2482,7 +2483,7 @@ static void fd_render(tui_component_t *c, int width, strvec_t *out) {
         free(one), free(t), free(w), free(tr);
     }
     strvec_push_own(out, ui_box_bottom(width));
-    v->frame_rows = (int)out->n - v->frame_row;
+    v->frame_rows = (int)(out->n - first);
     free(skip);
     free(title);
     strvec_free(&body);

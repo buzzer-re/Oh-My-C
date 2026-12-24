@@ -869,7 +869,7 @@ static strvec_t g_hud_ids;
 static void hud_render(tui_component_t *c, int width, strvec_t *out) {
     hud_t *h = (hud_t *)c;
     size_t base = out->n;
-    g_hud_base = base;
+    g_hud_base = tui_frame_base(c->tui) + base;
     strvec_free(&g_hud_ids);
     hud_lines(h->u, width, out, &g_hud_ids);
     const char *hover = h->u->hover_id;

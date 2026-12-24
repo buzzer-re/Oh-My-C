@@ -61,6 +61,7 @@ typedef struct {
     /* cache */
     int cache_w;
     strvec_t cache;
+    uint64_t cache_seq; /* names the cached rows: another number after each render (tui_component_t.version) */
     bool dirty;
 } msgview_t;
 
@@ -224,6 +225,7 @@ void push_wrapped(strvec_t *out, const char *text, int width, int indent);
 /* transcript container: children render as blocks (blank edge rows trimmed) separated by one blank row;
  * lead_gap also puts a blank row above the first block */
 tui_container_t *ui_transcript_new(bool lead_gap);
+void ui_transcript_mount(tui_t *t, tui_container_t *c); /* adds it to the root as the session's transcript */
 msgview_t *mv_new(mv_kind_t k);
 /* a parent-agent IRC steer (message with `parentIrc`) as an IRC card; NULL when `m` has none */
 msgview_t *ui_parent_irc_view(const json_t *m);

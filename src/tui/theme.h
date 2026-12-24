@@ -117,6 +117,10 @@ const char *tui_em_off(void); /* "\x1b[23m" or "" */
 char *tui_underline(const char *text);
 char *tui_dim(const char *text);
 char *tui_inverse(const char *text);
+/* Theme.style: `text` styled by space-separated TSP span tokens: theme colors, background keys, tones (`info`, `pending`,
+ * `user`, ...), attributes (`strong`, `em`, `faint`, `underline`, `strike`, `inverse`) and semantic tokens (`path`,
+ * `code`, `link`, `num`, `ins`, `del`, `mark`, `typo`, `hide`). Unknown tokens are ignored. Owned. */
+char *tui_style(const tui_theme_t *th, const char *tokens, const char *text);
 /* nearest xterm-256 index for an RGB color */
 int tui_rgb_to_256(int r, int g, int b);
 
