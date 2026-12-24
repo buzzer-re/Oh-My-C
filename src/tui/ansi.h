@@ -23,6 +23,10 @@ size_t tui_esc_len(const char *s, size_t n);
 int tui_cp_width(uint32_t cp);
 bool tui_text_emoji(uint32_t cp); /* Extended_Pictographic without Emoji_Presentation (takes U+FE0F) */
 int tui_cp_width_at(uint32_t cp, const char *next, size_t n); /* with the U+FE0F lookahead (next: bytes after cp) */
+/* a character of a script written without spaces between words (Thai, Han, kana, ...) */
+bool tui_cp_unspaced(uint32_t cp);
+/* a non-ASCII character that belongs to a word of a spaced script */
+bool tui_cp_word(uint32_t cp);
 int tui_visible_width(const char *s);
 int tui_visible_width_n(const char *s, size_t n);
 

@@ -1170,7 +1170,7 @@ static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
             s = xasprintf("No entries match search \"%s\"", ui_input_value(&t->search));
             push_muted(out, s, width);
             free(s);
-            char *k = ui_key_hint("backspace");
+            char *k = tui_key_hint("backspace");
             s = xasprintf("Press %s to clear the search", k);
             free(k);
             push_muted(out, s, width);
@@ -1181,7 +1181,7 @@ static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
             s = xasprintf("%zu entries hidden by the current filter %s", total, *fl ? fl + 1 : "[default]");
             push_muted(out, s, width);
             free(s);
-            char *ka = ui_key_hint("alt+a"), *kd = ui_key_hint("alt+d");
+            char *ka = tui_key_hint("alt+a"), *kd = tui_key_hint("alt+d");
             s = xasprintf("Press %s to show all, %s for default", ka, kd);
             free(ka), free(kd);
             push_muted(out, s, width);
@@ -1262,20 +1262,20 @@ static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
 static char *help_text(void) {
     sb_t b = SB_INIT;
     char *k[15];
-    k[0] = ui_key_hint("enter");
-    k[1] = ui_key_hint("alt+up");
-    k[2] = ui_key_hint("alt+down");
+    k[0] = tui_key_hint("enter");
+    k[1] = tui_key_hint("alt+up");
+    k[2] = tui_key_hint("alt+down");
     k[3] = ui_editor_key("app.tree.previousBranch");
     k[4] = ui_editor_key("app.tree.nextBranch");
     k[5] = ui_editor_key("tui.select.pageUp");
     k[6] = ui_editor_key("tui.select.pageDown");
-    k[7] = ui_key_hint("left");
-    k[8] = ui_key_hint("right");
-    k[9] = ui_key_hint("home");
-    k[10] = ui_key_hint("end");
-    k[11] = ui_key_hint("shift+enter");
-    k[12] = ui_key_hint("shift+l");
-    k[13] = ui_key_hint("ctrl+o");
+    k[7] = tui_key_hint("left");
+    k[8] = tui_key_hint("right");
+    k[9] = tui_key_hint("home");
+    k[10] = tui_key_hint("end");
+    k[11] = tui_key_hint("shift+enter");
+    k[12] = tui_key_hint("shift+l");
+    k[13] = tui_key_hint("ctrl+o");
     k[14] = ui_editor_key("app.tree.graph");
     sb_appendf(&b, "%s: switch. %s/%s: previous/next turn.", k[0], k[1], k[2]);
     if (*k[3] || *k[4]) sb_appendf(&b, " %s%s%s: previous/next branch.", k[3], *k[3] && *k[4] ? "/" : "", k[4]);
@@ -1286,7 +1286,7 @@ static char *help_text(void) {
     static const char *const AK[] = {"alt+d", "alt+t", "alt+u", "alt+l", "alt+a"};
     sb_putc(&b, ' ');
     for (size_t i = 0; i < ARRAY_LEN(AK); i++) {
-        char *h = ui_key_hint(AK[i]);
+        char *h = tui_key_hint(AK[i]);
         sb_appendf(&b, "%s%s", i ? "/" : "", h);
         free(h);
     }
@@ -1316,8 +1316,8 @@ static void tree_render(tui_component_t *c, int width, strvec_t *out) {
     if (t->labeling) {
         push_muted(&body, "Label (empty to remove):", inner);
         strvec_push_own(&body, ui_input_render(&t->label_in, "> ", inner, t->base.focused));
-        char *en = ui_key_hint("enter"), *esc = ui_editor_key("app.interrupt");
-        if (!*esc) free(esc), esc = ui_key_hint("escape");
+        char *en = tui_key_hint("enter"), *esc = ui_editor_key("app.interrupt");
+        if (!*esc) free(esc), esc = tui_key_hint("escape");
         char *h = xasprintf("%s: save  %s: cancel", en, esc), *d = S(TUI_TC_DIM, h);
         strvec_push_own(&body, tui_truncate_to_width(d, inner, NULL));
         free(en), free(esc), free(h), free(d);

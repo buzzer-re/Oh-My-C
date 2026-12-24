@@ -2,21 +2,24 @@
 """Drives two omc binaries through the same scripted sessions on a pty and compares every byte they write.
 usage: bytediff.py <baseline> <omc> <dir> [scenario ...]     (see bytediff.sh)
 
-A scenario is a list of steps; after each one the driver waits until the terminal has been quiet, so the output splits at the
-same places. The wall clock and random bytes are pinned (detclock.c), spinners stand still, model text arrives in chunks
-further apart than two frames, and durations and rates are replaced before comparing. Timing still decides now and then
-which changes share a frame, between two runs of one binary too. So a step passes when one run of the new binary wrote only
-frames that some baseline run wrote as well and both ended the step on the same frame; both binaries run again, up to
-BYTEDIFF_RUNS times each, until every step did."""
-import difflib, fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, termios, threading, time
+Both binaries run one after the other in the same directory against a mock model of their own on the same port, on a clock
+that stands still until everything has come to rest (detclock.c): the driver answers the terminal's queries, lets omc's threads run
+one at a time, waits until no thread of omc, of what it spawned or of the mock can run any more, and moves the clock to the next
+deadline. So timing decides nothing and nothing has to be replaced in the output before comparing: one byte of difference fails
+the step. For a step that
+differs, a small terminal emulator (vt.py) says whether the screen and scrollback differ as well."""
+import concurrent.futures, fcntl, json, mmap, os, pty, select, shutil, signal, socket, struct, subprocess, sys, termios, time
 
-BASE, OMC, D = sys.argv[1:4]
-WANT = sys.argv[4:]
-if os.path.realpath(BASE) == os.path.realpath(OMC): sys.exit("the same binary twice: for a control run compare it with a copy")
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+import vt
+
 SIZES = [(100, 20), (140, 40)]
-MAX_RUNS = int(os.environ.get("BYTEDIFF_RUNS", "4"))
-QUIET = 0.45
+MS = 1000000
+QUIET = 450  # ms without output that end a step
+NEWEST_FIRST = os.environ.get("BYTEDIFF_ORDER") == "newest"  # the order omc's threads take turns in: another one is another schedule
+TRACE = os.environ.get("BYTEDIFF_TRACE")  # a prefix for logs of every move of the clock and what waited then
 
 UP, DOWN, PGUP, PGDN, ESC, ENTER = "\x1b[A", "\x1b[B", "\x1b[5~", "\x1b[6~", "\x1b", "\r"
 
@@ -43,35 +46,40 @@ TOOLS = "seq:" + json.dumps([
     [["read", {"path": "a.txt"}], ["read", {"path": "big.txt"}], ["grep", {"pattern": "line 1", "path": "big.txt"}]],
     ["bash", {"command": "echo err >&2; exit 3"}], ["glob", {"pattern": "*.txt"}]])
 
+STEADY = "display:\n  smoothStreaming: false\n"
 SCENARIOS = {
     "stream": {"steps": [("say", STREAM), ("say", LONG), ("say", "think:a hidden thought\\nwith two lines|short answer"),
                          ("say", "md:table"), ("key", "\x0f"), ("key", "\x14"), ("key", "\x14")]},
+    "motion": {"motion": True, "config": "", "steps": [("say", STREAM), ("say", TOOLS), ("say", LONG)]},
     "tools": {"steps": [("say", TOOLS), ("key", "\x0f"), ("key", "\x0f"), ("say", "!seq 1 5"), ("say", LONG), ("say", TOOLS)]},
-    "concise": {"config": "display:\n  toolActivity: concise\n", "steps": [("say", TOOLS), ("say", "say:between"), ("say", TOOLS), ("key", "\x0f")]},
+    "concise": {"config": "display:\n  toolActivity: concise\n  smoothStreaming: false\n",
+                "steps": [("say", TOOLS), ("say", "say:between"), ("say", TOOLS), ("key", "\x0f")]},
     "overlays": {"steps": [("say", LONG), ("key", "/"), ("key", "mo"), ("key", ESC), ("key", "\x15"), ("say", "/hotkeys"), ("key", PGDN),
                            ("key", ESC), ("say", "/settings"), ("key", DOWN), ("key", DOWN), ("key", "\x1b[C"), ("key", ESC), ("say", "/model"),
                            ("key", DOWN), ("key", ESC), ("key", "\x12"), ("key", "lorem"), ("key", ESC), ("say", "/resume"), ("key", ESC),
-                           ("say", "/tree"), ("key", UP), ("key", ESC), ("say", "/context"), ("key", ESC), ("key", "\x10"), ("wait", 4.5),
+                           ("say", "/tree"), ("key", UP), ("key", ESC), ("say", "/context"), ("key", ESC), ("key", "\x10"), ("wait", 4500),
                            ("say", "say:after the overlays")]},
     "ask": {"steps": [("say", "calls:" + json.dumps([["ask", {"questions": [{"id": "q", "question": "Which one?", "options": [
                           {"label": "Left"}, {"label": "Right"}]}]}]])), ("key", DOWN), ("key", ENTER), ("say", "say:thanks")]},
     "resize": {"steps": [("say", LONG), ("say", TOOLS), ("size", (80, 16)), ("size", (120, 30)), ("say", "say:between sizes"),
                          ("say", "/settings"), ("size", (90, 24)), ("key", ESC), ("size", (90, 18)), ("say", LONG)]},
-    "resize-append": {"config": "tui:\n  resizeScrollback: append\n", "steps": [("say", LONG), ("size", (80, 16)), ("size", (120, 30)), ("say", "say:x")]},
-    "resize-preserve": {"config": "tui:\n  resizeScrollback: preserve\n", "steps": [("say", LONG), ("size", (80, 16)), ("size", (120, 30)), ("say", "say:x")]},
-    "fullscreen": {"config": "tui:\n  screen: fullscreen\n", "steps": [
-        ("say", LONG), ("key", PGUP), ("key", PGUP), ("key", "\x1b[1;5B"), ("key", "\x1b[<64;5;5M"), ("wait", 0.4), ("key", "\x1b[<65;5;5M"),
+    "resize-append": {"config": STEADY + "tui:\n  resizeScrollback: append\n",
+                      "steps": [("say", LONG), ("size", (80, 16)), ("size", (120, 30)), ("say", "say:x")]},
+    "resize-preserve": {"config": STEADY + "tui:\n  resizeScrollback: preserve\n",
+                        "steps": [("say", LONG), ("size", (80, 16)), ("size", (120, 30)), ("say", "say:x")]},
+    "fullscreen": {"config": STEADY + "tui:\n  screen: fullscreen\n", "steps": [
+        ("say", LONG), ("key", PGUP), ("key", PGUP), ("key", "\x1b[1;5B"), ("key", "\x1b[<64;5;5M"), ("wait", 400), ("key", "\x1b[<65;5;5M"),
         ("key", "\x1b[<0;3;3M"), ("key", "\x1b[<32;12;5M"), ("key", "\x1b[<0;12;5m"), ("key", "\x1b/"), ("key", "p7_"), ("key", ENTER), ("key", ESC),
         ("key", "\x1b[5;3~"), ("key", "\x1b[1;5F"), ("say", TOOLS), ("size", (90, 24)), ("say", "/settings"), ("key", ESC), ("say", STREAM)]},
-    "fullscreen-plain": {"config": "tui:\n  screen: fullscreen\n  scrollbar: false\n", "steps": [("say", LONG), ("key", PGUP), ("say", TOOLS)]},
-    "mouse": {"config": "tui:\n  mouse: true\n", "steps": [("say", LONG), ("key", "\x1b[<35;5;5M"), ("key", "\x1b[<0;5;5M"), ("say", "say:clicked")]},
+    "fullscreen-plain": {"config": STEADY + "tui:\n  screen: fullscreen\n  scrollbar: false\n", "steps": [("say", LONG), ("key", PGUP), ("say", TOOLS)]},
+    "mouse": {"config": STEADY + "tui:\n  mouse: true\n", "steps": [("say", LONG), ("key", "\x1b[<35;5;5M"), ("key", "\x1b[<0;5;5M"), ("say", "say:clicked")]},
     "resume": {"session": 260, "steps": [("say", "say:first"), ("say", TOOLS), ("key", "\x0f"), ("key", "\x14"), ("size", (90, 24)), ("say", STREAM), ("say", "/compact"),
                                          ("say", "say:compacted")]},
     "queue": {"steps": [("start", "slow:2:" + words(20, "s")), ("say", "say:steered"), ("say", "fail:400:broken request"), ("say", "say:after")]},
 }
 
 
-def session(path, cwd, turns):
+def write_session(path, cwd, turns):
     spec = []
     for i in range(turns):
         spec.append({"user": "question %d" % i})
@@ -85,10 +93,69 @@ def session(path, cwd, turns):
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "mksession.py"), path + ".spec", cwd, path], check=True)
 
 
+class Clock:
+    """the shared memory of detclock.c (its shared_t and slot_t)"""
+    HEAD, SLOT, SLOTS = struct.Struct("=qqqQiI"), struct.Struct("=iiIIIIq"), 16384
+    RUN, WAIT, READY, BLOCKED, HELPER = range(5)
+    NEVER = (1 << 63) - 1
+
+    def __init__(self, path):
+        with open(path, "w+b") as f:
+            f.truncate(self.HEAD.size + self.SLOT.size * self.SLOTS)
+            self.mem = mmap.mmap(f.fileno(), 0)
+        self.set_now(100000 * 1000 * MS)  # as if the machine had been up for a while
+
+    now = property(lambda self: struct.unpack_from("=q", self.mem, 0)[0])
+    tty_out = property(lambda self: struct.unpack_from("=q", self.mem, 8)[0])
+    tty_in = property(lambda self: struct.unpack_from("=q", self.mem, 16)[0])
+
+    def set_now(self, ns):
+        struct.pack_into("=q", self.mem, 0, ns)
+
+    def watch(self, tty, pid):
+        struct.pack_into("=Qi", self.mem, 24, tty, pid)
+
+    def slots(self):
+        """{(pid, tid): (state, gen, looks, until, offset)}"""
+        used = min(struct.unpack_from("=I", self.mem, 36)[0], self.SLOTS)
+        data = self.mem[self.HEAD.size:self.HEAD.size + used * self.SLOT.size]
+        return {(p, t): (state, gen, looks, until, self.HEAD.size + i * self.SLOT.size)
+                for i, (p, t, state, gen, looks, _, until) in enumerate(self.SLOT.iter_unpack(data)) if p}
+
+    def grant(self, at):
+        n = struct.unpack_from("=I", self.mem, at + 20)[0]
+        struct.pack_into("=I", self.mem, at + 20, (n + 1) & 0xffffffff)
+
+
+def tree(pid):
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        try:
+            tids = os.listdir("/proc/%d/task" % p)
+            for t in tids:
+                with open("/proc/%d/task/%s/children" % (p, t)) as f:
+                    todo += map(int, f.read().split())
+        except OSError:
+            continue
+        out.append((p, [int(t) for t in tids]))
+    return out
+
+
+def switches(pid, tid):
+    """how often a sleeping thread was switched out, None while it can run"""
+    try:
+        with open("/proc/%d/task/%d/status" % (pid, tid)) as f:
+            s = f.read()
+    except OSError:
+        return -1  # gone
+    if s.split("State:\t", 1)[1][0] not in "SZXTt":
+        return None
+    return sum(int(line.split()[1]) for line in s.splitlines() if "ctxt_switches" in line)
+
+
 class Run:
-    def __init__(self, binary, sc, size, port, slot):
-        """slot: one letter, the run's own directory (as long as any other, and hidden from the comparison)"""
-        d = "%s/%s/run" % (D, slot)
+    def __init__(self, binary, sc, size, port, d, session):
         shutil.rmtree(d, ignore_errors=True)
         self.agent, work, home = d + "/agent", d + "/work", d + "/home"
         for p in (self.agent, work, home, d + "/tmp", work + "/.git"):
@@ -99,186 +166,278 @@ class Run:
             f.write("providers:\n  mock:\n    baseUrl: http://127.0.0.1:%d/v1\n    apiKey: MOCK_KEY\n    api: openai-completions\n"
                     "    models:\n      - id: mock-1\n        name: Mock One\n        contextWindow: 100000\n        maxTokens: 4096\n" % port)
         with open(self.agent + "/config.yml", "w") as f:
-            cfg = sc.get("config", "")
             f.write("setupVersion: 3\nmodelRoles:\n  default: mock/mock-1\nstartup:\n  checkUpdate: false\ncomposer:\n  predictions: false\n"
-                    "recap:\n  enabled: false\n")
-            f.write(cfg)
-            if not cfg.startswith("display:"):
-                f.write("display:\n  smoothStreaming: false\n")
-            else:
-                f.write("  smoothStreaming: false\n")
-        args = [binary, "--motion", "none"]
-        if sc.get("session"):
-            path = d + "/session.jsonl"
-            session(path, work, sc["session"])
-            args += ["--resume", path]
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "LC_ALL", "USER", "SHELL")}
-        env.update(HOME=home, OMC_CODING_AGENT_DIR=self.agent, PI_CODING_AGENT_DIR=home + "/.omp/agent", TERM="xterm-256color", COLORTERM="truecolor",
-                   TERM_PROGRAM="ghostty", TMPDIR=d + "/tmp", OMC_NO_UPDATE_CHECK="1", OMC_PLATFORM="linux", PI_NO_DESKTOP_NOTIFY="1",
-                   MOCK_KEY="x", LD_PRELOAD=os.environ["BYTEDIFF_PRELOAD"], LANG="C.UTF-8", TZ="UTC")
+                    "recap:\n  enabled: false\n" + sc.get("config", STEADY))
+        args = [binary] + ([] if sc.get("motion") else ["--motion", "none"])
+        if session:
+            shutil.copy(session, d + "/session.jsonl")
+            args += ["--resume", d + "/session.jsonl"]
+        self.clock = Clock(d + "/clock")
+        if TRACE:
+            self.trace = open("%s-%s-%s.log" % (TRACE, os.path.basename(os.path.dirname(d)), os.path.basename(binary)), "w")
+        base = {k: v for k, v in os.environ.items() if k in ("PATH", "USER", "SHELL")}
+        base.update(LD_PRELOAD=os.environ["BYTEDIFF_PRELOAD"], DETCLOCK=d + "/clock", LANG="C.UTF-8", TZ="UTC", TMPDIR=d + "/tmp")
+        # Threads that wait for the interpreter's lock would ask for it at deadlines of their own: once in a (clock's) day is enough.
+        # The kernel works on real time: it tries again when the backlog is full, and holds small writes back for an acknowledgement.
+        mock = "import runpy, socketserver, sys; sys.setswitchinterval(86400); socketserver.TCPServer.request_queue_size = 128; socketserver.StreamRequestHandler.disable_nagle_algorithm = True; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        self.mock = subprocess.Popen([sys.executable, "-I", "-c", mock, HERE + "/../e2e/mock_openai.py", str(port)], stdin=subprocess.DEVNULL,
+                                     stdout=open(d + "/mock.log", "w"), stderr=subprocess.STDOUT,
+                                     env=dict(base, MOCK_DELAY=os.environ.get("BYTEDIFF_PACE", "0.12"), MOCK_LOG=d + "/req.jsonl"))
+        for _ in range(200):
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise SystemExit("the mock model did not start")
+        env = dict(base, HOME=home, OMC_CODING_AGENT_DIR=self.agent, PI_CODING_AGENT_DIR=home + "/.omp/agent", TERM="xterm-256color",
+                   COLORTERM="truecolor", TERM_PROGRAM="ghostty", OMC_NO_UPDATE_CHECK="1", OMC_PLATFORM="linux", PI_NO_DESKTOP_NOTIFY="1",
+                   MOCK_KEY="x")
+        go, start = os.pipe()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))
+            os.read(go, 1)
             os.chdir(work)
             os.execve(binary, args, env)
-        self.buf = bytearray()
-        self.steps = []
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", size[1], size[0], 0, 0))
+        self.tty = os.open(os.ptsname(self.fd), os.O_RDWR | os.O_NOCTTY)
+        self.clock.watch(os.fstat(self.tty).st_rdev, self.pid)
+        os.write(start, b"x")
+        os.close(go), os.close(start)
+        self.screen = vt.Screen(*size)
+        self.out, self.read, self.sent, self.asked, self.dead = bytearray(), 0, 0, 0, False
 
-    def pump(self, quiet, limit=60):
-        """collects output until `quiet` seconds pass without any"""
-        out, end, last = bytearray(), time.time() + limit, time.time()
-        while time.time() < end and time.time() - last < quiet:
-            r, _, _ = select.select([self.fd], [], [], 0.05)
-            if not r:
+    def on_its_way(self):
+        """input the kernel has not handed to the terminal's other side yet: it does that on its own time"""
+        waiting = struct.unpack("i", fcntl.ioctl(self.tty, termios.FIONREAD, b"\0" * 4))[0]
+        return self.clock.tty_in + waiting < self.sent
+
+    # ---------- the terminal ----------
+
+    def write(self, data):
+        self.sent += len(data)
+        os.write(self.fd, data)
+
+    def drain(self):
+        """takes what omc wrote and answers its queries; whether there was anything"""
+        got = False
+        while select.select([self.fd], [], [], 0)[0] or self.read < self.clock.tty_out:
+            data = os.read(self.fd, 1 << 20)
+            got = True
+            self.read += len(data)
+            self.out += data
+            self.screen.feed(data)
+            while True:  # the replies a terminal gives: primary attributes, the cursor's place
+                at = min((i for i in (self.out.find(q, self.asked) for q in (b"\x1b[6n", b"\x1b[c")) if i >= 0), default=-1)
+                if at < 0:
+                    self.asked = max(self.asked, len(self.out) - 3)
+                    break
+                cursor = self.out[at:at + 4] == b"\x1b[6n"
+                self.asked = at + 3
+                self.write(b"\x1b[%d;%dR" % (self.screen.row + 1, min(self.screen.col, self.screen.cols - 1) + 1) if cursor else b"\x1b[?62;22c")
+        return got
+
+    # ---------- the clock ----------
+
+    def look(self):
+        """every thread's place when all of them wait, else None; and the slots"""
+        slots, now, out = self.clock.slots(), self.clock.now, {}
+        for pid, tids in tree(self.pid) + tree(self.mock.pid):
+            for tid in tids:
+                s = slots.get((pid, tid))
+                if s and s[0] == Clock.HELPER:
+                    continue
+                if s and s[0] in (Clock.WAIT, Clock.BLOCKED) and s[3] <= now:
+                    return None, slots
+                if s and s[0] in (Clock.WAIT, Clock.READY):
+                    out[pid, tid] = s[:2]
+                else:
+                    n = switches(pid, tid)
+                    if n is None:
+                        return None, slots
+                    out[pid, tid] = n
+        return out, slots
+
+    def settle(self):
+        """until nothing can run before the clock moves; whether omc wrote something"""
+        wrote, stop, sent = False, time.monotonic() + 120, time.monotonic()
+        while True:
+            if time.monotonic() > stop:
+                raise SystemExit("omc does not come to rest: %r" % (self.look(),))
+            self.dead = os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+            wrote |= self.drain()
+            if self.dead:
+                break
+            before, slots = self.look()
+            if before is None:
+                time.sleep(0.0002)
                 continue
-            try:
-                data = os.read(self.fd, 1 << 20)
-            except OSError:
-                break
-            if not data:
-                break
-            out += data
-            last = time.time()
-            # the replies a terminal gives: primary attributes, the cursor's row
-            if b"\x1b[6n" in data:
-                os.write(self.fd, b"\x1b[1;1R")
-            if b"\x1b[c" in data:
-                os.write(self.fd, b"\x1b[?62;22c")
-        return bytes(out)
+            # Each waiting thread has to look twice more and still find nothing: then no signal, byte or time is under way.
+            due = {k: slots[k][2] + 2 for k in before if k in slots and slots[k][0] == Clock.WAIT}
+            begun = time.monotonic()
+            while due and time.monotonic() < begun + 0.5:  # one that was killed never looks again: then a new look finds it gone
+                time.sleep(0.0002)
+                slots = self.clock.slots()
+                due = {k: n for k, n in due.items() if slots[k][2] < n and slots[k][:2] == before[k]}
+            after, slots = self.look()
+            if due or after != before or self.clock.tty_out > self.read or select.select([self.fd], [], [], 0)[0]:
+                continue
+            if self.on_its_way() and time.monotonic() < sent + 1:  # not for ever: a cooked terminal swallows some
+                time.sleep(0.0005)
+                continue
+            ready = [k for k in after if k in slots and slots[k][0] == Clock.READY]
+            if ready:  # one thread at a time, the drawing one last
+                k = min(ready, key=lambda k: (k[1] == self.pid, -slots[k][4] if NEWEST_FIRST else slots[k][4]))
+                self.clock.grant(slots[k][4])
+                while self.clock.slots()[k][1] == slots[k][1] and time.monotonic() < stop:
+                    time.sleep(0.0001)
+                continue
+            waits = [k for k in after if k in slots and slots[k][0] in (Clock.WAIT, Clock.BLOCKED)]
+            self.until = min((slots[k][3] for k in waits), default=Clock.NEVER)
+            if TRACE:
+                places = ["%s@%s" % ("ui" if k == (self.pid, self.pid) else "mock" if k[0] == self.mock.pid else "t",
+                                    "-" if slots[k][3] == Clock.NEVER else (slots[k][3] - self.clock.now) // MS) if k in waits else "sleep" for k in after]
+                print("%d out %d: %s" % (self.clock.now // MS, len(self.out), " ".join(sorted(places))), file=self.trace)
+            break
+        return wrote
+
+    def pump(self, quiet, limit=60000):
+        """moves the clock until omc wrote nothing for `quiet` ms; returns what it wrote"""
+        at, last = len(self.out), self.clock.now
+        end = last + limit * MS
+        while True:
+            if self.settle():
+                last = self.clock.now
+            stop = min(last + quiet * MS, end)
+            if self.dead or self.clock.now >= stop:
+                return bytes(self.out[at:])
+            self.clock.set_now(min(self.until, stop))
+
+    # ---------- the script ----------
 
     def step(self, kind, arg):
         if kind in ("say", "start"):
             text = arg.encode()
             # as a paste, so the draft is one frame and no completion list opens for it
-            os.write(self.fd, b"\x1b[200~" + text + b"\x1b[201~" if len(text) > 40 else text)
+            self.write(b"\x1b[200~" + text + b"\x1b[201~" if len(text) > 40 else text)
             out = self.pump(QUIET)
-            os.write(self.fd, b"\r")
-            return out + self.pump(0.3 if kind == "start" else 1.3)
+            self.write(b"\r")
+            return out + self.pump(300 if kind == "start" else 1300)
         if kind == "key":
-            os.write(self.fd, arg.encode())
+            self.write(arg.encode())
             return self.pump(QUIET)
         if kind == "size":
+            self.screen.resize(*arg)
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", arg[1], arg[0], 0, 0))
-            os.kill(self.pid, signal.SIGWINCH)
-            return self.pump(0.8)
+            return self.pump(800)
         if kind == "wait":
             return self.pump(arg)
         raise SystemExit("unknown step " + kind)
 
     def play(self, steps):
-        self.steps = [self.pump(1.5)]
-        for kind, arg in steps:
-            self.steps.append(self.step(kind, arg))
-        os.write(self.fd, b"\x15")
-        self.pump(QUIET)
-        os.write(self.fd, b"\x04")
-        self.steps.append(self.pump(QUIET, 10))
+        """[(bytes, the terminal's state after them)] per step"""
+        done = []
         try:
-            os.kill(self.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        os.waitpid(self.pid, 0)
-        os.close(self.fd)
-        return self.steps
+            for kind, arg in [("wait", 1500)] + steps + [("key", "\x15"), ("key", "\x04")]:
+                done.append((self.step(kind, arg), self.screen.state()))
+        finally:
+            for pid in (self.pid, self.mock.pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            os.waitpid(self.pid, 0)
+            self.mock.wait()
+            os.close(self.fd)
+            os.close(self.tty)
+        return done
 
 
-SUBST = [
-    (rb"\x1b_tsp;q;\{[^\x1b]*\}\x1b\\", b""),  # the hello query, which releases up to v19.8.11 did not send
-    (rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", b"<uuid>"),
-    (rb"\b\d{1,2}:\d\d(:\d\d)?( [AP]M)?\b", b"<clock>"),
-    (rb"\b(\d+m )?\d+(\.\d+)?(ms|s)\b", b"<t>"),
-    (rb"\b\d+(\.\d+)?( tok/s|/s)", b"<rate>"),
-    (rb"<t>( ago)?", b"<t>"),
-    (rb"/[a-d]/run/", b"/_/run/"),
-]
+HELLO = b'\x1b_tsp;q;{"q":"hello",'
 
 
-def frames(raw, intro=False):
-    """`intro`: the logo's sweep runs on the monotonic clock, so its colors differ in every run"""
-    for pat, rep in SUBST + ([(rb"38;2;\d+;\d+;\d+", b"<rgb>")] if intro else []):
-        raw = re.sub(pat, rep, raw)
-    out = []
-    for f in raw.split(b"\x1b[?2026h"):
-        # a duration that changed its length moves the padding after it
-        f = re.sub(rb"(<(?:t|rate|clock)>[^\n]*?) {2,}", rb"\1  ", f)
-        if f and (not out or out[-1] != f):
-            out.append(f)
-    return out
+def without_hello(done):
+    """The one difference to v19.8.11 there may be: the query for a Tern terminal, once, with the startup probes, right before
+    their DA1."""
+    out, state = done[0]
+    at = out.find(HELLO)
+    end = out.find(b"\x1b\\", at) + 2
+    if at >= 0 and out[end:end + 3] == b"\x1b[c":
+        done[0] = (out[:at] + out[end:], state)
+    return done
 
 
-def unseen(new, base):
-    """the frames of a run's step that no baseline run wrote, and the last one when none of them ended on it"""
-    seen = {f for run in base for f in run}
-    odd = [f for f in new if f not in seen]
-    if not odd and (new or [b""])[-1] not in [(run or [b""])[-1] for run in base]:
-        odd = new[-1:]
-    return odd
+def clip(b):
+    return repr(bytes(b))[2:-1]
 
 
-def show(frames, base):
-    near = [f for run in base for f in run]
-    for f in frames[:3]:
-        print("    new:      %s" % clip(f))
-        close = max(near, key=lambda g: difflib.SequenceMatcher(None, f[:4000], g[:4000], autojunk=False).quick_ratio(), default=b"")
-        at = next((i for i, (x, y) in enumerate(zip(f, close)) if x != y), min(len(f), len(close)))
-        print("    baseline: %s" % clip(close))
-        print("    differ at byte %d: %r / %r" % (at, bytes(f[max(0, at - 30):at + 60]), bytes(close[max(0, at - 30):at + 60])))
+def report(i, step, old, new):
+    (a, sa), (b, sb) = old, new
+    at = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    same = [x == y for x, y in zip(sa, sb)]
+    what = "the same screen and scrollback" if all(same) else "a different " + " and ".join(
+        n for n, ok in zip(("scrollback", "screen", "cursor", "buffer"), same) if not ok)
+    print("  step %d: %s %.60r: %d bytes, baseline %d, from byte %d on; %s" % (i, step[0], step[1], len(b), len(a), at, what))
+    print("      baseline: %s" % clip(a[max(0, at - 100):at + 160]))
+    print("      new:      %s" % clip(b[max(0, at - 100):at + 160]))
+    for name, x, y in (("scrollback", sa[0], sb[0]), ("screen", sa[1], sb[1])):
+        if x == y:
+            continue
+        k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+        print("      %s row %d of %d, baseline %d:" % (name, k, len(y), len(x)))
+        print("        baseline: %s" % (vt.plain(x[k]) if k < len(x) else "(none)"))
+        print("        new:      %s" % (vt.plain(y[k]) if k < len(y) else "(none)"))
 
 
-def clip(f):
-    r = repr(bytes(f))[2:-1]
-    return r if len(r) < 600 else r[:600] + " …"
-
-
-def play(sc, port):
-    """one run of each binary at each size, side by side: {size: (baseline steps, new steps)}"""
-    out, threads = {}, []
-
-    def one(binary, size, slot):
-        raw = Run(binary, sc, size, port, slot).play(sc["steps"])
-        out[size, binary] = [frames(s, i == 0) for i, s in enumerate(raw)], sum(map(len, raw))
-
-    for i, size in enumerate(SIZES):
-        for j, binary in enumerate((BASE, OMC)):
-            threads.append(threading.Thread(target=one, args=(binary, size, "abcd"[2 * i + j])))
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    return out
+def compare(base, new, d, name, size):
+    """one scenario at one size; prints the verdict, returns whether it passed"""
+    sc, label = SCENARIOS[name], "%s %dx%d" % (name, *size)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    session = None
+    if sc.get("session"):
+        os.makedirs(d, exist_ok=True)
+        session = d + "/session.jsonl"
+        write_session(session, d + "/run/work", sc["session"])
+    start = time.monotonic()
+    a, b = (without_hello(Run(binary, sc, size, port, d + "/run", session).play(sc["steps"])) for binary in (base, new))
+    steps = [("start", "")] + sc["steps"] + [("quit", "clear"), ("quit", "")]
+    bad = [i for i in range(len(a)) if a[i] != b[i]]
+    total = sum(len(s[0]) for s in b)
+    print("%s %-28s %8d bytes, %.0f s" % ("DIFF" if bad else "ok  ", label, total, time.monotonic() - start))
+    for i in bad[:4]:
+        report(i, steps[i], a[i], b[i])
+    if len(bad) > 4:
+        print("  and %d more steps" % (len(bad) - 4))
+    return not bad
 
 
 def main():
+    base, new, d = sys.argv[1:4]
+    if len(sys.argv) > 5 and sys.argv[4] == "--one":
+        return 0 if compare(base, new, d, sys.argv[5], tuple(map(int, sys.argv[6].split("x")))) else 1
+    names = sys.argv[4:] or list(SCENARIOS)
+    for n in names:
+        if n not in SCENARIOS:
+            raise SystemExit("unknown scenario %s (%s)" % (n, ", ".join(SCENARIOS)))
+
+    def one(job):  # a process of its own: pty.fork and threads do not mix
+        i, (name, size) = job
+        return subprocess.run([sys.executable, "-I", __file__, base, new, "%s/%02d" % (d, i), "--one", name, "%dx%d" % size],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
     failed = 0
-    port = int(os.environ["BYTEDIFF_PORT"])
-    names = WANT or list(SCENARIOS)
-    for name in names:
-        sc = SCENARIOS[name]
-        base, new, total, bad = {z: [] for z in SIZES}, {z: [] for z in SIZES}, {}, {}
-        for run in range(MAX_RUNS):
-            got = play(sc, port)
-            for z in SIZES:
-                base[z].append(got[z, BASE][0])
-                new[z].append(got[z, OMC][0])
-                total[z] = got[z, OMC][1]
-                # each step on its own: what differs by timing in one step does not hide the next
-                bad[z] = [i for i in range(len(base[z][0])) if not any(not unseen(b[i], [a[i] for a in base[z]]) for b in new[z])]
-            if not any(bad.values()):
-                break
-        for size in SIZES:
-            label = "%s %dx%d" % (name, *size)
-            if not bad[size]:
-                print("ok   %-28s %7d bytes, %d run(s)" % (label, total[size], run + 1), flush=True)
-                continue
-            failed += 1
-            steps = [("start", "")] + sc["steps"] + [("quit", "")]
-            print("DIFF %s" % label)
-            for i in bad[size]:
-                print("  step %d: %s %.60r" % (i, steps[i][0], steps[i][1]))
-                seen = [a[i] for a in base[size]]
-                show(min((unseen(b[i], seen) for b in new[size]), key=len), seen)
+    jobs = [(n, z) for n in names for z in SIZES]
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("BYTEDIFF_JOBS", "3"))) as pool:
+        for r in pool.map(one, enumerate(jobs)):
+            failed += r.returncode != 0
+            sys.stdout.write(r.stdout)
             sys.stdout.flush()
+    print("%d of %d differ" % (failed, len(jobs)) if failed else "all %d the same, byte for byte" % len(jobs))
     return 1 if failed else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

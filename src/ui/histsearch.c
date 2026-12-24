@@ -401,9 +401,9 @@ static void hs_render(tui_component_t *c, int width, strvec_t *out) {
     char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down");
     char *ud = xasprintf("%s/%s", up, down), *ud_s = tui_fgs(NULL, TUI_TC_DIM, ud);
     char *nav = tui_fgs(NULL, TUI_TC_MUTED, " navigate");
-    char *enter = ui_key_hint("enter"), *enter_s = tui_fgs(NULL, TUI_TC_DIM, enter);
+    char *enter = tui_key_hint("enter"), *enter_s = tui_fgs(NULL, TUI_TC_DIM, enter);
     char *sel = tui_fgs(NULL, TUI_TC_MUTED, " select");
-    char *del = ui_key_hint("delete"), *del_s = tui_fgs(NULL, TUI_TC_DIM, del);
+    char *del = tui_key_hint("delete"), *del_s = tui_fgs(NULL, TUI_TC_DIM, del);
     char *dl = tui_fgs(NULL, TUI_TC_MUTED, " delete at end");
     char *cancel = ui_editor_key("tui.select.cancel"), *cancel_s = tui_fgs(NULL, TUI_TC_DIM, cancel);
     char *cn = tui_fgs(NULL, TUI_TC_MUTED, " cancel");

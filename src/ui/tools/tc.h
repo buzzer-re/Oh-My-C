@@ -13,6 +13,7 @@
 #include "core/json.h"
 #include "text/htmlform.h"
 #include "tui/lang.h"
+#include "tui/term/json.h"
 #include "tui/theme.h"
 
 typedef struct {
@@ -139,7 +140,6 @@ const char *tc_lang_icon(const char *lang);
 void tc_highlight(const char *code, const char *lang, strvec_t *out); /* plain lines when lang unknown */
 char *tc_pluralize(const char *label, int64_t n);
 char *tc_format_count(const char *label, int64_t n);
-char *tc_format_duration(int64_t ms);
 char *tc_expand_hint(void);                                   /* dim "⟦Ctrl+O: Expand⟧" */
 char *tc_more_items(int64_t n, const char *item);            /* "… N more items" */
 int tc_preview_window_rows(int term_rows);
@@ -172,15 +172,9 @@ char *tc_error_detail(const char *msg);                      /* "  msg" in error
 char *tc_empty_message(const char *msg);                     /* "⚠ msg" */
 char *tc_text_of(const json_t *content);                     /* first text block ("" none) */
 char *tc_json_inline(const json_t *args, int budget);         /* formatArgsInline */
-/* JsonLimits: levels of too-wide containers that open below the root's entries, rows at most, cells of a scalar */
-typedef struct {
-    int open, rows, scalar;
-} tc_json_limits_t;
-#define TC_COLLAPSED_JSON ((tc_json_limits_t){.open = 1, .rows = 6, .scalar = 60}) /* a collapsed tool's JSON body */
-#define TC_EXPANDED_JSON ((tc_json_limits_t){.open = 5, .rows = 200, .scalar = 2000}) /* expanded, and a tool's args */
-/* jsonRows: `v`'s tree rows (uncut to any width); the root's `i`/`__partialJson` keys left out when `hide_meta`;
- * *cut set when the row limit cut it */
-void tc_json_rows(const json_t *v, const tc_json_limits_t *lim, bool hide_meta, strvec_t *out, bool *cut);
+#define TC_COLLAPSED_JSON ((tui_json_limits_t){.open = 1, .rows = 6, .scalar = 60}) /* a collapsed tool's JSON body */
+#define TC_EXPANDED_JSON ((tui_json_limits_t){.open = 5, .rows = 200, .scalar = 2000}) /* expanded, and a tool's args */
+extern const char *const tc_meta_keys[]; /* argument keys that are not the call's own: `i`, `__partialJson` */
 void tc_push_wrapped(strvec_t *out, const char *s, int width);
 
 /* per-tool renderers (internal) */
@@ -198,7 +192,6 @@ void tc_todo(const tc_call_t *c, int width, strvec_t *out);
 void tc_generic(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
 void tc_mcp(const tc_call_t *c, int width, strvec_t *out);
-void tc_render_diff(const char *diff, const char *path, strvec_t *out);
 void tc_web_search(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out);

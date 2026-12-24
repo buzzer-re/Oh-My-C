@@ -226,7 +226,7 @@ static void sync_items(picker_t *p, bool refresh) {
         char *k = ui_editor_key("app.model.cycleForward");
         if (!*k) {
             free(k);
-            k = ui_key_hint("ctrl+p");
+            k = tui_key_hint("ctrl+p");
         }
         p->b->empty_text = xasprintf("  No quick roles in the %s cycle", k);
         free(k);
@@ -280,8 +280,8 @@ static void cycle_scope(picker_t *p, int delta) {
 
 static char *footer(const picker_t *p) {
     char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down");
-    char *enter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
-    char *tab = ui_key_hint("tab"), *left = ui_key_hint("left"), *right = ui_key_hint("right");
+    char *enter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
+    char *tab = tui_key_hint("tab"), *left = tui_key_hint("left"), *right = tui_key_hint("right");
     char *r;
     if (p->task_mode)
         r = xasprintf("%s/%s models \xc2\xb7 %s use for Task subagents \xc2\xb7 %s provider \xc2\xb7 type to search \xc2\xb7 %s close", up,
@@ -380,7 +380,7 @@ static void apply_now(ui_t *u, const ai_model_t *m, const char *level) {
     char *hint = ui_editor_key("app.model.select");
     if (!*hint) {
         free(hint);
-        hint = ui_key_hint("alt+m");
+        hint = tui_key_hint("alt+m");
     }
     char *msg = xasprintf("Session-only model: %s/%s. Use %s or /model for roles.", m->provider, m->id, hint);
     add_notice(u, "info", msg);

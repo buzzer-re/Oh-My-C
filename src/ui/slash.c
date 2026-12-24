@@ -401,7 +401,7 @@ void ui_slash_register(ui_t *u, tui_ac_default_t *ac) {
      * the prompt templates no earlier command (or alias) names (#rebuildSlashCommandAutocomplete) */
     for (size_t i = 0; i < slash_count(); i++) {
         const slash_cmd_t *c = slash_at(i);
-        char *d = slash_format_description(c->description, ui_key_hint);
+        char *d = slash_format_description(c->description, tui_key_hint);
         char *icon = command_icon(c->icon);
         tui_ac_default_add_command_icon(ac, c->name, d, icon);
         for (size_t k = 0; k < c->aliases.n; k++) tui_ac_default_add_alias(ac, c->name, c->aliases.v[k]);

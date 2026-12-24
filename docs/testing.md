@@ -28,6 +28,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_tui` | ANSI width/slicing, components, editor, keys, fuzzy, markdown, renderer; golden markdown/thinking/user-bubble captures from omp (`tests/tui/golden`) |
 | `test_native` | the native (Tern) backend against a fake terminal that applies every op strictly: omp's `test/native/{backend,screens}` cases, random edits with settles, evictions and lost frames (`test_native <seeds>` runs more), a 5,000-block transcript |
 | `test_host` | drawn rows as `rows` and `image` nodes, the terminal's symbol preset, and which renderer a terminal on a pty gets (`tui/host.c`) |
+| `test_node`, `test_paint` | the UI tree: patching, revisions, events; the painters and widgets of the built-in kinds against rows derived from omp's painters and the cases of its `test/{term,chrome,status,editor}` |
 | `test_chrome` | welcome banner and status band against omp captures (`tests/fixtures/chrome`) |
 | `test_toolcards` | tool card renderers against omp captures (`tests/fixtures/toolcards`) |
 | `test_planreview` | plan review overlay against an omp capture (`tests/fixtures/planreview`), section delete/undo feedback, annotations, option commit |
@@ -185,6 +186,7 @@ to `src/modes/acp.c` or to what tools report.
 |---|---|
 | `compare.sh start [cols rows]` / `keys` / `shot` / `diff` / `restart` / `replay <spec>` / `stop` | run omp and omc side by side in tmux against the mock with throwaway agent dirs and HOME (the user's `~/.omp` is never touched); send identical keys; capture plain and ANSI panes |
 | `celldiff.py a.ansi b.ansi [anchor]` | cell-level diff (glyph, fg, bg, attributes) of two captures |
+| `bytediff.sh <baseline omc> [scenario...]` | for a change that must not show: plays 14 scripted sessions at two sizes with the baseline and with `build/omc` and compares every byte each step writes, with nothing normalised; a step that differs also says whether the screen or the scrollback does (`vt.py`). Linux only: `detclock.c` (LD_PRELOAD) gives omc, what it spawns and the mock one clock that moves only when nothing can run, and lets omc's threads take turns, so load does not matter. About 90 s. `BYTEDIFF_ORDER=newest` and `BYTEDIFF_PACE=0.005` run other schedules |
 | `mksession.py spec.json cwd out.jsonl` | write an omp v3 session from a compact spec (`tests/tui/specs/*.json`), so `replay` renders identical transcripts and tool cards in both apps without running tools |
 | `mkgolden.py` | cut a region of an omp capture into a golden file |
 | `mock_mcp.py` | MCP server for MCP card checks |

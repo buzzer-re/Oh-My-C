@@ -327,7 +327,7 @@ static void generic_rows(const tc_call_t *c, int cw, const char *glyph, bool inl
         strvec_push_own(body, tc_fg(TUI_TC_DIM, "Args"));
         bool tr = false;
         strvec_t at = {0}; /* tree rows are cut to the width (omp fa91f73125) */
-        tc_json_rows(c->args, &TC_EXPANDED_JSON, true, &at, &tr);
+        tui_json_rows(c->args, &TC_EXPANDED_JSON, tc_meta_keys, &at, &tr);
         for (size_t i = 0; i < at.n; i++) strvec_push_own(body, tui_truncate_to_width(at.v[i], cw, NULL));
         strvec_free(&at);
         if (tr) strvec_push_own(body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
@@ -366,7 +366,7 @@ static void generic_rows(const tc_call_t *c, int cw, const char *glyph, bool inl
                 if (j) {
                     strvec_t tl = {0};
                     bool tr = false;
-                    tc_json_rows(j, c->expanded ? &TC_EXPANDED_JSON : &TC_COLLAPSED_JSON, false, &tl, &tr);
+                    tui_json_rows(j, c->expanded ? &TC_EXPANDED_JSON : &TC_COLLAPSED_JSON, NULL, &tl, &tr);
                     if (tl.n && !(c->expanded && tr)) {
                         for (size_t i = 0; i < tl.n; i++) strvec_push(body, tl.v[i]);
                         if (!c->expanded) strvec_push_own(body, tc_expand_hint());
@@ -456,7 +456,7 @@ void tc_mcp(const tc_call_t *c, int width, strvec_t *out) {
             strvec_push_own(&body, tc_fg(TUI_TC_DIM, "Args"));
             bool tr = false;
             strvec_t at = {0};
-            tc_json_rows(c->args, &TC_EXPANDED_JSON, true, &at, &tr);
+            tui_json_rows(c->args, &TC_EXPANDED_JSON, tc_meta_keys, &at, &tr);
             for (size_t i = 0; i < at.n; i++) strvec_push_own(&body, tui_truncate_to_width(at.v[i], cw, NULL));
             strvec_free(&at);
             if (tr) strvec_push_own(&body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
@@ -500,7 +500,7 @@ void tc_mcp(const tc_call_t *c, int width, strvec_t *out) {
             if (j) {
                 strvec_t tl = {0};
                 bool tr = false;
-                tc_json_rows(j, c->expanded ? &TC_EXPANDED_JSON : &TC_COLLAPSED_JSON, false, &tl, &tr);
+                tui_json_rows(j, c->expanded ? &TC_EXPANDED_JSON : &TC_COLLAPSED_JSON, NULL, &tl, &tr);
                 if (tl.n) {
                     /* tree rows are cut to the width: a wrapped row would restart left of its gutter */
                     for (size_t i = 0; i < tl.n; i++) strvec_push_own(&body, tui_truncate_to_width(tl.v[i], cw, NULL));

@@ -426,7 +426,7 @@ void dc_debug_open(ui_t *u) {
     l->on_cancel = on_cancel;
     l->ud = u;
     tui_container_add(&p->c, &l->base);
-    char *en = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+    char *en = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     char *hint = xasprintf("%s select \xc2\xb7 %s close", en, esc), *muted = tui_fgs(NULL, TUI_TC_MUTED, hint);
     tui_container_add(&p->c, &tui_text_new(muted, 0, 0)->base);
     free(en), free(esc), free(hint), free(muted);

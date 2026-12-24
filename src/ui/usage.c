@@ -1560,9 +1560,9 @@ static void dash_render(tui_component_t *c, int width, strvec_t *out) {
     } else checked = xstrdup("");
     char *scroll = max_scroll > 0 ? editor_keys2("tui.select.up", "tui.select.down") : NULL;
     char *sh = scroll ? xasprintf("%s scroll \xc2\xb7 ", scroll) : xstrdup("");
-    char *cancel = ui_editor_key("tui.select.cancel"), *enter = ui_key_hint("enter"), *hint;
+    char *cancel = ui_editor_key("tui.select.cancel"), *enter = tui_key_hint("enter"), *hint;
     if (d->detail) {
-        char *tabk = ui_key_hint("tab");
+        char *tabk = tui_key_hint("tab");
         hint = xasprintf("%sr refresh \xc2\xb7 %s overview \xc2\xb7 %s back", sh, tabk, cancel);
         free(tabk);
     }
@@ -1880,7 +1880,7 @@ static char *confirm_message(const json_t *a) {
                                 : xstrdup("1 saved reset");
     free(id);
     sb_t b = SB_INIT;
-    char *enter = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+    char *enter = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     sb_appendf(&b, "Press %s again to spend %s for %s (%s).", enter, subject, json_get_str(a, "label"), json_get_str(a, "providerLabel"));
     if (str_eq(json_get_str(credit, "program"), "juniper_tide")) sb_append(&b, " This resets Claude's 5h session limit only; weekly limits stay unchanged.");
     else if (json_len(json_get_arr(credit, "clears"))) {
@@ -1940,7 +1940,7 @@ static void rsel_render(tui_component_t *c, int width, strvec_t *out) {
         hint = S(TUI_TC_WARNING, o);
         free(m), free(o);
     } else {
-        char *ud = editor_keys2("tui.select.up", "tui.select.down"), *en = ui_key_hint("enter"), *ca = ui_editor_key("tui.select.cancel");
+        char *ud = editor_keys2("tui.select.up", "tui.select.down"), *en = tui_key_hint("enter"), *ca = ui_editor_key("tui.select.cancel");
         char *t = xasprintf("%s select \xc2\xb7 %s spend a reset \xc2\xb7 %s cancel", ud, en, ca);
         hint = S(TUI_TC_MUTED, t);
         free(ud), free(en), free(ca), free(t);

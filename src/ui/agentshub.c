@@ -820,7 +820,7 @@ static void status_row(hub_t *h, int width, strvec_t *out) {
     } else if (h->assign_agent >= 0) {
         const hagent_t *a = &h->agents.v[h->assign_agent];
         char *what = h->assign_property == P_MODEL ? xstrdup("model override") : xasprintf("%s model", PROP[h->assign_property]);
-        char *bn = tui_bold(a->name), *enter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
+        char *bn = tui_bold(a->name), *enter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
         char *x = xasprintf(" Picking %s for %s \xe2\x80\x94 %s assigns, %s cancels", what, bn, enter, cancel);
         t = S(TUI_TC_ACCENT, x);
         free(what), free(bn), free(enter), free(cancel), free(x);
@@ -1078,13 +1078,13 @@ static void render_body(hub_t *h, int width, int rows, strvec_t *out) {
 }
 
 static char *hints2(const char *a, const char *b) {
-    char *x = ui_key_hint(a), *y = ui_key_hint(b), *r = xasprintf("%s/%s", x, y);
+    char *x = tui_key_hint(a), *y = tui_key_hint(b), *r = xasprintf("%s/%s", x, y);
     free(x), free(y);
     return r;
 }
 
 static char *footer_hint(hub_t *h) {
-    char *enter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel"), *ud = hints2("up", "down"), *r;
+    char *enter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel"), *ud = hints2("up", "down"), *r;
     if (h->strip == ST_PATTERN) {
         const char *values = h->strip_property == P_MODEL ? "a model pattern" : "\"on\", \"off\", or a model pattern";
         r = xasprintf("Enter %s (role aliases like @smol and :level suffixes work; empty clears) \xc2\xb7 %s back", values, cancel);
@@ -1096,9 +1096,9 @@ static char *footer_hint(hub_t *h) {
     } else if (h->assign_agent >= 0) {
         r = xasprintf("%s pick \xc2\xb7 %s models \xc2\xb7 type to search \xc2\xb7 %s cancel", enter, ud, cancel);
     } else if (create_active(h)) {
-        char *tab = ui_key_hint("tab");
+        char *tab = tui_key_hint("tab");
         if (h->spec_id) {
-            char *rk = ui_key_hint("r");
+            char *rk = tui_key_hint("r");
             r = xasprintf("%s save \xc2\xb7 %s scope \xc2\xb7 %s regenerate \xc2\xb7 %s cancel", enter, tab, rk, cancel);
             free(rk);
         } else if (h->generating) r = xstrdup("Generating\xe2\x80\xa6");
@@ -1106,7 +1106,7 @@ static char *footer_hint(hub_t *h) {
             const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.message.followUp");
             sb_t g = SB_INIT;
             for (size_t i = 0; keys && i < keys->n; i++) {
-                char *k = ui_key_hint(keys->v[i]);
+                char *k = tui_key_hint(keys->v[i]);
                 sb_appendf(&g, "%s%s", i ? "/" : "", k);
                 free(k);
             }
@@ -1124,7 +1124,7 @@ static char *footer_hint(hub_t *h) {
         r = xasprintf("%s scopes \xc2\xb7 %s agents \xc2\xb7 %s close", ud, re, cancel);
         free(re);
     } else {
-        char *sp = ui_key_hint("space"), *cr = ui_key_hint("ctrl+r");
+        char *sp = tui_key_hint("space"), *cr = tui_key_hint("ctrl+r");
         r = xasprintf("%s configure \xc2\xb7 %s enable/disable \xc2\xb7 %s rows \xc2\xb7 type to search \xc2\xb7 %s reload \xc2\xb7 %s close", enter, sp, ud, cr, cancel);
         free(sp), free(cr);
     }

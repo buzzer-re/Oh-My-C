@@ -87,5 +87,11 @@ typedef struct {
 void tui_widget_define(const char *kind, const tui_widget_t *w);
 void tui_widget_define_role(const char *kind, const char *role, bool prefix, const tui_widget_t *w);
 const tui_widget_t *tui_widget_for(const tui_node_t *n);
+/* the other end of the selection raw keys made in an `editor` or `input` (UTF-16), -1: none. Both backends show it as the
+ * node's `anchor` prop, over the one the program set. */
+int64_t tui_field_anchor(const tui_node_t *n);
+/* ends it: a Tern terminal replaced text of `len` UTF-16 units in the field, or undid (-1). An edit of another text than the
+ * field has leaves it. */
+void tui_field_deselect(tui_node_t *n, int64_t len);
 
 #endif

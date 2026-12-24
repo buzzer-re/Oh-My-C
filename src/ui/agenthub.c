@@ -42,25 +42,6 @@ static char *bold_fg(tui_tc_t slot, const char *s) {
 
 /* ---------- formatting (pi-utils format.ts) ---------- */
 
-static char *fmt_duration(int64_t ms) {
-    if (ms <= 0) return xstrdup("0ms");
-    if (ms < 1000) return xasprintf("%lldms", (long long)ms);
-    if (ms < 60000) {
-        int64_t tenths = (ms + 50) / 100;
-        return tenths < 600 ? xasprintf("%.1fs", (double)tenths / 10.0) : xstrdup("1m");
-    }
-    if (ms < 3600000) {
-        int64_t m = ms / 60000, s = (ms % 60000) / 1000;
-        return s > 0 ? xasprintf("%lldm%llds", (long long)m, (long long)s) : xasprintf("%lldm", (long long)m);
-    }
-    if (ms < 86400000) {
-        int64_t h = ms / 3600000, m = (ms % 3600000) / 60000;
-        return m > 0 ? xasprintf("%lldh%lldm", (long long)h, (long long)m) : xasprintf("%lldh", (long long)h);
-    }
-    int64_t d = ms / 86400000, h = (ms % 86400000) / 3600000;
-    return h > 0 ? xasprintf("%lldd%lldh", (long long)d, (long long)h) : xasprintf("%lldd", (long long)d);
-}
-
 static char *fmt_age(int64_t secs) {
     if (!secs) return xstrdup("");
     int64_t mins = secs / 60, hours = mins / 60, days = hours / 24, weeks = days / 7, months = days / 30, years = days / 365;
@@ -143,7 +124,7 @@ static char *pad_to(const char *s, int w) {
 }
 
 static char *key_hints2(const char *a, const char *b) {
-    char *x = ui_key_hint(a), *y = ui_key_hint(b), *r = xasprintf("%s/%s", x, y);
+    char *x = tui_key_hint(a), *y = tui_key_hint(b), *r = xasprintf("%s/%s", x, y);
     free(x);
     free(y);
     return r;
@@ -823,7 +804,7 @@ static void hud_lines(ui_t *u, int columns, strvec_t *out, strvec_t *ids) {
     char *tt = xasprintf("%s%s", title, dc), *tt2 = trunc_w(tt, content);
     free(title), free(cnt), free(dc), free(tt);
     const strvec_t *hk = tui_keybindings_get(tui_keybindings_global(), "app.agents.hub");
-    char *key = hk && hk->n ? ui_key_hint(hk->v[0]) : NULL;
+    char *key = hk && hk->n ? tui_key_hint(hk->v[0]) : NULL;
     char *hint = key && *key ? S(TUI_TC_DIM, key) : xstrdup("");
     int gap = content - tui_visible_width(tt2) - tui_visible_width(hint);
     if (*hint && gap >= 2) {
@@ -1058,7 +1039,7 @@ static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
         strvec_free(&st);
     }
     {
-        char *esc = ui_key_hint("escape"), *ex = ui_key_hint("ctrl+o"), *jk = key_hints2("j", "k"), *gg = key_hints2("g", "shift+g");
+        char *esc = tui_key_hint("escape"), *ex = tui_key_hint("ctrl+o"), *jk = key_hints2("j", "k"), *gg = key_hints2("g", "shift+g");
         char *keys = xasprintf("%s:close  %s:expand  %s%s:scroll  %s:top/bottom", esc, ex, v->ed ? "empty input → " : "", jk, gg);
         char *hint;
         if (v->ed) {
@@ -1995,8 +1976,8 @@ static char *footer_agents(hub_t *h, bool narrow_details, int avail) {
         free(in);
     } else if (*ui_input_value(&h->agent_filter)) filter = xasprintf("/%s  ·  ", ui_input_value(&h->agent_filter));
     else filter = xstrdup("");
-    char *jk = key_hints2("j", "k"), *pg = key_hints2("pageUp", "pageDown"), *en = ui_key_hint("enter"), *t = ui_key_hint("t"),
-         *esc = ui_key_hint("escape"), *tab = ui_key_hint("tab"), *rx = key_hints2("r", "x"), *r = ui_key_hint("r"), *x = ui_key_hint("x");
+    char *jk = key_hints2("j", "k"), *pg = key_hints2("pageUp", "pageDown"), *en = tui_key_hint("enter"), *t = tui_key_hint("t"),
+         *esc = tui_key_hint("escape"), *tab = tui_key_hint("tab"), *rx = key_hints2("r", "x"), *r = tui_key_hint("r"), *x = tui_key_hint("x");
     char *s;
     if (narrow_details)
         s = xasprintf("%s1:agents  2:activity  %s:roster  %s:scroll  %s:open  %s:%s  %s:roster", filter, tab, pg, en, t, next, esc);
@@ -2112,8 +2093,8 @@ static void render_activity(hub_t *h, int width, strvec_t *out) {
     for (int i = 0; i < content; i++) strvec_push_own(out, hub_row(i < (int)body.n ? body.v[i] : "", width));
     strvec_free(&body);
     strvec_push_own(out, ui_box_divider(width));
-    char *jk = key_hints2("j", "k"), *en = ui_key_hint("enter"), *sp = ui_key_hint("space"), *f = ui_key_hint("f"), *s2 = ui_key_hint("s"),
-         *esc = ui_key_hint("escape");
+    char *jk = key_hints2("j", "k"), *en = tui_key_hint("enter"), *sp = tui_key_hint("space"), *f = tui_key_hint("f"), *s2 = tui_key_hint("s"),
+         *esc = tui_key_hint("escape");
     char *ft = xasprintf("1:agents  %s:select  %s:transcript  %s:follow  %s:filter  %s:scope  /:search  %s:close", jk, en, sp, f, s2, esc);
     char *fd = S(TUI_TC_DIM, ft);
     strvec_push_own(out, hub_row(fd, width));

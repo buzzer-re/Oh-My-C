@@ -1925,6 +1925,28 @@ static void test_widgets(void) {
     close_h(h);
 }
 
+/* a selection made with raw keys (the built-in widget) goes out as `anchor`, until the terminal edits or undoes */
+static void test_field_selection(void) {
+    h_t *h = open_h("field selection", (opt_t){0});
+    tui_node_t *n = N("editor", NULL, "{\"text\":\"h\u00e9llo\",\"cursor\":5}");
+    tui_node_set_handlers(n, &(tui_handlers_t){.on_event = edit_self});
+    tui_node_add(DOCK(h), n);
+    start(h, false);
+    tui_surface_focus(h->s, n);
+    static const char *const ENDS[] = {"\"ev\":\"edit\",\"from\":3,\"to\":3,\"text\":\"\",\"cursor\":3,\"len\":5", "\"ev\":\"undo\""};
+    for (size_t i = 0; i < ARRAY_LEN(ENDS); i++) {
+        tui_key_t left = {.kind = TUI_KEY_LEFT, .mods = TUI_MOD_SHIFT};
+        CHECK(tsp_backend_key(h->b, &left), "taken");
+        settle_down(h);
+        const json_t *anchor = json_get(doc_node(h->t.docs.v[0], "dock/0")->p, "anchor");
+        CHECK(json_is_num(anchor) && json_d2i(anchor->u.num.d) == 5, "the other end is sent");
+        event(&h->t, "{\"sf\":\"%s\",\"id\":\"dock/0\",%s}", h->t.docs.v[0]->id, ENDS[i]);
+        settle_down(h);
+        CHECK(!json_get(doc_node(h->t.docs.v[0], "dock/0")->p, "anchor"), "the terminal ended it");
+    }
+    close_h(h);
+}
+
 /* ---------- pages ---------- */
 
 /* the open surface of a mode, NULL without one */
@@ -2447,6 +2469,7 @@ int main(int argc, char **argv) {
     test_blobs_and_sheets();
     test_events();
     test_focus();
+    test_field_selection();
     test_widgets();
     test_screens();
     test_narrow();

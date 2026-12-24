@@ -1162,7 +1162,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         if ((v->query && *v->query) || v->all_projects) {
             m = S(TUI_TC_MUTED, "No matching sessions");
         } else {
-            char *k = ui_key_hint("tab");
+            char *k = tui_key_hint("tab");
             char *t = xasprintf("No sessions in current folder. Press %s to view all.", k);
             m = S(TUI_TC_MUTED, t);
             free(t);
@@ -1391,7 +1391,7 @@ static void delete_dialog_lines(sess_view_t *v, int width, strvec_t *out) {
         } else strvec_push_own(&body, xasprintf("   %s", OPTS[i]));
     }
     strvec_push(&body, "");
-    char *ud = ui_key_hint("up"), *dd = ui_key_hint("down"), *e = ui_key_hint("enter"), *esc = ui_key_hint("escape");
+    char *ud = tui_key_hint("up"), *dd = tui_key_hint("down"), *e = tui_key_hint("enter"), *esc = tui_key_hint("escape");
     char *h = xasprintf("%s/%s navigate  %s select  %s cancel", ud, dd, e, esc);
     strvec_push_own(&body, S(TUI_TC_DIM, h));
     strvec_push(&body, "");
@@ -1457,8 +1457,8 @@ static void sess_render(tui_component_t *c, int width, strvec_t *out) {
     int target = rows - 4;
     while ((int)lines.n > target) free(lines.v[--lines.n]);
     while ((int)lines.n < target) strvec_push_own(&lines, ui_box_row("", width));
-    char *e = ui_key_hint("enter"), *tab = ui_key_hint("tab"), *esc = ui_key_hint("escape");
-    char *dk = ui_editor_keys("app.session.delete"), *f2 = ui_key_hint("f2");
+    char *e = tui_key_hint("enter"), *tab = tui_key_hint("tab"), *esc = tui_key_hint("escape");
+    char *dk = ui_editor_keys("app.session.delete"), *f2 = tui_key_hint("f2");
     char *del = *dk ? xasprintf("%s delete \xc2\xb7 ", dk) : xstrdup("");
     const session_info_t *cur = v->vis.n ? &v->all.v[v->vis.v[v->sel]] : NULL;
     bool unpin = cur && is_pinned(v, cur->id);

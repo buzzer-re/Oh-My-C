@@ -4,6 +4,7 @@
 #include "tui/mdstream.h"
 #include "tui/native/icons.h"
 #include "tui/native/measure.h"
+#include "tui/paint.h"
 
 /* scroll steps sent for one change of a scroll request at most */
 #define MAX_SCROLL_STEPS 64
@@ -685,6 +686,10 @@ static wprops_t wire_props(tsp_recon_t *r, rec_t *rec) {
             else if (held < text->u.str.len) wprop_put(&out, "text", json_strn(text->u.str.s, held));
             free(closed);
         }
+    }
+    if (strcmp(kind, "editor") == 0 || strcmp(kind, "input") == 0) {
+        int64_t at = tui_field_anchor(node); /* selected with raw keys */
+        if (at >= 0) wprop_put(&out, "anchor", json_int(at));
     }
     const rec_t *kid;
     if (overlay && !wprop_find(&out, "end") && (kid = kid_keyed(rec, "end"))) wprop_put(&out, "end", json_str(kid->id));

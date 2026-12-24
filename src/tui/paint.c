@@ -69,6 +69,11 @@ tui_painter_fn tui_painter_for(const tui_node_t *n) {
     return p ? p->fn : NULL;
 }
 
+tui_painter_fn pt_kind_painter(const char *kind) {
+    const painter_t *p = hmap_get(&g_painters.kinds, kind);
+    return p ? p->fn : NULL;
+}
+
 void tui_widget_define(const char *kind, const tui_widget_t *w) { tui_widget_define_role(kind, NULL, false, w); }
 
 void tui_widget_define_role(const char *kind, const char *role, bool prefix, const tui_widget_t *w) {

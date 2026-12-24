@@ -633,7 +633,7 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     } else {
         char *caption = NULL;
         if (nblocks) {
-            char *kr = ui_key_hint("right");
+            char *kr = tui_key_hint("right");
             caption = xasprintf("%zu block%s %s", nblocks, nblocks == 1 ? "" : "s", kr);
             free(kr);
         }
@@ -653,7 +653,7 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     } else {
         char *pos = c->targets.n ? xasprintf("%zu/%zu  ", c->selected + 1, c->targets.n) : xstrdup("");
         char *kx = ui_editor_key("app.tools.expand");
-        if (!*kx) free(kx), kx = ui_key_hint("ctrl+o");
+        if (!*kx) free(kx), kx = tui_key_hint("ctrl+o");
         hint = xasprintf("%s\xe2\x86\x91/\xe2\x86\x93 step  %s\xe2\x8f\x8e copy  %s%s expand  \xe2\x8e\x8b close", pos,
                          nblocks ? "\xe2\x86\x92 blocks  " : "", c->truncated ? "a earlier turns  " : "", kx);
         free(pos), free(kx);

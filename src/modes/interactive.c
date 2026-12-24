@@ -4230,7 +4230,7 @@ static char *expand_key_label(void) {
     char *k = ui_editor_key("app.tools.expand");
     if (!*k) {
         free(k);
-        k = ui_key_hint("ctrl+o");
+        k = tui_key_hint("ctrl+o");
     }
     return k;
 }
@@ -4467,7 +4467,7 @@ static char *action_keys_hint(const char *action) {
     const strvec_t *v = tui_keybindings_get(tui_keybindings_global(), action);
     sb_t b = SB_INIT;
     for (size_t i = 0; v && i < v->n; i++) {
-        char *h = ui_key_hint(v->v[i]);
+        char *h = tui_key_hint(v->v[i]);
         sb_appendf(&b, "%s%s", i ? "/" : "", h);
         free(h);
     }

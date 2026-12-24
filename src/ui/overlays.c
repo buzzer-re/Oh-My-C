@@ -161,7 +161,7 @@ static char *hk_keys(const char *const *keys, size_t n) {
     sb_t b = SB_INIT;
     sb_putc(&b, '`');
     for (size_t i = 0; i < n; i++) {
-        char *h = ui_key_hint(keys[i]);
+        char *h = tui_key_hint(keys[i]);
         sb_appendf(&b, "%s%s", i ? "/" : "", h);
         free(h);
     }
@@ -196,7 +196,7 @@ char *ui_hotkeys_markdown(void) {
     sb_t b = SB_INIT;
     const char *act_;
     tui_keybindings_t *kb = tui_keybindings_global();
-    char *up = ui_key_hint("up");
+    char *up = tui_key_hint("up");
     sb_append(&b, "**Navigation**\n| Key | Action |\n|-----|--------|\n");
     char *nav = xasprintf("Move cursor / browse history (%s when empty)", up);
     act_ = nav;

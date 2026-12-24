@@ -224,31 +224,6 @@ static bool token_cp(uint32_t c) {
     return true;
 }
 
-/* pi-utils formatDuration */
-static char *fmt_duration(double ms) {
-    const double SEC = 1000, MIN = 60000, HOUR = 3600000, DAY = 86400000;
-    if (!isfinite(ms) || ms <= 0) return xstrdup("0ms");
-    if (ms < SEC) return xasprintf("%.0fms", floor(ms));
-    if (ms < MIN) {
-        double tenths = round(ms / 100);
-        if (tenths >= 600) return xstrdup("1m");
-        char *f = js_to_fixed(tenths / 10, 1);
-        char *r = xasprintf("%ss", f);
-        free(f);
-        return r;
-    }
-    if (ms < HOUR) {
-        long mins = (long)floor(ms / MIN), secs = (long)floor(fmod(ms, MIN) / SEC);
-        return secs > 0 ? xasprintf("%ldm%lds", mins, secs) : xasprintf("%ldm", mins);
-    }
-    if (ms < DAY) {
-        long h = (long)floor(ms / HOUR), mins = (long)floor(fmod(ms, HOUR) / MIN);
-        return mins > 0 ? xasprintf("%ldh%ldm", h, mins) : xasprintf("%ldh", h);
-    }
-    long days = (long)floor(ms / DAY), h = (long)floor(fmod(ms, DAY) / HOUR);
-    return h > 0 ? xasprintf("%ldd%ldh", days, h) : xasprintf("%ldd", days);
-}
-
 static double now_ms_f(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);

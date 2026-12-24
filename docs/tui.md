@@ -29,11 +29,31 @@ composited over the viewport, anchored bottom, center or top, take focus, and re
 focus when hidden. Basic components are in `components.c` (Text, TruncatedText, Box, Spacer,
 Loader, SelectList). The multi-line editor is in `editor.c`.
 
+### UI tree and painters (`node.h`, `paint.h`, `term/`)
+
+The UI is a tree of nodes, each a Tern Surface Protocol kind (`col`, `text`, `md`, `tool`, `picker`, ...) or `canvas`, with
+JSON props and children, in three regions: `main` (the transcript), `dock` (what stays under it) and `layer` (overlays). It
+is a port of omp's `packages/tui/src/node.ts` and `term/`.
+
+- `node.c`: omp's nodes are reactive; here a component describes itself again and `tui_node_patch()` folds that into the
+  retained tree, so nodes keep their identity and only what differs gets a new revision.
+- **`canvas` is the bridge.** Every component of the interactive UI is mounted as a canvas node that calls its render
+  function (`render.c`, "the surface"): the root's children before the transcript and the transcript's own children in
+  `main`, the rest in `dock`, each overlay in `layer`. The renderer draws the frame from those nodes. A component with a
+  `version` callback is not rendered again while its number stays the same. A transcript block is settled once final.
+- `paint.c`: a painter turns a node into a block of rows with cursor, mouse targets and stable leading rows. Blocks are cached
+  per node and size, and painted again when the subtree or an input the painter read (clock, focus, pointer, motion)
+  changed. A painter is registered for a kind or for a role of it (`tui_painter_define_role`), like a CSS class.
+- `term/`: the painters and the input ("widgets") of the built-in kinds, one file per omp file. A widget changes nothing itself:
+  it sends the events a Tern terminal would send. A picker with a look of its own names it in `term.look` and registers
+  a painter for the kind `picker:<look>`. Nothing mounts these kinds yet: components move from canvas to them one by one.
+  `math`, `media`, `attachment`, `effort`, `shell` and `el` have no terminal painter, in omp neither; painting one aborts.
+
 ### Differential renderer
 
 `tui_run()` owns the loop. Each frame:
 
-1. renders the root container's lines at the terminal width and composites the overlays;
+1. paints the nodes of the `main` and `dock` regions at the terminal width and composites the overlays;
 2. appends `\x1b[0m\x1b]8;;\x07` to every line so styles and hyperlinks never bleed;
 3. truncates over-wide lines;
 4. compares against the previous frame and rewrites only the changed lines, wrapped in synchronized
@@ -503,6 +523,8 @@ duration countdown. Loop mode wins over goal continuations.
    - `tests/fixtures/chrome/` (welcome, status band) are checked by `tests/test_chrome.c`;
    - `tests/fixtures/toolcards/` are checked by `tests/test_toolcards.c`.
    These run in `make test`, without omp installed.
+3. **Byte comparison** `tests/tui/bytediff.sh <other omc>`, for changes that must not show: both binaries play the same
+   sessions and every byte they write has to be the same (see [testing.md](testing.md)).
 
 Treat any visible difference from omp as a bug. When omp is updated, re-run the harness against
 the new version and refresh the captures. See [testing.md](testing.md).

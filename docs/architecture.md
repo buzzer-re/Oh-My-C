@@ -233,6 +233,9 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | omc | omp counterpart |
 |---|---|
 | `tui/render.c` | `tui/src/tui.ts` (component tree, differential renderer, overlays) |
+| `tui/node.c` | `tui/src/{node,surface,children,dispatch,events}.ts` |
+| `tui/paint.c`, `tui/term/*.c` | `tui/src/term/paint.ts`, `term/widgets.ts`, `term/painters/*`, `term/widgets/*` (`w_editor.c`, `prefs_model.c` and `w_prefs.c` are `widgets/editor.ts`, `painters/prefs-model.ts` and `widgets/prefs.ts`; other widgets sit beside their painter) |
+| `tui/diff.c`, `tui/keyhint.c` | `tui/src/text/diff.ts`, `tui/src/theme/keys.ts` |
 | `tui/term.c`, `keys.c` | `terminal.ts`, `keys.ts`, `stdin-buffer.ts`, `keybindings.ts` |
 | `tui/native/apc.c`, `connection.c`, `blobs.c` | `tui/src/native/{apc,connection,blobs}.ts`, `tui/src/driver/input/tsp.ts`; the hello probe in `tui/term.c` is `driver/process/terminal-input.ts` and `driver/mux/tmux.ts` |
 | `tui/host.c` | `tui/src/host.ts`, `coding-agent/src/utils/hibernation-wake.ts` |

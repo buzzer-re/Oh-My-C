@@ -35,7 +35,7 @@ static char *close_key(bool fullscreen) {
     char *k = ui_editor_key(fullscreen ? "tui.select.cancel" : "app.interrupt");
     if (*k) return k;
     free(k);
-    return ui_key_hint("escape");
+    return tui_key_hint("escape");
 }
 
 /* the report box at `width`, cut to `cap` rows (< 0: uncapped) */

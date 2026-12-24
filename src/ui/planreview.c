@@ -1322,10 +1322,10 @@ static void option_lines(ui_plan_review_t *p, strvec_t *out) {
     }
 }
 
-static char *khint(const char *key) { return ui_key_hint(key); }
+static char *khint(const char *key) { return tui_key_hint(key); }
 
 static char *khints(const char *a, const char *b) {
-    char *x = ui_key_hint(a), *y = ui_key_hint(b), *r = xasprintf("%s/%s", x, y);
+    char *x = tui_key_hint(a), *y = tui_key_hint(b), *r = xasprintf("%s/%s", x, y);
     free(x);
     free(y);
     return r;
@@ -2078,7 +2078,7 @@ static void hc_render(tui_component_t *c, int width, strvec_t *out) {
     }
     strvec_push_own(out, ui_box_row("", width));
     char *ud = xasprintf("%s/%s", tui_sym("key.up"), tui_sym("key.down"));
-    char *en = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+    char *en = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     char *hint = xasprintf("%s navigate  %s select  %s cancel", ud, en, esc);
     char *dh = tui_fgs(NULL, TUI_TC_DIM, hint);
     strvec_push_own(out, ui_box_row(dh, width));
@@ -2212,10 +2212,10 @@ static void he_render(tui_component_t *c, int width, strvec_t *out) {
     h->ed->base.focused = h->base.focused;
     tui_component_render(&h->ed->base, inner, &body);
     strvec_push(&body, ""); /* spaceAfterControl */
-    char *fu1 = ui_key_hint("ctrl+q"), *fu2 = ui_key_hint("ctrl+enter");
+    char *fu1 = tui_key_hint("ctrl+q"), *fu2 = tui_key_hint("ctrl+enter");
     char *intr = ui_editor_key("app.interrupt"), *ext = ui_editor_key("app.editor.external");
-    if (!*intr) free(intr), intr = ui_key_hint("escape");
-    if (!*ext) free(ext), ext = ui_key_hint("ctrl+g");
+    if (!*intr) free(intr), intr = tui_key_hint("escape");
+    if (!*ext) free(ext), ext = tui_key_hint("ctrl+g");
     char *hint = xasprintf("%s/%s submit  %s cancel  %s external editor", fu1, fu2, intr, ext);
     strvec_push_own(&body, tui_fgs(NULL, TUI_TC_DIM, hint)); /* formTheme.hint */
     strvec_push(&body, "");

@@ -452,6 +452,9 @@ static void on_node_event(tsp_backend_t *b, const json_t *e) {
         ev.key = key;
         uint64_t stamp = route_begin(b);
         tui_node_ref(n);
+        /* a caret move or replacement by the terminal ends a selection made with keys, even when neither changed */
+        if ((ev.type == TUI_EV_EDIT || ev.type == TUI_EV_UNDO) && (!strcmp(tui_node_kind(n), "editor") || !strcmp(tui_node_kind(n), "input")))
+            tui_field_deselect(n, ev.type == TUI_EV_UNDO ? -1 : ev.len);
         bool taken = tui_node_bubble(n, &ev);
         if (!taken && ev.type == TUI_EV_FOCUS) take_focus(b, n);
         if (!taken && ev.type == TUI_EV_ACTION) LOGD("TSP: unhandled node action sf=%s id=%s act=%s", b->id, id, ev.act ? ev.act : "");

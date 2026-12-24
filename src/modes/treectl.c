@@ -144,7 +144,7 @@ static void navigate(ui_t *u, bool summarize, const char *custom) {
     g.running = true;
     iq_hold(u, true);
     char *esc = ui_editor_key("app.interrupt");
-    if (!*esc) free(esc), esc = ui_key_hint("escape");
+    if (!*esc) free(esc), esc = tui_key_hint("escape");
     char *msg = xasprintf("Summarizing branch... (%s to cancel)", esc);
     ui_working_set_message(u, msg);
     ui_working_start(u);
