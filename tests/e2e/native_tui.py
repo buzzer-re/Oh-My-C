@@ -150,10 +150,11 @@ def session():
     r.expect(r.t.live().mode == "inline", "the page is still up")
     r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "overlay", "anchor": "bottom", "modal": True, "role": "omp.app.screen"}}})
     r.do({"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
-    # a width change: the settled transcript follows once the size is quiet
+    # a width change is the terminal's affair: the transcript has no rows cut to a width, and is not sent again
+    r.expect(not [n for n in r.region("main") if n["k"] == "rows"], "a canvas in main: %s" % r.region("main"))
+    frames = len(r.sent("f"))
     r.do({"resize": [70, 30]}, {"sleep": 0.3}, {"wait": {"idle": 0.4}})
-    widths = [len(re.sub(r"\x1b\[[0-9;]*m", "", l)) for n in r.region("main") if not n["p"].get("hidden") for l in n["p"].get("lines", [])]
-    r.expect(max(widths) == 59, "main is %d wide after the resize" % max(widths))
+    r.expect("omp.assistant" not in json.dumps(r.sent("f")[frames:]), "the transcript was sent again: %s" % r.sent("f")[frames:])
     r.say("say:after the resize", "after the resize")
     titles = re.findall(r"\x1b\]0;(.*?)\x1b\\", r.t.grid.decode())
     r.expect(titles and all("π" not in x for x in titles), "titles %s" % titles)
