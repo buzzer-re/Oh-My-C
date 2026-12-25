@@ -1356,6 +1356,28 @@ static void add_job_block(ui_t *u, const json_t *m, const char *level, const cha
 
 void ui_async_notify(ui_t *u, const json_t *m) { add_job_block(u, m, "reports", "reports"); }
 
+/* nativeTaskJobToast: the task's own card shows how its agents ended, so a Tern terminal only hears that they did */
+static bool task_job_toast(ui_t *u, const json_t *m) {
+    const json_t *jobs = json_get_arr(json_get_obj(m, "details"), "jobs"), *j;
+    if (!tui_native_rendering() || !str_eq(json_get_str(m, "customType"), "async-result") || !json_len(jobs)) return false;
+    json_arr_foreach(jobs, i, j)
+        if (!str_eq(json_get_str(j, "type"), "task")) return false;
+    char *t;
+    if (json_len(jobs) > 1) {
+        t = xasprintf("%zu background tasks completed", json_len(jobs));
+    } else {
+        j = json_at(jobs, 0);
+        const char *label = json_get_str(j, "label") ? json_get_str(j, "label") : json_get_str(j, "jobId");
+        char *name = msg_trim(label ? label : ""), *took = json_get(j, "durationMs") ? fmt_duration(json_get_int(j, "durationMs", 0)) : NULL;
+        t = xasprintf("Background task %s completed%s%s", *name ? name : "task", took ? " \xc2\xb7 " : "", took ? took : "");
+        free(name);
+        free(took);
+    }
+    add_notice(u, "hint", t);
+    free(t);
+    return true;
+}
+
 void ui_async_result(ui_t *u, const json_t *m) {
     if (str_eq(json_get_str(m, "customType"), "async-notify")) {
         /* the job output that woke the open wait card joins it; else its own block, which closes the card */
@@ -1368,6 +1390,11 @@ void ui_async_result(ui_t *u, const json_t *m) {
     if (!str_eq(json_get_str(m, "customType"), "async-result") || !json_len(json_get_arr(json_get_obj(m, "details"), "jobs"))) return;
     toolcard_wait_close(u);
     add_job_block(u, m, "jobs", "jobs");
+}
+
+void ui_async_delivered(ui_t *u, const json_t *m) {
+    if (task_job_toast(u, m)) toolcard_wait_close(u);
+    else ui_async_result(u, m);
 }
 
 /* ---------- usage lines (display.usage.*, usage-row.ts) ---------- */

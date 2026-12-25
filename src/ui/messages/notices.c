@@ -262,7 +262,10 @@ tui_node_t *msg_notice_view(msgview_t *v) {
     }
     if (!strcmp(v->level, "done")) { /* successLineView */
         char *line = xasprintf("%s %s", tui_sym("status.success"), v->text);
-        tui_node_t *text = msg_spans(NULL, NULL, "omp.done", msg_span(NULL, line, "accent"));
+        tui_node_t *text = msg_spans(NULL, NULL, NULL, msg_span(NULL, line, "accent"));
+        json_t *term = json_obj();
+        json_set_str(term, "role", "omp.done"); /* its look; omp sends no role */
+        tui_node_set(text, "term", term);
         tui_node_set_str(text, "wrap", "word");
         free(line);
         return text;

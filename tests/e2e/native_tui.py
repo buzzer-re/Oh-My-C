@@ -37,7 +37,7 @@ def png(w, h):
 class Run:
     """omc in a fresh home, agent and work directory, started from a shell"""
 
-    def __init__(self, name, *args, config="setupVersion: 3\n", env=None, tern=True, again=None, **mock):
+    def __init__(self, name, *args, config="setupVersion: 3\n", env=None, tern=True, again=None, marker=None, **mock):
         self.dir = os.path.join(SCRATCH, name)
         if not again:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -45,6 +45,8 @@ class Run:
             with open(MODELS) as f, open(self.path("agent/models.yml"), "w") as g:
                 g.write(f.read().replace("- id: mock-1\n", "- id: mock-1\n        input: [text, image]\n", 1))
             with open(self.path("agent/config.yml"), "w") as f: f.write(CONFIG + config)
+            if marker:
+                with open(self.path("agent/last-changelog-version"), "w") as f: f.write(marker)
         e = tern_env()
         if not tern: e.update(TERM="xterm-256color", TERM_PROGRAM="other")
         if not tern: e.pop("KITTY_WINDOW_ID")
@@ -163,6 +165,12 @@ def act(what, where, n=0, **more):
     return {"event": dict({"ev": "action", "act": what}, **more), "node": where}
 
 
+def lines(r, place): return [l for n in r.region(place) for l in n["p"].get("lines", [])]
+
+
+def plain(line): return re.sub(r"\x1b\[[0-9;]*m", "", line)
+
+
 def roles(r): return [n["p"].get("role") or n["k"] for n in r.region("main")]
 
 
@@ -244,6 +252,29 @@ def concise():
     r.expect("omp.compact" not in roles(r), "expanded: %s" % roles(r))
     r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.5}})
     r.expect(roles(r) == before, "folded again: %s, before %s" % (roles(r), before))
+    r.quit()
+
+
+@case
+def reports():
+    """the release notes of an upgrade, the debug tools' output, a finished background task"""
+    r = Run("reports", marker="18.13.0")
+    r.ready()
+    r.do({"wait": {"node": {"k": "card", "role": "omp.changelog"}, "idle": 0.3}})
+    main = r.region("main")
+    notes = next(n for n in main if n["p"].get("role") == "omp.changelog")
+    nodes = r.t.live().doc.nodes
+    r.expect(main.index(notes) == 3 and "releases" in notes["p"]["meta"] and
+             [nodes[i]["p"]["head"][0]["t"] for i in notes["c"]] == ["Added", "Changed", "Fixed"] and all(nodes[i]["p"]["collapsed"] for i in notes["c"]),
+             "release notes %s" % notes)
+    r.do({"paste": "/debug"}, {"wait": {"text": "/debug"}}, {"key": "enter"}, {"wait": {"text": "View: system info", "idle": 0.3}})
+    tools = [l for l in map(plain, lines(r, "dock")) if ": " in l]
+    at = [next(i for i, l in enumerate(tools) if name in l) for name in ("Open: artifact folder", "View: system info")]
+    for _ in range(at[1] - at[0]): r.do({"key": "down"}, {"sleep": 0.1})
+    r.do({"key": "enter"}, {"wait": {"text": "System Information", "idle": 0.4}})
+    block = r.region("main")[-1]
+    kids = [nodes[i] for i in block["c"]] if block["id"] in nodes else []
+    r.expect(block["k"] == "col" and [k["p"].get("hidden", False) for k in kids] == [True, False, True], "system info: %s %s" % (block, kids))
     r.quit()
 
 

@@ -286,6 +286,7 @@ char *ui_segment_track(const char *const *labels, size_t n, int active);
 size_t ui_segment_palette(size_t n, int *out);
 /* `• Background job completed …` rows for a delivered async-result prompt (no-op for other messages) */
 void ui_async_result(ui_t *u, const json_t *msg);
+void ui_async_delivered(ui_t *u, const json_t *msg); /* the same as it arrives: finished tasks are a toast in a Tern terminal */
 void ui_retry_recovered(ui_t *u, const char *notes); /* "\n"-separated notes for the failed attempts */
 void ui_retry_failed(ui_t *u, int attempts, const char *final_error, const char *error);
 /* auto_retry_end failure that supersedes nothing (a classifier refusal with no model left to walk to) */

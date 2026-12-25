@@ -13,6 +13,7 @@
 #include "config/settings.h"
 #include "core/fs.h"
 #include "session/dump.h"
+#include "ui/messages/messages.h"
 
 #include <ctype.h>
 
@@ -233,10 +234,46 @@ static char *bold_commands(const char *s) {
     return sb_detach(&b);
 }
 
+/* StartupChangelog (transcript/messages/changelog.tsx): a Tern terminal gets a section per category, which it folds
+ * itself; all are closed in a summary, only the long tail of fixes otherwise */
+static tui_node_t *whats_new_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    const changelog_startup_t *s = &g_startup;
+    tui_node_t *card = msg_node(NULL, "card", NULL, "omp.changelog");
+    tui_node_set_str(card, "icon", "newspaper");
+    tui_node_set_str(card, "head", "What's New");
+    char *meta = s->selected > 1 ? xasprintf("v%s \xc2\xb7 %d releases", s->latest, s->selected) : xasprintf("v%s", s->latest);
+    tui_node_set_str(card, "meta", meta);
+    free(meta);
+    bool summary = str_eq(changelog_mode(), "summary");
+    size_t *order = changelog_startup_order(s);
+    for (size_t i = 0; i < s->categories.n; i++) {
+        const char *name = s->categories.v[order[i]];
+        char *count = xasprintf(" %d", s->counts.v[order[i]]);
+        tui_node_t *sec = msg_node(card, "section", name, NULL);
+        tui_node_set(sec, "head", msg_span(msg_span(NULL, name, NULL), count, "dim"));
+        tui_node_set_bool(sec, "collapsible", true);
+        tui_node_set_bool(sec, "collapsed", summary || (!strcmp(name, "Fixed") && s->categories.n > 1));
+        msg_md(sec, NULL, s->items.v[order[i]]);
+        free(count);
+    }
+    free(order);
+    if (!s->categories.n) {
+        char *md = str_trim(s->markdown ? s->markdown : "");
+        msg_md(card, NULL, md);
+        free(md);
+    }
+    return card;
+}
+
+static uint64_t whats_new_version(tui_component_t *c, int width) { return tui_native_rendering(); } /* in cells: drawn each time */
+
 void xc_whats_new(ui_t *u, tui_container_t *root) {
     if (!g_startup_set || settings_bool("startup.quiet", false)) return;
     const char *mode = changelog_mode();
     if (str_eq(mode, "hidden")) return;
+    root->base.describe = whats_new_describe;
+    root->base.version = whats_new_version;
     tui_container_add(root, border_new());
     char *f = fg(TUI_TC_ACCENT, "What's New"), *t = tui_bold(f);
     tui_container_add(root, &tui_text_new(t, 1, 0)->base);

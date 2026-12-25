@@ -355,7 +355,7 @@ static void ui_apply_event(void *ud) {
         iq_user_message_start(u, e->msg);
         break;
     case AGENT_EV_MESSAGE_END:
-        if (str_eq(json_get_str(e->msg, "role"), "user")) ui_async_result(u, e->msg);
+        if (str_eq(json_get_str(e->msg, "role"), "user")) ui_async_delivered(u, e->msg);
         if (str_eq(json_get_str(e->msg, "role"), "assistant")) {
             ui_apply_partial(u);
             release_intent_after_reply(u, e->msg);
@@ -1217,7 +1217,7 @@ static void job_wake_cb(void *ud) {
     if (u->wake_suppressed) { /* the user stopped waiting: fold the results in without a turn */
         json_t *m = app_fold_job_results(u->app);
         if (m) {
-            ui_async_result(u, m);
+            ui_async_delivered(u, m);
             json_free(m);
             tui_request_render(u->tui);
         }
@@ -1364,7 +1364,7 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
      * ahead of the message, instead of starting a turn of its own after it */
     json_t *held = app_fold_job_results(u->app);
     if (held) {
-        ui_async_result(u, held);
+        ui_async_delivered(u, held);
         json_free(held);
     }
     /* session.prompt expands file commands and prompt templates (drawn expanded, like the transcript row
@@ -5229,7 +5229,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
         app_enter_plan_mode(a, NULL, true);
         char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
-        add_notice(&u, "info", m);
+        add_notice(&u, "state", m);
         free(m);
     }
     ix_view_subscribe(&u, a, true);
