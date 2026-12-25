@@ -20,6 +20,7 @@ void tc_web_init(void);
 void tc_forge_init(void);
 void tc_task_init(void);
 void tc_wait_init(void);
+void tc_irc_init(void);
 void tc_ask_init(void);
 
 /* ---------- presenters ---------- */
@@ -36,7 +37,15 @@ char *tc_abs_href(const char *path);                         /* fileHref: the `f
 tui_node_t *tc_file_row(const char *key, const char *path, int64_t count, const char *title);
 json_t *tc_lines_json(const strvec_t *lines);                /* an array of strings */
 
+/* A message from another agent as a card (`omp.irc.incoming`). `ts`: when it was sent, 0 unknown; a terminal shows `age`, the text
+ * its host formatted when the message came (NULL: none), and Tern counts from `ts`. */
+tui_node_t *tc_irc_card(const char *from, const char *body, int64_t ts, bool reply, const char *age, bool expanded);
+
 /* ---------- looks ---------- */
+
+/* the messages a `wait` of an older session returned: [{from, body, ts, replyTo}], two lines of each while collapsed */
+void tc_irc_rows(const json_t *messages, bool expanded, int width, strvec_t *out);
+
 
 /* a `tool` node as a look reads it */
 typedef struct {

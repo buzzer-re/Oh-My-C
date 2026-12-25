@@ -38,6 +38,7 @@ typedef struct {
     bool args_complete;   /* arguments are final (omp argsComplete); false while a write/edit body streams */
     bool frozen;          /* renderContext.frozen: a live Task row is a dimmed snapshot, not in flight */
     bool unregistered;    /* the session has no such tool (hasBuiltInTool false): the generic card draws it */
+    const char *open_job; /* wait: the job whose output its card shows (its tile clicked), NULL: none */
     const json_t *run;    /* wait: the run the card stands for ({waits, earlierMs, reports}), NULL for a lone wait */
     bool nested;          /* a tool command inside a bash frame: the generic card draws bare (defaultCardRows, `inline`) */
     int exit_code;        /* of a nested command */
@@ -211,9 +212,6 @@ void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *
 void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out);
 void tc_eval(const tc_call_t *c, int width, strvec_t *out);
-void tc_wait(const tc_call_t *c, int width, strvec_t *out);
-/* a parent-agent IRC steer as an incoming IRC card (buildParentIrcMessageCard) */
-void tc_irc_incoming_card(const char *from, const char *body, const char *age, bool expanded, int width, strvec_t *out);
 
 /* grouped-file-output helpers (tc_search.c) */
 char *tc_scoped_subject(const char *subject, const char *scope); /* formatScopedSubject; NULL when both are absent */

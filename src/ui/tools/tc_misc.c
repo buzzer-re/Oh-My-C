@@ -54,7 +54,7 @@ bool tc_wants_tick(const char *name) {
 
 bool tc_unconverted(const tc_call_t *c) {
     static const char *const NAMES[] = {"bash", "powershell", "read", "write", "edit", "grep", "glob", "find", "ast_grep",
-                                        "ast_edit", "ask", "eval", "wait"};
+                                        "ast_edit", "ask", "eval"};
     const char *n = c->name ? c->name : "";
     /* a presenter that throws on wrong-typed args paints the generic card (omp a0db9466f9): edit's maps `edits` */
     const json_t *edits = !strcmp(n, "edit") ? json_get(c->args, "edits") : NULL;
@@ -89,5 +89,4 @@ void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
     else if (!strcmp(n, "ask")) tc_ask(c, width, out);
     else if (!strcmp(n, "ast_edit")) tc_ast_edit(c, width, out);
     else if (!strcmp(n, "eval")) tc_eval(c, width, out);
-    else if (!strcmp(n, "wait")) tc_wait(c, width, out);
 }

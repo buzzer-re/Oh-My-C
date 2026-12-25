@@ -588,8 +588,36 @@ bool toolcard_concise(const msgview_t *v) {
     return v->kind == MV_TOOL && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_CONCISE && !g_ui->expand_tools && card_fold(v) >= 0;
 }
 
+/* views an agent's session; posted, because the transcript it rebuilds holds the card that asked (owned id) */
+static void open_agent(void *ud) {
+    char *id = ud, *err = NULL;
+    if (g_ui && !ui_focus_agent(g_ui, id, &err) && err) add_notice(g_ui, "error", err);
+    free(err);
+    free(id);
+}
+
+/* a click inside a card: `fleet.open=<agent>` opens its chat, `job.output=<job>` shows or hides that job's output in a wait card */
+static bool card_action(msgview_t *v, const tui_event_t *ev) {
+    const char *ref;
+    char *act = tui_event_act(ev, &ref);
+    bool agent = str_eq(act, "fleet.open"), job = str_eq(act, "job.output");
+    free(act);
+    if ((!agent && !job) || !*ref || !g_ui) return false;
+    if (agent) {
+        tui_post(g_ui->tui, open_agent, xstrdup(ref));
+        return true;
+    }
+    json_t *st = state_of(v);
+    if (str_eq(json_get_str(st, "openJob"), ref)) json_del(st, "openJob");
+    else json_set_str(st, "openJob", ref);
+    v->dirty = true;
+    tui_request_render(g_ui->tui);
+    return true;
+}
+
 static bool on_card_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     msgview_t *v = ud;
+    if (ev->type == TUI_EV_ACTION) return card_action(v, ev);
     if (ev->type != TUI_EV_TOGGLE) return false;
     json_set_int(state_of(v), "fold", ev->on ? 1 : -1);
     json_set_bool(state_of(v), "foldedOver", g_ui && g_ui->expand_tools);
@@ -634,6 +662,7 @@ static void card_call(msgview_t *v, tc_call_t *c) {
      * snapshot; its live rows stop their clocks */
     if (str_eq(v->tool_name, "task")) c->frozen = v->done && !json_get_bool(st, "parked", false);
     c->run = json_get_obj(st, "run");
+    c->open_job = json_get_str(st, "openJob");
     c->id = v->tool_id;
     c->called_at = json_get_int(st, "calledAt", 0);
     c->started_at = json_get_int(st, "startedAt", 0);
@@ -641,7 +670,7 @@ static void card_call(msgview_t *v, tc_call_t *c) {
     if (c->fold) c->expanded = c->fold < 0;
     int64_t start = json_get_int(st, "startMs", 0), end = json_get_int(st, "endMs", 0);
     c->args_complete = v->done || !stream_spinning(v);
-    if (v->done) {
+    if (v->done && !json_get_bool(st, "parked", false)) { /* a parked call returned, its agents still run */
         c->has_took = start && end && !json_get_bool(st, "replayed", false);
         c->took_ms = end - start;
         return;
