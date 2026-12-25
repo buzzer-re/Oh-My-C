@@ -433,7 +433,7 @@ void ui_toggle_tool_activity(ui_t *u) {
     settings_set_global("display.toolActivity", json_str(TOOL_ACTIVITY_NAMES[next]));
     ui_set_tool_activity(u, next);
     char *msg = xasprintf("Tool activity: %s", TOOL_ACTIVITY_NAMES[next]);
-    add_notice(u, "info", msg);
+    add_notice(u, "state", msg);
     free(msg);
 }
 
@@ -633,6 +633,15 @@ static char *usage_limit_label(const char *err, const char *provider) {
     return r;
 }
 
+/* #pinError: `text`, the turn-ending error of `v`, over the composer. Not in Tern when the reply shows the error itself: its
+ * card has the actions a banner would only repeat. */
+static void pin_error(ui_t *u, const msgview_t *v, const char *text) {
+    const json_t *b;
+    bool tools = false;
+    json_arr_foreach(json_get_arr(v->msg, "content"), i, b) tools |= str_eq(json_get_str(b, "type"), "toolCall");
+    if (!tui_native_rendering() || tools) ui_error_banner_show(u, text);
+}
+
 void ui_retry_ended(ui_t *u, int attempts, const char *final_error) {
     msgview_t *pinned = u->pinned_error && chat_holds(u, u->pinned_error) ? u->pinned_error : NULL;
     bool terminal_pinned = pinned && str_eq(json_get_str(pinned->msg, "errorMessage"), final_error);
@@ -644,7 +653,7 @@ void ui_retry_ended(ui_t *u, int attempts, const char *final_error) {
     }
     ui_retry_restore_hidden(u);
     char *m = xasprintf("Retry failed after %d attempts: %s", attempts, final_error && *final_error ? final_error : "Unknown error");
-    if (terminal_pinned) ui_error_banner_show(u, m);
+    if (terminal_pinned) pin_error(u, pinned, m);
     else add_notice(u, "error", m);
     free(m);
 }
@@ -689,7 +698,7 @@ static void auto_compaction_event(ui_t *u, bool start, const char *text) {
             add_notice(u, "warning", em);
         } else if (!skipped) {
             ui_chat_rebuild(u);
-            add_notice(u, "info", "Auto-shake completed");
+            add_notice(u, "state", "Auto-shake completed");
         }
     } else if (json_get_obj(ev, "result")) {
         ui_chat_rebuild(u);
@@ -697,7 +706,7 @@ static void auto_compaction_event(ui_t *u, bool start, const char *text) {
         add_notice(u, "warning", em);
     } else if (str_eq(action, "handoff")) {
         ui_chat_rebuild(u);
-        add_notice(u, "info", "Auto-handoff completed");
+        add_notice(u, "state", "Auto-handoff completed");
     } else if (!skipped) {
         char *m = xasprintf("%s failed; continuing without maintenance", str_eq(action, "remote") ? "Auto server compaction"
                                                                          : str_eq(action, "snapcompact") ? "Auto-snapcompact maintenance"
@@ -991,9 +1000,9 @@ void ui_assistant_end(ui_t *u, msgview_t *v) {
         u->pinned_error = v;
         if (aie_is(aie_classify_message(v->msg), AIE_USAGE_LIMIT)) {
             char *l = usage_limit_label(err, json_get_str(v->msg, "provider"));
-            ui_error_banner_show(u, l);
+            pin_error(u, v, l);
             free(l);
-        } else ui_error_banner_show(u, err);
+        } else pin_error(u, v, err);
     }
 }
 

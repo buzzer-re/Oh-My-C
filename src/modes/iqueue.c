@@ -18,8 +18,6 @@
 
 #include <pthread.h>
 
-static void status(ui_t *u, const char *text) { add_notice(u, "info", text); }
-
 /* ---------- editor restore (InputController#restoreEntriesToEditor) ---------- */
 
 /* #restoreEntriesToEditor's `queued` (omp 1d31aec67c): the entries return as one `=>` queue message ahead of an
@@ -102,7 +100,7 @@ static void cq_push(ui_t *u, const char *text, const char *mode) {
 static void queue_compaction_message(ui_t *u, const char *text, const char *mode) {
     cq_push(u, text, mode);
     ui_queue_refresh(u);
-    status(u, "Queued message for after compaction");
+    add_notice(u, "state", "Queued message for after compaction");
 }
 
 /* isContinueShortcut: submitting exactly one of input.continueShortcuts resumes the agent without a visible user
@@ -186,7 +184,7 @@ static void bg_done(void *p) {
         }
     } else if (b->kind != BG_COMPACT || b->in_place) {
         ui_chat_rebuild(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
-        if (b->kind != BG_COMPACT) status(u, "Compaction complete");
+        if (b->kind != BG_COMPACT) add_notice(u, "state", "Compaction complete");
     }
     if (b->kind == BG_COMPACT && u->after_compact) {
         void (*then)(ui_t *, bool, void *) = u->after_compact;
@@ -329,7 +327,7 @@ static void compact_on_yield(ui_t *u, const char *text) {
     free(u->yield_compaction);
     u->yield_compaction = xstrdup(text);
     ui_queue_refresh(u);
-    status(u, "Queued compaction for when the agent yields");
+    add_notice(u, "state", "Queued compaction for when the agent yields");
 }
 
 /* `/handoff [focus]` = `/compact handoff [focus]`: a background compaction that neither interrupts the live turn
@@ -560,7 +558,7 @@ void iq_queue_command(ui_t *u, const char *text) {
         for (size_t i = 0; i < msgs.n; i++) cq_push(u, msgs.v[i], "followUp");
         ui_queue_refresh(u);
         m = msgs.n == 1 ? xstrdup("Queued message for after compaction") : xasprintf("Queued %zu messages for after compaction", msgs.n);
-        status(u, m);
+        add_notice(u, "state", m);
         free(m);
         strvec_free(&msgs);
         return;
@@ -591,7 +589,7 @@ void iq_queue_command(ui_t *u, const char *text) {
         m = now           ? xasprintf("Sent first message; queued %zu for later yields", waiting)
             : waiting == 1 ? xstrdup("Queued message for when the agent yields")
                            : xasprintf("Queued %zu messages for when the agent yields", waiting);
-        status(u, m);
+        add_notice(u, "state", m);
         free(m);
     }
     strvec_free(&msgs);
@@ -763,19 +761,19 @@ void iq_dequeue(ui_t *u) {
         follow_up = true;
     }
     if (!text) {
-        status(u, "No queued messages to restore");
+        add_notice(u, "info", "No queued messages to restore");
         return;
     }
     if (restores_as_queued(u, text, follow_up) && restore_queued_to_editor(u, text)) {
         free(text);
-        status(u, "Restored last queued message to editor");
+        add_notice(u, "state", "Restored last queued message to editor");
         return;
     }
     strvec_t one = {0};
     strvec_push_own(&one, text);
     restore_to_editor(u, &one);
     strvec_free(&one);
-    status(u, "Restored last queued message to editor");
+    add_notice(u, "state", "Restored last queued message to editor");
 }
 
 /* every queued message back to the editor (Esc while working): steering, compaction steering, follow-ups,

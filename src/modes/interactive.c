@@ -765,6 +765,7 @@ static void post_notice(void *x) {
                       : !strcmp(e->name, "auto_compaction_start") ? "auto_compaction_start" /* compaction.c events */
                       : !strcmp(e->name, "auto_compaction_end")   ? "auto_compaction_end"
                       : !strcmp(e->name, "advisor")               ? "advisor"
+                      : !strcmp(e->name, "receipt")               ? "receipt"
                                                                   : "info";
     if (!strcmp(e->name, "auto_compaction_start")) pred_cancel(e->u);
     /* a generated session title only shows in the status band / working row, as in omp */
@@ -1419,7 +1420,7 @@ static void ui_session_banner(ui_t *u, const char *label) { ui_success_line(u, l
 static void ui_plan_restore(ui_t *u) {
     if (app_plan_restore_from_session(u->app) == 1) {
         char *m = xasprintf("Plan mode enabled. Plan file: %s", u->app->plan_file);
-        add_notice(u, "info", m);
+        add_notice(u, "state", m);
         free(m);
     }
 }
@@ -1822,7 +1823,6 @@ typedef struct {
 
 static json_t *g_plan_ann; /* resolved plan path -> PlanReviewAnnotationState */
 
-static void plan_status(ui_t *u, const char *text) { add_notice(u, "info", text); }
 
 /* $VISUAL / $EDITOR on a temp file with the TUI stopped (utils/external-editor.ts openInEditor); owned
  * result, NULL when unchanged / failed */
@@ -1972,7 +1972,7 @@ static void plan_review_hide(ui_t *u) {
 static void pr_cb_copy(void *ud, const char *content) {
     ui_t *u = ud;
     tui_term_copy_osc52(tui_term(u->tui), content, strlen(content));
-    plan_status(u, "Copied plan to clipboard");
+    add_notice(u, "receipt", "Copied plan to clipboard");
 }
 
 static void pr_cb_external(void *ud) {
@@ -2072,7 +2072,7 @@ typedef struct {
     bool has_exec;
 } plan_exec_t;
 
-static void post_status(ui_t *u, const char *text) { ui_notice(u, "info", text); }
+static void post_status(ui_t *u, const char *level, const char *text) { ui_notice(u, level, text); }
 
 static void plan_exec_clear_chat(void *ud) { ui_transcript_reset(ud); }
 
@@ -2139,7 +2139,7 @@ static void *plan_exec_main(void *p) {
     char *saved = app_plan_autosave(a, x->title, x->content, &aerr);
     if (saved) {
         char *sp = tc_shorten_path(saved), *m = xasprintf("Saved plan to %s.", sp);
-        post_status(u, m);
+        post_status(u, "receipt", m);
         free(m);
         free(sp);
     } else if (aerr) {
@@ -2299,7 +2299,7 @@ static void plan_save_done_now(ui_t *u, const char *path) {
         } else {
             char *m = xasprintf("Saved plan to %s", sp);
             if (g_pr.open && g_pr.ov) ui_plan_review_set_save_notice(g_pr.ov, m); /* the review hides the transcript */
-            plan_status(u, m);
+            add_notice(u, "receipt", m);
             free(m);
         }
         free(sp);
@@ -2385,7 +2385,7 @@ static void pr_finish(ui_t *u, const char *choice) {
             if (g_plan_ann && key) json_del(g_plan_ann, key);
             if (u->worker_running) agent_follow_up(u->app->agent, msg_user_text(fb));
             else start_prompt(u, fb);
-        } else plan_status(u, "Refine plan: enter a follow-up prompt.");
+        } else add_notice(u, "info", "Refine plan: enter a follow-up prompt.");
         free(key);
         free(fb);
         return;
@@ -2554,7 +2554,7 @@ static void plan_exit_confirmed(void *ud, bool yes) {
     if (g_pr.open || g_pr.exec_pending) pr_finish(u, NULL);
     if (u->worker_running) app_abort_user(u->app); /* abort({reason: USER_INTERRUPT_LABEL}) */
     app_exit_plan_mode(u->app, false);
-    add_notice(u, "info", "Plan mode disabled.");
+    add_notice(u, "state", "Plan mode disabled.");
     tui_request_render(u->tui);
 }
 
@@ -2635,18 +2635,18 @@ static void goal_command(ui_t *u, const char *arg) {
         goal_show(u);
     } else if (!strcmp(sub, "pause")) {
         if (app_goal_pause(a) != 0) add_notice(u, "warning", "No goal to pause.");
-        else add_notice(u, "info", "Goal paused.");
+        else add_notice(u, "state", "Goal paused.");
     } else if (!strcmp(sub, "resume")) {
         if (app_goal_resume(a, &err) != 0) add_notice(u, "warning", err);
         else {
-            add_notice(u, "info", "Goal resumed.");
+            add_notice(u, "state", "Goal resumed.");
             char *c = app_goal_after_run(a, NULL, false, "interactive");
             if (c && !u->worker_running) start_hidden(u, c, "goal-continuation");
             free(c);
         }
     } else if (!strcmp(sub, "drop")) {
         app_goal_drop(a);
-        add_notice(u, "info", "Goal dropped; goal mode ended.");
+        add_notice(u, "state", "Goal dropped; goal mode ended.");
     } else if (!strcmp(sub, "budget")) {
         /* parseGoalBudget: `12k` or `1e6` is refused, not read as 12 or 1 (omp 6e6bc804a1) */
         int64_t b = 0;
@@ -2771,7 +2771,7 @@ static void export_command(ui_t *u, const char *arg) {
             free(m);
         } else {
             char *m = xasprintf("Session exported to: %s", written);
-            add_notice(u, "info", m);
+            add_notice(u, "receipt", m);
             free(m);
             ui_open_in_browser(written);
         }
@@ -3795,7 +3795,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         } else {
             app_enter_plan_mode(a, NULL, true);
             char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
-            add_notice(u, "info", m);
+            add_notice(u, "state", m);
             free(m);
             if (*arg) start_prompt(u, arg);
         }
@@ -3822,7 +3822,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             else if (!*h) add_notice(u, "error", "Advisor has no history yet.");
             else {
                 tui_term_copy_osc52(tui_term(u->tui), h, strlen(h));
-                add_notice(u, "info", "Advisor history copied to clipboard");
+                add_notice(u, "receipt", "Advisor history copied to clipboard");
             }
             free(h);
         }
@@ -3880,7 +3880,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             } else {
                 reload_chat(u);
                 char *m = app_shake_summary(&r);
-                add_notice(u, "info", m);
+                add_notice(u, "state", m);
                 free(m);
             }
         }
@@ -3890,7 +3890,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         if (t && *t) {
             session_set_title(a->session, t, "user");
             char *m = xasprintf("Session renamed to \"%s\".", t);
-            add_notice(u, "info", m);
+            add_notice(u, "state", m);
             free(m);
         } else add_notice(u, "info", "Could not generate a session title. Use /rename <title> to set one.");
         free(t);
@@ -4209,7 +4209,7 @@ static bool focused_command(ui_t *u, const char *t) {
 static void main_session_required(ui_t *u) {
     char *ll = ui_double_tap_hint("left");
     char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
-    add_notice(u, "info", m);
+    add_notice(u, "hint", m);
     free(m), free(ll);
 }
 
@@ -4291,7 +4291,7 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
             g_armed_bare_session = xstrdup(sid);
             tui_editor_set_text(ed, t);
             char *m = xasprintf("Press Enter again to run %s; add a leading space to send \"%s\" as a message", bare, t);
-            add_notice(u, "info", m);
+            add_notice(u, "hint", m);
             free(m);
             free(bare);
             free(t);
@@ -4391,7 +4391,7 @@ static bool gate_clear(ui_t *u, int64_t now) {
         } else {
             last_tap = now;
             char *k = ui_editor_key("app.clear"), *m = xasprintf("Press %s again to clear the prompt", k);
-            add_notice(u, "info", m);
+            add_notice(u, "hint", m);
             free(m), free(k);
         }
         return true;
@@ -4430,7 +4430,7 @@ static bool gate_exit(ui_t *u) {
         }
         last_tap = now;
         char *k = ui_editor_key("app.exit"), *m = xasprintf("Press %s again to exit", k);
-        add_notice(u, "info", m);
+        add_notice(u, "hint", m);
         free(m), free(k);
         return true;
     }
@@ -4460,7 +4460,7 @@ static void toggle_thinking_blocks(ui_t *u) {
     settings_set_global("hideThinkingBlock", json_bool(u->hide_thinking));
     for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
     tui_request_full_render(u->tui); /* resetDisplay: already-scrolled rows re-render too */
-    add_notice(u, "info", u->hide_thinking ? "Thinking blocks: hidden" : "Thinking blocks: visible");
+    add_notice(u, "state", u->hide_thinking ? "Thinking blocks: hidden" : "Thinking blocks: visible");
 }
 
 /* app.clipboard.copyLine / copyPrompt (handleCopyCurrentLine / handleCopyPrompt) */
@@ -4487,7 +4487,7 @@ static void copy_editor_text(ui_t *u, bool line) {
         for (int i = 0; i < n && *p; i++) p++;
     }
     char *m = xasprintf("%s%s%s", line ? "Copied line: " : "Copied: ", sb_cstr(&pv), chars > 30 ? "..." : "");
-    add_notice(u, "info", m);
+    add_notice(u, "receipt", m);
     free(m);
     sb_free(&pv);
     free(text);
@@ -4810,7 +4810,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
             return true;
         }
         u->expand_tools = !u->expand_tools;
-        add_notice(u, "info", u->expand_tools ? "Tool output expansion: enabled" : "Tool output expansion: disabled");
+        add_notice(u, "state", u->expand_tools ? "Tool output expansion: enabled" : "Tool output expansion: disabled");
         for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
         tui_request_render(t);
         return true;

@@ -259,7 +259,8 @@ void ui_transcript_action(ui_t *u, const char *act, const char *role, int64_t at
 msgview_t *ui_parent_irc_view(const json_t *m);
 void add_view(ui_t *u, msgview_t *v);
 void ui_prompt_sent(ui_t *u, const char *text, int64_t at); /* the drawn prompt's message went out, stamped `at` */
-/* "info" -> dim status line (consecutive ones update in place), "warning" -> "Warning: …",
+/* "info" -> dim status line (consecutive ones update in place); "receipt" (an effect that does not show), "hint" (for right now) and
+ * "state" (it shows elsewhere) are the same in a text terminal and go where omp sends them in Tern; "warning" -> "Warning: …",
  * "error" -> "Error: …"; "Injecting rule: …" becomes a TTSR notice, "Retrying (n/m) in Ns…" the retry row */
 void add_notice(ui_t *u, const char *level, const char *text);
 /* setHookStatus: a keyed status row under the status bar (NULL / "" removes it; statusLine.showHookStatus) */

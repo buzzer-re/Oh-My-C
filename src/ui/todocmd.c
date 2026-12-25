@@ -171,8 +171,6 @@ static void commit(ui_t *u, json_t *next, const char *action, bool removed) {
     ui_todo_hud_set(u, next); /* setTodos(nextPhases) */
 }
 
-static void status(ui_t *u, const char *m) { add_notice(u, "info", m); }
-
 static void statusf(ui_t *u, const char *level, const char *fmt, ...) PRINTF_LIKE(3, 4);
 static void statusf(ui_t *u, const char *level, const char *fmt, ...) {
     va_list ap;
@@ -264,7 +262,7 @@ static void append_cmd(ui_t *u, const char *rest) {
     char *pname = xstrdup(json_get_str(target, "name"));
     char *action = xasprintf("/todo append \xe2\x86\x92 %s", pname);
     commit(u, next, action, false);
-    statusf(u, "info", "Appended to %s: %s", pname, content);
+    statusf(u, "state", "Appended to %s: %s", pname, content);
     free(action), free(pname), free(content), free(joined);
     strvec_free(&tok);
 }
@@ -282,7 +280,7 @@ static void op_cmd(ui_t *u, const char *op, const char *task, const char *phase,
         json_free(next);
     } else {
         commit(u, next, action, removed);
-        status(u, ok);
+        add_notice(u, "state", ok);
     }
     strvec_free(&errs);
     json_free(args);
@@ -315,7 +313,7 @@ static void mutate_cmd(ui_t *u, const char *verb, const char *rest) {
     if (!*trimmed) {
         if (rm) {
             commit(u, json_arr(), "/todo rm (all)", true);
-            status(u, "Cleared all todos.");
+            add_notice(u, "state", "Cleared all todos.");
         } else {
             /* the tool refuses a bare done/drop, so every task is named */
             char *action = xasprintf("/todo %s (all)", verb), *ok = xasprintf("Marked all tasks %s.", target);
@@ -333,14 +331,14 @@ static void mutate_cmd(ui_t *u, const char *verb, const char *rest) {
                     json_free(next);
                 } else {
                     commit(u, next, action, false);
-                    status(u, ok);
+                    add_notice(u, "state", ok);
                 }
                 strvec_free(&errs);
                 json_free(args);
             } else {
                 json_free(all);
                 commit(u, json_clone(cur), action, false);
-                status(u, ok);
+                add_notice(u, "state", ok);
             }
             free(action), free(ok);
         }
@@ -414,12 +412,12 @@ void ui_todo_command(ui_t *u, const char *arg) {
     char *trimmed = str_trim(arg);
     if (!*trimmed) {
         json_t *cur = ui_todo_current_phases(u->app);
-        if (!json_len(cur)) status(u, "No todos. Use /todo append <task> to start one.");
+        if (!json_len(cur)) add_notice(u, "info", "No todos. Use /todo append <task> to start one.");
         else {
             char *md = todo_phases_to_markdown(cur);
             size_t n = strlen(md);
             while (n && (md[n - 1] == '\n' || md[n - 1] == ' ')) md[--n] = 0;
-            status(u, md);
+            add_notice(u, "info", md);
             free(md);
         }
         json_free(cur);
@@ -442,7 +440,7 @@ void ui_todo_command(ui_t *u, const char *arg) {
             char *md = todo_phases_to_markdown(cur);
             tui_term_copy_osc52(tui_term(u->tui), md, strlen(md));
             free(md);
-            status(u, "Copied todos as Markdown to clipboard.");
+            add_notice(u, "receipt", "Copied todos as Markdown to clipboard.");
         }
         json_free(cur);
     } else if (!strcmp(verb, "export")) {
@@ -452,7 +450,7 @@ void ui_todo_command(ui_t *u, const char *arg) {
             char *target = todo_path(u, rest), *md = todo_phases_to_markdown(cur);
             int rc = fs_write(target, md, strlen(md));
             if (rc) statusf(u, "error", "Failed to write todos: %s", strerror(-rc));
-            else statusf(u, "info", "Wrote todos to %s", target);
+            else statusf(u, "receipt", "Wrote todos to %s", target);
             free(target), free(md);
         }
         json_free(cur);
@@ -481,7 +479,7 @@ void ui_todo_command(ui_t *u, const char *arg) {
             free(content);
         }
         free(source);
-    } else if (!strcmp(verb, "help") || !strcmp(verb, "?")) status(u, USAGE);
+    } else if (!strcmp(verb, "help") || !strcmp(verb, "?")) add_notice(u, "info", USAGE);
     else if (!strcmp(verb, "append")) append_cmd(u, rest);
     else if (!strcmp(verb, "start")) start_cmd(u, rest);
     else if (!strcmp(verb, "done") || !strcmp(verb, "drop") || !strcmp(verb, "rm")) mutate_cmd(u, verb, rest);

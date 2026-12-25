@@ -52,7 +52,7 @@ static void picked(void *p) {
     } else {
         copy_text(u, content);
         char *m = xasprintf("Copied %s to clipboard", label);
-        add_notice(u, "info", m);
+        add_notice(u, "receipt", m);
         free(m);
     }
     free(content), free(label), free(href);

@@ -79,7 +79,7 @@ static void disable(ui_t *u, const char *message) {
     cancel_auto_submit(u);
     abort_condition();
     sync_status(u);
-    if (was) add_notice(u, "info", message ? message : "Loop mode disabled.");
+    if (was) add_notice(u, message ? "info" : "state", message ? message : "Loop mode disabled.");
 }
 
 bool lp_enabled(ui_t *u) {
@@ -343,7 +343,7 @@ char *lp_command(ui_t *u, const char *args) {
         g.st.cond.until = a.cond.until;
     }
     sync_status(u);
-    add_notice(u, "info", "Loop mode enabled.");
+    add_notice(u, "state", "Loop mode enabled.");
     char *prompt = a.prompt ? xstrdup(a.prompt) : NULL;
     loop_args_free(&a);
     return prompt;
