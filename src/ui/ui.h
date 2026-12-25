@@ -412,6 +412,7 @@ void toolcard_retract_abandoned(ui_t *u, const json_t *partial);
 tui_component_t *ui_status_new(ui_t *u);   /* standalone bottom bar (pi/borderless/claude/rule/field/rail) */
 void ui_chrome_setup(ui_t *u);              /* composer shape, chrome colors, status top, hint, cursor */
 void ui_chrome_turn(ui_t *u, bool active);  /* agent turn start/end: brand spinner, time_spent */
+void ui_chrome_renderer_changed(ui_t *u);   /* a Tern terminal draws the UI from now on, or cells do: whose clocks run */
 tui_component_t *ui_status_row_new(ui_t *u, tui_component_t *loader); /* loader, else idle title row */
 /* syncRetryHintRow: mount the idle "F5 to retry" row when the last turn died on a tool call and the status row is
  * free, unmount it when stale. Runs at turn end and after every transcript replay; a loader replaces it. */

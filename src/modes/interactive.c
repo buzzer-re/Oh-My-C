@@ -4966,6 +4966,7 @@ static void renderer_changed(void *ud) {
     if (native && u->welcome) ui_welcome_skip_intro(u->welcome);
     ui_apply_screen_mode(u);
     ui_signals_renderer_changed();
+    ui_chrome_renderer_changed(u);
     tui_component_invalidate(&tui_root(u->tui)->base);
     tui_request_render(u->tui);
 }

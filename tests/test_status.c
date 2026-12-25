@@ -301,7 +301,11 @@ static void test_terminal(const char *repo, bool record) {
     for (int shown = 0; (*w || *g) && shown < 20;) {
         size_t wl = strcspn(w, "\n"), gl = strcspn(g, "\n");
         if (wl != gl || memcmp(w, g, wl)) {
-            CHECK(false, "\n  want %.*s\n  got  %.*s", (int)wl, w, (int)gl, g);
+            size_t at = 0;
+            while (at < MIN(wl, gl) && w[at] == g[at]) at++;
+            size_t from = at > 40 ? at - 40 : 0;
+            CHECK(false, "%.*s, byte %zu\n  want %.*s\n  got  %.*s", (int)strcspn(w, " \n"), w, at, (int)MIN(wl - from, 160), w + from,
+                  (int)MIN(gl - from, 160), g + from);
             shown++;
         }
         w += wl + (w[wl] == '\n'), g += gl + (g[gl] == '\n');

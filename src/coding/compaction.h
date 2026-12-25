@@ -40,6 +40,9 @@ void cmp_mid_turn(app_t *a, const json_t *assistant);
 void cmp_before_prompt(app_t *a, const json_t *pending);
 /* cancelSpeculation: cancel and join a background speculation (session transitions, app teardown) */
 void cmp_cancel_speculation(app_t *a);
+/* compactionSpeculation: 0 idle, 1 a summary is being written, 2 one is ready. Never waits: while a pass holds the state, what
+ * was last seen. UI thread. */
+int cmp_speculation(app_t *a);
 /* cache-warming bridge compaction (CacheBridgeCompactor): cost inputs for compacting a prompt_tokens prompt, false when
  * no bridge-capable method (remote or handoff, async and mid-turn compaction on) can run now */
 bool cmp_bridge_estimate(app_t *a, int64_t prompt_tokens, int64_t *summary_tokens, int64_t *kept_tokens);
