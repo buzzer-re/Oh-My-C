@@ -837,6 +837,8 @@ void toolcard_frames_reset(void) {
     g_frames = NULL;
 }
 
+tui_node_t *toolcard_describe(msgview_t *v) { return NULL; }
+
 void toolcard_ask_shown(void) {
     if (g_ask_draft) g_ask_draft->dirty = true;
     g_ask_draft = NULL;
