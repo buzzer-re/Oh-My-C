@@ -6,6 +6,7 @@
 #include "img/imgpipe.h"
 #include "tui/native/blobs.h"
 
+#include <ctype.h>
 #include <time.h>
 
 /* ---------- nodes ---------- */
@@ -145,6 +146,16 @@ tui_node_t *msg_image(tui_node_t *parent, const char *key, const json_t *image, 
     return n;
 }
 
+char *msg_file_url(const char *path) {
+    sb_t b = SB_INIT;
+    sb_append(&b, *path == '/' ? "file://" : "file:///"); /* a drive letter on Windows */
+    for (const unsigned char *s = (const unsigned char *)path; *s; s++) {
+        if (*s <= 0x20 || *s >= 0x7f || strchr("\"#%<>?`{}", *s)) sb_appendf(&b, "%%%02X", *s);
+        else sb_putc(&b, *s == '\\' ? '/' : (char)*s);
+    }
+    return sb_detach(&b);
+}
+
 /* ---------- time ---------- */
 
 char *msg_time(int64_t at_ms, bool full) {
@@ -160,6 +171,14 @@ char *msg_time(int64_t at_ms, bool full) {
 }
 
 /* ---------- rows ---------- */
+
+/* formatKeyHint for the few keys the transcript names (non-mac: "Ctrl+O") */
+const char *msg_expand_key(void) {
+    static char buf[32];
+    const char *c = tui_sym("key.ctrl");
+    snprintf(buf, sizeof buf, "%s%sO", c && *c ? c : "Ctrl", c && *c && isalpha((unsigned char)c[0]) ? "+" : "");
+    return buf;
+}
 
 void msg_text_rows(strvec_t *out, const char *styled, int width) {
     int pad = tui_padding_x(1); /* tui.tight drops the column */
@@ -204,4 +223,6 @@ void msg_looks_init(void) {
     tui_painter_define("image", paint_blob_image);
     msg_user_look();
     msg_skill_look();
+    msg_assistant_look();
+    msg_marker_look();
 }

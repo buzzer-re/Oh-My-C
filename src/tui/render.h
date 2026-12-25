@@ -75,6 +75,9 @@ void tui_component_render(tui_component_t *c, int width, strvec_t *out);
 bool tui_component_handle_key(tui_component_t *c, const tui_key_t *k);
 void tui_component_invalidate(tui_component_t *c);
 void tui_component_destroy(tui_component_t *c);
+/* The rows from the top of a described component that its painter said can no longer change (tui_block_t.stable), as it was
+ * last drawn; 0 when it draws rows or was not drawn. */
+int tui_component_stable(const tui_component_t *c);
 /* Ask the owning TUI (if any) to re-render. */
 void tui_component_request_render(tui_component_t *c);
 

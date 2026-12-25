@@ -40,18 +40,21 @@ typedef struct {
     bool streaming;     /* assistant: still receiving deltas */
     bool error_pinned;  /* assistant: its error is shown in the banner instead of inline */
     char *retry_note;   /* assistant: failed attempt recovered by a retry ("switched model; retried") */
+    char *retry_detail; /* ... why it failed and what recovered it, in full */
+    int retry_attempt;  /* ... how many attempts it took */
     size_t revealed;    /* assistant: smooth streaming reveal position (codepoints of visible text) */
     int reveal_timer;
     bool activity;      /* tool activity (cards, read groups, TTSR / todo notices, job rows): hidden by
                          * display.toolActivity: hidden (omp ToolActivityComponent) */
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
-    int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
-    int body_rows;      /* assistant: rows of its last render that are the reply itself (no connection line or markers) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
     int64_t at;          /* user: when it was sent (its message's `timestamp`, ms), 0 unknown */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
     char *turn_usage;    /* assistant: the turn's usage line under the answer that ends it (display.usage.items) */
+    char *turn_title;    /* ... its exact figures, a Tern terminal's tooltip */
+    bool ends_turn;      /* assistant: it ends a turn, whether or not a usage line shows */
+    struct msg_live *live; /* assistant: its thinking as it streamed (ui/messages/messages.h), NULL when none was seen */
     struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
     bool req_shown;         /* assistant: the connection line drew in the last render */
     /* tool */

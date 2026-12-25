@@ -49,14 +49,6 @@ void push_wrapped(strvec_t *out, const char *text, int width, int indent) {
     strvec_free(&w);
 }
 
-/* upstream formatKeyHint for the few keys the transcript names (non-mac: "Ctrl+O") */
-static const char *expand_key_hint(void) {
-    static char buf[32];
-    const char *c = tui_sym("key.ctrl");
-    snprintf(buf, sizeof buf, "%s%sO", c && *c ? c : "Ctrl", c && *c && isalpha((unsigned char)c[0]) ? "+" : "");
-    return buf;
-}
-
 /* step captions (display.stepSummaries): the newest live usage row and its step's timestamp (#stepCaption), and the
  * captions a rebuild reads from the session ({step timestamp: caption}) */
 static msgview_t *g_step_row;
@@ -122,7 +114,7 @@ static bool plain_blank(const char *s) {
 }
 
 static const tui_component_vt MV_VT;
-static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b);
+static int mv_unsettled_from(tui_component_t *c, size_t a);
 static bool mv_compact(tui_component_t *c);
 static bool mv_is_prompt(tui_component_t *c);
 
@@ -164,7 +156,7 @@ static void transcript_lay(tui_container_t *c, tui_component_t *ch, const strvec
     while (b > a && plain_blank(rows->v[b - 1])) b--;
     if (a == b) {
         /* described to a Tern terminal all the same: a reply without text yet must not settle */
-        if (tui_native_rendering() && mv_unsettled_from(ch, rows, a, b) >= 0) tui_hold_history(tui, out->n);
+        if (tui_native_rendering() && mv_unsettled_from(ch, a) >= 0) tui_hold_history(tui, out->n);
         return;
     }
     strvec_t cut = {0};
@@ -182,7 +174,7 @@ static void transcript_lay(tui_container_t *c, tui_component_t *ch, const strvec
     t->any = true;
     /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
      * never retire into history) */
-    int unsettled = mv_unsettled_from(ch, rows, a, b);
+    int unsettled = mv_unsettled_from(ch, a);
     if (unsettled >= 0) tui_hold_history(tui, out->n + (size_t)unsettled);
     if (ch->vt == &MV_VT) ((msgview_t *)ch)->frame_row = (int)out->n;
     for (size_t k = a; k < b; k++) strvec_push(out, rows->v[k]);
@@ -237,306 +229,6 @@ tui_container_t *ui_transcript_new(bool lead_gap) {
 /* message views                                                           */
 /* ---------------------------------------------------------------------- */
 
-/* thinking-display.ts canonicalizeMessage: empty when only dots/ellipses/whitespace */
-static bool canonical_nonempty(const char *s) {
-    if (!s) return false;
-    for (const char *p = s; *p;) {
-        if (*p == '.' || *p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
-            p++;
-            continue;
-        }
-        if (!strncmp(p, "\xe2\x80\xa6", 3)) {
-            p += 3;
-            continue;
-        }
-        return true;
-    }
-    return false;
-}
-
-static char *trim_dup(const char *s) {
-    while (*s && isspace((unsigned char)*s)) s++;
-    size_t n = strlen(s);
-    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
-    return xstrndup(s, n);
-}
-
-/* formatThinkingForDisplay: drops empty "<!-- -->" sentinel lines outside fences; prose-only mode folds a
- * fenced code block into an ellipsis on the last prose line */
-static char *format_thinking(const char *text, bool prose_only) {
-    strvec_t lines = str_split_lines(text, strlen(text));
-    sb_t out = SB_INIT;
-    bool has_comment = strstr(text, "<!--") != NULL;
-    bool in_fence = false;
-    char fch = 0;
-    size_t flen = 0;
-    size_t emitted = 0;
-    ssize_t tail = -1; /* byte offset of the last non-blank output line */
-    for (size_t i = 0; i < lines.n; i++) {
-        const char *line = lines.v[i];
-        const char *t = line;
-        while (*t == ' ' || *t == '\t') t++;
-        size_t ind = (size_t)(t - line);
-        size_t run = 0;
-        char c = *t;
-        if (c == '`' || c == '~')
-            while (t[run] == c) run++;
-        if (in_fence) {
-            const char *rest = t + run;
-            while (*rest == ' ' || *rest == '\t') rest++;
-            if (run >= flen && c == fch && ind <= 3 && !*rest) in_fence = false;
-            if (!prose_only) {
-                if (emitted++) sb_putc(&out, '\n');
-                if (*t) tail = (ssize_t)out.len;
-                sb_append(&out, line);
-            }
-            continue;
-        }
-        if (has_comment) {
-            char *tr = trim_dup(line);
-            bool noise = false;
-            if (!strncmp(tr, "<!--", 4)) {
-                const char *p = tr + 4;
-                while (*p && isspace((unsigned char)*p)) p++;
-                noise = !strcmp(p, "-->") || (!*p && i + 1 == lines.n);
-            }
-            free(tr);
-            if (noise) continue;
-        }
-        if (run >= 3 && ind <= 3 && !(c == '`' && strchr(t + run, '`'))) {
-            in_fence = true;
-            fch = c;
-            flen = run;
-            if (prose_only) {
-                if (tail < 0) {
-                    if (emitted++) sb_putc(&out, '\n');
-                    tail = (ssize_t)out.len;
-                    sb_append(&out, "...");
-                } else {
-                    /* rewrite the last non-blank line: trailing "." becomes "...", else "..." appended */
-                    size_t te = (size_t)tail;
-                    while (te < out.len && out.s[te] != '\n') te++;
-                    char *last = xstrndup(out.s + tail, te - (size_t)tail);
-                    size_t ln = strlen(last);
-                    while (ln > 0 && isspace((unsigned char)last[ln - 1])) ln--;
-                    last[ln] = 0;
-                    char *rep;
-                    if (ln >= 3 && !strcmp(last + ln - 3, "...")) rep = xstrdup(last);
-                    else if (ln >= 1 && last[ln - 1] == '.') rep = xasprintf("%.*s...", (int)ln - 1, last);
-                    else rep = xasprintf("%s...", last);
-                    out.len = (size_t)tail;
-                    out.s[out.len] = 0;
-                    sb_append(&out, rep);
-                    emitted = 1; /* blank lines after the rewritten line are dropped with it */
-                    free(rep);
-                    free(last);
-                }
-            } else {
-                if (emitted++) sb_putc(&out, '\n');
-                tail = (ssize_t)out.len;
-                sb_append(&out, line);
-            }
-            continue;
-        }
-        if (emitted++) sb_putc(&out, '\n');
-        if (*t) tail = (ssize_t)out.len;
-        sb_append(&out, line);
-    }
-    strvec_free(&lines);
-    return sb_detach(&out);
-}
-
-/* displayable thinking text (trimmed) or NULL when the block renders nothing */
-static char *thinking_display(const char *raw) {
-    if (!raw || !canonical_nonempty(raw)) return NULL;
-    char *f = format_thinking(raw, settings_bool("proseOnlyThinking", true));
-    char *t = trim_dup(f);
-    free(f);
-    if (!*t) {
-        free(t);
-        return NULL;
-    }
-    return t;
-}
-
-static void md_rows(strvec_t *o, const char *text, int width, bool thinking) {
-    tui_md_opts_t mo;
-    tui_md_opts_default(&mo);
-    mo.padding_x = tui_padding_x(1);
-    if (thinking) {
-        mo.text_slot = TUI_TC_THINKING_TEXT;
-        mo.italic = true;
-    } else {
-        mo.code_indent = 0;
-        /* #getProseTextStyle: the optional assistantMessageText token paints prose, not themed spans */
-        if (strcmp(tui_fg_seq(NULL, TUI_TC_ASSISTANT_MESSAGE_TEXT), "\x1b[39m")) {
-            mo.text_slot = TUI_TC_ASSISTANT_MESSAGE_TEXT;
-            mo.prose_fg = true;
-        }
-    }
-    tui_md_render(text, width, &mo, o);
-}
-
-/* chrome/error-block.ts formatErrorBlock: rows for a WidthAwareText(paddingX 1) */
-static void error_block_rows(strvec_t *o, const char *message, int width, size_t max_rows, bool banner) {
-    int pad = tui_padding_x(1);
-    int cw = MAX(1, width - 2 * pad);
-    int ww = MAX(1, cw - 2);
-    char *clean = tui_replace_tabs(message ? message : "");
-    strvec_t src = str_split_lines(clean, strlen(clean));
-    strvec_t lines = {0};
-    for (size_t i = 0; i < src.n; i++) {
-        char *t = trim_dup(src.v[i]);
-        if (*t) strvec_push_own(&lines, t);
-        else free(t);
-    }
-    if (!lines.n) strvec_push(&lines, "Unknown error");
-    strvec_t rows = {0};
-    for (size_t i = 0; i < lines.n; i++) {
-        char *styled;
-        if (i == 0 && banner) {
-            char *x = xasprintf("%s %s", tui_sym("status.error"), lines.v[i]);
-            char *c = fg(TUI_TC_ERROR, x);
-            styled = tui_bold(c);
-            free(c);
-            free(x);
-        } else if (i == 0) {
-            char *x = xasprintf("Error: %s", lines.v[i]);
-            styled = fg(TUI_TC_ERROR, x);
-            free(x);
-        } else {
-            styled = fg(TUI_TC_ERROR, lines.v[i]);
-        }
-        strvec_t w = {0};
-        tui_wrap_text_with_ansi(styled, ww, &w);
-        for (size_t k = 0; k < w.n; k++) strvec_push_own(&rows, xasprintf("%s%s", rows.n ? "  " : "", w.v[k]));
-        strvec_free(&w);
-        free(styled);
-    }
-    if (rows.n > max_rows) {
-        size_t hidden = rows.n - max_rows;
-        while (rows.n > max_rows) free(vec_pop(&rows));
-        char *m = xasprintf("  \xe2\x80\xa6 +%zu more line%s (%s to expand)", hidden, hidden == 1 ? "" : "s", expand_key_hint());
-        strvec_push_own(&rows, fg(TUI_TC_DIM, m));
-        free(m);
-    }
-    for (size_t i = 0; i < rows.n; i++) {
-        strvec_t w = {0};
-        tui_wrap_text_with_ansi(rows.v[i], cw, &w);
-        for (size_t k = 0; k < w.n; k++) strvec_push_own(o, xasprintf("%*s%s", pad, "", w.v[k]));
-        strvec_free(&w);
-    }
-    strvec_free(&rows);
-    strvec_free(&lines);
-    strvec_free(&src);
-    free(clean);
-}
-
-/* turn-ending error/abort label (resolveAssistantErrorPresentation); NULL when nothing renders. In the
- * interactive UI every abort without a custom reason is the user's Esc, which upstream keeps quiet. */
-/* shouldRenderAbortReason + resolveAbortLabel: a user interrupt and a silent abort draw nothing; a custom reason shows
- * verbatim; a bare abort (no reason, or the generic "Request was aborted") reads "Operation aborted" */
-static const char *abort_label(const json_t *msg) {
-    const char *err = json_get_str(msg, "errorMessage");
-    if (err && (!strcmp(err, "Interrupted by user") || !strcmp(err, "Stopped by parent agent") || !strcmp(err, "__omp.silent_abort__")))
-        return NULL;
-    if (!err || !*err || !strcmp(err, "Request was aborted")) return "Operation aborted";
-    return err;
-}
-
-static bool has_visible_after(const json_t *content, size_t from, bool hide_thinking) {
-    for (size_t i = from; i < json_len(content); i++) {
-        const json_t *b = json_at(content, i);
-        const char *t = json_get_str(b, "type");
-        if (str_eq(t, "toolCall")) return false;
-        if (str_eq(t, "text") && canonical_nonempty(json_get_str(b, "text"))) return true;
-        if (str_eq(t, "image")) return true;
-        if (!hide_thinking && str_eq(t, "thinking")) {
-            char *d = thinking_display(json_get_str(b, "thinking"));
-            bool vis = d != NULL;
-            free(d);
-            if (vis) return true;
-        }
-    }
-    return false;
-}
-
-/* ---- smooth streaming (streaming-reveal.ts): text appears at max(3, backlog/8) units per 33ms frame ---- */
-
-static size_t cp_count(const char *s) {
-    size_t n = 0;
-    for (; s && *s; s++)
-        if (((unsigned char)*s & 0xc0) != 0x80) n++;
-    return n;
-}
-
-static char *cp_slice(const char *s, size_t units) {
-    size_t i = 0, n = 0;
-    while (s[i]) {
-        if (((unsigned char)s[i] & 0xc0) != 0x80) {
-            if (n == units) break;
-            n++;
-        }
-        i++;
-    }
-    return xstrndup(s, i);
-}
-
-static bool msg_has_tools(const json_t *msg) {
-    const json_t *b;
-    json_arr_foreach(json_get(msg, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) return true;
-    return false;
-}
-
-/* a terminal that draws the UI itself gets the text as it arrives: pacing it here, too, is wasted work */
-static bool smooth_streaming(void) { return settings_bool("display.smoothStreaming", true) && !tui_native_rendering(); }
-
-static size_t visible_units(const json_t *msg, bool hide) {
-    size_t total = 0;
-    const json_t *b;
-    json_arr_foreach(json_get(msg, "content"), i, b) {
-        const char *t = json_get_str(b, "type");
-        if (str_eq(t, "text")) total += cp_count(json_get_str(b, "text"));
-        else if (str_eq(t, "thinking") && !hide) {
-            char *d = thinking_display(json_get_str(b, "thinking"));
-            total += cp_count(d);
-            free(d);
-        }
-    }
-    return total;
-}
-
-static void reveal_stop(msgview_t *v) {
-    if (v->reveal_timer && g_ui && g_ui->tui) tui_remove_timer(g_ui->tui, v->reveal_timer);
-    v->reveal_timer = 0;
-}
-
-static void reveal_tick(void *ud) {
-    msgview_t *v = ud;
-    size_t total = visible_units(v->msg, g_ui && g_ui->hide_thinking);
-    if (v->revealed < total) {
-        size_t backlog = total - v->revealed, step = MAX((size_t)3, (backlog + 7) / 8);
-        v->revealed = MIN(total, v->revealed + step);
-        v->dirty = true;
-        if (g_ui) tui_request_render(g_ui->tui);
-    }
-    if (v->revealed >= total) reveal_stop(v);
-}
-
-void ui_assistant_streamed(ui_t *u, msgview_t *v) {
-    if (!smooth_streaming() || msg_has_tools(v->msg)) {
-        v->revealed = (size_t)-1;
-        reveal_stop(v);
-        return;
-    }
-    size_t total = visible_units(v->msg, u->hide_thinking);
-    if (v->revealed > total) v->revealed = total;
-    if (v->revealed < total && !v->reveal_timer) v->reveal_timer = tui_add_timer(u->tui, 33, true, reveal_tick, v);
-}
-
-static const char *const THINKING_FRAMES[] = {"\xe2\x9c\xbb", "\xe2\x9c\xbc", "\xe2\x9d\x89", "\xe2\x9d\x8a",
-                                              "\xe2\x9c\xba", "\xe2\x9c\xb9", "\xe2\x9c\xb8", "\xe2\x9c\xb6"};
-
 static const tui_component_vt MV_VT;
 
 bool ui_inline_images(void) { return settings_bool("terminal.showImages", true) && tui_image_protocol() != TUI_IMG_NONE; }
@@ -586,346 +278,6 @@ void ui_read_images(ui_t *u, const char *id, const json_t *content) {
         return;
     }
     json_free(imgs);
-}
-
-/* #renderToolImages: a spacer, then each grouped read's images (text placeholders without a protocol) */
-static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
-    if (!v->tool_images || !json_len(v->tool_images) || !settings_bool("terminal.showImages", true)) return;
-    if (g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return; /* setToolResultImagesVisible(false) */
-    strvec_push(o, "");
-    const char *id;
-    json_t *arr;
-    json_obj_foreach(v->tool_images, oi, id, arr) {
-        const json_t *img;
-        json_arr_foreach(arr, k, img) {
-            const char *mime = json_get_str(img, "mimeType");
-            if (tui_image_protocol() != TUI_IMG_NONE) {
-                char *key = xasprintf("%s:%zu", id, k);
-                ui_image_rows(json_get_str(img, "data"), mime, key, width, 0, o);
-                free(key);
-            } else {
-                char *t = xasprintf("[Image: %s]", mime);
-                char *c = fg(TUI_TC_TOOL_OUTPUT, t);
-                msg_text_rows(o, c, width);
-                free(c);
-                free(t);
-            }
-        }
-    }
-}
-
-static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
-    v->fence_stable = -1;
-    json_t *content = json_get(v->msg, "content");
-    bool hide = g_ui && g_ui->hide_thinking;
-    json_t *shown = NULL;
-    if (v->streaming && v->revealed != (size_t)-1) {
-        /* buildDisplayMessage: cut the visible blocks at the reveal position */
-        shown = json_clone(content);
-        size_t remaining = v->revealed;
-        json_t *b;
-        json_arr_foreach(shown, i, b) {
-            const char *t = json_get_str(b, "type");
-            const char *key = str_eq(t, "text") ? "text" : str_eq(t, "thinking") && !hide ? "thinking" : NULL;
-            if (!key) continue;
-            char *src = !strcmp(key, "text") ? xstrdup(json_get_str(b, "text") ? json_get_str(b, "text") : "")
-                                             : thinking_display(json_get_str(b, "thinking"));
-            if (!src) continue;
-            size_t units = cp_count(src);
-            char *cut = remaining >= units ? xstrdup(src) : cp_slice(src, remaining);
-            remaining = remaining > units ? remaining - units : 0;
-            json_set_str(b, key, cut);
-            if (!strcmp(key, "thinking")) json_set_bool(b, "displayFormatted", true);
-            free(cut);
-            free(src);
-        }
-        content = shown;
-    }
-    bool visible_any = has_visible_after(content, 0, hide);
-    bool has_tools = false;
-    int tail = 0; /* 1 text, 2 thinking: the block the model is producing right now */
-    size_t n = json_len(content);
-    for (size_t i = 0; i < n; i++) {
-        json_t *blk = json_at(content, i);
-        const char *t = json_get_str(blk, "type");
-        if (str_eq(t, "toolCall")) {
-            has_tools = true;
-            break; /* text after a tool call renders after the tool (splitAssistantMessageToolTimeline) */
-        }
-        if (str_eq(t, "text")) {
-            const char *tx = json_get_str(blk, "text");
-            if (!canonical_nonempty(tx)) continue;
-            tail = 1;
-            char *tr = trim_dup(tx);
-            if (v->streaming) tui_md_hold_pending_bullet(tr); /* omp d9382eb30a */
-            size_t before = o->n;
-            md_rows(o, tr, width, false);
-            /* the finished lines of a streaming fence are final: rows of the text without its last line, less that
-             * render's closing fence row */
-            ssize_t last = v->streaming ? tui_md_open_fence_last_line(tr) : -1;
-            if (last > 0) {
-                char *head = xstrndup(tr, (size_t)last - 1);
-                strvec_t hr = {0};
-                md_rows(&hr, head, width, false);
-                if (hr.n > 1) v->fence_stable = (int)(before + hr.n - 1);
-                strvec_free(&hr);
-                free(head);
-            }
-            free(tr);
-        } else if (str_eq(t, "thinking")) {
-            if (canonical_nonempty(json_get_str(blk, "thinking"))) tail = 2;
-            if (hide) continue;
-            char *d = json_get_bool(blk, "displayFormatted", false) ? trim_dup(json_get_str(blk, "thinking"))
-                                                                    : thinking_display(json_get_str(blk, "thinking"));
-            if (d && !*d) {
-                free(d);
-                d = NULL;
-            }
-            if (!d) continue;
-            md_rows(o, d, width, true);
-            free(d);
-            if (has_visible_after(content, i + 1, false)) strvec_push(o, "");
-        }
-    }
-    for (size_t i = 0; i < n && !has_tools; i++)
-        if (str_eq(json_get_str(json_at(content, i), "type"), "toolCall")) has_tools = true;
-    if (v->streaming && hide && tail == 2 && !has_tools) {
-        if (visible_any) strvec_push(o, "");
-        int f = (int)((mono_ms() / 150) % (int64_t)ARRAY_LEN(THINKING_FRAMES));
-        char *g = fg(TUI_TC_THINKING_TEXT, THINKING_FRAMES[f]);
-        char *l = fg(TUI_TC_MUTED, " Thinking");
-        strvec_push_own(o, xasprintf(" %s%s", g, l));
-        free(g);
-        free(l);
-    }
-    json_free(shown);
-    tool_image_rows(v, width, o);
-    const char *stop = json_get_str(v->msg, "stopReason");
-    if (v->retry_note && !v->streaming) {
-        /* resolveAssistantErrorPresentation compact-recovered: a dim note in place of the error */
-        strvec_push(o, "");
-        char *c = fg(TUI_TC_DIM, v->retry_note);
-        msg_text_rows(o, c, width);
-        free(c);
-        return;
-    }
-    if (has_tools || v->streaming) return;
-    if (str_eq(stop, "aborted")) {
-        const char *label = abort_label(v->msg);
-        if (label) {
-            strvec_push(o, "");
-            char *c = fg(TUI_TC_ERROR, label);
-            msg_text_rows(o, c, width);
-            free(c);
-        }
-    } else if (str_eq(stop, "error") && (!v->error_pinned || (g_ui && g_ui->expand_tools))) {
-        const char *err = json_get_str(v->msg, "errorMessage");
-        strvec_push(o, "");
-        error_block_rows(o, err && *err ? err : "Error", width, g_ui && g_ui->expand_tools ? (size_t)-1 : 8, false);
-    }
-}
-
-/* CacheInvalidationMarkerComponent (MessageDividerComponent): a short dim rule and a muted label surrounded
- * by blank rows, `────────── ⊘ cache miss · 50.9K tokens` */
-char *ui_cache_miss_divider(int64_t tokens, int width) {
-    char *num = fmt_number((double)tokens, -1);
-    const char *icon = tui_sym("icon.cacheMiss");
-    char *head = icon && *icon ? xasprintf("%s cache miss", icon) : xstrdup("cache miss");
-    char *dot = trim_dup(tui_sym("sep.dot"));
-    char *label = tokens > 0 ? xasprintf("%s %s %s tokens", head, dot, num) : xstrdup(head);
-    free(dot);
-    free(head);
-    free(num);
-    width = MAX(1, width);
-    int rule_w = MIN(10, width - tui_visible_width(label) - 1);
-    char *painted = fg(TUI_TC_MUTED, label);
-    free(label);
-    if (rule_w < 1) return painted; /* truncateWhenNarrow: false keeps the bare label */
-    sb_t r = SB_INIT;
-    sb_repeat(&r, tui_sym("tree.horizontal"), rule_w);
-    char *rule = fg(TUI_TC_DIM, sb_cstr(&r));
-    sb_free(&r);
-    char *line = xasprintf("%s %s", rule, painted);
-    free(rule);
-    free(painted);
-    return line;
-}
-
-/* the divider line (divider.ts dividerLine): a short dim rule and the glyph + label; a label that leaves no room for
- * the rule is cut at the width (`truncate`, the default) or runs on */
-static char *divider_line(const char *glyph_key, const char *label, int width, bool truncate) {
-    const char *glyph = glyph_key ? tui_sym(glyph_key) : NULL;
-    char *text = glyph && *glyph ? xasprintf("%s %s", glyph, label) : xstrdup(label);
-    width = MAX(1, width);
-    int rule_w = MIN(10, width - tui_visible_width(text) - 1);
-    char *painted = fg(TUI_TC_MUTED, text);
-    free(text);
-    if (rule_w < 1) {
-        if (!truncate) return painted;
-        char *cut = tui_truncate_to_width(painted, width, NULL);
-        free(painted);
-        return cut;
-    }
-    sb_t r = SB_INIT;
-    sb_repeat(&r, tui_sym("tree.horizontal"), rule_w);
-    char *rule = fg(TUI_TC_DIM, sb_cstr(&r));
-    sb_free(&r);
-    char *line = xasprintf("%s %s", rule, painted);
-    free(rule);
-    free(painted);
-    return line;
-}
-
-/* ---------- the connection line (request-line.tsx RequestLine, assistant.ts omp.assistant.request) ---------- */
-
-/* `orbit` in the terminal: an arc travelling around the cell */
-static const char *const ORBIT_FRAMES[] = {"\xe2\x97\x9c", "\xe2\x97\xa0", "\xe2\x97\x9d",
-                                           "\xe2\x97\x9e", "\xe2\x97\xa1", "\xe2\x97\x9f"};
-
-static tui_tc_t tone_slot(rt_tone_t s) {
-    switch (s) {
-    case RT_DIM: return TUI_TC_DIM;
-    case RT_WARNING: return TUI_TC_WARNING;
-    case RT_ACCENT: return TUI_TC_ACCENT;
-    default: return TUI_TC_MUTED;
-    }
-}
-
-/* a row's spans, each in its theme color (owned) */
-static char *paint_rt_row(const rt_row_t *r) {
-    sb_t b = SB_INIT;
-    for (size_t i = 0; i < r->n; i++) {
-        char *c = fg(tone_slot(r->v[i].s), r->v[i].t);
-        sb_append(&b, c);
-        free(c);
-    }
-    return sb_detach(&b);
-}
-
-/* showsContent: the reply already shows text, thinking or a tool call */
-static bool reply_shows_content(const json_t *msg) {
-    const json_t *b;
-    json_arr_foreach(json_get_arr(msg, "content"), i, b) {
-        const char *t = json_get_str(b, "type");
-        if (str_eq(t, "toolCall")) return true;
-        if (str_eq(t, "text") && canonical_nonempty(json_get_str(b, "text"))) return true;
-        if (str_eq(t, "thinking") && canonical_nonempty(json_get_str(b, "thinking"))) return true;
-    }
-    return false;
-}
-
-/* display.requestStatusDelaySeconds: how long a reply may show no progress before its request line explains it */
-static int64_t request_delay_ms(void) {
-    return (int64_t)(settings_num("display.requestStatusDelaySeconds", REQTRACE_DEFAULT_DELAY_MS / 1000) * 1000);
-}
-
-static void request_line_rows(msgview_t *v, int width, strvec_t *o) {
-    v->req_shown = false;
-    if (!v->trace || !v->streaming) return;
-    rt_row_t head = {0};
-    rt_rows_t details = {0};
-    bool expanded = g_ui && g_ui->expand_tools; /* the transcript-wide expand */
-    if (reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), request_delay_ms(), &head, expanded ? &details : NULL)) {
-        v->req_shown = true;
-        if (o->n) strvec_push(o, "");
-        /* the spinner takes the phase's warning tone (omp b7b95a5d88) */
-        bool warn = head.n && head.v[0].s == RT_WARNING;
-        char *frame = fg(warn ? TUI_TC_WARNING : TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
-        char *text = paint_rt_row(&head);
-        char *line = xasprintf("%s %s", frame, text);
-        msg_text_rows(o, line, width);
-        free(line);
-        free(text);
-        free(frame);
-        for (size_t i = 0; i < details.n; i++) {
-            char *d = paint_rt_row(&details.v[i]);
-            msg_text_rows(o, d, width);
-            free(d);
-        }
-    }
-    rt_row_free(&head);
-    rt_rows_free(&details);
-}
-
-static int g_req_timer;
-
-/* the line re-reads its request on its own clock: each spinner frame while shown, and as it appears or leaves */
-static void request_tick(void *ud) {
-    ui_t *u = ud;
-    msgview_t *v = u->cur_assistant;
-    if (!v || !v->trace || !v->streaming || reqtrace_ended(v->trace)) {
-        tui_remove_timer(u->tui, g_req_timer);
-        g_req_timer = 0;
-        if (v && v->req_shown) {
-            v->dirty = true;
-            tui_request_render(u->tui);
-        }
-        return;
-    }
-    bool shown = reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), request_delay_ms(), NULL, NULL);
-    if (shown || shown != v->req_shown) {
-        v->dirty = true;
-        tui_request_render(u->tui);
-    }
-}
-
-void ui_request_present(ui_t *u, reqtrace_t *t) {
-    if (!t || reqtrace_ended(t)) return;
-    msgview_t *v = u->cur_assistant;
-    if (!v) { /* #presentPendingReply: the reply's view mounts as the request goes out */
-        v = mv_new(MV_ASSISTANT);
-        v->msg = json_obj();
-        json_set_str(v->msg, "role", "assistant");
-        json_set(v->msg, "content", json_arr());
-        v->streaming = true;
-        add_view(u, v);
-        u->cur_assistant = v;
-        toolcard_stream_begin();
-    }
-    reqtrace_unref(v->trace);
-    v->trace = reqtrace_ref(t);
-    if (!g_req_timer && u->tui)
-        g_req_timer = tui_spinner_animated() ? tui_add_clock_timer(u->tui, NULL, request_tick, u)
-                                             : tui_add_timer(u->tui, 1000, true, request_tick, u);
-}
-
-void ui_request_restore(ui_t *u) {
-    app_t *a = ui_view_app(u);
-    reqtrace_t *t = a && a->requests ? reqmon_live(a->requests) : NULL;
-    if (t) ui_request_present(u, t);
-    reqtrace_unref(t);
-}
-
-void ui_request_settled(msgview_t *v) {
-    reqtrace_unref(v->trace);
-    v->trace = NULL;
-    v->dirty = true;
-}
-
-static void render_assistant(msgview_t *v, int width, strvec_t *o) {
-    render_assistant_body(v, width, o);
-    v->body_rows = (int)o->n;
-    request_line_rows(v, width, o);
-    if (v->cache_miss > 0 && !v->streaming) { /* the marker slot trails the message's rows */
-        strvec_push(o, "");
-        strvec_push_own(o, ui_cache_miss_divider(v->cache_miss, width));
-        strvec_push(o, "");
-    }
-    /* RequestNote: a settled reply whose request retried, went silent or answered slowly keeps a note among its markers */
-    char *note = v->streaming ? NULL : reqtrace_note(v->msg);
-    if (note) {
-        strvec_push(o, "");
-        strvec_push_own(o, divider_line("status.warning", note, width, true));
-        strvec_push(o, "");
-        free(note);
-    }
-    /* the turn's usage footer (omp.turn.usage): an accent clock, then its text dim, right under the reply */
-    if (v->turn_usage && !v->streaming) {
-        char *icon = fg(TUI_TC_ACCENT, tui_sym("icon.time")), *text = fg(TUI_TC_DIM, v->turn_usage);
-        char *row = xasprintf("%s %s", icon, text);
-        msg_text_rows(o, row, width);
-        free(row), free(icon), free(text);
-    }
 }
 
 static void render_notice(msgview_t *v, int width, strvec_t *o) {
@@ -1112,8 +464,8 @@ static void render_summary(msgview_t *v, int width, strvec_t *o) {
             free(w);
         }
     }
-    char *dot = trim_dup(tui_sym("sep.dot"));
-    char *hint = xasprintf("%s %s", dot, expand_key_hint());
+    char *dot = msg_trim(tui_sym("sep.dot"));
+    char *hint = xasprintf("%s %s", dot, msg_expand_key());
     free(dot);
     int pw = tui_visible_width(label) + 1 + tui_visible_width(hint);
     int remaining = width - pw - 2;
@@ -1207,7 +559,7 @@ static void render_ttsr(msgview_t *v, int width, strvec_t *o) {
         p = e ? e + 2 : NULL;
     }
     bool expanded = g_ui && g_ui->expand_tools;
-    char *hint = expanded ? xstrdup("") : xasprintf(" (%s to expand)", expand_key_hint());
+    char *hint = expanded ? xstrdup("") : xasprintf(" (%s to expand)", msg_expand_key());
     char *header;
     strvec_t texts = {0};
     if (rules.n <= 1) {
@@ -1362,9 +714,9 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
 static uint64_t g_view_seq = 1;
 
 static bool mv_cache_holds(const msgview_t *v, int width) {
-    if (v->described) return !v->dirty;
-    bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking;
-    return !v->dirty && v->cache_w == width && !animated;
+    /* a text terminal's pulse of hidden thinking moves by itself */
+    bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking && !tui_native_rendering();
+    return !v->dirty && !animated && (v->described || v->cache_w == width);
 }
 
 static void mv_render(tui_component_t *c, int width, strvec_t *out) {
@@ -1377,7 +729,6 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     strvec_free(&v->cache);
     strvec_t *o = &v->cache;
     switch (v->kind) {
-    case MV_ASSISTANT: render_assistant(v, width, o); break;
     case MV_TOOL:
     case MV_BASH: render_tool(v, width, o); break;
     case MV_NOTICE: render_notice(v, width, o); break;
@@ -1410,6 +761,7 @@ static tui_node_t *mv_describe(tui_component_t *c) {
     case MV_TOOL:
     case MV_BASH: n = toolcard_describe(v); break;
     case MV_USER: n = msg_user(v); break;
+    case MV_ASSISTANT: n = msg_assistant(v); break;
     case MV_SKILL: n = msg_skill(v); break;
     default: break;
     }
@@ -1434,13 +786,16 @@ static void mv_destroy(tui_component_t *c) {
     if (v->kind == MV_NOTICE) step_caption_forget(v);
     free(v->caption);
     free(v->turn_usage);
-    reveal_stop(v);
+    free(v->turn_title);
+    msg_live_free(v);
+    msg_reveal_stop(v);
     reqtrace_unref(v->trace);
     json_free(v->msg);
     json_free(v->tool_images);
     json_free(v->images);
     free(v->text);
     free(v->retry_note);
+    free(v->retry_detail);
     free(v->tool_name);
     free(v->tool_id);
     json_free(v->args);
@@ -1451,25 +806,14 @@ static void mv_destroy(tui_component_t *c) {
 
 static const tui_component_vt MV_VT = {"message", mv_render, NULL, mv_invalidate, mv_destroy};
 
-/* First row of a transcript block (its kept rows [a, b)) that may still change, or -1 when it is
- * settled: a running tool card or an open read group as a whole; a streaming assistant message from
- * its last block on (rows of the reply above its last blank row are finished Markdown blocks, omp's
- * stable prefix that streams into history while the answer continues; the connection line under a
- * stalled reply is not one of them). */
-static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b) {
+/* First row of a transcript block (its kept rows from `a` on) that may still change, or -1 when it is settled: a running
+ * tool card or an open read group as a whole; a streaming reply from the block being written on. */
+static int mv_unsettled_from(tui_component_t *c, size_t a) {
     if (c->vt != &MV_VT) return -1;
     msgview_t *v = (msgview_t *)c;
     if (v->kind == MV_TOOL || v->kind == MV_BASH) return !v->done || toolcard_group_open(v) ? 0 : -1;
     if (v->kind != MV_ASSISTANT || (!v->streaming && !v->reveal_timer)) return -1;
-    int from = 0;
-    for (size_t i = MIN(b, (size_t)MAX(v->body_rows, 0)); i > a; i--)
-        if (plain_blank(rows->v[i - 1])) {
-            from = (int)(i - a);
-            break;
-        }
-    /* an open fence's finished lines enter scrollback as they move offscreen */
-    if (v->fence_stable > 0 && (size_t)v->fence_stable > a && (size_t)v->fence_stable < b) from = MAX(from, (int)((size_t)v->fence_stable - a));
-    return from;
+    return MAX(0, tui_component_stable(c) - (int)a);
 }
 
 static bool mv_compact(tui_component_t *c) { return c->vt == &MV_VT && toolcard_concise((msgview_t *)c); }
@@ -1503,7 +847,6 @@ msgview_t *mv_new(mv_kind_t k) {
     v->kind = k;
     v->dirty = true;
     v->activity = k == MV_TOOL || k == MV_TTSR || k == MV_TODO;
-    v->fence_stable = -1;
     v->frame_row = -1;
     return v;
 }
@@ -1604,7 +947,7 @@ static char *sanitized_line(const char *s) {
 /* resolveAssistantErrorPresentation compact-recovered (omp adbbbd1ece): why the attempt failed, then what recovered
  * it: `<reason> — recovered on <provider>/<model>` after a model switch, else `<reason> — <saved note>`; the reason
  * is the failed message's error (home shortened), at most 40 cells or what the outcome leaves of 80 */
-static char *recovered_note(const char *note, const char *error_message, const char *model) {
+static char *recovered_note(const char *note, const char *error_message, const char *model, char **full) {
     char *saved = sanitized_line(note);
     char *outcome;
     if (model) {
@@ -1624,6 +967,7 @@ static char *recovered_note(const char *note, const char *error_message, const c
         free(le), free(sz), free(sh), free(tb);
     }
     const char *detail = *error ? error : model ? saved : "";
+    *full = *detail && strcmp(detail, outcome) ? xasprintf("%s\n%s", detail, outcome) : xstrdup(outcome);
     const char *sep = " \xe2\x80\x94 ";
     int remaining = 80 - tui_visible_width(outcome) - tui_visible_width(sep);
     int reason_w = remaining > 0 ? MIN(remaining, 40) : 40;
@@ -1665,7 +1009,9 @@ void ui_retry_recovered(ui_t *u, const char *notes) {
         if (mv->kind != MV_ASSISTANT || mv->retry_note || !str_eq(json_get_str(mv->msg, "stopReason"), "error")) continue;
         const char *note = v.v[--k];
         /* recovery "model": the note of a fallback switch */
-        mv->retry_note = recovered_note(note, json_get_str(mv->msg, "errorMessage"), strstr(note, "switched model") ? winner : NULL);
+        mv->retry_note = recovered_note(note, json_get_str(mv->msg, "errorMessage"), strstr(note, "switched model") ? winner : NULL,
+                                       &mv->retry_detail);
+        mv->retry_attempt = (int)k + 1;
         mv->error_pinned = false;
         mv->dirty = true;
         if (u->pinned_error == mv) u->pinned_error = NULL;
@@ -1924,7 +1270,7 @@ static void banner_render(tui_component_t *c, int width, strvec_t *out) {
     char *line = fg(TUI_TC_ERROR, sb_cstr(&rule));
     strvec_push(out, "");
     strvec_push(out, line);
-    error_block_rows(out, b->message, width, 4, true);
+    msg_error_rows(out, b->message, width, 4, true);
     char *d = fg(TUI_TC_DIM, "Dismissed when you send your next message.");
     msg_text_rows(out, d, width);
     strvec_push(out, line);
@@ -1947,7 +1293,7 @@ void ui_error_banner_show(ui_t *u, const char *message) {
     banner_t *b = xcalloc(1, sizeof *b);
     tui_component_init(&b->base, &BANNER_VT);
     char *plain = tui_strip_ansi(message ? message : "");
-    b->message = trim_dup(plain);
+    b->message = msg_trim(plain);
     free(plain);
     tui_container_add(u->banner, &b->base);
     tui_request_render(u->tui);
@@ -1990,6 +1336,7 @@ static void collect_post_tool(const json_t *msg) {
             seg = json_obj();
             json_set_str(seg, "role", "assistant");
             json_set_str(seg, "stopReason", "stop");
+            json_set_num(seg, "timestamp", json_get_num(msg, "timestamp", 0));
             json_set(seg, "content", json_arr());
             json_set(g_post_tool, call, seg);
         }
@@ -2064,7 +1411,8 @@ static bool rt_message(const json_t *m) {
 
 void ui_assistant_end(ui_t *u, msgview_t *v) {
     v->streaming = false;
-    reveal_stop(v);
+    msg_reveal_stop(v);
+    msg_track_thoughts(v);
     collect_post_tool(v->msg);
     cache_usage_seen(v, v->msg, false);
     v->dirty = true;
@@ -2563,19 +1911,50 @@ static double turn_elapsed(const json_t *msg) {
     return el > 0 ? floor(el + 0.5) : 0;
 }
 
-/* TurnUsageTally.add: sums the request; on the message that ends the run (any stop but toolUse) the turn's line
- * (owned, NULL when it shows nothing) and the sums start over */
-static char *tally_add(const json_t *msg, unsigned items) {
+/* what a turn's end shows (owned): `line` NULL when its selected items have nothing to say */
+typedef struct {
+    bool ended;
+    char *line, *title;
+} turn_end_t;
+
+/* the exact figures behind the line (formatTurnUsage's title), then the last request's */
+static char *turn_title(const json_t *msg, double elapsed, unsigned items) {
+    strvec_t parts = {0};
+    if ((items & UI_USAGE_TURN_TIME) && elapsed > 0) strvec_push_own(&parts, usage_fmt_duration(elapsed));
+    if (items & UI_USAGE_TURN_TOKENS) {
+        char in[32], out[32], all[32];
+        locale_number(all, sizeof all, json_d2i(g_tally.input + g_tally.output));
+        locale_number(in, sizeof in, json_d2i(g_tally.input));
+        locale_number(out, sizeof out, json_d2i(g_tally.output));
+        strvec_push_own(&parts, xasprintf("%s tokens (%s in \xc2\xb7 %s out)", all, in, out));
+    }
+    if ((items & UI_USAGE_TURN_COST) && g_tally.cost > 0)
+        strvec_push_own(&parts, g_tally.cost < 0.005 ? xstrdup("<$0.01") : xasprintf("$%.2f", g_tally.cost));
+    char *facts = msg_request_facts(msg);
+    if (facts) strvec_push_own(&parts, facts);
+    char *joined = strvec_join(&parts, " \xc2\xb7 "), *title = xasprintf("This turn: %s", joined);
+    free(joined);
+    strvec_free(&parts);
+    return title;
+}
+
+/* TurnUsageTally.add: sums the request; the message that ends the run (any stop but toolUse) ends the turn, and the sums
+ * start over */
+static turn_end_t tally_add(const json_t *msg, unsigned items) {
     const json_t *us = json_get_obj(msg, "usage"), *orch = json_get_obj(us, "orchestration");
+    turn_end_t end = {0};
     g_tally.input += json_get_num(us, "input", 0) + json_get_num(us, "cacheWrite", 0) + json_get_num(orch, "input", 0);
     g_tally.output += json_get_num(us, "output", 0) + json_get_num(orch, "output", 0);
     g_tally.cost += json_get_num(json_get_obj(us, "cost"), "total", 0);
-    if (str_eq(json_get_str(msg, "stopReason"), "toolUse")) return NULL;
-    char *line = g_tally.input + g_tally.output > 0 || g_tally.cost > 0
-                     ? ui_usage_turn_line(turn_elapsed(msg), g_tally.input, g_tally.output, g_tally.cost, items)
-                     : NULL;
+    if (str_eq(json_get_str(msg, "stopReason"), "toolUse")) return end;
+    if (g_tally.input + g_tally.output > 0 || g_tally.cost > 0) {
+        double elapsed = turn_elapsed(msg);
+        end.ended = true;
+        end.line = ui_usage_turn_line(elapsed, g_tally.input, g_tally.output, g_tally.cost, items);
+        if (end.line && tui_native_rendering()) end.title = turn_title(msg, elapsed, items);
+    }
     g_tally.input = g_tally.output = g_tally.cost = 0;
-    return line;
+    return end;
 }
 
 /* assistantUsageIsBilled */
@@ -2606,9 +1985,12 @@ static msgview_t *usage_row_view(const json_t *msg, unsigned items) {
     return v;
 }
 
-static void set_turn_usage(msgview_t *v, char *line) {
+static void set_turn_end(msgview_t *v, turn_end_t end) {
     free(v->turn_usage);
-    v->turn_usage = line;
+    free(v->turn_title);
+    v->turn_usage = end.line;
+    v->turn_title = end.title;
+    v->ends_turn = end.ended;
     v->dirty = true;
 }
 
@@ -2638,9 +2020,9 @@ static bool read_usage_grouped(const json_t *msg) {
 /* live message_end of an assistant message: the turn's line under the answer that ends it, then the request's row */
 void ui_usage_row_live(ui_t *u, const json_t *msg) {
     unsigned items = ui_usage_items();
-    char *line = tally_add(msg, items);
-    if (line && u->cur_assistant) set_turn_usage(u->cur_assistant, line);
-    else free(line);
+    turn_end_t end = tally_add(msg, items);
+    if (end.ended && u->cur_assistant) set_turn_end(u->cur_assistant, end);
+    else free(end.line), free(end.title);
     msgview_t *v = usage_row_view(msg, items);
     if (!v) return;
     toolcard_wait_resolve(u); /* a usage row closes the displacement window: the poll above it stays, sealed */
@@ -2793,6 +2175,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
                     after = json_obj();
                     json_set_str(after, "role", "assistant");
                     json_set_str(after, "stopReason", "stop");
+                    json_set_num(after, "timestamp", json_get_num(m, "timestamp", 0));
                     json_set(after, "content", json_arr());
                 }
                 json_push(json_get(after, "content"), json_clone(b));
@@ -2805,8 +2188,8 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
             last = pv;
         }
         unsigned items = ui_usage_items();
-        char *line = tally_add(m, items);
-        if (line) set_turn_usage(last, line);
+        turn_end_t end = tally_add(m, items);
+        if (end.ended) set_turn_end(last, end);
         g_pending_row = usage_row_view(m, items); /* drawn once the step's tool results are in */
     } else if (str_eq(role, "toolResult")) {
         const char *id = json_get_str(m, "toolCallId");

@@ -468,6 +468,7 @@ typedef struct mount {
     bool kept;        /* natively: `rows` are those of `width` */
     bool moving;      /* its node is being replaced */
     bool described;   /* the node is the component's own description */
+    int stable;       /* rows of its block that can no longer change, as last drawn */
 } mount_t;
 
 static const char MOUNT_SLOT;
@@ -645,6 +646,7 @@ static bool described_rows(tui_component_t *c, int width, strvec_t *out) {
         mount_refresh(c, width);
         if (!mount_of(c->node)->described) return false;
         b = tui_paint_node(c->tui->paint, c->node, width, -1);
+        mount_of(c->node)->stable = b->stable;
     } else {
         if (!(own = c->describe(c))) return false;
         if (!plain) plain = tui_paint_env_new();
@@ -665,8 +667,12 @@ static const strvec_t *mount_rows(tui_t *t, tui_component_t *c, int width, size_
     const tui_block_t *b = tui_paint_node(t->paint, c->node, MAX(1, width), -1);
     t->base = 0;
     t->mounting = NULL;
+    m = mount_of(c->node);
+    m->stable = m->described ? b->stable : 0;
     return &b->rows;
 }
+
+int tui_component_stable(const tui_component_t *c) { return c->node && mount_of(c->node) ? mount_of(c->node)->stable : 0; }
 
 static void tick_render(void *ud) {
     tui_t *t = ud;

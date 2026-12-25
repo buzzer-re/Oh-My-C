@@ -17,11 +17,54 @@
 
 tui_node_t *msg_user(msgview_t *v);
 tui_node_t *msg_skill(msgview_t *v);
+tui_node_t *msg_assistant(msgview_t *v);
 
 /* registers the looks; called before the first message is described */
 void msg_looks_init(void);
 void msg_user_look(void);
 void msg_skill_look(void);
+void msg_assistant_look(void);
+void msg_marker_look(void);
+
+/* ---------- parts of a reply ---------- */
+
+/* A thinking block of a reply that was seen streaming, by content index. */
+typedef struct {
+    int index;
+    int64_t start, end; /* mono ms, 0: not yet */
+    double tokens;
+    int8_t fold; /* a Tern terminal folded (-1) or opened (1) it */
+} msg_thought_t;
+
+/* what a reply remembers of its thinking (msgview_t.live) */
+struct msg_live {
+    VEC(msg_thought_t) thoughts;
+    double rate;             /* tok/s to show now */
+    double last_tokens;
+    int64_t last_time;
+    bool sampled, streams;   /* the rate meter has a sample; it saw tokens stream */
+};
+
+bool msg_visible(const char *text);      /* canonicalizeMessage: more than dots and blanks */
+char *msg_trim(const char *s);           /* owned */
+char *msg_thinking(const char *raw);     /* the displayable thinking (owned), NULL when the block shows nothing */
+int msg_thinking_tail(const json_t *content); /* the thinking block the model is writing, -1: it is not thinking */
+int msg_live_thought(const msgview_t *v);     /* the one that shows as live */
+double msg_thinking_tokens(const json_t *msg);
+msg_thought_t *msg_thought(const msgview_t *v, int index);      /* NULL: never seen streaming */
+msg_thought_t *msg_thought_new(msgview_t *v, int index);
+void msg_track_thoughts(msgview_t *v);   /* after each change of the reply: starts and stops their clocks, samples the rate */
+void msg_live_free(msgview_t *v);
+void msg_reveal_stop(msgview_t *v);
+
+void msg_request_line(tui_node_t *parent, msgview_t *v); /* the connection line, when it shows */
+void msg_request_rows(const tui_node_t *section, tui_paint_t *cx, tui_block_t *out);
+char *msg_request_diagnostics(const msgview_t *v);       /* what Copy diagnostics copies; NULL without a request */
+char *msg_request_facts(const json_t *msg);              /* first token, duration and id for the usage line's tooltip, or NULL */
+void msg_cache_miss(tui_node_t *parent, int64_t tokens);
+void msg_request_note(tui_node_t *parent, const char *note);
+/* a turn-ending error's rows (assistant.ts errorRows), at most `max_rows`; `banner`: with the error glyph, as pinned */
+void msg_error_rows(strvec_t *o, const char *message, int width, size_t max_rows, bool banner);
 
 /* ---------- building nodes (common.c) ---------- */
 
@@ -43,6 +86,7 @@ void msg_hold_menu(tui_node_t *n, bool prompt);
 /* An `image` node for an image block ({data, mimeType}): its bytes go to the blob registry once. */
 tui_node_t *msg_image(tui_node_t *parent, const char *key, const json_t *image, const char *alt, const char *title);
 bool msg_image_blob(const json_t *image, char id[65], int *w, int *h);
+char *msg_file_url(const char *path); /* owned */
 /* a clock time as the terminal shows it (toLocaleTimeString / toLocaleString, en-US); owned */
 char *msg_time(int64_t at_ms, bool full);
 
@@ -53,6 +97,7 @@ void msg_bubble_rows(const tui_node_t *md, int width, strvec_t *o);
 
 /* ---------- drawing rows (common.c) ---------- */
 
+const char *msg_expand_key(void); /* the key that expands the transcript: `Ctrl+O` (static) */
 /* styled text wrapped at the standard inset of prose (fill.ts paddedText without its trailing fill) */
 void msg_text_rows(strvec_t *out, const char *styled, int width);
 /* foreground for text over a theme background: explicit theme color, else near-black/near-white by the background's luma */
