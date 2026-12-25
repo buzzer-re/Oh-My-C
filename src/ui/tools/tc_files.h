@@ -28,6 +28,7 @@ tui_node_t *tc_note_node(const char *message, const char *style); /* NoteText */
 tui_node_t *tc_notes_foot(strvec_t *notes, const json_t *meta);
 /* inlineErrorView: `— first line` after the head's meta, the whole message below when it has more */
 void tc_inline_error(tc_view_t *v, const char *message);
+void tc_head_badge(tc_view_t *v, const char *text, const char *tone); /* the head's one badge */
 char *tc_count_text(int64_t n, const char *noun);          /* `1 match`, `2 matches` */
 
 void tc_path_list(const json_t *v, strvec_t *out);         /* toPathList: a path, a list, or a JSON-encoded list */

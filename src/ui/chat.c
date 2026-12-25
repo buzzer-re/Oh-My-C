@@ -13,7 +13,7 @@
 #include "modes/interactive.h"
 #include "tui/termcaps.h"
 #include "ui/signals.h"
-#include "ui/tools/tc.h"
+#include "ui/tools/tc_common.h"
 #include "tools/outsink.h"
 #include "ui/usage.h"
 #include "img/imgpipe.h"
@@ -1673,10 +1673,10 @@ static void render_todo_reminder(msgview_t *v, int width, strvec_t *o) {
     free(header);
 }
 
-/* buildParentIrcMessageCard: v->msg is the steer's parentIrc {from, body}, v->text the age taken at build time */
-static void render_irc(msgview_t *v, int width, strvec_t *o) {
-    tc_irc_incoming_card(json_get_str(v->msg, "from"), json_get_str(v->msg, "body"), v->text, g_ui && g_ui->expand_tools,
-                         width, o);
+/* buildParentIrcMessageCard: v->msg is the steer's parentIrc {from, body} with its time, v->text the age taken at build time */
+static tui_node_t *irc_card(const msgview_t *v) {
+    return tc_irc_card(json_get_str(v->msg, "from"), json_get_str(v->msg, "body"), json_get_int(v->msg, "ts", 0), false, v->text,
+                       g_ui && g_ui->expand_tools);
 }
 
 msgview_t *ui_parent_irc_view(const json_t *m) {
@@ -1686,6 +1686,7 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
     v->msg = json_clone(pi);
     int64_t ts = json_d2i(json_get_num(m, "timestamp", 0));
     if (ts) {
+        json_set_int(v->msg, "ts", ts);
         int64_t age = (int64_t)llround((double)(now_ms() - ts) / 1000.0);
         v->text = tc_format_age(age < 1 ? 1 : age);
     }
@@ -1712,15 +1713,15 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     switch (v->kind) {
     case MV_USER: render_user(v, width, o); break;
     case MV_ASSISTANT: render_assistant(v, width, o); break;
-    case MV_TOOL:
-    case MV_BASH: render_tool(v, width, o); break;
     case MV_NOTICE: render_notice(v, width, o); break;
     case MV_CUSTOM: render_custom(v, width, o); break;
     case MV_SUMMARY: render_summary(v, width, o); break;
     case MV_TTSR: render_ttsr(v, width, o); break;
     case MV_TODO: render_todo_reminder(v, width, o); break;
     case MV_SKILL: render_skill(v, width, o); break;
-    case MV_IRC: render_irc(v, width, o); break;
+    case MV_TOOL:
+    case MV_BASH:
+    case MV_IRC: break; /* mv_describe() */
     }
     v->cache_seq = ++g_view_seq;
     v->cache_w = width;
@@ -1742,6 +1743,7 @@ static tui_node_t *mv_describe(tui_component_t *c) {
     switch (v->kind) {
     case MV_TOOL:
     case MV_BASH: n = toolcard_describe(v); break;
+    case MV_IRC: n = irc_card(v); break;
     default: break;
     }
     if (!n) {

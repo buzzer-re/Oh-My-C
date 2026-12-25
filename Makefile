@@ -235,6 +235,7 @@ T_test_catalog       := $(LIB_OBJ)
 T_test_model_resolver := $(LIB_OBJ)
 T_test_compaction_point := $(LIB_OBJ)
 T_test_toolcards     := $(T_test_tui) $(patsubst src/%.c,$(O)/%.o,$(wildcard src/ui/tools/*.c)) $(O)/tools/outsink.o $(O)/tools/jobtext.o $(O)/tools/readsel.o $(O)/text/htmlform.o $(O)/text/regex.o $(O)/text/rxbt.o $(O)/tools/todotargets.o $(O)/tools/globpath.o
+T_test_agentcards    := $(T_test_toolcards)
 T_test_outsink       := $(CORE_OBJ) $(O)/tools/outsink.o $(O)/tools/jobtext.o
 T_test_judgment      := $(CORE_OBJ) $(O)/coding/judgment.o $(O)/prompt/template.o $(O)/text/yaml.o
 T_test_memory        := $(LIB_OBJ)
@@ -287,7 +288,7 @@ T_test_stepsummary   := $(LIB_OBJ)
 T_test_termlaunch    := $(LIB_OBJ)
 T_test_fuzz_regress  := $(LIB_OBJ) $(patsubst tests/fuzz/%.c,$(O)/tests/fuzz/%.o,$(FUZZ_SRC))
 UNIT_TESTS := test_text test_node test_paint test_tui test_tsp test_native test_host test_providers_ag test_providers_oai test_providers_bedrock test_readfmt test_editmodes \
-              test_chrome test_providers_google test_toolcards test_cursor test_judgment test_auth test_memory test_outsink test_catalog test_model_resolver test_compaction_point \
+              test_chrome test_providers_google test_toolcards test_agentcards test_cursor test_judgment test_auth test_memory test_outsink test_catalog test_model_resolver test_compaction_point \
               test_planreview test_img test_img_jpeg test_img_webp test_btw test_queue test_guards test_keybindings test_slash test_commands test_export test_dump test_signals \
               test_panels test_tree test_approval test_compaction test_tiers test_workspace test_agenthub test_mcp test_loop test_usage test_extracmds test_display test_turn_recovery test_dcr test_persistent test_settings_audit test_settings_threads test_live_settings test_htmlform test_update test_kiro test_toolcmd test_magic test_template test_foreigncfg test_transcript test_sessionlink test_readctx test_stepsummary test_termlaunch test_fuzz_regress
 

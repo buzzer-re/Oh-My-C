@@ -17,8 +17,6 @@ static msgview_t *g_read_group; /* the read group a run of reads accretes into (
 /* the started ask call whose streamed draft stays until its panel mounts: omp mounts the panel in the turn that
  * starts the call, so the draft and the panel swap in one frame */
 static msgview_t *g_ask_draft;
-static VEC(msgview_t *) g_live; /* running cards that repaint on a timer */
-static int g_timer;
 static hmap_t g_bg;       /* tool call id -> card that may receive background job frames (task) */
 static bool g_replaying;  /* history replay: persisted async results are not live */
 /* latest background-job frame per returned call, keyed "<session id>\x1f<call id>" (omp AgentSession
@@ -96,8 +94,6 @@ static const char *tool_label(const char *name) {
 
 static int spinner_now(void) { return tui_spinner_tick(); }
 
-/* ---------- live repaint ticker ---------- */
-
 static bool view_attached(msgview_t *v) {
     if (!g_ui) return false;
     for (size_t i = 0; i < tui_container_count(g_ui->chat); i++)
@@ -115,46 +111,6 @@ static bool stream_spinning(msgview_t *v) {
     if (v->done || !streams_body(v->tool_name)) return false;
     json_t *st = state_of(v);
     return !json_get_int(st, "startMs", 0) && !json_get_bool(st, "argsComplete", false) && !json_get_obj(st, "result");
-}
-
-static void tick(void *ud) {
-    UNUSED(ud);
-    bool any = false, clocked = false;
-    for (size_t i = 0; i < g_live.n;) {
-        msgview_t *v = g_live.v[i];
-        /* a body-streaming card only ticks for its header spinner, which stops with the args; a concise row's
-         * elapsed seconds tick until the call returns */
-        bool concise = toolcard_concise(v);
-        bool settled = !concise && streams_body(v->tool_name) && !tc_wants_tick(v->tool_name) && !stream_spinning(v);
-        if (!view_attached(v) || v->done || settled) {
-            g_live.v[i] = g_live.v[--g_live.n];
-            continue;
-        }
-        v->dirty = true;
-        any = true;
-        clocked |= concise;
-        i++;
-    }
-    /* a tick under a static spinner paints frame 0: nothing to repaint */
-    if (any && (clocked || tui_spinner_animated())) tui_request_render(g_ui->tui);
-    if (!g_live.n && g_timer) {
-        tui_remove_timer(g_ui->tui, g_timer);
-        g_timer = 0;
-    }
-}
-
-/* the card is a node (toolcard_describe): its painter reads the clock, so it needs no repaints from here */
-static bool described_card(const msgview_t *v) {
-    tc_call_t c = {.name = v->tool_name, .label = tool_label(v->tool_name), .args = v->args};
-    return v->kind == MV_TOOL && !json_get_arr(v->msg, "group") && (toolcard_concise(v) || tc_presenter_of(&c));
-}
-
-static void live_add(msgview_t *v) {
-    if (!g_ui || !g_ui->tui || described_card(v)) return;
-    for (size_t i = 0; i < g_live.n; i++)
-        if (g_live.v[i] == v) return;
-    vec_push(&g_live, v);
-    if (!g_timer) g_timer = tui_add_clock_timer(g_ui->tui, NULL, tick, NULL);
 }
 
 /* ---------- events ---------- */
@@ -341,7 +297,6 @@ void toolcard_preview(ui_t *u, const char *id, const char *name, const json_t *a
     add_view(u, v);
     hmap_put(&g_preview, id, v);
     strvec_push(&g_stream_ids, id);
-    if (streams_body(name)) live_add(v); /* the card header's spinner animates while the body streams */
 }
 
 void toolcard_stream_begin(void) { strvec_free(&g_stream_ids); }
@@ -362,12 +317,6 @@ void toolcard_retract_abandoned(ui_t *u, const json_t *partial) {
             continue;
         }
         hmap_del(&g_preview, id);
-        for (size_t j = 0; j < g_live.n; j++)
-            if (g_live.v[j] == v) {
-                memmove(&g_live.v[j], &g_live.v[j + 1], (g_live.n - j - 1) * sizeof *g_live.v);
-                g_live.n--;
-                break;
-            }
         if (view_attached(v)) {
             tui_container_remove(u->chat, &v->base);
             tui_component_destroy(&v->base);
@@ -401,7 +350,6 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             json_set_int(state_of(pv), "startMs", mono_ms());
             json_set_int(state_of(pv), "startedAt", now_ms());
             pv->dirty = true;
-            if (tc_wants_tick(name) || toolcard_concise(pv)) live_add(pv);
             if (str_eq(name, "ask")) g_ask_draft = pv;
             if (str_eq(name, "task") && !g_replaying) hmap_put(&g_bg, id, pv);
             return pv;
@@ -448,7 +396,6 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
     if (run) json_set(state_of(v), "run", run);
     if (g_replaying) json_set_bool(state_of(v), "replayed", true);
     add_view(u, v);
-    if (tc_wants_tick(name) || (!g_replaying && toolcard_concise(v))) live_add(v);
     if (str_eq(name, "task") && id && !g_replaying) hmap_put(&g_bg, id, v);
     return v;
 }
@@ -596,8 +543,36 @@ bool toolcard_concise(const msgview_t *v) {
     return v->kind == MV_TOOL && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_CONCISE && !g_ui->expand_tools && card_fold(v) >= 0;
 }
 
+/* views an agent's session; posted, because the transcript it rebuilds holds the card that asked (owned id) */
+static void open_agent(void *ud) {
+    char *id = ud, *err = NULL;
+    if (g_ui && !ui_focus_agent(g_ui, id, &err) && err) add_notice(g_ui, "error", err);
+    free(err);
+    free(id);
+}
+
+/* a click inside a card: `fleet.open=<agent>` opens its chat, `job.output=<job>` shows or hides that job's output in a wait card */
+static bool card_action(msgview_t *v, const tui_event_t *ev) {
+    const char *ref;
+    char *act = tui_event_act(ev, &ref);
+    bool agent = str_eq(act, "fleet.open"), job = str_eq(act, "job.output");
+    free(act);
+    if ((!agent && !job) || !*ref || !g_ui) return false;
+    if (agent) {
+        tui_post(g_ui->tui, open_agent, xstrdup(ref));
+        return true;
+    }
+    json_t *st = state_of(v);
+    if (str_eq(json_get_str(st, "openJob"), ref)) json_del(st, "openJob");
+    else json_set_str(st, "openJob", ref);
+    v->dirty = true;
+    tui_request_render(g_ui->tui);
+    return true;
+}
+
 static bool on_card_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     msgview_t *v = ud;
+    if (ev->type == TUI_EV_ACTION) return card_action(v, ev);
     if (ev->type != TUI_EV_TOGGLE) return false;
     json_t *reads = json_get_arr(state_of(v), "group"), *e;
     const char *key = tui_node_key(n); /* of a group's concise reads: `c<id>`, or `full` for those unfolded */
@@ -632,6 +607,7 @@ static void card_call(msgview_t *v, tc_call_t *c) {
      * snapshot; its live rows stop their clocks */
     if (str_eq(v->tool_name, "task")) c->frozen = v->done && !json_get_bool(st, "parked", false);
     c->run = json_get_obj(st, "run");
+    c->open_job = json_get_str(st, "openJob");
     c->id = v->tool_id;
     c->called_at = json_get_int(st, "calledAt", 0);
     c->started_at = json_get_int(st, "startedAt", 0);
@@ -639,7 +615,7 @@ static void card_call(msgview_t *v, tc_call_t *c) {
     if (c->fold) c->expanded = c->fold < 0;
     int64_t start = json_get_int(st, "startMs", 0), end = json_get_int(st, "endMs", 0);
     c->args_complete = v->done || !stream_spinning(v);
-    if (v->done) {
+    if (v->done && !json_get_bool(st, "parked", false)) { /* a parked call returned, its agents still run */
         c->has_took = start && end && !json_get_bool(st, "replayed", false);
         c->took_ms = end - start;
         return;
@@ -734,25 +710,6 @@ void toolcards_init(void) {
     tc_term_rows_fn = term_rows;
 }
 
-/* a card whose tool has no presenter yet */
-void render_tool(msgview_t *v, int width, strvec_t *out) {
-    tc_call_t c;
-    card_call(v, &c);
-    tc_render(&c, width, out);
-    if (c.show_images) { /* result images below the card: a spacer and the image per block */
-        const json_t *blk;
-        size_t k = 0;
-        json_arr_foreach(c.content, i, blk) {
-            if (!str_eq(json_get_str(blk, "type"), "image") || !json_get_str(blk, "data") || !json_get_str(blk, "mimeType"))
-                continue;
-            char *key = xasprintf("te%s:%zu", v->tool_id ? v->tool_id : "", k++);
-            strvec_push(out, "");
-            ui_image_rows(json_get_str(blk, "data"), json_get_str(blk, "mimeType"), key, width, 0, out);
-            free(key);
-        }
-    }
-}
-
 static size_t g_visible_blocks;
 
 void toolcard_note_message(ui_t *u, const json_t *msg, bool final) {
@@ -841,11 +798,6 @@ void toolcard_prior_evict(ui_t *u, const char *id) {
     msgview_t *v = hmap_del(&g_prior_cards, id);
     /* never evict a shared read-group card: it may still carry sibling reads */
     if (!v || !view_attached(v) || json_get_arr(state_of(v), "group") || v == g_read_group) return;
-    for (size_t j = 0; j < g_live.n; j++)
-        if (g_live.v[j] == v) {
-            g_live.v[j] = g_live.v[--g_live.n];
-            break;
-        }
     if (hmap_get(&g_bg, id) == v) hmap_del(&g_bg, id);
     tui_container_remove(u->chat, &v->base);
     tui_component_destroy(&v->base);
@@ -866,11 +818,6 @@ static bool forget_in(hmap_t *m, const msgview_t *v) {
  * an evicted prior card) is dropped from all of them before its memory goes, so the repaint ticker, previews,
  * background frames and later tool events never reach a freed card. */
 void toolcard_forget(msgview_t *v) {
-    for (size_t i = 0; i < g_live.n; i++)
-        if (g_live.v[i] == v) {
-            g_live.v[i] = g_live.v[--g_live.n];
-            break;
-        }
     if (g_read_group == v) g_read_group = NULL;
     if (g_open_wait == v) g_open_wait = NULL;
     if (g_ask_draft == v) g_ask_draft = NULL;
@@ -891,8 +838,6 @@ void toolcard_forget(msgview_t *v) {
 }
 
 bool toolcard_tracked(const msgview_t *v) {
-    for (size_t i = 0; i < g_live.n; i++)
-        if (g_live.v[i] == v) return true;
     const hmap_t *maps[] = {&g_preview, &g_bg, &g_run_cards, &g_prior_cards, g_ui ? &g_ui->tools : NULL};
     for (size_t k = 0; k < ARRAY_LEN(maps); k++)
         if (maps[k]) hmap_foreach(maps[k], it) if (it->val == v) return true;

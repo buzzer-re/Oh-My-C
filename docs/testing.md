@@ -31,6 +31,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_node`, `test_paint` | the UI tree: patching, revisions, events; the painters and widgets of the built-in kinds against rows derived from omp's painters and the cases of its `test/{term,chrome,status,editor}` |
 | `test_chrome` | welcome banner and status band against omp captures (`tests/fixtures/chrome`) |
 | `test_toolcards` | tool card renderers against omp captures (`tests/fixtures/toolcards`) |
+| `test_agentcards` | the nodes the agent tools (todo, task, wait, ask, MCP, github, lsp, ...) describe to a Tern terminal: statuses, counts, click acts, masked passwords, a streamed `<svg>` that only grows, no control characters |
 | `test_planreview` | plan review overlay against an omp capture (`tests/fixtures/planreview`), section delete/undo feedback, annotations, option commit |
 | `test_outsink` | OutputSink/output-meta port against strings captured from omp 18.14.2 |
 | `test_providers_ag` | Anthropic and Google request shaping, recorded SSE streams |
@@ -209,7 +210,8 @@ hibernation wake, the pickers and setup, and exits by signal; each case ends wit
 `tests/parity/tsp_diff.sh [script]` runs omp and omc under it with the same script and mock model and diffs the documents
 (kinds, roles, props, order; ids, clocks, versions and paths replaced by `tests/parity/tsp_doc.py`). `check` compares omc
 with the saved capture of omp, `tests/fixtures/tsp/<script>.omp.txt`; `record` rewrites that capture, after two runs that
-agree. The capture there is omp 19.8.14's.
+agree. The capture there is omp 19.8.14's. The scripts `tools-agent`, `tools-task`, `tools-ask` and `tools-servers` run the agent
+tools; the last needs `TSPD_SETUP=$PWD/tests/parity/tsp_setup.sh` (the mock MCP server, `gh` and `glab` faked).
 
 ## Golden captures
 

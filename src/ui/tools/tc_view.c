@@ -1,6 +1,6 @@
 /* tc_view.c - see tc_view.h (omp ui/tools/{contract,registry}.ts, ui/transcript/tool-block.tsx toolNodeProps and
  * ui/styles/tools/{look,block}.ts). */
-#include "ui/tools/tc_view.h"
+#include "ui/tools/tc_common.h"
 
 #include <time.h>
 
@@ -47,7 +47,6 @@ const tc_presenter_t *tc_presenter_of(const tc_call_t *c) {
     if (!c->unregistered) {
         const tc_presenter_t *own = tc_presenter_for(c->name);
         if (own) return own;
-        if (tc_unconverted(c)) return NULL;
     }
     return tc_presenter_for("default");
 }
@@ -178,7 +177,7 @@ static json_t *tool_props(tc_view_t *v, const tc_call_t *c, const tc_presenter_t
     json_t *props = json_obj();
     const char *status = status_of(c), *name = c->name ? c->name : "";
     bool live = str_eq(status, "pending") || str_eq(status, "running");
-    bool frameless = v->inline_ >= 0 ? v->inline_ : p && p->inline_;
+    bool frameless = v->inline_ >= 0 ? v->inline_ : p->inline_;
     bool has_body = v->body.n > 0;
     json_set_str(props, "name", name);
     json_set(props, "title", title_of(v, c));
@@ -199,7 +198,7 @@ static json_t *tool_props(tc_view_t *v, const tc_call_t *c, const tc_presenter_t
     if (!live && c->has_took) json_set_int(props, "took", c->took_ms);
     if (c->called_at) json_set_int(props, "at", c->called_at);
     if (has_body || c->concise) {
-        bool folded = c->fold ? c->fold > 0 : v->folded || !(c->expanded || (live && p && p->streams_body && !c->concise));
+        bool folded = c->fold ? c->fold > 0 : v->folded || !(c->expanded || (live && p->streams_body && !c->concise));
         json_set_bool(props, "collapsed", v->open && !c->concise ? false : folded);
         json_t *preview = v->preview;
         v->preview = NULL;
@@ -301,11 +300,58 @@ static void view_clear(tc_view_t *v) {
     json_free(v->term);
 }
 
+/* ---------- untrusted text ---------- */
+
+/* a control character other than a tab or line break anywhere in the strings of `v` */
+static bool has_control(const json_t *v) {
+    const json_t *x;
+    const char *k;
+    json_t *m;
+    if (json_is_str(v))
+        for (const unsigned char *p = (const unsigned char *)v->u.str.s; *p; p++)
+            if ((*p < 0x20 && *p != '\n' && *p != '\t') || *p == 0x7f) return true;
+    json_arr_foreach(v, i, x) if (has_control(x)) return true;
+    json_obj_foreach(v, i, k, m) if (has_control(m)) return true;
+    return false;
+}
+
+static json_t *without_control(const json_t *v) {
+    const json_t *x;
+    const char *k;
+    json_t *m;
+    if (json_is_str(v)) return json_str_own(pt_sanitize(v->u.str.s));
+    if (json_is_arr(v)) {
+        json_t *a = json_arr();
+        json_arr_foreach(v, i, x) json_push(a, without_control(x));
+        return a;
+    }
+    if (!json_is_obj(v)) return json_clone(v);
+    json_t *o = json_obj();
+    json_obj_foreach(v, i, k, m) json_set(o, k, without_control(m));
+    return o;
+}
+
+/* Models and tools write what a card shows: no prop but the text of an `ansi` reaches a Tern terminal with an escape sequence,
+ * whatever a presenter passed on. `term` never leaves omc. */
+static void make_plain(tui_node_t *n) {
+    const json_t *props = tui_node_props(n);
+    bool ansi = !strcmp(tui_node_kind(n), "ansi");
+    for (size_t i = 0; json_is_obj(props) && i < props->u.obj.n; i++) {
+        const char *k = props->u.obj.keys[i];
+        if (!strcmp(k, "term") || (ansi && !strcmp(k, "text")) || !has_control(props->u.obj.vals[i])) continue;
+        json_t *clean = without_control(props->u.obj.vals[i]);
+        char *key = xstrdup(k);
+        tui_node_set(n, key, clean);
+        free(key);
+        props = tui_node_props(n);
+    }
+    for (size_t i = 0; i < tui_node_count(n); i++) make_plain(tui_node_at(n, i));
+}
+
 tui_node_t *tc_describe(const tc_call_t *c) {
     const tc_presenter_t *p = tc_presenter_of(c);
-    if (!p && !c->concise) return NULL;
     tc_view_t v = {.inline_ = -1};
-    bool shown = !p || p->present(c, &v);
+    bool shown = p->present(c, &v);
     if (c->concise) { /* unfolding it describes the full card */
         for (size_t i = 0; i < v.body.n; i++) tui_node_unref(v.body.v[i]);
         v.body.n = 0;
@@ -319,6 +365,7 @@ tui_node_t *tc_describe(const tc_call_t *c) {
     for (size_t i = 0; i < v.body.n; i++) tui_node_add(n, v.body.v[i]);
     v.body.n = 0;
     view_clear(&v);
+    make_plain(n);
     return n;
 }
 
@@ -359,7 +406,6 @@ static json_t *command_head(const json_t *props, int exit_code) {
 }
 
 tui_node_t *tc_command_node(const tc_call_t *c, const tc_presenter_t *p) {
-    if (!p) return NULL;
     tc_view_t v = {.inline_ = -1};
     bool shown = p->present(c, &v);
     tui_node_t *col = tui_node_new("col");
@@ -377,6 +423,7 @@ tui_node_t *tc_command_node(const tc_call_t *c, const tc_presenter_t *p) {
     for (size_t i = 0; i < v.body.n; i++) tui_node_add(col, v.body.v[i]);
     v.body.n = 0;
     view_clear(&v);
+    make_plain(col);
     return col;
 }
 
@@ -541,11 +588,7 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     tc_call_t own = *c;
     int64_t now = c->spinner > 0 ? (int64_t)c->spinner * TUI_DEFAULT_SPINNER_INTERVAL_MS : 0;
     own.started_at = now - MAX(0, c->elapsed_ms);
-    tui_node_t *n = tc_describe(&own);
-    if (!n) {
-        tc_render_unconverted(c, width, out);
-        return;
-    }
+    tui_node_t *n = c->nested ? tc_command_node(&own, tc_presenter_of(&own)) : tc_describe(&own);
     tc_node_rows(n, now, c->term_rows, width, out);
 }
 
@@ -560,4 +603,5 @@ void tc_tools_init(void) {
     tc_search_init();
     tc_find_init();
     tc_ast_init();
+    tc_agent_tools_init();
 }

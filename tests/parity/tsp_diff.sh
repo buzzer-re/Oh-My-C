@@ -10,6 +10,7 @@
 # `script` names tests/fixtures/tsp/<script>.script.json (default: session); its capture is <script>.omp.txt beside it.
 # Env: TSPD_DIR (scratch, default $TMPDIR/omc-tspdiff; the raw dumps with every message stay there as <app>.json), OMP_BIN
 # (default omp), OMC_BIN (default build/omc), TSPD_SIZE (default 120x40), TSPD_CONFIG (extra config.yml lines for both),
+# TSPD_SETUP (a command run as <command> <agent dir> <work dir> before each app starts: MCP servers, project files),
 # TSPD_NATIVES=<dir> (omp's natives cache to link into the throwaway HOME), TSPD_ARGS (extra options for mock_tern.py).
 # Each app gets a throwaway HOME, agent dir and work dir. Exit status: 0 the same documents, 1 a difference, a protocol
 # error or a failed step.
@@ -54,6 +55,7 @@ providers:
 YML
     printf 'modelRoles:\n  default: mock/mock-1\nstartup:\n  checkUpdate: false\nsetupVersion: 3\n' > "$R/agent/config.yml"
     [ -n "${TSPD_CONFIG:-}" ] && printf '%b\n' "$TSPD_CONFIG" >> "$R/agent/config.yml"
+    [ -n "${TSPD_SETUP:-}" ] && { "$TSPD_SETUP" "$R/agent" "$R/work" </dev/null || return 1; }
     local var=PI_CODING_AGENT_DIR; [ "$2" = omc ] && var=OMC_CODING_AGENT_DIR
     # shellcheck disable=SC2086 # TSPD_ARGS is a word list
     (cd "$R/work" && env -u LM_STUDIO_BASE_URL HOME="$R/home" "$var=$R/agent" MOCK_KEY=x SHELL=/bin/bash TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \

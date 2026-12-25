@@ -471,13 +471,7 @@ static bool ast_edit_present(const tc_call_t *c, tc_view_t *v) {
     char *replaced = tc_count_text(total, "replacement");
     tc_head_meta(v, replaced);
     free(replaced);
-    if (!json_get_bool(d, "applied", false)) {
-        json_t *b = json_obj(), *badges = json_arr();
-        json_set_str(b, "text", "proposed");
-        json_set_str(b, "tone", "warning");
-        json_push(badges, b);
-        json_set(tc_view_head(v), "badges", badges);
-    }
+    if (!json_get_bool(d, "applied", false)) tc_head_badge(v, "proposed", "warning");
     if (json_get_bool(d, "limitReached", false)) v->tone = "warning";
     char *pattern = json_len(json_get_arr(c->args, "ops")) == 1 ? rewrite_label(c->args) : NULL;
     if (pattern) {

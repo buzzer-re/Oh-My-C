@@ -38,6 +38,7 @@ typedef struct {
     bool args_complete;   /* arguments are final (omp argsComplete); false while a write/edit body streams */
     bool frozen;          /* renderContext.frozen: a live Task row is a dimmed snapshot, not in flight */
     bool unregistered;    /* the session has no such tool (hasBuiltInTool false): the generic card draws it */
+    const char *open_job; /* wait: the job whose output its card shows (its tile clicked), NULL: none */
     const json_t *run;    /* wait: the run the card stands for ({waits, earlierMs, reports}), NULL for a lone wait */
     bool nested;          /* a tool command inside a bash frame: the generic card draws bare (defaultCardRows, `inline`) */
     int exit_code;        /* of a nested command */
@@ -56,9 +57,6 @@ typedef struct {
 
 /* Render one tool call (any tool; falls back to the generic card). Appends lines to `out`. */
 void tc_render(const tc_call_t *c, int width, strvec_t *out);
-/* the tools not converted to presenters and looks yet (tc_misc.c); false: none of them */
-bool tc_unconverted(const tc_call_t *c);
-void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out);
 /* Grouped `read` calls (omp ReadToolGroupComponent): ` ✔ Read path` or ` • Read (N)` + tree. */
 void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t *out);
 /* User `!cmd` / `!!cmd` shell run (omp BashExecutionComponent) or `$ code` / `$$ code` Python run
@@ -77,7 +75,7 @@ typedef struct {
 void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out);
 /* Whether a read call collapses into a read group (filesystem targets, not internal URLs). */
 bool tc_read_groupable(const json_t *args);
-/* Whether a tool's live card needs periodic repaints (spinner / elapsed clock). */
+/* Whether a tool's card spins while the call runs. */
 bool tc_wants_tick(const char *tool_name);
 
 /* ---------- shared primitives (tc_core.c) ---------- */
@@ -204,22 +202,7 @@ void tc_push_wrapped(strvec_t *out, const char *s, int width);
 /* per-tool renderers (internal) */
 /* bash.ts isSoleInvocation: `command` is one simple invocation of `tool` (no pipes, lists, redirections, substitutions) */
 bool tc_bash_sole_invocation(const char *command, const char *tool);
-void tc_todo(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
-void tc_mcp(const tc_call_t *c, int width, strvec_t *out);
-void tc_web_search(const tc_call_t *c, int width, strvec_t *out);
-void tc_debug(const tc_call_t *c, int width, strvec_t *out);
-void tc_task(const tc_call_t *c, int width, strvec_t *out);
-void tc_wait(const tc_call_t *c, int width, strvec_t *out);
-/* a parent-agent IRC steer as an incoming IRC card (buildParentIrcMessageCard) */
-void tc_irc_incoming_card(const char *from, const char *body, const char *age, bool expanded, int width, strvec_t *out);
-void tc_github(const tc_call_t *c, int width, strvec_t *out);
-void tc_gitlab(const tc_call_t *c, int width, strvec_t *out);
-void tc_lsp(const tc_call_t *c, int width, strvec_t *out);
-/* resolve / reject / propose / report_issue run top-level (tc_resolve.c); false for any other tool */
-bool tc_resolve_tools(const tc_call_t *c, int width, strvec_t *out);
-/* propose / report_issue run as a tool command inside bash (their look painting the nested column); false for others */
-bool tc_propose_nested(const tc_call_t *c, int width, strvec_t *out);
 
 /* helpers of the search looks (tc_search.c, tc_grouped.c) */
 char *tc_scoped_subject(const char *subject, const char *scope); /* formatScopedSubject; NULL when both are absent */
@@ -262,8 +245,6 @@ void tc_grouped_fit(const tc_grouped_t *g, const tc_ggroup_t *groups, size_t ngr
 /* renderTreeList with a trailing summary: every group a branch, its rows from `style`, the summary last */
 typedef char *(*tc_gstyle_fn)(tc_grouped_t *g, size_t index, void *ud);
 void tc_grouped_tree(tc_grouped_t *g, const tc_ggroup_t *shown, size_t nshown, const char *summary, tc_gstyle_fn style, void *ud, strvec_t *out);
-void tc_ask(const tc_call_t *c, int width, strvec_t *out);
-void tc_goal(const tc_call_t *c, int width, strvec_t *out);
 char *tc_progress_bar(double frac, int width, tui_tc_t filled_slot, tui_tc_t empty_slot);
 char *tc_italic(const char *s);
 /* wrapPrefixedLine: `prefix` + wrapped content, continuation rows behind `cont` */

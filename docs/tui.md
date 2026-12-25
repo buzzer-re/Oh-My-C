@@ -479,9 +479,9 @@ animates it. `native/backend.h` is the interface: a program opens it on a connec
 content and details, lifecycle flags), so they are unit-tested without a running UI. Their input is omp's `details` shape: a
 session written by omp renders the same in omc. A converted tool has two halves. Its presenter turns the call into omp's
 `tool` node (head facts and a body of nodes; no rows, widths or colours); its look draws that node in any other terminal and
-reads nothing but the node. What only the look needs is in the node's `term` prop, which is never sent. bash, `!cmd` and
-`$code` runs, eval, read and read groups, write, edit, apply_patch, grep, glob, find, ast_grep, ast_edit and the generic card
-are converted. The others still draw rows (`tc_render_unconverted`), which a Tern terminal shows as terminal text.
+reads nothing but the node. What only the look needs is in the node's `term` prop, which is never sent. A tool without a
+presenter of its own gets the generic card's (`tc_default.c`). Whatever a presenter passes on, no prop but the text of an
+`ansi` node reaches a Tern terminal with an escape sequence (`make_plain`).
 
 In a Tern terminal a click on a card's head folds or unfolds that card; with concise tool activity it opens a call's line into
 its card, in a run of reads each read on its own. Ctrl+O and a change of the tool activity end such folds. A search card lists
@@ -510,6 +510,13 @@ Ctrl+O); otherwise it draws its own block. Visible replies, thinking and other m
 waiting poll stays open), and a user prompt, a usage row, the run's end, another tool call or a rebuild seal it. A card
 whose rows reached the terminal's scrollback is never retracted. The live path and the transcript replay fold the same
 way.
+
+**Cards of the agent tools.** `tc_common.c` holds what their presenters and looks share (omp `agent-common.tsx`): notes, errors,
+file rows, and `tc_facts()`, what a look starts from. A card holds a long output once: `tc_term_text()` keeps the terminal's
+text apart only where it differs from the node's. `tc_irc.c` draws a message between agents (`omp.irc.incoming`), also outside
+a tool card. In a Tern terminal a `task` card has one `agent` node per subagent, which Tern animates and counts, and a `wait`
+card one tile per job. `toolcards.c` takes the clicks: `job.output=<job>` shows or hides a settled job's output in its card, and
+`fleet.open=<agent>` views that agent's session. A running command's tile takes no click, since its output is not known there.
 
 ### Loop mode (`modes/loopctl.c`, `coding/loop.c`)
 

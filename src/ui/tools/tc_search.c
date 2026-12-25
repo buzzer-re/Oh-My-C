@@ -217,14 +217,6 @@ static void head_target(tc_view_t *v, json_t *spans, const char *none) {
     tc_head_str(v, "targetKind", "pattern");
 }
 
-static void head_badge(tc_view_t *v, const char *text) {
-    json_t *b = json_obj(), *badges = json_arr();
-    json_set_str(b, "text", text);
-    json_set_str(b, "tone", "warning");
-    json_push(badges, b);
-    json_set(tc_view_head(v), "badges", badges);
-}
-
 static void missing_note(const json_t *d, strvec_t *notes) {
     strvec_t missing = {0};
     const json_t *e;
@@ -326,7 +318,7 @@ static bool grep_present(const tc_call_t *c, tc_view_t *v) {
         free(f);
         free(m);
     }
-    if (grep_truncated(d)) head_badge(v, "truncated");
+    if (grep_truncated(d)) tc_head_badge(v, "truncated", "warning");
     v->preview = tc_preview_lines(12);
     tc_grouped_nodes(v, text, c->expanded ? 0 : GREP_COLLAPSED_FILES, owner);
     if (!c->expanded && files > GREP_COLLAPSED_FILES)
@@ -723,7 +715,7 @@ static bool glob_present(const tc_call_t *c, tc_view_t *v) {
         free(in);
     }
     if (counted && json_get_bool(d, "timedOut", false)) tc_head_str(v, "note", "timed out");
-    if (counted && glob_truncated(d)) head_badge(v, "truncated");
+    if (counted && glob_truncated(d)) tc_head_badge(v, "truncated", "warning");
     if (count) {
         v->preview = tc_preview_lines(8);
         tc_view_add(v, file_list(&files, json_get_str(d, "cwd")));

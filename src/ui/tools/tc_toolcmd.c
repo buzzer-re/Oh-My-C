@@ -72,46 +72,6 @@ static void paint_help(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
     free(glyph);
 }
 
-/* ---------- commands of tools without a presenter yet ---------- */
-
-typedef struct {
-    tc_call_t c;
-    char *name, *label, *cwd;
-    json_t *args, *content, *details;
-} rows_t;
-
-static void rows_paint(tui_node_t *n, int width, strvec_t *out, void *ud) {
-    const tc_call_t *c = &((rows_t *)ud)->c;
-    if (!tc_propose_nested(c, width, out)) tc_render_unconverted(c, width, out);
-}
-
-static void rows_free(void *ud) {
-    rows_t *r = ud;
-    free(r->name);
-    free(r->label);
-    free(r->cwd);
-    json_free(r->args);
-    json_free(r->content);
-    json_free(r->details);
-    free(r);
-}
-
-static tui_node_t *rows_node(const tc_call_t *c) {
-    rows_t *r = xcalloc(1, sizeof *r);
-    r->c = *c;
-    r->c.name = r->name = xstrdup(c->name);
-    r->c.label = r->label = xstrdup(c->label);
-    r->c.cwd = r->cwd = c->cwd ? xstrdup(c->cwd) : NULL;
-    r->c.args = r->args = json_clone(c->args);
-    r->c.content = r->content = json_clone(c->content);
-    r->c.details = r->details = c->details ? json_clone(c->details) : NULL;
-    tui_node_t *n = tui_node_canvas(&(tui_canvas_t){.paint = rows_paint, .free_ud = rows_free, .ud = r});
-    json_t *term = json_obj();
-    json_set_str(term, "role", TC_COMMAND_ROLE);
-    tui_node_set(n, "term", term);
-    return n;
-}
-
 /* ---------- one invocation ---------- */
 
 tui_node_t *tc_dispatch_node(const tc_call_t *run, const json_t *dispatch, const char *output, bool running, size_t index) {
@@ -137,7 +97,6 @@ tui_node_t *tc_dispatch_node(const tc_call_t *run, const json_t *dispatch, const
                    /* an unmounted MCP name has no presenter: the generic card draws it */
                    .unregistered = !args || (!strncmp(tool, "mcp__", 5) && !(run->label_of && run->label_of(tool)))};
     tui_node_t *n = help ? tc_command_node(&c, &HELP) : tc_command_node(&c, tc_presenter_of(&c));
-    if (!n) n = rows_node(&c);
     char key[32];
     snprintf(key, sizeof key, "tool-command-%zu", index);
     tui_node_set_key(n, key);

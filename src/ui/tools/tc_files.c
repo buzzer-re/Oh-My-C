@@ -237,6 +237,14 @@ void tc_inline_error(tc_view_t *v, const char *message) {
     if (strchr(message, '\n')) tc_view_add(v, styled_text(message, "error", "omp.tool.error"));
 }
 
+void tc_head_badge(tc_view_t *v, const char *text, const char *tone) {
+    json_t *b = json_obj(), *badges = json_arr();
+    json_set_str(b, "text", text);
+    json_set_str(b, "tone", tone);
+    json_push(badges, b);
+    json_set(tc_view_head(v), "badges", badges);
+}
+
 char *tc_count_text(int64_t n, const char *noun) {
     return xasprintf("%lld %s%s", (long long)n, noun, n == 1 ? "" : noun[strlen(noun) - 1] == 'h' ? "es" : "s");
 }

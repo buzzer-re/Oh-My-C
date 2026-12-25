@@ -63,6 +63,9 @@ const char *pt_spinner_still(tui_paint_t *cx);                                  
 const char *pt_elapsed_text(tui_paint_t *cx, double ms, const char *format);      /* `4.2s`, `1m 5s`; "clock": `1:05` */
 void pt_ansi_lines(const char *text, strvec_t *out);                              /* the lines `text` leaves on a terminal */
 
+/* checklist.ts phaseTitleRow: `II. Build  1/3`, dim when folded */
+const char *pt_phase_title(tui_paint_t *cx, const json_t *phase, size_t index, bool folded);
+
 /* button.ts */
 const char *pt_keycaps(tui_paint_t *cx, const json_t *keys); /* `["ctrl","g"]` -> `^G` */
 const char *pt_click_action(const tui_node_t *n);

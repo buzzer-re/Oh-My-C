@@ -14,7 +14,7 @@
 #include "tui/symbols.h"
 #include "tui/theme.h"
 #include "tui/diff.h"
-#include "ui/tools/tc_view.h"
+#include "ui/tools/tc_common.h"
 #include "tools/readsel.h"
 
 #include <limits.h>
@@ -313,6 +313,16 @@ static tc_call_t call(const char *name, const json_t *args, const json_t *result
     }
     c.is_error = is_error;
     return c;
+}
+
+/* an incoming IRC card's rows */
+static void irc_rows(const char *from, const char *body, const char *age, bool expanded, int width, strvec_t *out) {
+    tui_node_t *n = tc_irc_card(from, body, age ? now_ms() - 5000 : 0, false, age, expanded);
+    tui_paint_env_t *env = tui_paint_env_new();
+    const tui_block_t *b = tui_paint_node(env, n, width, -1);
+    for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);
+    tui_node_unref(n);
+    tui_paint_env_free(env);
 }
 
 static void run(const char *fixture, const char *anchor, const char *name, const char *args, const char *result, bool err) {
@@ -1275,25 +1285,25 @@ int main(void) {
     /* omp db90c0d96e: a parent steer renders as an incoming IRC card, 3 body rows collapsed */
     {
         strvec_t out = {0};
-        tc_irc_incoming_card(" main ", "one\ntwo\n\nthree\nfour\nfive", "5s ago", false, 80, &out);
+        irc_rows(" main ", "one\ntwo\n\nthree\nfour\nfive", "5s ago", false, 80, &out);
         char *head = stripped_trim(out.v[0]);
         CHECK(strstr(head, "IRC \xe2\x9f\xb5 main") && strstr(head, "5s ago"), "irc card head: %s", head);
         free(head);
         CHECK(out.n == 5 && has_row(&out, "three") && !has_row(&out, "four") && has_row(&out, "+2 more lines"), "irc body rows %zu", out.n);
         strvec_free(&out);
-        tc_irc_incoming_card("main", "", NULL, false, 80, &out);
+        irc_rows("main", "", NULL, false, 80, &out);
         CHECK(out.n == 1, "empty body: head only");
         strvec_free(&out);
         /* omp 471febb43d, 182ad04260, 8025dbc9f2: collapsed rows clip to the card and say so; expanded, the whole
          * message soft-wraps */
         sb_t lng = SB_INIT;
         for (int i = 0; i < 30; i++) sb_append(&lng, "word ");
-        tc_irc_incoming_card("main", sb_cstr(&lng), NULL, false, 40, &out);
+        irc_rows("main", sb_cstr(&lng), NULL, false, 40, &out);
         CHECK(out.n == 3 && has_row(&out, "Ctrl+O: Expand"), "clipped row hint %zu", out.n);
         for (size_t i = 0; i < out.n; i++) CHECK(tui_visible_width(out.v[i]) <= 40, "row fits the card");
         strvec_free(&out);
         sb_append(&lng, "\n2\n3\n4\n5");
-        tc_irc_incoming_card("main", sb_cstr(&lng), NULL, true, 40, &out);
+        irc_rows("main", sb_cstr(&lng), NULL, true, 40, &out);
         CHECK(out.n == 1 + 5 + 4 && has_row(&out, "5") && !has_row(&out, "more line"), "expanded whole %zu", out.n);
         strvec_free(&out);
         sb_free(&lng);

@@ -1,22 +1,34 @@
-/* tc_goal.c - goal card (port of omp tools/goal.ts). */
-#include "ui/tools/tc.h"
-
+/* tc_goal.c - goal (port of omp ui/tools/goal.tsx and ui/styles/tools/goal.ts): `Goal set "objective" budget 50K` for a call;
+ * a result is a card with the goal's status, its objective, its token and time usage and a completion report. */
 #include "tui/ansi.h"
+#include "ui/tools/tc_common.h"
 
 #include <math.h>
 
-static const char *describe_op(const char *op) {
+/* cells of the objective a pending call and a card show */
+#define CALL_OBJECTIVE 60
+#define CARD_OBJECTIVE 100
+
+static const char *op_label(const char *op) {
     if (str_eq(op, "create")) return "set";
     if (str_eq(op, "get")) return "check";
     return op ? op : "?";
 }
 
-/* STATUS_STYLE's color; an unknown status is muted */
-static tui_tc_t badge_color(const char *st) {
-    if (str_eq(st, "active")) return TUI_TC_ACCENT;
-    if (str_eq(st, "complete")) return TUI_TC_SUCCESS;
-    if (str_eq(st, "budget-limited")) return TUI_TC_WARNING;
-    if (str_eq(st, "dropped")) return TUI_TC_ERROR;
+/* STATUS_STYLE; an unknown status is muted */
+static const char *status_style(const char *st) {
+    if (str_eq(st, "active")) return "accent strong";
+    if (str_eq(st, "complete")) return "success strong";
+    if (str_eq(st, "budget-limited")) return "warning strong";
+    if (str_eq(st, "dropped")) return "error strong";
+    return "muted strong";
+}
+
+static tui_tc_t badge_color(const char *style) {
+    if (str_starts(style, "accent")) return TUI_TC_ACCENT;
+    if (str_starts(style, "success")) return TUI_TC_SUCCESS;
+    if (str_starts(style, "warning")) return TUI_TC_WARNING;
+    if (str_starts(style, "error")) return TUI_TC_ERROR;
     return TUI_TC_MUTED;
 }
 
@@ -39,128 +51,168 @@ static char *goal_duration(double seconds) {
     return xasprintf("%lldh%lldm", m / 60, m % 60);
 }
 
-static char *quoted_italic(const char *text, int max) {
-    char *t = str_trim(text ? text : "");
-    char *tr = tui_truncate_to_width(t, max, NULL);
-    char *q = xasprintf("\"%s\"", tr);
-    char *m = tc_fg(TUI_TC_MUTED, q);
-    char *r = tc_italic(m);
-    free(m);
-    free(q);
-    free(tr);
+static char *clean_objective(const json_t *o) {
+    char *t = tc_replace_tabs(json_get_str(o, "objective")), *r = str_trim(t);
     free(t);
     return r;
 }
 
-void tc_goal(const tc_call_t *c, int width, strvec_t *out) {
-    const char *aop = json_get_str(c->args, "op");
+static void head_part(tc_view_t *v, const char *text, const char *style) {
+    json_push(v->label, tc_span(" ", NULL));
+    json_push(v->label, tc_span(text, style));
+}
+
+static json_t *quoted(const char *text) {
+    char *q = xasprintf("\"%s\"", text);
+    json_t *r = tc_spans(q, "muted");
+    free(q);
+    return r;
+}
+
+/* `950 / 50K tokens (49K left) · 1m15s elapsed` */
+static char *usage_text(const json_t *goal) {
+    sb_t b = SB_INIT;
+    double used = json_get_num(goal, "tokensUsed", 0), seconds = json_get_num(goal, "timeUsedSeconds", 0);
+    char *u = goal_tokens(used);
+    if (json_get(goal, "tokenBudget")) {
+        double budget = json_get_num(goal, "tokenBudget", 0);
+        char *t = goal_tokens(budget), *l = goal_tokens(MAX(0, budget - used));
+        sb_appendf(&b, "%s / %s tokens (%s left)", u, t, l);
+        free(l), free(t);
+    } else sb_appendf(&b, "%s tokens", u);
+    if (seconds != 0) {
+        char *d = goal_duration(seconds);
+        sb_appendf(&b, " \xc2\xb7 %s elapsed", d);
+        free(d);
+    }
+    free(u);
+    return sb_detach(&b);
+}
+
+static bool goal_present(const tc_call_t *c, tc_view_t *v) {
+    const char *op = c->has_result && json_get_str(c->details, "op") ? json_get_str(c->details, "op") : json_get_str(c->args, "op");
+    json_t *term = tc_view_term(v);
+    op = op_label(op);
+    json_set_str(term, "look", "goal");
+    json_set_str(term, "op", op);
+    v->label = tc_spans("Goal", "toolTitle strong");
+    head_part(v, op, "muted");
     if (!c->has_result) {
-        strvec_t meta = {0};
-        const char *obj = json_get_str(c->args, "objective");
-        char *ot = obj ? str_trim(obj) : NULL;
-        if (ot && *ot) strvec_push_own(&meta, quoted_italic(ot, 60));
+        char *objective = clean_objective(c->args);
+        if (*objective) {
+            char *q = xasprintf("\"%s\"", objective);
+            head_part(v, q, "muted");
+            json_set_str(term, "objective", objective);
+            free(q);
+        }
         if (json_is_num(json_get(c->args, "token_budget"))) {
-            char *n = goal_tokens(json_get_num(c->args, "token_budget", 0));
-            strvec_push_own(&meta, xasprintf("budget %s", n));
-            free(n);
+            char *n = goal_tokens(json_get_num(c->args, "token_budget", 0)), *b = xasprintf("budget %s", n);
+            head_part(v, b, "muted");
+            json_set_str(term, "budget", b);
+            free(b), free(n);
         }
-        tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = "Goal", .title_slot = -1,
-                               .description = describe_op(aop), .meta = (const char *const *)meta.v, .nmeta = meta.n};
-        char *h = tc_status_line(&sl);
-        tc_push_wrapped(out, h, width);
-        free(h);
-        free(ot);
-        strvec_free(&meta);
-        return;
+        free(objective);
+        return true;
     }
-    const json_t *d = c->details;
-    const char *op = json_get_str(d, "op") ? json_get_str(d, "op") : aop;
-    const char *desc = describe_op(op);
+    json_set_bool(term, "result", true);
     if (c->is_error) {
-        tc_status_line_t sl = {.icon = TC_ST_ERROR, .spinner = -1, .title = "Goal", .title_slot = -1, .description = desc};
-        char *h = tc_status_line(&sl);
-        /* resultText(result).trim() as written, `  ` before it (no `Error:` stripping) */
-        sb_t all = SB_INIT;
-        const json_t *tb;
-        json_arr_foreach(c->content, bi, tb) if (str_eq(json_get_str(tb, "type"), "text") && json_get_str(tb, "text")) {
-            if (all.len) sb_putc(&all, '\n');
-            sb_append(&all, json_get_str(tb, "text"));
-        }
-        char *t = str_trim(sb_cstr(&all));
-        sb_free(&all);
-        char *msg = tc_replace_tabs(*t ? t : "Goal tool failed");
-        tc_section_t sec = {0};
-        strvec_t ml = {0};
-        tc_split_lines(msg, &ml);
-        for (size_t k = 0; k < ml.n; k++) {
-            char *e = tc_fg(TUI_TC_ERROR, ml.v[k]);
-            strvec_push_own(&sec.lines, k ? e : xasprintf("  %s", e));
-            if (!k) free(e);
-        }
-        strvec_free(&ml);
-        free(msg);
-        tc_block_t blk = {.header = h, .state = TC_STATE_ERROR, .sections = &sec, .nsections = 1, .width = width,
-                          .pad_left = -1, .pad_right = -1, .border_slot = TUI_TC_ERROR};
-        tc_output_block(&blk, out);
-        strvec_free(&sec.lines);
-        free(t);
-        free(h);
-        return;
+        char *text = tc_result_text(c->content), *clean = tc_clean_text(text), *t = str_trim(clean);
+        const char *message = *t ? t : "Goal tool failed";
+        v->tone = "error";
+        tc_view_add(v, tc_spans_role("omp.tool.error", tc_spans(message, "error"), "word"));
+        json_set_str(term, "message", message);
+        free(t), free(clean), free(text);
+        return true;
     }
-    const json_t *g = json_get_obj(d, "goal");
-    if (!g) {
-        const char *m[] = {"no active goal"};
-        tc_status_line_t sl = {.icon = TC_ST_WARNING, .spinner = -1, .title = "Goal", .title_slot = -1, .description = desc,
-                               .meta = m, .nmeta = 1};
-        char *h = tc_status_line(&sl);
-        tc_push_wrapped(out, h, width);
-        free(h);
-        return;
+    const json_t *goal = json_get_obj(c->details, "goal");
+    if (!goal) {
+        head_part(v, "no active goal", "muted");
+        v->tone = "warning";
+        json_set_str(term, "empty", "no active goal");
+        return true;
     }
-    const char *st = json_get_str(g, "status") ? json_get_str(g, "status") : "active";
-    char *ov = tc_styled_sym("tool.goal", TUI_TC_ACCENT);
-    tc_status_line_t sl = {.icon_override = ov, .spinner = -1, .title = "Goal", .title_slot = -1, .description = desc,
-                           .badge = st, .badge_slot = badge_color(st)};
-    char *h = tc_status_line(&sl);
-    tc_section_t secs[2] = {0};
-    char *objt = tc_replace_tabs(json_get_str(g, "objective"));
-    char *obj = str_trim(objt);
-    if (*obj) strvec_push_own(&secs[0].lines, quoted_italic(obj, 100));
-    free(obj);
-    free(objt);
-    double usedn = json_get_num(g, "tokensUsed", 0);
-    char *used = goal_tokens(usedn);
-    sb_t m = SB_INIT;
-    if (json_get(g, "tokenBudget")) {
-        double bud = json_get_num(g, "tokenBudget", 0);
-        char *b = goal_tokens(bud), *l = goal_tokens(MAX(0, bud - usedn));
-        sb_appendf(&m, "%s / %s tokens (%s left)", used, b, l);
-        free(b);
-        free(l);
-    } else sb_appendf(&m, "%s tokens", used);
-    double secsu = json_get_num(g, "timeUsedSeconds", 0);
-    if (secsu != 0) {
-        char *du = goal_duration(secsu);
-        sb_appendf(&m, " \xc2\xb7 %s elapsed", du);
-        free(du);
-    }
-    strvec_push_own(&secs[0].lines, tc_fg(TUI_TC_DIM, sb_cstr(&m)));
-    size_t ns = 1;
-    const char *report = json_get_str(d, "completionBudgetReport");
+    const char *status = json_get_str(goal, "status") ? json_get_str(goal, "status") : "active";
+    const char *report = json_get_str(c->details, "completionBudgetReport");
+    char *objective = clean_objective(goal), *usage = usage_text(goal);
+    head_part(v, status, status_style(status));
+    if (*objective) tc_view_add(v, tc_spans_node(quoted(objective), "word"));
+    tc_view_add(v, tc_spans_node(tc_spans(usage, "dim"), "word"));
     if (report && *report) {
-        secs[1].label = "Report";
-        strvec_t rl = {0};
-        tc_split_lines(report, &rl);
-        for (size_t i = 0; i < rl.n; i++) strvec_push_own(&secs[1].lines, tc_fg(TUI_TC_MUTED, rl.v[i]));
-        strvec_free(&rl);
-        ns = 2;
+        tui_node_t *s = tui_node_new("section");
+        tui_node_set_key(s, "report");
+        tui_node_set(s, "head", tc_spans("Report", "toolTitle"));
+        tui_node_add(s, tc_spans_node(tc_spans(report, "muted"), "word"));
+        tc_view_add(v, s);
+        json_set_str(term, "report", report);
     }
-    tc_block_t blk = {.header = h, .state = TC_STATE_SUCCESS, .sections = secs, .nsections = ns, .width = width,
-                      .pad_left = -1, .pad_right = -1, .border_slot = TUI_TC_BORDER_MUTED};
-    tc_output_block(&blk, out);
+    json_set_str(term, "objective", objective);
+    json_set_str(term, "status", status);
+    json_set_str(term, "statusStyle", status_style(status));
+    json_set_str(term, "usage", usage);
+    free(usage), free(objective);
+    return true;
+}
+
+/* the objective, quoted, muted and slanted, cut to `max` cells */
+static const char *quote_row(tui_paint_t *cx, const char *text, int max) {
+    return pt_keep(cx, tc_italic(pt_fg(cx, TUI_TC_MUTED, pt_fmt(cx, "\"%s\"", pt_cut(cx, text, max, NULL)))));
+}
+
+static void goal_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
+    tc_facts_t p = tc_facts(n, cx);
+    const char *op = tc_term_str(&p, "op"), *objective = tc_term_str(&p, "objective"), *error = tc_term_str(&p, "message"),
+               *empty = tc_term_str(&p, "empty"), *report = tc_term_str(&p, "report");
+    tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = "Goal", .title_slot = -1, .description = op};
+    if (!tc_term_flag(&p, "result") || empty) {
+        const char *meta[2];
+        if (empty) {
+            sl.icon = TC_ST_WARNING;
+            meta[sl.nmeta++] = empty;
+        } else {
+            if (objective) meta[sl.nmeta++] = quote_row(cx, objective, CALL_OBJECTIVE);
+            if (tc_term_str(&p, "budget")) meta[sl.nmeta++] = tc_term_str(&p, "budget");
+        }
+        sl.meta = meta;
+        char *h = tc_status_line(&sl);
+        tc_push_wrapped(&out->rows, h, p.width);
+        free(h);
+        return;
+    }
+    tc_section_t secs[2] = {0};
+    size_t ns = 1;
+    const char *status = tc_term_str(&p, "status"), *style = tc_term_str(&p, "statusStyle");
+    if (error) {
+        strvec_t ml = {0};
+        sl.icon = TC_ST_ERROR;
+        tc_split_lines(error, &ml);
+        for (size_t i = 0; i < ml.n; i++) strvec_push(&secs[0].lines, pt_fmt(cx, "%s%s", i ? "" : "  ", pt_fg(cx, TUI_TC_ERROR, ml.v[i])));
+        strvec_free(&ml);
+    } else {
+        sl.icon_override = pt_fg(cx, TUI_TC_ACCENT, tc_sym("tool.goal"));
+        sl.badge = status;
+        sl.badge_slot = badge_color(style ? style : "");
+        if (objective && *objective) strvec_push(&secs[0].lines, quote_row(cx, objective, CARD_OBJECTIVE));
+        strvec_push(&secs[0].lines, pt_fg(cx, TUI_TC_DIM, tc_term_str(&p, "usage")));
+        if (report) {
+            strvec_t rl = {0};
+            tc_split_lines(report, &rl);
+            secs[ns].label = "Report";
+            for (size_t i = 0; i < rl.n; i++) strvec_push(&secs[ns].lines, pt_fg(cx, TUI_TC_MUTED, rl.v[i]));
+            strvec_free(&rl);
+            ns++;
+        }
+    }
+    char *h = tc_status_line(&sl);
+    tc_block_t blk = {.header = h, .state = error ? TC_STATE_ERROR : TC_STATE_SUCCESS, .sections = secs, .nsections = ns, .width = p.width,
+                      .pad_left = -1, .pad_right = -1, .border_slot = error ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED};
+    tc_output_block(&blk, &out->rows);
     for (size_t i = 0; i < ns; i++) strvec_free(&secs[i].lines);
-    sb_free(&m);
-    free(used);
     free(h);
-    free(ov);
+}
+
+void tc_goal_init(void) {
+    static const tc_presenter_t GOAL = {.present = goal_present};
+    static const tc_look_t LOOK = {.paint = goal_paint, .margin = true};
+    tc_presenter_define("goal", &GOAL);
+    tc_look_define("goal", &LOOK);
 }

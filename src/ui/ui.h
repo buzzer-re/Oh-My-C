@@ -323,8 +323,7 @@ const char *ui_session_title(ui_t *u);
 msgview_t *toolcard_group_swap(msgview_t *group);
 
 /* toolcards.c - tool cards (MV_TOOL views keep their card state in `msg`) */
-void render_tool(msgview_t *v, int width, strvec_t *out);
-/* the card as its `tool` node (an owned reference); NULL while it is not converted: render_tool() draws it */
+/* the card as its node (an owned reference) */
 tui_node_t *toolcard_describe(msgview_t *v);
 void toolcards_init(void); /* the UI's hooks for the renderers in ui/tools */
 bool toolcard_concise(const msgview_t *v);

@@ -242,10 +242,15 @@ static bool card_on_event(task_card_t *c, int idx, int64_t started, const agent_
     return changed;
 }
 
-static void card_set_status(task_card_t *c, int idx, const char *status) {
+/* a spawn runs: its row names the model and thinking level it resolved */
+static void card_start(task_card_t *c, int idx, const app_t *child) {
     pthread_mutex_lock(&c->mu);
     json_t *row = card_row_locked(c, idx);
-    if (row) json_set_str(row, "status", status);
+    if (row) {
+        json_set_str(row, "status", "running");
+        if (child->model) json_set(row, "resolvedModelIdentity", json_str_own(xasprintf("%s/%s", child->model->provider, child->model->id)));
+        if (child->model && child->model->reasoning) json_set_str(row, "resolvedThinkingLevel", child->auto_thinking ? "auto" : effort_name(child->thinking));
+    }
     pthread_mutex_unlock(&c->mu);
 }
 
@@ -1396,7 +1401,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     r->run_started = now_ms();
     pthread_mutex_unlock(&g_mu);
     if (card) {
-        card_set_status(card, cidx, "running");
+        card_start(card, cidx, child);
         char *t = xasprintf("Running background task %s...", r->id);
         card_emit(card, t);
         free(t);
