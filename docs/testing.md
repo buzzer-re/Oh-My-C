@@ -212,6 +212,8 @@ hibernation wake, the pickers and setup, and exits by signal; each case ends wit
 with the saved capture of omp, `tests/fixtures/tsp/<script>.omp.txt`; `record` rewrites that capture, after two runs that
 agree. The capture there is omp 19.8.14's. The scripts `tools-agent`, `tools-task`, `tools-ask` and `tools-servers` run the agent
 tools; the last needs `TSPD_SETUP=$PWD/tests/parity/tsp_setup.sh` (the mock MCP server, `gh` and `glab` faked).
+`tools-shell`, `tools-eval`, `tools-files`, `tools-search` and `tools-ast` run the others, with
+`TSPD_CONFIG='display:\n  shellVisualization: false'` (`tools-ast` also with `\nastGrep:\n  enabled: true`).
 
 ## Golden captures
 
