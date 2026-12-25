@@ -1,0 +1,34 @@
+== list
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer
+  layer: overlay
+== down
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer
+  layer: overlay
+== completed
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer
+  layer: picker
+== mid
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer
+  layer: overlay
+== closed
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer

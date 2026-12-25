@@ -1,0 +1,408 @@
+hello {"app": "omp", "features": ["edit", "undo", "send", "live-audio"], "q": "hello", "v": [1], "ver": "<version>"}
+
+== open
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":1,"maxLines":18,"sendable":true,"text":"@"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"notes.txt","density":"snug","empty":"No matching mentions","flow":"up","items":[{"icon":"file","id":"file:notes.txt","label":"notes.txt","mono":true},{"icon":"file","id":"file:shot.png","label":"shot.png","mono":true}],"layout":"rows","modal":false,"order":["file:notes.txt","file:shot.png"],"placeholder":"Search","preview":"none","query":"","scopes":[{"count":2,"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"count":2,"icon":"link","id":"integrations","label":"Integrations"},{"count":2,"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"file:notes.txt","size":"md"}
+
+== query
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":3,"maxLines":18,"sendable":true,"text":"@no"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"tes.txt","density":"snug","empty":"No matching mentions","flow":"up","items":[{"icon":"file","id":"file:notes.txt","label":"notes.txt","mono":true}],"layout":"rows","modal":false,"order":["file:notes.txt"],"placeholder":"Search","preview":"none","query":"no","scopes":[{"count":1,"icon":"file","id":"files","label":"Files"},{"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"icon":"link","id":"integrations","label":"Integrations"},{"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"file:notes.txt","size":"md"}
+
+== accepted
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":11,"maxLines":18,"sendable":true,"text":"@notes.txt "}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== scope-files
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":12,"maxLines":18,"sendable":true,"text":"@notes.txt @"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"notes.txt","density":"snug","empty":"No matching mentions","flow":"up","items":[{"icon":"file","id":"file:notes.txt","label":"notes.txt","mono":true},{"icon":"file","id":"file:shot.png","label":"shot.png","mono":true}],"layout":"rows","modal":false,"order":["file:notes.txt","file:shot.png"],"placeholder":"Files","preview":"none","query":"","scope":"files","scopes":[{"count":2,"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"count":2,"icon":"link","id":"integrations","label":"Integrations"},{"count":2,"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"file:notes.txt","size":"md"}
+
+== scope-models
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":14,"maxLines":18,"sendable":true,"text":"@notes.txt @m:"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"density":"snug","empty":"No matching mentions","flow":"up","items":[{"chips":[{"dot":"thinkingHigh","on":true,"text":"DEFAULT"}],"detail":"mock/mock-1","facts":{"meta":"100K","right":"free"},"id":"model:mock/mock-1","label":"Mock One","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"}}],"layout":"rows","modal":false,"order":["model:mock/mock-1"],"placeholder":"Models","preview":"none","query":"","scope":"models","scopes":[{"count":2,"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"count":2,"icon":"link","id":"integrations","label":"Integrations"},{"count":2,"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"model:mock/mock-1","size":"md"}
+
+== scope-left
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":12,"maxLines":18,"sendable":true,"text":"@notes.txt @"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"notes.txt","density":"snug","empty":"No matching mentions","flow":"up","items":[{"icon":"file","id":"file:notes.txt","label":"notes.txt","mono":true},{"icon":"file","id":"file:shot.png","label":"shot.png","mono":true}],"layout":"rows","modal":false,"order":["file:notes.txt","file:shot.png"],"placeholder":"Search","preview":"none","query":"","scopes":[{"count":2,"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"count":2,"icon":"link","id":"integrations","label":"Integrations"},{"count":2,"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"file:notes.txt","size":"md"}
+
+== model
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":5,"maxLines":18,"sendable":true,"text":"^mock"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"/mock-1","density":"snug","empty":"No matching mentions","flow":"up","items":[{"chips":[{"dot":"thinkingHigh","on":true,"text":"DEFAULT"}],"detail":"mock/mock-1","facts":{"meta":"100K","right":"free"},"id":"model:mock/mock-1","label":"Mock One","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"}}],"layout":"rows","modal":false,"order":["model:mock/mock-1"],"placeholder":"Models","preview":"none","query":"mock","scope":"models","scopes":[{"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"icon":"link","id":"integrations","label":"Integrations"},{"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"model:mock/mock-1","size":"md"}
+
+== effort
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":5,"maxLines":18,"sendable":true,"text":"^mock"}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+      picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"/mock-1","density":"snug","empty":"No matching mentions","flow":"up","items":[{"chips":[{"dot":"thinkingHigh","on":true,"text":"DEFAULT"},{"dot":"thinkingMedium","on":true,"text":"medium"}],"detail":"mock/mock-1","facts":{"meta":"100K","right":"free"},"id":"model:mock/mock-1","label":"Mock One","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"}}],"layout":"rows","level":{"detail":"mock","keys":["shift","left","right"],"label":"Thinking","steps":[{"id":"auto","label":"default"},{"id":"minimal","label":"minimal"},{"id":"low","label":"low"},{"id":"medium","label":"medium"},{"id":"high","label":"high"},{"id":"xhigh","label":"xhigh"}],"value":"medium"},"modal":false,"order":["model:mock/mock-1"],"placeholder":"Models","preview":"none","query":"mock","scope":"models","scopes":[{"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"icon":"link","id":"integrations","label":"Integrations"},{"icon":"host","id":"ssh","label":"SSH"},{"icon":"lock","id":"secrets","label":"Secrets"}],"search":"bar","selected":"model:mock/mock-1","size":"md"}
+
+== model-accepted
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":20,"decor":[{"atom":true,"from":0,"plain":"^mock/mock-1:medium","richAtom":{"name":"Mock One · medium","selector":"mock/mock-1:medium","thinkingLevel":"medium","type":"model"},"s":"statusLineModel strong","to":19}],"maxLines":18,"sendable":true,"text":" Mock One · medium "}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== exit
+surface inline title=omp role=omp.session
+  focus=editor settled=... sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col

@@ -1,0 +1,20 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"keys": "bash:seq 1 3; sleep 30"},
+ {"wait": {"idle": 0.5}},
+ {"key": "enter"},
+ {"wait": {"node": {"k": "tool", "status": "running"}}, "timeout": 40},
+ {"sleep": 1.5},
+ {"snapshot": "running"},
+ {"keys": "steer it"},
+ {"wait": {"idle": 0.6}},
+ {"snapshot": "draft-while-running"},
+ {"key": "ctrl+u"},
+ {"key": "escape"},
+ {"wait": {"no_node": {"status": "running"}, "idle": 2}, "timeout": 40},
+ {"snapshot": "stopped"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

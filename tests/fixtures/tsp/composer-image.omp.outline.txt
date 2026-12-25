@@ -1,0 +1,9 @@
+== chip
+surface inline title=omp role=omp.session
+  dock: composer
+== typed
+surface inline title=omp role=omp.session
+  dock: composer
+== deleted
+surface inline title=omp role=omp.session
+  dock: composer

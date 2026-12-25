@@ -1,0 +1,15 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"keys": "->"},
+ {"wait": {"idle": 0.5}},
+ {"snapshot": "prefix"},
+ {"keys": " 1. one"},
+ {"key": "shift+enter"},
+ {"keys": "2. two"},
+ {"wait": {"idle": 0.5}},
+ {"snapshot": "list"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

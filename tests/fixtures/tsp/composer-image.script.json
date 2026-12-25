@@ -1,0 +1,17 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "./shot.png"},
+ {"wait": {"idle": 1.5}},
+ {"snapshot": "chip"},
+ {"keys": "what is it"},
+ {"wait": {"idle": 0.5}},
+ {"snapshot": "typed"},
+ {"key": "home"},
+ {"key": "delete"},
+ {"wait": {"idle": 0.5}},
+ {"snapshot": "deleted"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

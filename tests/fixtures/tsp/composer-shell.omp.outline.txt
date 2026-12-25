@@ -1,0 +1,35 @@
+== bash
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer
+== bash-home
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer
+== bash-left
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer
+== bash-excluded
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer
+== python
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer
+== python-excluded
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer
+== btw-ask
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  dock: composer

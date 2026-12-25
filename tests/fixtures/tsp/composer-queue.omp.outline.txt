@@ -1,0 +1,12 @@
+== prefix
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer
+== list
+surface inline title=omp role=omp.session
+  main: live prompt
+  main: live block
+  main: live block
+  dock: composer

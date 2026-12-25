@@ -1,0 +1,19 @@
+== running
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled empty
+  main: live block
+  dock: composer
+== draft-while-running
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled empty
+  main: live block
+  dock: composer
+== stopped
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled empty
+  main: settled block
+  main: settled block
+  dock: composer

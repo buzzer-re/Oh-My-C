@@ -35,6 +35,7 @@ run() { # name app binary: $D/<name>.json (the dump), $D/<name>.txt (its documen
     mkdir -p "$R/home/.omp" "$R/agent" "$R/work/.git" "$R/.git"
     [ -n "${TSPD_NATIVES:-}" ] && ln -s "$TSPD_NATIVES" "$R/home/.omp/natives"
     printf 'one\ntwo\nthree\n' > "$R/work/notes.txt"
+    [[ $name == composer-* ]] && printf '%s' iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJElEQVR42mNQaDgwIIhh1OJRi0ctHrV41OJRi0ctHrV45FgMAH4GTD2y4IoxAAAAAElFTkSuQmCC | base64 -d > "$R/work/shot.png"
     for _ in 1 2 3 4 5 6 7 8; do # the mock exits when another harness took the port first
         port=$((30000 + RANDOM % 20000))
         (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && continue
