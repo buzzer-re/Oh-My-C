@@ -511,11 +511,9 @@ static char *activity_glyph(const arow_t *r) {
 
 static const char *arow_title(const arow_t *r) { return r->kind == AK_TOOL && r->tool ? r->tool : r->title; }
 
-/* conciseActivityLine + recentActivityRow (tool-block.tsx, agent-hub.ts): a tool call as the hub inspector's
- * recent-activity row, `21:59:20 ✓ bash Checking repo states`, cut to `width`: when it was made, its status, the tool
- * and its intent's label (else a short summary of its args). A failure appends the last line of what it reported
- * after the summary's first 48 cells, so the error stays readable without opening the card. */
-char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width) {
+/* conciseActivityLine (tool-block.tsx): the call's intent label, else a short summary of its args. A failure appends the last
+ * line of what it reported after the summary's first 48 cells, so the error stays readable without opening the card. */
+char *ui_concise_activity_summary(const char *tool, const json_t *args, const char *error) {
     static const char *const I[] = {"i", NULL};
     char *intent = first_arg(args, I);
     char *summary;
@@ -523,7 +521,7 @@ char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, 
         summary = tool_intent_label(intent);
         free(intent);
     } else summary = activity_args_summary(tool ? tool : "", args);
-    if (status == AS_ERROR && error) {
+    if (error) {
         char *t = tc_trim_end(error);
         const char *nl = strrchr(t, '\n');
         char *gist = str_trim(nl ? nl + 1 : t);
@@ -536,13 +534,22 @@ char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, 
         free(gist);
         free(t);
     }
+    char *line = one_line(summary);
+    free(summary);
+    return line;
+}
+
+/* recentActivityRow (agent-hub.ts): a tool call as the hub inspector's recent-activity row, `21:59:20 ✓ bash Checking repo
+ * states`, cut to `width` */
+char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width) {
     arow_t r = {.kind = AK_TOOL, .status = status};
     char *clk = clock_hms(ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(&r);
     char *tt = one_line(tool ? tool : ""), *ttt = trunc_w(tt, width), *mt = S(TUI_TC_MUTED, ttt);
     char *prefix = xasprintf("%s %s %s ", dc, gl, mt);
-    char *sm = one_line(summary), *smt = trunc_w(sm, MAX(1, width - tui_visible_width(prefix)));
+    char *sm = ui_concise_activity_summary(tool, args, status == AS_ERROR ? error : NULL);
+    char *smt = trunc_w(sm, MAX(1, width - tui_visible_width(prefix)));
     char *row = xasprintf("%s%s", prefix, smt);
-    free(clk), free(dc), free(gl), free(tt), free(ttt), free(mt), free(prefix), free(sm), free(smt), free(summary);
+    free(clk), free(dc), free(gl), free(tt), free(ttt), free(mt), free(prefix), free(sm), free(smt);
     return row;
 }
 

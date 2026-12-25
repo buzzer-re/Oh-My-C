@@ -1,5 +1,5 @@
-/* tc_misc.c - todo card, the generic fallback card and the renderer dispatch (port of omp
- * tools/todo.ts, tools/default-renderer.ts and the registry in tools/index.ts). */
+/* tc_misc.c - todo and MCP cards, and the dispatch of the tools that have no presenter yet (port of omp tools/todo.ts and
+ * tools/mcp.ts). */
 #include "ui/tools/tc.h"
 #include "tui/components.h"
 #include "img/img.h"
@@ -287,128 +287,6 @@ void tc_todo(const tc_call_t *c, int width, strvec_t *out) {
     vec_free(&ph);
 }
 
-/* ---------- generic fallback (default-renderer.ts formatDefaultToolExecution) ---------- */
-
-/* the generic card's rows at content width `cw`: the title (a pre-rendered `glyph` when given), the args summary under a
- * `└─` (on the title's one, cut row when `inline_args`, collapsed), an Args tree expanded, the output (`(no output)` only
- * when `no_output_note`) */
-static void generic_rows(const tc_call_t *c, int cw, const char *glyph, bool inline_args, bool no_output_note, strvec_t *body) {
-    tc_status_t icon = c->partial ? (c->spinner >= 0 ? TC_ST_RUNNING : TC_ST_PENDING) : c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS;
-    tc_status_line_t sl = {.icon = icon, .icon_override = glyph, .spinner = c->spinner, .title = c->label ? c->label : c->name,
-                           .title_slot = -1};
-    char *head = tc_status_line(&sl);
-    bool has_args = json_is_obj(c->args) && json_len(c->args) > 0;
-    if (inline_args && !c->expanded && has_args) {
-        char *pv = tc_json_inline(c->args, MAX(20, cw - tui_visible_width(head) - 1));
-        if (*pv) {
-            char *b = tc_fg(TUI_TC_DIM, pv), *row = xasprintf("%s %s", head, b);
-            free(head);
-            head = tui_truncate_to_width(row, cw, NULL);
-            free(row);
-            free(b);
-        }
-        free(pv);
-    }
-    strvec_push_own(body, head);
-    if (!inline_args && !c->expanded && has_args) {
-        int budget = MAX(20, cw - tui_visible_width(tc_sym("tree.last")) - 2);
-        char *pv = tc_json_inline(c->args, budget);
-        if (*pv) {
-            char *a = tc_fg(TUI_TC_DIM, tc_sym("tree.last"));
-            char *b = tc_fg(TUI_TC_DIM, pv);
-            strvec_push_own(body, xasprintf(" %s %s", a, b));
-            free(b);
-            free(a);
-        }
-        free(pv);
-    }
-    if (c->expanded && c->args) {
-        strvec_push(body, "");
-        strvec_push_own(body, tc_fg(TUI_TC_DIM, "Args"));
-        bool tr = false;
-        strvec_t at = {0}; /* tree rows are cut to the width (omp fa91f73125) */
-        tui_json_rows(c->args, &TC_EXPANDED_JSON, tc_meta_keys, &at, &tr);
-        for (size_t i = 0; i < at.n; i++) strvec_push_own(body, tui_truncate_to_width(at.v[i], cw, NULL));
-        strvec_free(&at);
-        if (tr) strvec_push_own(body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
-        strvec_push(body, "");
-    }
-    if (c->has_result) {
-        char *raw = tc_text_of(c->content);
-        if (!c->show_images) { /* #getTextOutput: `[Image: [mime] WxH]` per image the terminal does not draw */
-            const json_t *blk;
-            json_arr_foreach(c->content, i, blk) {
-                if (!str_eq(json_get_str(blk, "type"), "image")) continue;
-                const char *mime = json_get_str(blk, "mimeType") ? json_get_str(blk, "mimeType") : "";
-                const char *data = json_get_str(blk, "data");
-                int w = 0, h = 0;
-                if (data) {
-                    size_t n = 0;
-                    uint8_t *bytes = base64_decode(data, strlen(data), &n);
-                    img_meta_t m;
-                    if (bytes && img_sniff(bytes, n, &m) && img_fmt_from_mime(mime) == m.fmt) w = m.w, h = m.h;
-                    free(bytes);
-                }
-                char *ind = tui_image_fallback(mime, w, h, NULL);
-                char *joined = *raw ? xasprintf("%s\n%s", raw, ind) : xstrdup(ind);
-                free(raw);
-                free(ind);
-                raw = joined;
-            }
-        }
-        char *txt = tc_trim_end(raw);
-        if (!*txt) {
-            if (no_output_note) strvec_push_own(body, tc_fg(TUI_TC_DIM, "(no output)"));
-        } else {
-            bool json_done = false;
-            if ((txt[0] == '{' || txt[0] == '[') && strlen(txt) <= 64 * 1024) {
-                json_t *j = json_parse_str(txt);
-                if (j) {
-                    strvec_t tl = {0};
-                    bool tr = false;
-                    tui_json_rows(j, c->expanded ? &TC_EXPANDED_JSON : &TC_COLLAPSED_JSON, NULL, &tl, &tr);
-                    if (tl.n && !(c->expanded && tr)) {
-                        for (size_t i = 0; i < tl.n; i++) strvec_push(body, tl.v[i]);
-                        if (!c->expanded) strvec_push_own(body, tc_expand_hint());
-                        json_done = true;
-                    }
-                    strvec_free(&tl);
-                    json_free(j);
-                }
-            }
-            if (!json_done) {
-                strvec_t lines = {0}, styled = {0};
-                tc_split_lines(txt, &lines);
-                for (size_t i = 0; i < lines.n; i++) {
-                    char *n = tc_replace_tabs(lines.v[i]);
-                    char *s = strstr(n, "\x1b[") ? xstrdup(n) : tc_fg(TUI_TC_TOOL_OUTPUT, n);
-                    strvec_push_own(&styled, c->expanded ? s : tui_truncate_to_width(s, cw, NULL));
-                    if (!c->expanded) free(s);
-                    free(n);
-                }
-                tc_pane_t pane = {.lines = &styled, .expanded = c->expanded, .collapsed_max = 4, .style_plain = true,
-                                  .hint_when_uncapped = true};
-                tc_output_pane(&pane, body);
-                strvec_free(&styled);
-                strvec_free(&lines);
-            }
-        }
-        free(txt);
-        free(raw);
-    }
-}
-
-void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
-    if (c->nested_glyph) { /* inside the shell frame the card is bare: no tint or pad; collapsed, one row */
-        generic_rows(c, MAX(1, width), c->nested_glyph, true, false, out);
-        return;
-    }
-    strvec_t body = {0};
-    generic_rows(c, MAX(1, width - 2), NULL, false, true, &body);
-    tc_tinted_box(&body, width, c->partial ? TUI_TC_TOOL_PENDING_BG : c->is_error ? TUI_TC_TOOL_ERROR_BG : TUI_TC_TOOL_SUCCESS_BG, out);
-    strvec_free(&body);
-}
-
 /* ---------- MCP tools (tools/mcp.ts renderMCPCall + renderMCPResult inside the custom-tool box) ---------- */
 
 bool tc_mcp_markdown = true;
@@ -587,12 +465,23 @@ bool tc_wants_tick(const char *name) {
     return true;
 }
 
-void tc_render(const tc_call_t *c, int width, strvec_t *out) {
+bool tc_unconverted(const tc_call_t *c) {
+    static const char *const NAMES[] = {"think", "bash", "powershell", "read", "write", "edit", "grep", "glob", "find", "ast_grep",
+                                        "ast_edit", "todo", "web_search", "ask", "goal", "debug", "task", "eval", "wait", "lsp",
+                                        "propose", "report_issue", "resolve", "reject"};
     const char *n = c->name ? c->name : "";
-    if (c->unregistered) { /* createToolCallBlock: useBuiltInRenderer only for a tool the session holds */
-        tc_generic(c, width, out);
-        return;
-    }
+    /* a presenter that throws on wrong-typed args paints the generic card (omp a0db9466f9): edit's maps `edits` */
+    const json_t *edits = !strcmp(n, "edit") ? json_get(c->args, "edits") : NULL;
+    if (edits && !json_is_null(edits) && !json_is_arr(edits)) return false;
+    for (size_t i = 0; i < ARRAY_LEN(NAMES); i++)
+        if (!strcmp(n, NAMES[i])) return true;
+    /* omp: generic unless the tool is registered */
+    if (!strcmp(n, "github") || !strcmp(n, "gitlab")) return c->label != NULL;
+    return !strncmp(n, "mcp__", 5);
+}
+
+void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
+    const char *n = c->name ? c->name : "";
     if (!strcmp(n, "think")) { /* thinkToolRenderer: inline Markdown(thoughts, 1, 0) in thinkingText italic, no result */
         const char *t = json_get_str(c->args, "thoughts");
         if (t && *t) {
@@ -611,12 +500,7 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     }
     if (!strcmp(n, "read")) tc_read(c, width, out);
     else if (!strcmp(n, "write")) tc_write(c, width, out);
-    else if (!strcmp(n, "edit")) {
-        /* a presenter that throws on wrong-typed args paints the generic card (omp a0db9466f9): edit's maps `edits` */
-        const json_t *ed = json_get(c->args, "edits");
-        if (ed && !json_is_null(ed) && !json_is_arr(ed)) tc_generic(c, width, out);
-        else tc_edit(c, width, out);
-    }
+    else if (!strcmp(n, "edit")) tc_edit(c, width, out);
     else if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
         /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
          * dd7aaca546: tui.tight drops it) */
@@ -641,7 +525,7 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     else if (!strcmp(n, "wait")) tc_wait(c, width, out);
     else if (!strncmp(n, "mcp__", 5)) tc_mcp(c, width, out);
     else if (!strcmp(n, "lsp")) tc_lsp(c, width, out);
-    else if (!strcmp(n, "github") && c->label) tc_github(c, width, out); /* omp: generic unless the tool is registered */
-    else if (!strcmp(n, "gitlab") && c->label) tc_gitlab(c, width, out);
-    else if (!tc_resolve_tools(c, width, out)) tc_generic(c, width, out);
+    else if (!strcmp(n, "github")) tc_github(c, width, out);
+    else if (!strcmp(n, "gitlab")) tc_gitlab(c, width, out);
+    else tc_resolve_tools(c, width, out);
 }

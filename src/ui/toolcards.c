@@ -10,7 +10,7 @@
 #include "coding/goal.h"
 #include "config/settings.h"
 #include "ui/ui.h"
-#include "ui/tools/tc.h"
+#include "ui/tools/tc_view.h"
 #include "tui/termcaps.h"
 
 static msgview_t *g_read_group; /* the read group a run of reads accretes into (omp #lastReadGroup) */
@@ -143,8 +143,14 @@ static void tick(void *ud) {
     }
 }
 
+/* the card is a node (toolcard_describe): its painter reads the clock, so it needs no repaints from here */
+static bool described_card(const msgview_t *v) {
+    tc_call_t c = {.name = v->tool_name, .label = tool_label(v->tool_name), .args = v->args};
+    return v->kind == MV_TOOL && !json_get_arr(v->msg, "group") && (toolcard_concise(v) || tc_presenter_of(&c));
+}
+
 static void live_add(msgview_t *v) {
-    if (!g_ui || !g_ui->tui) return;
+    if (!g_ui || !g_ui->tui || described_card(v)) return;
     for (size_t i = 0; i < g_live.n; i++)
         if (g_live.v[i] == v) return;
     vec_push(&g_live, v);
@@ -393,6 +399,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             json_free(pv->args);
             pv->args = args;
             json_set_int(state_of(pv), "startMs", mono_ms());
+            json_set_int(state_of(pv), "startedAt", now_ms());
             pv->dirty = true;
             if (tc_wants_tick(name) || toolcard_concise(pv)) live_add(pv);
             if (str_eq(name, "ask")) g_ask_draft = pv;
@@ -435,6 +442,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
     v->tool_id = xstrdup(id);
     v->args = args;
     json_set_int(state_of(v), "startMs", mono_ms());
+    json_set_int(state_of(v), "startedAt", now_ms());
     json_set_bool(state_of(v), "partial", true);
     json_set_int(state_of(v), "calledAt", call_ts());
     if (run) json_set(state_of(v), "run", run);
@@ -569,9 +577,25 @@ static void fill_call(tc_call_t *c, const char *name, const json_t *args, const 
     c->show_images = ui_inline_images();
 }
 
-/* display.toolActivity: concise (and not unfolded with Ctrl+O): each call is its recent-activity row */
+/* the user's own fold of the card (a click on its head in a Tern terminal): 1 folded, -1 unfolded, 0 none. Ctrl+O ends it. */
+static int card_fold(const msgview_t *v) {
+    int64_t fold = json_get_int(v->msg, "fold", 0);
+    return fold && g_ui && json_get_bool(v->msg, "foldedOver", false) == g_ui->expand_tools ? (int)fold : 0;
+}
+
+/* display.toolActivity: concise (and not unfolded): each call is its recent-activity row */
 bool toolcard_concise(const msgview_t *v) {
-    return v->kind == MV_TOOL && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_CONCISE && !g_ui->expand_tools;
+    return v->kind == MV_TOOL && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_CONCISE && !g_ui->expand_tools && card_fold(v) >= 0;
+}
+
+static bool on_card_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    msgview_t *v = ud;
+    if (ev->type != TUI_EV_TOGGLE) return false;
+    json_set_int(state_of(v), "fold", ev->on ? 1 : -1);
+    json_set_bool(state_of(v), "foldedOver", g_ui && g_ui->expand_tools);
+    v->dirty = true;
+    if (g_ui) tui_request_render(g_ui->tui);
+    return true;
 }
 
 static void concise_rows(msgview_t *v, int width, strvec_t *out) {
@@ -589,25 +613,71 @@ static void concise_rows(msgview_t *v, int width, strvec_t *out) {
         }
         return;
     }
-    bool err = v->done && v->is_error;
-    const json_t *result = json_get_obj(st, "result");
-    char *etext = err && result ? tc_text_of(json_get_arr(result, "content")) : err && v->output ? xstrdup(v->output) : NULL;
-    /* paintConcise: how long the call has run (whole seconds, ticking) or ran, when the transcript saw it run */
-    char *tail = NULL;
-    int64_t start = json_get_int(st, "startMs", 0);
-    if (start && !json_get_bool(st, "replayed", false)) {
-        if (!v->done) tail = xasprintf("%llds", (long long)MAX(0, (mono_ms() - start) / 1000));
-        else if (json_get_int(st, "endMs", 0)) tail = fmt_duration(json_get_int(st, "endMs", 0) - start);
-    }
-    char *tl = tail ? xasprintf(" %s", tail) : xstrdup("");
-    char *td = *tl ? tc_fg(TUI_TC_DIM, tl) : xstrdup("");
-    char *row = ui_concise_activity_row(v->tool_name, v->args, json_get_int(st, "calledAt", now_ms()),
-                                        !v->done ? UI_ACT_PENDING : err ? UI_ACT_ERROR : UI_ACT_SUCCESS, etext,
-                                        MAX(1, width - tui_visible_width(tl)));
-    char *joined = xasprintf("%s%s", row, td);
-    strvec_push_own(out, tui_truncate_to_width(joined, width, NULL));
-    free(joined), free(row), free(td), free(tl), free(tail), free(etext);
 }
+
+/* the card's call, as far as the events told; what `c` borrows lives as long as the card's state */
+static void card_call(msgview_t *v, tc_call_t *c) {
+    json_t *st = state_of(v), *result = json_get_obj(st, "result");
+    if (!result && v->done) {
+        /* a view finished without toolcard_result (history replay): its text output stands in for the result */
+        result = json_obj();
+        json_t *content = json_arr(), *blk = json_obj();
+        json_set_str(blk, "type", "text");
+        json_set_str(blk, "text", v->output ? v->output : "");
+        json_push(content, blk);
+        json_set(result, "content", content);
+        json_set(st, "result", result);
+        json_set_bool(st, "partial", false);
+    }
+    fill_call(c, v->tool_name, v->args, result, v->done, json_get_bool(st, "partial", !v->done), v->done && v->is_error);
+    /* tool-block.ts renderContext.frozen (omp 9869b815cb): a settled task card that no longer receives job frames is a
+     * snapshot; its live rows stop their clocks */
+    if (str_eq(v->tool_name, "task")) c->frozen = v->done && !json_get_bool(st, "parked", false);
+    c->run = json_get_obj(st, "run");
+    c->id = v->tool_id;
+    c->called_at = json_get_int(st, "calledAt", 0);
+    c->started_at = json_get_int(st, "startedAt", 0);
+    c->fold = card_fold(v);
+    if (c->fold) c->expanded = c->fold < 0;
+    int64_t start = json_get_int(st, "startMs", 0), end = json_get_int(st, "endMs", 0);
+    c->args_complete = v->done || !stream_spinning(v);
+    if (v->done) {
+        c->has_took = start && end && !json_get_bool(st, "replayed", false);
+        c->took_ms = end - start;
+        return;
+    }
+    if (start) {
+        c->exec_started = v != g_ask_draft;
+        c->elapsed_ms = mono_ms() - start;
+    }
+    /* only the generic fallback consumes the spinner frame while running (omp animatedPartialResult) */
+    if (start && tc_wants_tick(v->tool_name) && strcmp(v->tool_name, "bash")) c->spinner = spinner_now();
+    if (stream_spinning(v)) c->spinner = spinner_now();
+}
+
+tui_node_t *toolcard_describe(msgview_t *v) {
+    json_t *st = state_of(v);
+    if (v->kind != MV_TOOL || json_get_arr(st, "group")) return NULL;
+    tc_call_t c;
+    card_call(v, &c);
+    char *summary = NULL;
+    if (toolcard_concise(v)) {
+        char *error = c.is_error ? tc_text_of(c.content) : NULL;
+        c.concise = summary = ui_concise_activity_summary(v->tool_name, v->args, error);
+        free(error);
+        if (json_get_bool(st, "replayed", false)) c.elapsed_ms = -1; /* only a call the transcript saw run has a time */
+    }
+    tui_node_t *n = tc_describe(&c);
+    free(summary);
+    if (n) tui_node_set_handlers(n, &(tui_handlers_t){.on_event = on_card_event, .ud = v});
+    return n;
+}
+
+static void image_rows(const json_t *image, const char *key, int width, strvec_t *out) {
+    ui_image_rows(json_get_str(image, "data"), json_get_str(image, "mimeType"), key, width, 0, out);
+}
+
+void toolcards_init(void) { tc_image_rows_fn = image_rows; }
 
 void render_tool(msgview_t *v, int width, strvec_t *out) {
     json_t *st = state_of(v);
@@ -639,40 +709,13 @@ void render_tool(msgview_t *v, int width, strvec_t *out) {
         tc_render_bang(&b, width, out);
         return;
     }
-    json_t *result = json_get_obj(st, "result");
-    if (!result && v->done) {
-        /* a view finished without toolcard_result (history replay): its text output stands in for the result */
-        result = json_obj();
-        json_t *content = json_arr(), *blk = json_obj();
-        json_set_str(blk, "type", "text");
-        json_set_str(blk, "text", v->output ? v->output : "");
-        json_push(content, blk);
-        json_set(result, "content", content);
-        json_set(st, "result", result);
-        json_set_bool(st, "partial", false);
-    }
     tc_call_t c;
-    fill_call(&c, v->tool_name, v->args, result, v->done, json_get_bool(st, "partial", !v->done), v->done && v->is_error);
-    /* tool-block.ts renderContext.frozen (omp 9869b815cb): a settled task card that no longer receives job frames is a
-     * snapshot; its live rows stop their clocks */
-    if (str_eq(v->tool_name, "task")) c.frozen = v->done && !json_get_bool(st, "parked", false);
-    c.run = json_get_obj(st, "run");
-    if (!v->done) {
-        int64_t start = json_get_int(st, "startMs", 0);
-        if (start) {
-            c.exec_started = v != g_ask_draft;
-            c.elapsed_ms = mono_ms() - start;
-        }
-        /* only the generic fallback consumes the spinner frame while running (omp animatedPartialResult) */
-        if (start && tc_wants_tick(v->tool_name) && strcmp(v->tool_name, "bash")) c.spinner = spinner_now();
-        if (stream_spinning(v)) c.spinner = spinner_now();
-        c.args_complete = !stream_spinning(v);
-    } else c.args_complete = true;
+    card_call(v, &c);
     tc_render(&c, width, out);
-    if (c.show_images && result) { /* result images below the card: a spacer and the image per block */
+    if (c.show_images) { /* result images below the card: a spacer and the image per block */
         const json_t *blk;
         size_t k = 0;
-        json_arr_foreach(json_get_arr(result, "content"), i, blk) {
+        json_arr_foreach(c.content, i, blk) {
             if (!str_eq(json_get_str(blk, "type"), "image") || !json_get_str(blk, "data") || !json_get_str(blk, "mimeType"))
                 continue;
             char *key = xasprintf("te%s:%zu", v->tool_id ? v->tool_id : "", k++);
@@ -836,8 +879,6 @@ void toolcard_frames_reset(void) {
     json_free(g_frames);
     g_frames = NULL;
 }
-
-tui_node_t *toolcard_describe(msgview_t *v) { return NULL; }
 
 void toolcard_ask_shown(void) {
     if (g_ask_draft) g_ask_draft->dirty = true;

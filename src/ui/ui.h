@@ -73,6 +73,8 @@ int ui_tool_activity_mode(const char *name); /* "detailed" | "concise" | "hidden
 /* a tool call's concise row (agenthub.c, the hub inspector's recent-activity format); `error`: a failed call's text */
 enum { UI_ACT_PENDING = 1, UI_ACT_SUCCESS, UI_ACT_ERROR, UI_ACT_ABORTED };
 char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width);
+/* its summary alone, as one plain line: the call's intent, else a short form of its args, then what a failure reported */
+char *ui_concise_activity_summary(const char *tool, const json_t *args, const char *error);
 
 typedef struct ui ui_t;
 extern ui_t *g_ui; /* the running interactive UI (one per process) */
@@ -323,6 +325,7 @@ msgview_t *toolcard_group_swap(msgview_t *group);
 void render_tool(msgview_t *v, int width, strvec_t *out);
 /* the card as its `tool` node (an owned reference); NULL while it is not converted: render_tool() draws it */
 tui_node_t *toolcard_describe(msgview_t *v);
+void toolcards_init(void); /* the UI's hooks for the renderers in ui/tools */
 bool toolcard_concise(const msgview_t *v);
 void toolcard_set_replay_ts(int64_t ts); /* the replayed message's timestamp (concise rows' clock) */ /* drawn as its concise row (display.toolActivity: concise) */
 char *args_summary(const char *tool, const json_t *args);

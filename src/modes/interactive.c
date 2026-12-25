@@ -5138,6 +5138,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     ui_keywords_attach(&u);
     ui_queue_shorthand_attach(&u);
     tc_expand_key_fn = expand_key_label;
+    toolcards_init();
     tui_container_add(root, &u.editor->base);
     u.status = ui_status_new(&u);
     tui_container_add(root, u.status);

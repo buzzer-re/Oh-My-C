@@ -683,6 +683,18 @@ char *tc_text_of(const json_t *content) {
     return xstrdup("");
 }
 
+char *tc_result_text(const json_t *content) {
+    sb_t b = SB_INIT;
+    const json_t *blk;
+    json_arr_foreach(content, i, blk) {
+        const char *t = str_eq(json_get_str(blk, "type"), "text") ? json_get_str(blk, "text") : NULL;
+        if (!t) continue;
+        if (b.len) sb_putc(&b, '\n');
+        sb_append(&b, t);
+    }
+    return sb_detach(&b);
+}
+
 void tc_push_wrapped(strvec_t *out, const char *s, int width) { tui_wrap_text_with_ansi(s, MAX(1, width), out); }
 
 /* ---------- JSON args (formatArgsInline) ---------- */
@@ -691,8 +703,8 @@ const char *const tc_meta_keys[] = {"i", "__partialJson", NULL};
 
 static bool is_meta_key(const char *k) { return str_eq(k, tc_meta_keys[0]) || str_eq(k, tc_meta_keys[1]); }
 
-/* formatScalar: quoted/escaped strings, `[N items]`, `{N keys}` */
-static char *format_scalar(const json_t *v, int max) {
+/* formatArgValue: quoted/escaped strings, `[N items]`, `{N keys}` */
+char *tc_format_scalar(const json_t *v, int max) {
     if (!v || json_is_null(v)) return xstrdup("null");
     if (json_is_bool(v) || json_is_num(v)) return json_dump(v, 0);
     if (json_is_str(v)) {
@@ -733,7 +745,7 @@ char *tc_json_inline(const json_t *args, int max_width) {
         for (size_t j = ki + 1; j < keys.n; j++) tail += 2 + tui_visible_width(keys.v[j]) + 1 + 4;
         int piece_budget = MIN(cap, max_width - current - tail);
         int vmax = MAX(1, piece_budget - tui_visible_width(key) - 3);
-        char *vs = format_scalar(json_get(args, key), vmax);
+        char *vs = tc_format_scalar(json_get(args, key), vmax);
         char *piece = xasprintf("%s=%s", key, vs);
         int pw = tui_visible_width(piece);
         if (pw > piece_budget) {

@@ -39,12 +39,24 @@ typedef struct {
     bool frozen;          /* renderContext.frozen: a live Task row is a dimmed snapshot, not in flight */
     bool unregistered;    /* the session has no such tool (hasBuiltInTool false): the generic card draws it */
     const json_t *run;    /* wait: the run the card stands for ({waits, earlierMs, reports}), NULL for a lone wait */
-    /* a tool command inside a bash frame: the generic card draws bare (defaultCardRows, `inline`) with this glyph */
-    const char *nested_glyph;
+    bool nested;          /* a tool command inside a bash frame: the generic card draws bare (defaultCardRows, `inline`) */
+    int exit_code;        /* of a nested command */
+    /* what the transcript knows about the call (tc_describe) */
+    const char *id;       /* the tool call id */
+    int64_t called_at;    /* wall-clock ms the model made the call; 0 unknown */
+    int64_t started_at;   /* the paint clock (wall-clock ms) when `elapsed_ms` was 0 */
+    int64_t took_ms;      /* a settled call's run time, with `has_took` */
+    bool has_took;
+    bool sealed;          /* no more events will come: a call without its result was cancelled */
+    int fold;             /* the user's own fold of this card: 1 folded, -1 unfolded, 0 none; `expanded` follows it */
+    const char *concise;  /* display.toolActivity: concise: the call's one-line summary, all it shows then */
 } tc_call_t;
 
 /* Render one tool call (any tool; falls back to the generic card). Appends lines to `out`. */
 void tc_render(const tc_call_t *c, int width, strvec_t *out);
+/* the tools not converted to presenters and looks yet (tc_misc.c); false: none of them */
+bool tc_unconverted(const tc_call_t *c);
+void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out);
 /* Grouped `read` calls (omp ReadToolGroupComponent): ` ✔ Read path` or ` • Read (N)` + tree. */
 void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t *out);
 /* User `!cmd` / `!!cmd` shell run (omp BashExecutionComponent) or `$ code` / `$$ code` Python run
@@ -125,6 +137,9 @@ char *tc_trim_end(const char *s);
 /* expandKeyLabel (owned): the key bound to app.tools.expand as the symbol preset spells it; the host sets the hook */
 extern char *(*tc_expand_key_fn)(void);
 char *tc_expand_key(void);
+/* the rows of a result's image block at `width`, `key` naming the picture between repaints; the host sets the hook, and
+ * without it no result shows pictures */
+extern void (*tc_image_rows_fn)(const json_t *image, const char *key, int width, strvec_t *out);
 char *tc_sanitize_line(const char *s);                        /* tabs->spaces, CR overwrite, ctrl chars */
 /* mcp.renderMarkdownResults (setMcpRenderMarkdownResults): non-JSON MCP text results render as Markdown */
 extern bool tc_mcp_markdown;
@@ -171,7 +186,11 @@ char *tc_error_message(const char *msg);                     /* "✘ Error: msg"
 char *tc_error_detail(const char *msg);                      /* "  msg" in error color */
 char *tc_empty_message(const char *msg);                     /* "⚠ msg" */
 char *tc_text_of(const json_t *content);                     /* first text block ("" none) */
+char *tc_result_text(const json_t *content);                 /* resultText: every text block, joined by line breaks */
 char *tc_json_inline(const json_t *args, int budget);         /* formatArgsInline */
+char *tc_format_scalar(const json_t *v, int max);             /* formatArgValue */
+const char *tc_op_icon(const char *op);                       /* opIcon: the theme icon name of a tool called by name */
+const char *tc_tool_icon(const char *name);                   /* toolIcon: its glyph */
 #define TC_COLLAPSED_JSON ((tui_json_limits_t){.open = 1, .rows = 6, .scalar = 60}) /* a collapsed tool's JSON body */
 #define TC_EXPANDED_JSON ((tui_json_limits_t){.open = 5, .rows = 200, .scalar = 2000}) /* expanded, and a tool's args */
 extern const char *const tc_meta_keys[]; /* argument keys that are not the call's own: `i`, `__partialJson` */
@@ -189,7 +208,6 @@ void tc_read(const tc_call_t *c, int width, strvec_t *out);
 void tc_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_glob(const tc_call_t *c, int width, strvec_t *out);
 void tc_todo(const tc_call_t *c, int width, strvec_t *out);
-void tc_generic(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
 void tc_mcp(const tc_call_t *c, int width, strvec_t *out);
 void tc_web_search(const tc_call_t *c, int width, strvec_t *out);
