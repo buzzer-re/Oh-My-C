@@ -5,7 +5,7 @@
  * - Text is `md`; the block being written carries `stream`. A Tern terminal draws math, diagrams, callouts and svg fences
  *   itself and types the text out; a text terminal reveals it at omc's own pace (below).
  * - Thinking: a collapsible `section`, live with a spinner, a clock and tok/s, then "Thought for 12s", folded natively unless
- *   display.expandThinkingBlocks. Natively a run of thinking items shares one section, and hidden thinking shows its live
+ *   expandThinkingBlocks. Natively a run of thinking items shares one section, and hidden thinking shows its live
  *   head only; a text terminal draws each item as italic Markdown, and hidden thinking as a pulsing row.
  * - Then the images its grouped reads showed, the turn-ending error (or the abort label, or the note of a recovered retry),
  *   the connection line, the markers and the turn's usage line.
@@ -219,7 +219,7 @@ static void end_run(tui_node_t *col, msgview_t *v, thinking_run_t *run, int live
     }
     if (tui_native_rendering()) {
         const msg_thought_t *t = msg_thought(v, run->first);
-        bool folded = t && t->fold ? t->fold < 0 : !now && !settings_bool("display.expandThinkingBlocks", false);
+        bool folded = t && t->fold ? t->fold < 0 : !now && !settings_bool("expandThinkingBlocks", false);
         tui_node_set_bool(section, "collapsible", true);
         tui_node_set_bool(section, "collapsed", folded);
         if (now) {

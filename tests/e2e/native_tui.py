@@ -256,6 +256,22 @@ def concise():
 
 
 @case
+def expanded_thinking():
+    """expandThinkingBlocks: finished thoughts stay open; the settings page offers it in a Tern terminal, and it applies at once"""
+    r = Run("expanded_thinking", config="setupVersion: 3\nexpandThinkingBlocks: true\n")
+    r.ready()
+    r.say("think:Weigh it.|Done here.", "Done here.", node={"k": "row", "role": "omp.turn.usage"})
+    r.expect(r.t.holds({"node": {"k": "section", "role": "omp.thinking", "collapsed": False}}), "the thought was folded")
+    r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
+    r.do({"keys": "expand thinking"}, {"wait": {"text": "Expand Thinking Blocks", "idle": 0.4}}, {"key": "enter"}, {"sleep": 0.4})
+    for _ in range(3):  # out of the search, then of the page
+        if r.t.live().mode != "screen": break
+        r.do({"key": "escape"}, {"sleep": 0.4})
+    r.do({"wait": {"surface": "s:1", "node": {"k": "section", "role": "omp.thinking", "collapsed": True}}})
+    r.quit()
+
+
+@case
 def resumed():
     """every fold of a resumed session: it stays as clicked until the whole transcript is folded or opened, a thought beyond that"""
     here = os.path.dirname(HERE)

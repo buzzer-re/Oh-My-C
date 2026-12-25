@@ -52,7 +52,6 @@ skills.registryUrl	oos	omp-hosted skills registry (skills.omp.sh)
 dev.autoqaPush.*	oos	omp-hosted Auto QA collector (qa.omp.sh)
 spelling.typoDetection	oos	macOS dictionaries
 spelling.autocorrect	oos	macOS dictionaries
-expandThinkingBlocks	wired	nothing to read: omp applies it only to Tern's native view and its terminal renderer ignores it, like omc
 tui.textSizing	inert	no Kitty OSC 66 heading sizing
 speechgen.enabled	inert	no tts tool (Kokoro is ⛔; remote xAI voice awaits the WP-27 decision)
 
