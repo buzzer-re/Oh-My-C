@@ -10,6 +10,7 @@
 #define OMC_UI_STATUS_H
 
 #include "coding/cachewarm.h"
+#include "ui/composer/composer.h"
 #include "ui/ui.h"
 
 /* ---------- settings (view-model/status-line/presets.ts, segments.ts effectiveStatusSettings) ---------- */
@@ -166,6 +167,14 @@ typedef struct {
 
 status_pen_t status_pen(ui_t *u, const status_facts_t *f, const status_settings_t *s);
 char *status_look(const status_pen_t *pen, const status_view_t *v); /* owned */
+
+/* ---------- the composer's facts (composer_facts.c) ---------- */
+
+/* `omp.composer.context`: the context meter with where compaction starts, and the one queued for the next send (owned) */
+tui_node_t *composer_context_meter(const status_facts_t *f);
+/* The slots of `s` from facts already gathered; `effort_levels` (borrowed) are the viewed model's, `rate` < 0 for none. */
+void composer_facts_describe(const status_facts_t *f, const status_settings_t *set, const strvec_t *effort_levels, double rate,
+                             composer_slots_t *s);
 
 /* ---------- between the files here and statusline.c ---------- */
 
