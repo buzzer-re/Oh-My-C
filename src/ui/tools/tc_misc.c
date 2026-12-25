@@ -466,8 +466,7 @@ bool tc_wants_tick(const char *name) {
 }
 
 bool tc_unconverted(const tc_call_t *c) {
-    static const char *const NAMES[] = {"think", "find", "ast_grep",
-                                        "ast_edit", "todo", "web_search", "ask", "goal", "debug", "task", "wait", "lsp",
+    static const char *const NAMES[] = {"think", "todo", "web_search", "ask", "goal", "debug", "task", "wait", "lsp",
                                         "propose", "report_issue", "resolve", "reject"};
     const char *n = c->name ? c->name : "";
     for (size_t i = 0; i < ARRAY_LEN(NAMES); i++)
@@ -491,22 +490,10 @@ void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
         }
         return;
     }
-    if (!strcmp(n, "find") || !strcmp(n, "ast_grep")) {
-        /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
-         * dd7aaca546: tui.tight drops it) */
-        int pad = tui_padding_x(1);
-        strvec_t rows = {0};
-        int w = MAX(1, width - pad);
-        if (!strcmp(n, "find")) tc_find(c, w, &rows);
-        else tc_ast_grep(c, w, &rows);
-        for (size_t i = 0; i < rows.n; i++) strvec_push_own(out, *rows.v[i] ? xasprintf("%*s%s", pad, "", rows.v[i]) : xstrdup(""));
-        strvec_free(&rows);
-    }
-    else if (!strcmp(n, "todo")) tc_todo(c, width, out);
+    if (!strcmp(n, "todo")) tc_todo(c, width, out);
     else if (!strcmp(n, "web_search")) tc_web_search(c, width, out);
     else if (!strcmp(n, "ask")) tc_ask(c, width, out);
     else if (!strcmp(n, "goal")) tc_goal(c, width, out);
-    else if (!strcmp(n, "ast_edit")) tc_ast_edit(c, width, out);
     else if (!strcmp(n, "debug")) tc_debug(c, width, out);
     else if (!strcmp(n, "task")) tc_task(c, width, out);
     else if (!strcmp(n, "wait")) tc_wait(c, width, out);

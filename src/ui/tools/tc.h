@@ -208,8 +208,6 @@ void tc_todo(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
 void tc_mcp(const tc_call_t *c, int width, strvec_t *out);
 void tc_web_search(const tc_call_t *c, int width, strvec_t *out);
-void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out);
-void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out);
 void tc_debug(const tc_call_t *c, int width, strvec_t *out);
 void tc_task(const tc_call_t *c, int width, strvec_t *out);
 void tc_wait(const tc_call_t *c, int width, strvec_t *out);
@@ -266,7 +264,6 @@ typedef char *(*tc_gstyle_fn)(tc_grouped_t *g, size_t index, void *ud);
 void tc_grouped_tree(tc_grouped_t *g, const tc_ggroup_t *shown, size_t nshown, const char *summary, tc_gstyle_fn style, void *ud, strvec_t *out);
 void tc_ask(const tc_call_t *c, int width, strvec_t *out);
 void tc_goal(const tc_call_t *c, int width, strvec_t *out);
-void tc_find(const tc_call_t *c, int width, strvec_t *out);
 char *tc_progress_bar(double frac, int width, tui_tc_t filled_slot, tui_tc_t empty_slot);
 char *tc_italic(const char *s);
 /* wrapPrefixedLine: `prefix` + wrapped content, continuation rows behind `cont` */

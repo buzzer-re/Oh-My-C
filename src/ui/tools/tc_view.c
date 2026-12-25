@@ -558,4 +558,6 @@ void tc_tools_init(void) {
     tc_write_init();
     tc_edit_init();
     tc_search_init();
+    tc_find_init();
+    tc_ast_init();
 }
