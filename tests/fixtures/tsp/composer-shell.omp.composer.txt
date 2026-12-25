@@ -1,0 +1,70 @@
+== bash
+focus=editor
+col omp.editor.bash
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    row omp.composer.mode {"align":"center","gap":"xs","title":"Runs in your shell"}
+      icon {"name":"bash"}
+    editor {"cursor":3,"decor":[{"from":0,"s":"hide","to":1}],"lang":"bash","maxLines":18,"sendable":true,"text":"!ls"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== bash-home
+focus=editor
+col omp.editor.bash
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    row omp.composer.mode {"align":"center","gap":"xs","title":"Runs in your shell"}
+      icon {"name":"bash"}
+    editor {"cursor":1,"decor":[{"from":0,"s":"hide","to":1}],"lang":"bash","maxLines":18,"sendable":true,"text":"!ls"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== bash-left
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":0,"maxLines":18,"sendable":true,"text":"ls"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== bash-excluded
+focus=editor
+col omp.editor.bash
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    row omp.composer.mode {"align":"center","gap":"xs","title":"Runs in your shell · not sent to the model"}
+      icon {"name":"eye-off","title":"Not sent to the model"}
+      icon {"name":"bash"}
+    editor {"cursor":8,"decor":[{"from":0,"s":"hide","to":2}],"lang":"bash","maxLines":18,"sendable":true,"text":"!!ls -la"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== python
+focus=editor
+col omp.editor.python
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    row omp.composer.mode {"align":"center","gap":"xs","title":"Runs in Python"}
+      icon {"name":"python"}
+    editor {"cursor":10,"decor":[{"from":0,"s":"hide","to":2}],"lang":"python","maxLines":18,"sendable":true,"text":"$ print(1)"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== python-excluded
+focus=editor
+col omp.editor.python
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    row omp.composer.mode {"align":"center","gap":"xs","title":"Runs in Python · not sent to the model"}
+      icon {"name":"eye-off","title":"Not sent to the model"}
+      icon {"name":"python"}
+    editor {"cursor":11,"decor":[{"from":0,"s":"hide","to":3}],"lang":"python","maxLines":18,"sendable":true,"text":"$$ print(1)"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== btw-ask
+focus=editor
+col omp.editor.btw-ask
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    row omp.composer.mode {"align":"center","gap":"xs","title":"Asks a /btw side question"}
+      icon {"name":"question"}
+    editor {"cursor":13,"decor":[{"from":0,"s":"hide","to":1}],"maxLines":18,"sendable":true,"text":"?what is this"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

@@ -1,0 +1,24 @@
+== running
+focus=editor
+col omp.editor {"tone":"pending"}
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    text omp.composer.stop {"actions":{"click":"interrupt"},"text":"Stop","title":"Stop  esc","tone":"error"}
+== draft-while-running
+focus=editor
+col omp.editor {"tone":"pending"}
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":8,"maxLines":18,"sendable":true,"text":"steer it"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    text omp.composer.stop {"actions":{"click":"interrupt"},"text":"Stop","title":"Stop  esc","tone":"error"}
+== stopped
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

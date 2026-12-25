@@ -1,0 +1,22 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "calls:[[\"ask\", {\"questions\": [{\"id\": \"q\", \"question\": \"Which one?\", \"options\": [{\"label\": \"Left\"}, {\"label\": \"Right\"}]}]}]]"},
+ {"wait": {"idle": 0.5}},
+ {"key": "enter"},
+ {"wait": {"text": "Submit", "idle": 1}, "timeout": 30},
+ {"snapshot": "ask"},
+ {"event": {"ev": "focus"}, "node": {"k": "editor"}},
+ {"wait": {"idle": 0.6}},
+ {"snapshot": "composer-focused"},
+ {"keys": "skip it"},
+ {"wait": {"idle": 0.6}},
+ {"snapshot": "draft-skips"},
+ {"key": "ctrl+u"},
+ {"wait": {"idle": 0.6}},
+ {"key": "escape"},
+ {"wait": {"idle": 1.5}},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

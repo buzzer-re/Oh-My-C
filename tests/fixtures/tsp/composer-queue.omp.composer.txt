@@ -1,0 +1,16 @@
+== prefix
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":2,"decor":[{"from":0,"s":"dim","to":2}],"maxLines":18,"sendable":true,"text":"->"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== list
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":16,"decor":[{"from":0,"s":"dim","to":2},{"from":3,"s":"accent","to":5},{"from":10,"s":"accent","to":12}],"maxLines":18,"sendable":true,"text":"-> 1. one\n2. two"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

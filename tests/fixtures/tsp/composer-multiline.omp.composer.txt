@@ -1,0 +1,32 @@
+== three-lines
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":28,"maxLines":18,"sendable":true,"text":"first line\nsecond line\nthird"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== moved-up
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":11,"maxLines":18,"sendable":true,"text":"first line\nsecond line\nthird"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== pasted-crlf
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":17,"maxLines":18,"sendable":true,"text":"first line\na\nb\nc\nsecond line\nthird"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== more
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":26,"maxLines":18,"sendable":true,"text":"first line\na\nb\nc\n-> 1. onesecond line\nthird"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

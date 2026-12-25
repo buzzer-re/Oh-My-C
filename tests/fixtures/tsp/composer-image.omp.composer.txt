@@ -1,0 +1,54 @@
+== chip
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"href":"<dir>/shot.png","s":"strong icon","t":""},{"href":"<dir>/shot.png","s":"strong","t":"#1"}],"kind":"image","tone":"accent"}
+      image {"actions":{"click":"annotate"},"alt":" #1","blob":"<id>","h":200,"max":{"h":"4lines","w":"12ch"},"title":"Annotate","w":400}
+      text {"spans":[{"s":"dim","t":"400x200"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":5,"decor":[{"atom":true,"blob":"<id>","from":0,"plain":"","richAtom":{"dims":{"h":200,"w":400},"link":"<dir>/shot.png","n":1,"type":"image"},"s":"accent strong","to":4}],"maxLines":18,"sendable":true,"text":" #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== preview
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"href":"<dir>/shot.png","s":"strong icon","t":""},{"href":"<dir>/shot.png","s":"strong","t":"#1"}],"kind":"image","tone":"accent"}
+      image {"actions":{"click":"annotate"},"alt":" #1","blob":"<id>","h":200,"max":{"h":"4lines","w":"12ch"},"title":"Annotate","w":400}
+      text {"spans":[{"s":"dim","t":"400x200"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":5,"decor":[{"atom":true,"blob":"<id>","from":0,"plain":"","richAtom":{"dims":{"h":200,"w":400},"link":"<dir>/shot.png","n":1,"type":"image"},"s":"accent strong","to":4}],"maxLines":18,"sendable":true,"text":" #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+overlay omp.composer.chipPreview {"actions":{"outside":"close"},"anchor":{"node":"@omp.composer.chip","side":"above"},"head":[{"s":"icon","t":""},{"t":"#1"}],"meta":"400x200","modal":true,"size":"md"}
+  image {"actions":{"click":"annotate"},"alt":" #1","blob":"<id>","h":200,"max":{"h":"24lines","w":"80ch"},"title":"Annotate","w":400}
+== preview-closed
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"href":"<dir>/shot.png","s":"strong icon","t":""},{"href":"<dir>/shot.png","s":"strong","t":"#1"}],"kind":"image","tone":"accent"}
+      image {"actions":{"click":"annotate"},"alt":" #1","blob":"<id>","h":200,"max":{"h":"4lines","w":"12ch"},"title":"Annotate","w":400}
+      text {"spans":[{"s":"dim","t":"400x200"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":5,"decor":[{"atom":true,"blob":"<id>","from":0,"plain":"","richAtom":{"dims":{"h":200,"w":400},"link":"<dir>/shot.png","n":1,"type":"image"},"s":"accent strong","to":4}],"maxLines":18,"sendable":true,"text":" #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== typed
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"href":"<dir>/shot.png","s":"strong icon","t":""},{"href":"<dir>/shot.png","s":"strong","t":"#1"}],"kind":"image","tone":"accent"}
+      image {"actions":{"click":"annotate"},"alt":" #1","blob":"<id>","h":200,"max":{"h":"4lines","w":"12ch"},"title":"Annotate","w":400}
+      text {"spans":[{"s":"dim","t":"400x200"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":15,"decor":[{"atom":true,"blob":"<id>","from":0,"plain":"","richAtom":{"dims":{"h":200,"w":400},"link":"<dir>/shot.png","n":1,"type":"image"},"s":"accent strong","to":4}],"maxLines":18,"sendable":true,"text":" #1 what is it"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== deleted
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":0,"maxLines":18,"sendable":true,"text":" what is it"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

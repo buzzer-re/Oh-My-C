@@ -5,6 +5,8 @@
 #   tests/parity/tsp_diff.sh [script]          both apps, live
 #   tests/parity/tsp_diff.sh check [script]    omc against the saved capture of omp (no omp needed)
 #   tests/parity/tsp_diff.sh main [script]     the same, but only the `main` region: the transcript's documents, props included
+#   tests/parity/tsp_diff.sh composer [script]  the same, but only the prompt field with its cards and popups, without the session's
+#                                              facts in its bar (the scripts composer-*)
 #   tests/parity/tsp_diff.sh outline [script]  the same, but only what surrounds the contents: surfaces, regions, the order of
 #                                              the blocks and when they settle (the capture's .outline.txt)
 #   tests/parity/tsp_diff.sh record [script]   omp only: writes the capture, twice over, and fails when the two runs differ
@@ -21,7 +23,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
 mode=both
-case "${1:-}" in check | main | outline | record) mode=$1; shift ;; esac
+case "${1:-}" in check | main | composer | outline | record) mode=$1; shift ;; esac
 name=${1:-session}
 script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
 [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
@@ -35,7 +37,10 @@ run() { # name app binary: $D/<name>.json (the dump), $D/<name>.txt (its documen
     mkdir -p "$R/home/.omp" "$R/agent" "$R/work/.git" "$R/.git"
     [ -n "${TSPD_NATIVES:-}" ] && ln -s "$TSPD_NATIVES" "$R/home/.omp/natives"
     printf 'one\ntwo\nthree\n' > "$R/work/notes.txt"
-    [[ $name == composer-* ]] && printf '%s' iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJElEQVR42mNQaDgwIIhh1OJRi0ctHrV41OJRi0ctHrV45FgMAH4GTD2y4IoxAAAAAElFTkSuQmCC | base64 -d > "$R/work/shot.png"
+    if [[ $name == composer-* ]]; then # a picture to attach; omc completes no words
+        printf '%s' iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJElEQVR42mNQaDgwIIhh1OJRi0ctHrV41OJRi0ctHrV45FgMAH4GTD2y4IoxAAAAAElFTkSuQmCC | base64 -d > "$R/work/shot.png"
+        TSPD_CONFIG="spelling:\n  autocomplete: false\n${TSPD_CONFIG:-}"
+    fi
     for _ in 1 2 3 4 5 6 7 8; do # the mock exits when another harness took the port first
         port=$((30000 + RANDOM % 20000))
         (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && continue
@@ -82,6 +87,7 @@ YML
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --outline "$script" >"$D/$1.outline.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --main --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.main.txt" || return 1
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --composer --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.composer.txt" || return 1
     return $rc
 }
 
@@ -99,6 +105,7 @@ both)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.outline.txt" "$D/omc.outline.txt" outlines || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.main.txt" "$D/omc.main.txt" transcripts || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.composer.txt" "$D/omc.composer.txt" composers || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
 check)
     run omc omc "$OMC" || bad=1
@@ -106,11 +113,15 @@ check)
 main)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.main.txt" ] && compare "${saved%.txt}.main.txt" "$D/omc.main.txt" transcripts || bad=1 ;;
+composer)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.composer.txt" ] && compare "${saved%.txt}.composer.txt" "$D/omc.composer.txt" composers || bad=1 ;;
 outline)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
     run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp.txt" "$D/again.txt" || exit 1
+    if [[ $name == composer-* ]]; then cp "$D/omp.composer.txt" "${saved%.txt}.composer.txt" && echo "wrote ${name}.omp.composer.txt"; exit; fi
     cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" &&
         cp "$D/omp.main.txt" "${saved%.txt}.main.txt" && echo "wrote ${saved#"$ROOT"/}" ;;
 esac

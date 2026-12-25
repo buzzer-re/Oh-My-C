@@ -1,0 +1,24 @@
+== ask
+focus=None
+col omp.editor {"folded":true,"tone":"pending"}
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":0,"maxLines":18,"placeholder":"Answer above, or type here to skip the questions","sendable":true,"text":""}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    text omp.composer.stop {"actions":{"click":"interrupt"},"text":"Stop","title":"Stop  esc","tone":"error"}
+== composer-focused
+focus=editor
+col omp.editor {"tone":"pending"}
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":0,"maxLines":18,"placeholder":"Answer above, or type here to skip the questions","sendable":true,"text":""}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    text omp.composer.stop {"actions":{"click":"interrupt"},"text":"Stop","title":"Stop  esc","tone":"error"}
+== draft-skips
+focus=editor
+col omp.editor {"tone":"pending"}
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":7,"maxLines":18,"sendable":true,"text":"skip it"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    text omp.composer.skip {"actions":{"click":"submit"},"text":"Skip & send","title":"Send this message instead of answering the questions  ⏎","tone":"warning"}

@@ -1,0 +1,141 @@
+== list
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":4,"maxLines":18,"sendable":true,"text":"/mod"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+overlay omp.autocomplete {"anchor":{"caret":"@editor"}}
+  col omp.select
+    list {"empty":"No items","max":{"lines":10},"selected":"@item"}
+      item {"detail":[{"s":"muted","t":"Switch model for this session"}],"icon":"model","label":[{"s":"mark","t":"mod"},{"t":"el"}],"value":[{"s":"muted","t":"mock/mock-1"}]}
+      item {"detail":[{"s":"muted","t":"Save and switch model presets (role models + thinking level)"}],"icon":"model","label":[{"s":"mark","t":"mod"},{"t":"elpreset"}],"value":[{"s":"muted","t":"none saved"}]}
+      item {"detail":[{"s":"muted","t":"Remove a workspace directory from this session"}],"icon":"folderMinus","label":[{"t":"remove-dir"}]}
+      item {"detail":[{"s":"muted","t":"Toggle plan mode (agent plans before executing)"}],"icon":"plan","label":[{"t":"plan"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Re-open the plan review for the latest plan (plan mode only)"}],"icon":"plan","label":[{"t":"plan-review"}],"value":[{"s":"muted","t":"plan mode inactive"}]}
+      item {"detail":[{"s":"muted","t":"Toggle vibe mode (direct persistent fast/good worker sessions; read-only toolset)"}],"icon":"wave","label":[{"t":"vibe"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Toggle precise mode (auto-continues when Jev detects cut corners)"}],"icon":"precise","label":[{"t":"precise"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Toggle goal mode (persistent autonomous objective for this session)"}],"icon":"goal","label":[{"t":"goal"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Have the agent interview you in chat, then set up goal mode"}],"icon":"compass","label":[{"t":"guided-goal"}]}
+      item {"detail":[{"s":"muted","t":"Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs."},{"s":"muted icon","t":"󱊷"},{"s":"muted","t":"suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it."}],"icon":"loop","label":[{"t":"loop"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level, :speed"}],"icon":"swap","label":[{"t":"switch"}],"value":[{"s":"muted","t":"mock/mock-1"}]}
+      item {"detail":[{"s":"muted","t":"Toggle Ultrafast service on supported OpenAI-family models"}],"icon":"rocket","label":[{"t":"ultrafast"}],"value":[{"s":"muted","t":"unavailable for mock-1"}]}
+      item {"detail":[{"s":"muted","t":"Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, continue at low priority after the Claude session limit"}],"icon":"fast","label":[{"t":"slow"}]}
+      item {"detail":[{"s":"muted","t":"Dangerously allow the current model to call tools by writing them as text (saved per model)"}],"icon":"compass","label":[{"t":"text-tools"}]}
+      item {"detail":[{"s":"muted","t":"Arm, restart, or cancel a one-shot model handoff"}],"icon":"prewalk","label":[{"t":"prewalk"}]}
+      item {"detail":[{"s":"muted","t":"Dose the model's neurons for this session, by preset or like L43N1087+0.2"}],"icon":"gauge","label":[{"t":"dose"}]}
+      item {"detail":[{"s":"muted","t":"Toggle the advisor (a second model that reviews each turn and injects notes)"}],"icon":"advisor","label":[{"t":"advisor"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Toggle browser eval-prelude headless vs visible mode"}],"icon":"globe","label":[{"t":"browser"}],"value":[{"s":"muted","t":"headless"}]}
+      item {"detail":[{"s":"muted","t":"View or modify the agent's todo list"}],"icon":"todo","label":[{"t":"todo"}],"value":[{"s":"muted","t":"none"}]}
+      item {"detail":[{"s":"muted","t":"Open the agents hub (per-agent model, prewalk, and advisor)"}],"icon":"agents","label":[{"t":"agents"}]}
+      item {"detail":[{"s":"muted","t":"Compact with a handoff summary, or export a model-free continuation brief with --local"}],"icon":"handoff","label":[{"t":"handoff"}]}
+      item {"detail":[{"s":"muted","t":"Start realtime voice mode (Codex or Stencil Cloud)"}],"icon":"voice","label":[{"t":"live"}]}
+      item {"detail":[{"s":"muted","t":"Toggle builtin autoresearch mode, or pass off / clear, or a goal message."}],"icon":"extension","label":[{"t":"autoresearch"}]}
+      item {"detail":[{"s":"muted","t":"Move the current session to a different directory"}],"icon":"folderMove","label":[{"t":"move"}]}
+      item {"detail":[{"s":"muted","t":"Move this session into a new worktree, changes included"}],"icon":"folderMove","label":[{"t":"wt"}]}
+      item {"detail":[{"s":"muted","t":"Plan, run, inspect, import, and compare OMP-native security scans"}],"icon":"shield","label":[{"t":"security"}]}
+      item {"detail":[{"s":"muted","t":"Queue a message for after the agent yields"}],"icon":"inbox","label":[{"t":"queue"}]}
+      item {"detail":[{"s":"muted","t":"Build (or reuse) an eval for an LLM flow, then hillclimb it unattended"}],"icon":"loop","label":[{"t":"ratchet"}]}
+      item {"detail":[{"s":"muted","t":"Show or set sampling overrides for this session (provider support varies)"}],"icon":"gauge","label":[{"t":"sampling"}]}
+      item {"detail":[{"s":"muted","t":"Manage saved and session secrets (list, add, rm)"}],"icon":"lock","label":[{"t":"secrets"}]}
+      item {"detail":[{"s":"muted","t":"Session management commands"}],"icon":"session","label":[{"t":"session"}]}
+      item {"detail":[{"s":"muted","t":"Show the CPU sampling report: top CPU eaters and worst stalls"}],"icon":"gauge","label":[{"t":"perf"}]}
+      item {"detail":[{"s":"muted","t":"Rewind to a previous message, keeping the old path as a branch"}],"icon":"branch","label":[{"t":"branch"}]}
+      item {"detail":[{"s":"muted","t":"Fork this session, or open it in a multiplexer pane or window"}],"icon":"branch","label":[{"t":"fork"}]}
+      item {"detail":[{"s":"muted","t":"Logout from OAuth provider"}],"icon":"signOut","label":[{"t":"logout"}]}
+      item {"detail":[{"s":"muted","t":"Commit only the changes this agent and its subagents made"}],"icon":"branch","label":[{"t":"commit"}]}
+      item {"detail":[{"s":"muted","t":"Manage SSH hosts (add, list, remove)"}],"icon":"host","label":[{"t":"ssh"}]}
+      item {"detail":[{"s":"muted","t":"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once"}],"icon":"restart","label":[{"t":"reload"}],"value":[{"s":"muted","t":"nothing held to fold; picks up disk edits"}]}
+      item {"detail":[{"s":"muted","t":"Restart omp with the same launch flags, resuming this session and its running subagents"}],"icon":"restart","label":[{"t":"restart"}]}
+      item {"detail":[{"s":"muted","t":"Manage marketplace plugin sources and installed plugins"}],"icon":"cart","label":[{"t":"marketplace"}]}
+      item {"detail":[{"s":"muted","t":"Freeze all agents (main, subagents, advisor) until resumed"}],"icon":"pause","label":[{"t":"pause"}]}
+      item {"detail":[{"s":"muted","t":"Forget every file and folder approval Ask and remember has recorded"}],"icon":"trash","label":[{"t":"forget-approvals"}]}
+      item {"detail":[{"s":"muted","t":"Generate a prompt to iterate on CI failures until the branch is green (bundled)"}],"icon":"prompt","label":[{"t":"green"}]}
+      item {"detail":[{"s":"muted","t":"Annotate a diff or text from a file, prompt, latest reply, or session (bundled)"}],"icon":"prompt","label":[{"t":"annotate"}]}
+      item {"detail":[{"s":"muted","t":"Generate AGENTS.md for current codebase"}],"icon":"prompt","label":[{"t":"init"}]}
+== down
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":4,"maxLines":18,"sendable":true,"text":"/mod"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+overlay omp.autocomplete {"anchor":{"caret":"@editor"}}
+  col omp.select
+    list {"empty":"No items","max":{"lines":10},"selected":"@item"}
+      item {"detail":[{"s":"muted","t":"Switch model for this session"}],"icon":"model","label":[{"s":"mark","t":"mod"},{"t":"el"}],"value":[{"s":"muted","t":"mock/mock-1"}]}
+      item {"detail":[{"s":"muted","t":"Save and switch model presets (role models + thinking level)"}],"icon":"model","label":[{"s":"mark","t":"mod"},{"t":"elpreset"}],"value":[{"s":"muted","t":"none saved"}]}
+      item {"detail":[{"s":"muted","t":"Remove a workspace directory from this session"}],"icon":"folderMinus","label":[{"t":"remove-dir"}]}
+      item {"detail":[{"s":"muted","t":"Toggle plan mode (agent plans before executing)"}],"icon":"plan","label":[{"t":"plan"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Re-open the plan review for the latest plan (plan mode only)"}],"icon":"plan","label":[{"t":"plan-review"}],"value":[{"s":"muted","t":"plan mode inactive"}]}
+      item {"detail":[{"s":"muted","t":"Toggle vibe mode (direct persistent fast/good worker sessions; read-only toolset)"}],"icon":"wave","label":[{"t":"vibe"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Toggle precise mode (auto-continues when Jev detects cut corners)"}],"icon":"precise","label":[{"t":"precise"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Toggle goal mode (persistent autonomous objective for this session)"}],"icon":"goal","label":[{"t":"goal"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Have the agent interview you in chat, then set up goal mode"}],"icon":"compass","label":[{"t":"guided-goal"}]}
+      item {"detail":[{"s":"muted","t":"Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs."},{"s":"muted icon","t":"󱊷"},{"s":"muted","t":"suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it."}],"icon":"loop","label":[{"t":"loop"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Switch model for this session (same as Alt+P); accepts fuzzy ids, provider/id, @role, :level, :speed"}],"icon":"swap","label":[{"t":"switch"}],"value":[{"s":"muted","t":"mock/mock-1"}]}
+      item {"detail":[{"s":"muted","t":"Toggle Ultrafast service on supported OpenAI-family models"}],"icon":"rocket","label":[{"t":"ultrafast"}],"value":[{"s":"muted","t":"unavailable for mock-1"}]}
+      item {"detail":[{"s":"muted","t":"Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, continue at low priority after the Claude session limit"}],"icon":"fast","label":[{"t":"slow"}]}
+      item {"detail":[{"s":"muted","t":"Dangerously allow the current model to call tools by writing them as text (saved per model)"}],"icon":"compass","label":[{"t":"text-tools"}]}
+      item {"detail":[{"s":"muted","t":"Arm, restart, or cancel a one-shot model handoff"}],"icon":"prewalk","label":[{"t":"prewalk"}]}
+      item {"detail":[{"s":"muted","t":"Dose the model's neurons for this session, by preset or like L43N1087+0.2"}],"icon":"gauge","label":[{"t":"dose"}]}
+      item {"detail":[{"s":"muted","t":"Toggle the advisor (a second model that reviews each turn and injects notes)"}],"icon":"advisor","label":[{"t":"advisor"}],"value":[{"s":"muted","t":"off"}]}
+      item {"detail":[{"s":"muted","t":"Toggle browser eval-prelude headless vs visible mode"}],"icon":"globe","label":[{"t":"browser"}],"value":[{"s":"muted","t":"headless"}]}
+      item {"detail":[{"s":"muted","t":"View or modify the agent's todo list"}],"icon":"todo","label":[{"t":"todo"}],"value":[{"s":"muted","t":"none"}]}
+      item {"detail":[{"s":"muted","t":"Open the agents hub (per-agent model, prewalk, and advisor)"}],"icon":"agents","label":[{"t":"agents"}]}
+      item {"detail":[{"s":"muted","t":"Compact with a handoff summary, or export a model-free continuation brief with --local"}],"icon":"handoff","label":[{"t":"handoff"}]}
+      item {"detail":[{"s":"muted","t":"Start realtime voice mode (Codex or Stencil Cloud)"}],"icon":"voice","label":[{"t":"live"}]}
+      item {"detail":[{"s":"muted","t":"Toggle builtin autoresearch mode, or pass off / clear, or a goal message."}],"icon":"extension","label":[{"t":"autoresearch"}]}
+      item {"detail":[{"s":"muted","t":"Move the current session to a different directory"}],"icon":"folderMove","label":[{"t":"move"}]}
+      item {"detail":[{"s":"muted","t":"Move this session into a new worktree, changes included"}],"icon":"folderMove","label":[{"t":"wt"}]}
+      item {"detail":[{"s":"muted","t":"Plan, run, inspect, import, and compare OMP-native security scans"}],"icon":"shield","label":[{"t":"security"}]}
+      item {"detail":[{"s":"muted","t":"Queue a message for after the agent yields"}],"icon":"inbox","label":[{"t":"queue"}]}
+      item {"detail":[{"s":"muted","t":"Build (or reuse) an eval for an LLM flow, then hillclimb it unattended"}],"icon":"loop","label":[{"t":"ratchet"}]}
+      item {"detail":[{"s":"muted","t":"Show or set sampling overrides for this session (provider support varies)"}],"icon":"gauge","label":[{"t":"sampling"}]}
+      item {"detail":[{"s":"muted","t":"Manage saved and session secrets (list, add, rm)"}],"icon":"lock","label":[{"t":"secrets"}]}
+      item {"detail":[{"s":"muted","t":"Session management commands"}],"icon":"session","label":[{"t":"session"}]}
+      item {"detail":[{"s":"muted","t":"Show the CPU sampling report: top CPU eaters and worst stalls"}],"icon":"gauge","label":[{"t":"perf"}]}
+      item {"detail":[{"s":"muted","t":"Rewind to a previous message, keeping the old path as a branch"}],"icon":"branch","label":[{"t":"branch"}]}
+      item {"detail":[{"s":"muted","t":"Fork this session, or open it in a multiplexer pane or window"}],"icon":"branch","label":[{"t":"fork"}]}
+      item {"detail":[{"s":"muted","t":"Logout from OAuth provider"}],"icon":"signOut","label":[{"t":"logout"}]}
+      item {"detail":[{"s":"muted","t":"Commit only the changes this agent and its subagents made"}],"icon":"branch","label":[{"t":"commit"}]}
+      item {"detail":[{"s":"muted","t":"Manage SSH hosts (add, list, remove)"}],"icon":"host","label":[{"t":"ssh"}]}
+      item {"detail":[{"s":"muted","t":"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once"}],"icon":"restart","label":[{"t":"reload"}],"value":[{"s":"muted","t":"nothing held to fold; picks up disk edits"}]}
+      item {"detail":[{"s":"muted","t":"Restart omp with the same launch flags, resuming this session and its running subagents"}],"icon":"restart","label":[{"t":"restart"}]}
+      item {"detail":[{"s":"muted","t":"Manage marketplace plugin sources and installed plugins"}],"icon":"cart","label":[{"t":"marketplace"}]}
+      item {"detail":[{"s":"muted","t":"Freeze all agents (main, subagents, advisor) until resumed"}],"icon":"pause","label":[{"t":"pause"}]}
+      item {"detail":[{"s":"muted","t":"Forget every file and folder approval Ask and remember has recorded"}],"icon":"trash","label":[{"t":"forget-approvals"}]}
+      item {"detail":[{"s":"muted","t":"Generate a prompt to iterate on CI failures until the branch is green (bundled)"}],"icon":"prompt","label":[{"t":"green"}]}
+      item {"detail":[{"s":"muted","t":"Annotate a diff or text from a file, prompt, latest reply, or session (bundled)"}],"icon":"prompt","label":[{"t":"annotate"}]}
+      item {"detail":[{"s":"muted","t":"Generate AGENTS.md for current codebase"}],"icon":"prompt","label":[{"t":"init"}]}
+== completed
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":7,"maxLines":18,"sendable":true,"text":"/model "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"mock/mock-1","density":"snug","empty":"No matching mentions","flow":"up","items":[{"chips":[{"dot":"thinkingHigh","on":true,"text":"DEFAULT"}],"detail":"mock/mock-1","facts":{"meta":"100K","right":"free"},"id":"model:mock/mock-1","label":"Mock One","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"}}],"layout":"rows","modal":false,"order":["model:mock/mock-1"],"placeholder":"Search","preview":"none","query":"","scopes":[],"search":"bar","selected":"model:mock/mock-1","size":"md"}
+== mid
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":7,"maxLines":18,"sendable":true,"text":"see /sk"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+overlay omp.autocomplete {"anchor":{"caret":"@editor"}}
+  col omp.select
+    list {"empty":"No items","max":{"lines":10},"selected":"@item"}
+      item {"detail":[{"s":"muted","t":"Toggle listing available skills in the system prompt (session only)"}],"icon":"compass","label":[{"s":"mark","t":"sk"},{"t":"illful"}],"value":[{"s":"muted","t":"on"}]}
+== closed
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":7,"maxLines":18,"sendable":true,"text":"see /sk"}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

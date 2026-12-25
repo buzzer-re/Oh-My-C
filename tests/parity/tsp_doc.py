@@ -3,6 +3,7 @@
 as JSON), one section per snapshot, with what changes from run to run replaced by placeholders.
   tsp_doc.py <dump.json> [--strip DIR]...   DIR: a run's scratch directory, printed as <dir>
   tsp_doc.py <dump.json> --main [--strip DIR]...  the `main` region of each snapshot only
+  tsp_doc.py <dump.json> --composer [--strip DIR]...  the composer and what hangs over it only, without the session's facts in it
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -71,6 +72,31 @@ def main_region(s, strip, out):
         lines(n, {k: v for k, v in ids.items() if "/" in k}, strip, 1, out)
 
 
+FACTS = {"omp.composer." + x for x in ("context", "model", "effort", "rate", "extras", "usage")}
+
+
+def composer(s, strip, out):
+    """the prompt field with its bar, cards and popups; a spacer stands where the facts leave the bar empty"""
+    ids = {}
+    names(s["doc"], ids)
+    ids = {k: v for k, v in ids.items() if "/" in k}
+    out.append("focus=%s" % ids.get(s["focus"], s["focus"]))
+
+    def without(n):
+        p = {k: v for k, v in (n.get("p") or {}).items() if k != "hostChips"}
+        c = [without(x) for x in n.get("c") or [] if (x.get("p") or {}).get("role") not in FACTS and (x["k"], x.get("p")) != ("row", {"grow": 1})]
+        return dict(n, p=p, c=c)
+
+    def find(n):
+        if str((n.get("p") or {}).get("role")).startswith("omp.editor"): lines(without(n), ids, strip, 0, out)
+        else:
+            for c in n.get("c") or []: find(c)
+    for region in s["doc"].get("c") or []:
+        if region["id"] == "layer":
+            for n in region.get("c") or []: lines(n, ids, strip, 0, out)
+        else: find(region)
+
+
 def words(v):
     """every letter and digit a node or prop shows"""
     if isinstance(v, str): return re.sub(r"\W|_", "", re.sub(r"\x1b\[[0-9;:]*m", "", v))
@@ -111,11 +137,19 @@ def main():
         return print("\n".join(out))
     only_main = "--main" in args
     if only_main: args.remove("--main")
+    only_composer = "--composer" in args
+    if only_composer: args.remove("--composer")
     while "--strip" in args:
         at = args.index("--strip")
         strip.append(args[at + 1])
         del args[at:at + 2]
     d = json.load(open(args[0], encoding="utf-8"))
+    if only_composer:
+        out = []
+        for name, found in d["snapshots"].items():
+            out.append("== " + name)
+            for s in found: composer(s, strip, out)
+        return print("\n".join(out))
     if only_main:
         out = []
         for name, found in d["snapshots"].items():
