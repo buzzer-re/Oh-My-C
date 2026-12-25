@@ -4369,6 +4369,13 @@ static void on_escape(ui_t *u) {
     free(text);
 }
 
+void ui_interrupt(ui_t *u) {
+    if (ui_btw_key(u, &(tui_key_t){.kind = TUI_KEY_ESCAPE})) return; /* a side question's panel goes first, as with the key */
+    iq_stop_confirmed = true;
+    on_escape(u);
+    iq_stop_confirmed = false;
+}
+
 static void clear_confirmed(void *ud, bool yes) {
     if (yes) clear_editor_draft(ud);
 }

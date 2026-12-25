@@ -812,8 +812,10 @@ static void stop_answered(void *ud, bool yes) {
     if (yes && u->worker_running && stop) stop(u);
 }
 
+bool iq_stop_confirmed;
+
 void iq_confirm_turn_stop(ui_t *u, void (*stop)(ui_t *u)) {
-    if (!settings_bool("input.confirmInterrupt", false)) {
+    if (iq_stop_confirmed || !settings_bool("input.confirmInterrupt", false)) {
         stop(u);
         return;
     }
