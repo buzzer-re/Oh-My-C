@@ -31,6 +31,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_node`, `test_paint` | the UI tree: patching, revisions, events; the painters and widgets of the built-in kinds against rows derived from omp's painters and the cases of its `test/{term,chrome,status,editor}` |
 | `test_chrome` | welcome banner and status band against omp captures (`tests/fixtures/chrome`) |
 | `test_toolcards` | tool card renderers against omp captures (`tests/fixtures/toolcards`) |
+| `test_agentcards` | the nodes the agent tools (todo, task, wait, ask, MCP, github, lsp, ...) describe to a Tern terminal: statuses, counts, click acts, masked passwords, a streamed `<svg>` that only grows, no control characters |
 | `test_planreview` | plan review overlay against an omp capture (`tests/fixtures/planreview`), section delete/undo feedback, annotations, option commit |
 | `test_outsink` | OutputSink/output-meta port against strings captured from omp 18.14.2 |
 | `test_providers_ag` | Anthropic and Google request shaping, recorded SSE streams |

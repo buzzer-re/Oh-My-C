@@ -500,6 +500,13 @@ waiting poll stays open), and a user prompt, a usage row, the run's end, another
 whose rows reached the terminal's scrollback is never retracted. The live path and the transcript replay fold the same
 way.
 
+**Cards of the agent tools.** `tc_common.c` holds what their presenters and looks share (omp `agent-common.tsx`): notes, errors,
+file rows, and `tc_facts()`, what a look starts from. A card holds a long output once: `tc_term_text()` keeps the terminal's
+text apart only where it differs from the node's. `tc_irc.c` draws a message between agents (`omp.irc.incoming`), also outside
+a tool card. In a Tern terminal a `task` card has one `agent` node per subagent, which Tern animates and counts, and a `wait`
+card one tile per job. `toolcards.c` takes the clicks: `job.output=<job>` shows or hides a settled job's output in its card, and
+`fleet.open=<agent>` views that agent's session. A running command's tile takes no click, since its output is not known there.
+
 ### Loop mode (`modes/loopctl.c`, `coding/loop.c`)
 
 `/loop [count|duration] [--while|--until '<cmd>'] [prompt]` toggles omp's loop mode (InteractiveMode
