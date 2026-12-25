@@ -48,6 +48,7 @@ typedef struct {
     char *upd_version;
     double upd_fraction; /* < 0: bytes not counted yet */
     uint64_t seq;        /* names the description; 0: it is due again */
+    bool final;
 } welcome_t;
 
 /* ---------- tips ---------- */
@@ -601,6 +602,7 @@ static tui_node_t *welcome_describe(tui_component_t *c) {
     }
     tui_node_set(card, "term", term);
     if (tui_native_rendering()) native_card(card, w, tip);
+    if (w->final && tui_native_rendering()) tui_node_settle(card);
     w->seq = animating ? 0 : ++seq;
     return card;
 }
@@ -649,6 +651,7 @@ static void intro_tick(void *ud) {
 }
 
 void ui_welcome_skip_intro(tui_component_t *c) { stop_intro((welcome_t *)c); }
+bool *ui_welcome_final(tui_component_t *c) { return &((welcome_t *)c)->final; }
 
 void ui_welcome_play_intro(tui_component_t *c, tui_t *tui) {
     welcome_t *w = (welcome_t *)c;

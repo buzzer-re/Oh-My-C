@@ -10,6 +10,7 @@
 
 #include "coding/stepsummary.h"
 #include "tui/term/kinds.h"
+#include "ui/usage.h"
 
 #include <ctype.h>
 
@@ -84,7 +85,8 @@ tui_node_t *msg_notice(tui_node_t *parent, const char *tone, const char *icon, j
     tui_node_t *glyph = msg_icon(row, NULL, NULL, icon ? icon : tone);
     if (strcmp(tone, "info") != 0) tui_node_set_str(glyph, "tone", tone);
     if (!strcmp(tone, "warning") || !strcmp(tone, "error")) tui_node_set_str(glyph, "aria", *tone == 'w' ? "Warning" : "Error");
-    tui_node_t *col = nbody ? msg_node(row, "col", NULL, NULL) : NULL, *text = msg_spans(col ? col : row, NULL, NULL, message);
+    tui_node_t *col = nbody ? msg_node(row, "col", NULL, NULL) : NULL, *text = msg_node(col ? col : row, "text", NULL, NULL);
+    tui_node_set(text, json_is_str(message) ? "text" : "spans", message);
     tui_node_set_str(text, "wrap", "word");
     tui_node_set_int(col ? col : text, "grow", 1);
     tui_node_set_int(col ? col : text, "shrink", 1);
@@ -220,21 +222,25 @@ static char *one_line(const char *s) {
 static tui_node_t *usage_row(const msgview_t *v) {
     char *clean = v->caption ? one_line(v->caption) : NULL, *caption = clean ? tui_truncate_to_width(clean, STEP_CAPTION_MAX_WIDTH, PT_ELLIPSIS) : NULL;
     free(clean);
-    tui_node_t *step = NULL;
+    tui_node_t *root = msg_node(NULL, "col", NULL, NULL), *step = NULL;
     if (caption && *caption) {
-        step = msg_node(NULL, "col", NULL, "omp.usage.step");
+        step = msg_node(root, "col", NULL, "omp.usage.step");
         tui_node_set_str(step, "gap", "none");
         msg_spans(step, NULL, NULL, msg_span(msg_span(NULL, "\xe2\x80\xba ", "accent"), caption, "muted em"));
     }
     free(caption);
-    tui_node_t *row = msg_node(step, "row", NULL, "omp.usage.turn");
+    tui_node_t *row = msg_node(step ? step : root, "row", NULL, "omp.usage.turn");
     tui_node_set_str(row, "gap", "none");
     tui_node_set_str(row, "align", "baseline");
     line_term(row, NULL, v->text, NULL);
-    const char *line = json_get_str(v->msg, "line"), *stamp = json_get_str(v->msg, "stamp");
-    if (stamp) tui_node_set_str(row, "title", stamp);
-    if (line) msg_spans(row, NULL, NULL, msg_span(NULL, line, "dim"));
-    return step ? step : row;
+    if (!tui_native_rendering()) return root;
+    const json_t *m = v->msg;
+    json_t *shown = ui_usage_native(json_get(m, "usage"), json_get_num(m, "duration", 0), json_get_num(m, "ttft", 0), json_get_num(m, "timestamp", 0),
+                                    json_get_num(m, "turn", 0), (unsigned)json_get_int(m, "items", 0));
+    if (json_get_str(shown, "stamp")) tui_node_set_str(row, "title", json_get_str(shown, "stamp"));
+    msg_spans(row, NULL, NULL, msg_span(NULL, json_get_str(shown, "line"), "dim"));
+    json_free(shown);
+    return root;
 }
 
 tui_node_t *msg_notice_view(msgview_t *v) {

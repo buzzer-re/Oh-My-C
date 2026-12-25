@@ -349,13 +349,6 @@ static char *read_file(const msgview_t *v, const char *id) {
     return NULL;
 }
 
-static json_t *prop_node(const char *kind, json_t *props) {
-    json_t *n = json_obj();
-    json_set_str(n, "k", kind);
-    json_set(n, "p", props);
-    return n;
-}
-
 static void add_gallery(tui_node_t *col, const msgview_t *v) {
     tui_node_t *reads = msg_node(col, "col", "reads", "omp.reads");
     tui_node_set_str(reads, "gap", "sm");
@@ -390,10 +383,10 @@ static void add_gallery(tui_node_t *col, const msgview_t *v) {
             json_set(under, "text", msg_str(shown));
             json_set_str(under, "truncate", "middle");
             free(shown);
-            json_push(kids, prop_node("image", big));
-            json_push(kids, prop_node("text", under));
+            json_push(kids, msg_prop_node("image", big));
+            json_push(kids, msg_prop_node("text", under));
             json_set_str(cp, "role", "omp.reads.peek");
-            json_t *card = prop_node("col", cp);
+            json_t *card = msg_prop_node("col", cp);
             json_set(card, "c", kids);
             tui_node_set(pic, "hovercard", card);
             tui_node_set_str(msg_text(pic, "name", NULL, name), "truncate", "middle");

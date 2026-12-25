@@ -61,6 +61,13 @@ tui_node_t *msg_md(tui_node_t *parent, const char *key, const char *text) {
     return n;
 }
 
+json_t *msg_prop_node(const char *kind, json_t *props) {
+    json_t *n = json_obj();
+    json_set_str(n, "k", kind);
+    json_set(n, "p", props);
+    return n;
+}
+
 void msg_click(tui_node_t *n, const char *act) {
     json_t *actions = json_obj();
     json_set_str(actions, "click", act);

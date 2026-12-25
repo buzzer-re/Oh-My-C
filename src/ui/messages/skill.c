@@ -58,6 +58,7 @@ tui_node_t *msg_skill(msgview_t *v) {
     tui_node_t *card = msg_node(NULL, "card", NULL, "omp.skill");
     tui_node_set_str(card, "tone", "user");
     json_t *head = msg_span(NULL, label, "customMessageLabel strong"), *term = json_obj();
+    if (json_get_str(det, "path")) json_set(json_at(head, 0), "href", json_str_own(msg_file_url(json_get_str(det, "path"))));
     if (lines) {
         char *size = xasprintf("  %s", lines);
         msg_span(head, size, "muted");
@@ -72,7 +73,7 @@ tui_node_t *msg_skill(msgview_t *v) {
         tui_node_t *md = msg_prompt(card, draft, false, NULL);
         /* the callout spells mentions and image markers out, unlike omp's */
         if (leading && pt_term(md, "markers")) json_set_str(term, "draft", draft);
-        const char *at = leading ? NULL : strstr(pt_str(md, "text"), label);
+        const char *at = leading ? NULL : strstr(pt_str(md, "text"), label), *path = json_get_str(det, "path");
         if (at && tui_native_rendering()) { /* the chip mid-prompt */
             const char *text = pt_str(md, "text");
             json_t *marks = json_clone(pt_prop(md, "marks")), *m = json_obj();
@@ -82,6 +83,7 @@ tui_node_t *msg_skill(msgview_t *v) {
             json_set_str(m, "s", "customMessageLabel strong");
             json_set_int(m, "from", from);
             json_set_int(m, "to", from + pt_utf16_at(label, len));
+            if (path) json_set(m, "href", json_str_own(msg_file_url(path)));
             size_t i = 0;
             while (i < json_len(marks) && json_get_int(json_at(marks, i), "from", 0) < from) i++;
             json_arr_insert(marks, i, m);

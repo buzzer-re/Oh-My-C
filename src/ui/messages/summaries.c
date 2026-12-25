@@ -87,7 +87,7 @@ static tui_node_t *compaction(msgview_t *v) {
         char *caption = frames ? xasprintf("Summary \xc2\xb7 %zu snapcompact frame%s attached", frames, frames == 1 ? "" : "s")
                                : xstrdup("Summary of the earlier conversation");
         tui_node_set_str(msg_spans(section, "caption", "omp.compaction.caption", msg_span(NULL, caption, "dim")), "key", "caption");
-        if (warning) tui_node_set_key(msg_notice(section, "warning", NULL, msg_span(NULL, warning, NULL), NULL, 0), "warning");
+        if (warning) tui_node_set_key(msg_notice(section, "warning", NULL, msg_str(warning), NULL, 0), "warning");
         tui_node_set_str(msg_md(section, "summary", summary ? summary : ""), "key", "summary");
         free(caption), free(name), free(key);
     }

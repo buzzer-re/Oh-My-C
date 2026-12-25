@@ -917,7 +917,7 @@ static void fork_now(ui_t *u) {
         sched_reload(u);
         char *label = prev ? xasprintf("Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s", prev, prev)
                            : xstrdup("Session forked");
-        tui_container_add(u->chat, ui_gap_new());
+        tui_container_add(u->chat, ui_gap_new(NULL));
         add_view(u, ui_notice_view("done", label, NULL));
         free(label);
     }
@@ -1409,7 +1409,7 @@ static void ui_transcript_reset(ui_t *u) {
  * it; `clear` resets the transcript first */
 static void ui_success_line(ui_t *u, const char *label, bool clear) {
     if (clear) ui_transcript_reset(u);
-    tui_container_add(u->chat, ui_gap_new());
+    tui_container_add(u->chat, ui_gap_new(NULL));
     add_view(u, ui_notice_view("done", label, NULL));
     tui_request_full_render(u->tui);
 }
@@ -5154,9 +5154,11 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* header: welcome banner between one-row spacers (omp Composer#rebuildHeader) */
     if (!settings_bool("startup.quiet", false)) {
         u.welcome = ui_welcome_new();
-        tui_container_add(root, ui_gap_new());
+        bool *final = ui_welcome_final(u.welcome);
+        *final = a->opts.resume || a->opts.continue_recent;
+        tui_container_add(root, ui_gap_new(final));
         tui_container_add(root, u.welcome);
-        tui_container_add(root, ui_gap_new());
+        tui_container_add(root, ui_gap_new(final));
         /* headerAfter: the startup release notes (modes/extractl.c), added after the first session-bound frame */
         tui_add_timer(u.tui, 1, false, whats_new_cb, &u);
     }

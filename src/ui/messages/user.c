@@ -65,40 +65,36 @@ static char *show_prompt(const char *text, chips_t *chips) {
     return sb_detach(&b);
 }
 
-/* the picture behind an image chip (atom-hovercard.ts) */
+/* the picture behind an image chip and its size, or the size alone (atom-hovercard.ts); NULL: nothing is known */
 static json_t *image_card(const chip_t *c, const json_t *image) {
-    char id[65];
+    char id[65], size[40];
     int w, h;
-    if (!image || !msg_image_blob(image, id, &w, &h)) return NULL;
-    json_t *picture = json_obj(), *p = json_obj(), *max = json_obj(), *kids = json_arr();
-    json_set_str(picture, "k", "image");
+    json_t *caption = NULL;
+    if (c->w && c->h) {
+        snprintf(size, sizeof size, "%d\xc3\x97%d", c->w, c->h);
+        json_t *p = json_obj();
+        json_set(p, "spans", msg_span(NULL, size, "muted"));
+        caption = msg_prop_node("text", p);
+    }
+    if (!image || !msg_image_blob(image, id, &w, &h)) return caption;
+    json_t *p = json_obj(), *max = json_obj(), *kids = json_arr();
     json_set_str(p, "blob", id);
     json_set_str(max, "w", "36ch");
     json_set_str(max, "h", "12lines");
     json_set(p, "max", max);
-    if (c->w && c->h) {
-        json_t *size = json_obj();
-        json_set_int(size, "w", c->w);
-        json_set_int(size, "h", c->h);
-        json_set(p, "size", size);
+    if (caption) {
+        json_t *dims = json_obj();
+        json_set_int(dims, "w", c->w);
+        json_set_int(dims, "h", c->h);
+        json_set(p, "size", dims);
     }
-    json_set(picture, "p", p);
-    json_push(kids, picture);
-    if (c->w && c->h) {
-        json_t *text = json_obj(), *tp = json_obj();
-        char *caption = xasprintf("%d\xc3\x97%d", c->w, c->h);
-        json_set(tp, "spans", msg_span(NULL, caption, "muted"));
-        json_set_str(text, "k", "text");
-        json_set(text, "p", tp);
-        json_push(kids, text);
-        free(caption);
-    }
-    json_t *card = json_obj(), *cp = json_obj(), *cmax = json_obj();
+    json_push(kids, msg_prop_node("image", p));
+    if (caption) json_push(kids, caption);
+    json_t *cp = json_obj(), *cmax = json_obj();
     json_set_str(cp, "gap", "xs");
     json_set_str(cmax, "w", "38ch");
     json_set(cp, "max", cmax);
-    json_set_str(card, "k", "col");
-    json_set(card, "p", cp);
+    json_t *card = msg_prop_node("col", cp);
     json_set(card, "c", kids);
     return card;
 }

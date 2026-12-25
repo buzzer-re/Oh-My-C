@@ -275,7 +275,8 @@ void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with t
 /* a notice of one of msgview_t's other levels: `text` and `msg` (owned) as it wants them */
 msgview_t *ui_notice_view(const char *level, const char *text, json_t *msg);
 ui_delivery_t ui_status_delivery(const char *level, const char *text); /* of add_notice's status levels */
-tui_component_t *ui_gap_new(void); /* a blank row; in Tern the `sm` spacer that sets a block apart */
+/* a blank row; in Tern the `sm` spacer that sets a block apart, settled while `*final` (may be NULL: the transcript says) */
+tui_component_t *ui_gap_new(const bool *final);
 void ui_native_stylesheets(void);  /* registers the stylesheets the transcript's nodes need in a Tern terminal */
 void add_styled_notice(ui_t *u, const char *styled); /* a pre-styled transcript line (rows split on newlines) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
@@ -528,6 +529,7 @@ int ui_mcp_complete(ui_t *u, const char *arg, tui_ac_result_t *out);
 tui_component_t *ui_welcome_new(void);
 void ui_welcome_play_intro(tui_component_t *w, tui_t *tui); /* nothing where Tern draws */
 void ui_welcome_skip_intro(tui_component_t *w);
+bool *ui_welcome_final(tui_component_t *w); /* set: nothing of the card will change (a resumed session), so Tern need not keep it */
 void ui_welcome_set_tip(tui_component_t *w, const char *tip); /* fixed tip (tests); NULL = random */
 /* the background auto-update after the version label (welcome.ts VersionUpdate): UI_UPD_UPDATING (fraction in 0..1,
  * < 0 before bytes are counted), UI_UPD_READY, UI_UPD_FAILED; UI_UPD_NONE or a NULL version clears it */

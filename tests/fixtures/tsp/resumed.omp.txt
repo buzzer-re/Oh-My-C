@@ -1,0 +1,617 @@
+hello {"app": "omp", "features": ["edit", "undo", "send", "live-audio"], "q": "hello", "v": [1], "ver": "<version>"}
+
+== resumed
+surface inline title=omp role=omp.session
+  focus=editor settled=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"marks":[{"fg":"#ffb366","from":8,"hovercard":{"k":"text","p":{"spans":[{"s":"muted","t":"1×1"}]}},"s":"accent strong","t":" #1","to":12},{"from":17,"href":"agent://Anna","s":"statusLineSubagents strong","t":" Anna","to":23},{"from":30,"fx":"shimmer","s":"accent","t":"ultrathink","to":40}],"text":"look at  #1 and  Anna, then ultrathink about `ultrathink`"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+          text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+          md {"text":"First...\n\nSecond."}
+        md {"text":"One\n\n> [!NOTE] Mind\n> this"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"done"}
+        row omp.marker.request {"gap":"sm"}
+          icon {"name":"warn"}
+          text {"spans":[{"s":"muted","t":"1 provider retry (529) · first token after 1m1s · stream silent 1m5s"}],"truncate":"end"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01 · first token 1m1s"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"again"}
+      col omp.assistant {"at":"<n>"}
+        card omp.error {"head":"@row","key":"error","tone":"error"}
+          row {"gap":"sm"}
+            text {"spans":[{"s":"error strong","t":"Request failed"}]}
+            badge omp.error.code {"text":"503","tone":"error"}
+          text omp.error.message {"key":"message","lines":8,"spans":[{"s":"mono","t":"upstream\n503 upstream overloaded\nline 0\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11"}],"wrap":"word"}
+          row omp.error.actions {"gap":"sm"}
+            row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+              text {"text":"Retry"}
+              kbd {"keys":["F5"]}
+            row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+              text {"text":"Copy error"}
+            row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+              text {"text":"Switch model"}
+              kbd {"keys":["⌥P"]}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"stop"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>","interrupted":true}
+        md {"text":"partial"}
+        text omp.assistant.abort {"key":"error","spans":[{"s":"error","t":"Operation aborted"}],"wrap":"word"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"stop too"}
+      col omp.assistant {"at":"<n>","interrupted":true}
+        text omp.assistant.abort {"key":"error","spans":[{"s":"error","t":"the budget is spent"}],"wrap":"word"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.custom {"collapsible":false,"head":[{"s":"customMessageLabel strong","t":"some-extension"}]}
+        md {"text":"An **extension** says\n\n- so"}
+      card omp.custom {"collapsible":false,"head":[{"s":"customMessageLabel strong","t":"notes"}]}
+        md {"text":"one\ntwo"}
+      card omp.hook {"collapsed":true,"collapsible":true,"head":[{"s":"customMessageLabel strong","t":"hook"}],"preview":{"lines":5}}
+        md {"text":"row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8"}
+      card omp.skill {"head":[{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong icon","t":""},{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":"review"},{"s":"muted","t":"  3 lines"}],"tone":"user"}
+        md {"marks":[{"from":13,"fx":"shimmer","s":"accent","t":"ultrathink","to":23}],"text":"the **diff** ultrathink"}
+        section omp.skill.prompt {"collapsed":true,"collapsible":true,"head":[{"s":"muted","t":"prompt"}]}
+      card omp.skill {"head":[{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong icon","t":""},{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":"review"},{"s":"muted","t":"  1 line"}],"tone":"user"}
+        md {"marks":[{"from":7,"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":" review","to":15}],"text":"please  review it"}
+        section omp.skill.prompt {"collapsed":true,"collapsible":true,"head":[{"s":"muted","t":"prompt"}]}
+      col omp.activity {"chatPart":"note"}
+        col omp.status-block
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            col {"grow":1,"shrink":1}
+              text {"spans":[{"t":"Supervised process output"},{"s":"dim","t":" · "},{"s":"dim","t":"srv"},{"s":"dim","t":" · "},{"s":"dim","t":"5 lines"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"ready   now"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"… 3 more"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            col {"grow":1,"shrink":1}
+              text {"spans":[{"t":"Background job output"},{"s":"dim","t":" · "},{"s":"dim","t":"job"},{"s":"dim","t":" · "},{"s":"dim","t":"12 lines"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l0"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l1"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l2"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l3"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l4"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l5"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l6"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l7"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l8"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l9"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"… 2 more"}],"wrap":"word"}
+          row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
+            icon {"aria":"Warning","name":"warning","tone":"warning"}
+            text {"grow":1,"shrink":1,"spans":[{"t":"Matched too often: notify is off for it"}],"wrap":"word"}
+      card omp.irc.incoming {"chatPart":"note","collapsible":true,"head":[{"s":"toolTitle strong","t":"IRC"},{"s":"toolTitle strong icon","t":""},{"s":"toolTitle strong","t":"Main"}],"preview":{"lines":3},"tone":"info"}
+        row {"gap":"xs"}
+          elapsed {"age":"<n>","format":"short"}
+          text {"spans":[{"s":"dim","t":"ago"}]}
+        md {"text":"One\ntwo\nthree\nfour"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        text omp.btw.aside.question {"spans":[{"s":"accent","t":"btw → main"}]}
+        md omp.btw.aside.answer {"text":"Please use **B**"}
+      section omp.branch {"collapsed":true,"collapsible":true,"head":[{"s":"muted","t":"Branch summarized"}]}
+        md {"text":"**Branch summary**\n\nTried **A**, went back."}
+      section omp.compaction {"collapsed":true,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"7.9K tokens"},{"s":"warning icon","t":""}]}
+        text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
+        row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
+          icon {"aria":"Warning","name":"warning","tone":"warning"}
+          text {"grow":1,"shrink":1,"text":"images dropped","wrap":"word"}
+        md {"key":"summary","text":"## Goal\nShip it."}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"go on"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out)"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20"}]}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"spend":{"paid":0.05,"subscription":0},"text":"$0.05","title":"Session cost $0.05","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== expanded
+surface inline title=omp role=omp.session
+  focus=editor settled=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"marks":[{"fg":"#ffb366","from":8,"hovercard":{"k":"text","p":{"spans":[{"s":"muted","t":"1×1"}]}},"s":"accent strong","t":" #1","to":12},{"from":17,"href":"agent://Anna","s":"statusLineSubagents strong","t":" Anna","to":23},{"from":30,"fx":"shimmer","s":"accent","t":"ultrathink","to":40}],"text":"look at  #1 and  Anna, then ultrathink about `ultrathink`"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+          text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+          md {"text":"First...\n\nSecond."}
+        md {"text":"One\n\n> [!NOTE] Mind\n> this"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"done"}
+        row omp.marker.request {"gap":"sm"}
+          icon {"name":"warn"}
+          text {"spans":[{"s":"muted","t":"1 provider retry (529) · first token after 1m1s · stream silent 1m5s"}],"truncate":"end"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01 · first token 1m1s"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"again"}
+      col omp.assistant {"at":"<n>"}
+        card omp.error {"head":"@row","key":"error","tone":"error"}
+          row {"gap":"sm"}
+            text {"spans":[{"s":"error strong","t":"Request failed"}]}
+            badge omp.error.code {"text":"503","tone":"error"}
+          text omp.error.message {"key":"message","spans":[{"s":"mono","t":"upstream\n503 upstream overloaded\nline 0\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11"}],"wrap":"word"}
+          row omp.error.actions {"gap":"sm"}
+            row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+              text {"text":"Retry"}
+              kbd {"keys":["F5"]}
+            row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+              text {"text":"Copy error"}
+            row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+              text {"text":"Switch model"}
+              kbd {"keys":["⌥P"]}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"stop"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>","interrupted":true}
+        md {"text":"partial"}
+        text omp.assistant.abort {"key":"error","spans":[{"s":"error","t":"Operation aborted"}],"wrap":"word"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"stop too"}
+      col omp.assistant {"at":"<n>","interrupted":true}
+        text omp.assistant.abort {"key":"error","spans":[{"s":"error","t":"the budget is spent"}],"wrap":"word"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.custom {"collapsible":false,"head":[{"s":"customMessageLabel strong","t":"some-extension"}]}
+        md {"text":"An **extension** says\n\n- so"}
+      card omp.custom {"collapsible":false,"head":[{"s":"customMessageLabel strong","t":"notes"}]}
+        md {"text":"one\ntwo"}
+      card omp.hook {"collapsed":false,"collapsible":true,"head":[{"s":"customMessageLabel strong","t":"hook"}],"preview":{"lines":5}}
+        md {"text":"row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8"}
+      card omp.skill {"head":[{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong icon","t":""},{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":"review"},{"s":"muted","t":"  3 lines"}],"tone":"user"}
+        md {"marks":[{"from":13,"fx":"shimmer","s":"accent","t":"ultrathink","to":23}],"text":"the **diff** ultrathink"}
+        section omp.skill.prompt {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"prompt"}]}
+          md {"text":"# Skill\n\nDo it."}
+      card omp.skill {"head":[{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong icon","t":""},{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":"review"},{"s":"muted","t":"  1 line"}],"tone":"user"}
+        md {"marks":[{"from":7,"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":" review","to":15}],"text":"please  review it"}
+        section omp.skill.prompt {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"prompt"}]}
+          md {"text":"One line."}
+      col omp.activity {"chatPart":"note"}
+        col omp.status-block
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            col {"grow":1,"shrink":1}
+              text {"spans":[{"t":"Supervised process output"},{"s":"dim","t":" · "},{"s":"dim","t":"srv"},{"s":"dim","t":" · "},{"s":"dim","t":"5 lines"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"ready   now"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"… 3 more"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            col {"grow":1,"shrink":1}
+              text {"spans":[{"t":"Background job output"},{"s":"dim","t":" · "},{"s":"dim","t":"job"},{"s":"dim","t":" · "},{"s":"dim","t":"12 lines"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l0"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l1"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l2"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l3"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l4"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l5"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l6"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l7"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l8"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l9"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"… 2 more"}],"wrap":"word"}
+          row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
+            icon {"aria":"Warning","name":"warning","tone":"warning"}
+            text {"grow":1,"shrink":1,"spans":[{"t":"Matched too often: notify is off for it"}],"wrap":"word"}
+      card omp.irc.incoming {"chatPart":"note","collapsible":true,"head":[{"s":"toolTitle strong","t":"IRC"},{"s":"toolTitle strong icon","t":""},{"s":"toolTitle strong","t":"Main"}],"preview":{"lines":3},"tone":"info"}
+        row {"gap":"xs"}
+          elapsed {"age":"<n>","format":"short"}
+          text {"spans":[{"s":"dim","t":"ago"}]}
+        md {"text":"One\ntwo\nthree\nfour"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        text omp.btw.aside.question {"spans":[{"s":"accent","t":"btw → main"}]}
+        md omp.btw.aside.answer {"text":"Please use **B**"}
+      section omp.branch {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"Branch summarized"}]}
+        md {"text":"**Branch summary**\n\nTried **A**, went back."}
+      section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"7.9K tokens"},{"s":"warning icon","t":""}]}
+        text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
+        row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
+          icon {"aria":"Warning","name":"warning","tone":"warning"}
+          text {"grow":1,"shrink":1,"text":"images dropped","wrap":"word"}
+        md {"key":"summary","text":"## Goal\nShip it."}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"go on"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out)"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20"}]}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"spend":{"paid":0.05,"subscription":0},"text":"$0.05","title":"Session cost $0.05","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== exit
+surface inline title=omp role=omp.session
+  focus=editor settled=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"marks":[{"fg":"#ffb366","from":8,"hovercard":{"k":"text","p":{"spans":[{"s":"muted","t":"1×1"}]}},"s":"accent strong","t":" #1","to":12},{"from":17,"href":"agent://Anna","s":"statusLineSubagents strong","t":" Anna","to":23},{"from":30,"fx":"shimmer","s":"accent","t":"ultrathink","to":40}],"text":"look at  #1 and  Anna, then ultrathink about `ultrathink`"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+          text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+          md {"text":"First...\n\nSecond."}
+        md {"text":"One\n\n> [!NOTE] Mind\n> this"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"done"}
+        row omp.marker.request {"gap":"sm"}
+          icon {"name":"warn"}
+          text {"spans":[{"s":"muted","t":"1 provider retry (529) · first token after 1m1s · stream silent 1m5s"}],"truncate":"end"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01 · first token 1m1s"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"again"}
+      col omp.assistant {"at":"<n>"}
+        card omp.error {"head":"@row","key":"error","tone":"error"}
+          row {"gap":"sm"}
+            text {"spans":[{"s":"error strong","t":"Request failed"}]}
+            badge omp.error.code {"text":"503","tone":"error"}
+          text omp.error.message {"key":"message","spans":[{"s":"mono","t":"upstream\n503 upstream overloaded\nline 0\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11"}],"wrap":"word"}
+          row omp.error.actions {"gap":"sm"}
+            row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+              text {"text":"Retry"}
+              kbd {"keys":["F5"]}
+            row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+              text {"text":"Copy error"}
+            row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+              text {"text":"Switch model"}
+              kbd {"keys":["⌥P"]}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"stop"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>","interrupted":true}
+        md {"text":"partial"}
+        text omp.assistant.abort {"key":"error","spans":[{"s":"error","t":"Operation aborted"}],"wrap":"word"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"stop too"}
+      col omp.assistant {"at":"<n>","interrupted":true}
+        text omp.assistant.abort {"key":"error","spans":[{"s":"error","t":"the budget is spent"}],"wrap":"word"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out) · $0.01"}
+          text {"text":"120 tok · $0.01 this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20 · $0.010"}]}
+      card omp.custom {"collapsible":false,"head":[{"s":"customMessageLabel strong","t":"some-extension"}]}
+        md {"text":"An **extension** says\n\n- so"}
+      card omp.custom {"collapsible":false,"head":[{"s":"customMessageLabel strong","t":"notes"}]}
+        md {"text":"one\ntwo"}
+      card omp.hook {"collapsed":false,"collapsible":true,"head":[{"s":"customMessageLabel strong","t":"hook"}],"preview":{"lines":5}}
+        md {"text":"row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8"}
+      card omp.skill {"head":[{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong icon","t":""},{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":"review"},{"s":"muted","t":"  3 lines"}],"tone":"user"}
+        md {"marks":[{"from":13,"fx":"shimmer","s":"accent","t":"ultrathink","to":23}],"text":"the **diff** ultrathink"}
+        section omp.skill.prompt {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"prompt"}]}
+          md {"text":"# Skill\n\nDo it."}
+      card omp.skill {"head":[{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong icon","t":""},{"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":"review"},{"s":"muted","t":"  1 line"}],"tone":"user"}
+        md {"marks":[{"from":7,"href":"file:///skills/review/SKILL.md","s":"customMessageLabel strong","t":" review","to":15}],"text":"please  review it"}
+        section omp.skill.prompt {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"prompt"}]}
+          md {"text":"One line."}
+      col omp.activity {"chatPart":"note"}
+        col omp.status-block
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            col {"grow":1,"shrink":1}
+              text {"spans":[{"t":"Supervised process output"},{"s":"dim","t":" · "},{"s":"dim","t":"srv"},{"s":"dim","t":" · "},{"s":"dim","t":"5 lines"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"ready   now"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"… 3 more"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            col {"grow":1,"shrink":1}
+              text {"spans":[{"t":"Background job output"},{"s":"dim","t":" · "},{"s":"dim","t":"job"},{"s":"dim","t":" · "},{"s":"dim","t":"12 lines"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l0"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l1"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l2"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l3"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l4"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l5"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l6"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l7"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l8"}],"wrap":"word"}
+              text {"spans":[{"s":"mono","t":"l9"}],"wrap":"word"}
+          row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+            icon {"name":"info"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"… 2 more"}],"wrap":"word"}
+          row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
+            icon {"aria":"Warning","name":"warning","tone":"warning"}
+            text {"grow":1,"shrink":1,"spans":[{"t":"Matched too often: notify is off for it"}],"wrap":"word"}
+      card omp.irc.incoming {"chatPart":"note","collapsible":true,"head":[{"s":"toolTitle strong","t":"IRC"},{"s":"toolTitle strong icon","t":""},{"s":"toolTitle strong","t":"Main"}],"preview":{"lines":3},"tone":"info"}
+        row {"gap":"xs"}
+          elapsed {"age":"<n>","format":"short"}
+          text {"spans":[{"s":"dim","t":"ago"}]}
+        md {"text":"One\ntwo\nthree\nfour"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        text omp.btw.aside.question {"spans":[{"s":"accent","t":"btw → main"}]}
+        md omp.btw.aside.answer {"text":"Please use **B**"}
+      section omp.branch {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"Branch summarized"}]}
+        md {"text":"**Branch summary**\n\nTried **A**, went back."}
+      section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"7.9K tokens"},{"s":"warning icon","t":""}]}
+        text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
+        row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
+          icon {"aria":"Warning","name":"warning","tone":"warning"}
+          text {"grow":1,"shrink":1,"text":"images dropped","wrap":"word"}
+        md {"key":"summary","text":"## Goal\nShip it."}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"go on"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 120 tokens (100 in · 20 out)"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"120 tok this turn"}
+      col
+        row omp.usage.turn {"align":"baseline","gap":"none","title":"<date> <time>"}
+          text {"spans":[{"s":"dim","t":"<time> · in 100 · out 20"}]}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"spend":{"paid":0.05,"subscription":0},"text":"$0.05","title":"Session cost $0.05","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col

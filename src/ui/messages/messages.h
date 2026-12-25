@@ -90,10 +90,11 @@ tui_node_t *msg_text(tui_node_t *parent, const char *key, const char *role, cons
 tui_node_t *msg_spans(tui_node_t *parent, const char *key, const char *role, json_t *spans); /* takes `spans` */
 tui_node_t *msg_icon(tui_node_t *parent, const char *key, const char *role, const char *name);
 tui_node_t *msg_md(tui_node_t *parent, const char *key, const char *text);
+json_t *msg_prop_node(const char *kind, json_t *props); /* a node inside a prop (a hovercard): {k, p}; takes `props` */
 void msg_click(tui_node_t *n, const char *act);
 bool msg_on_fold(tui_node_t *n, const tui_event_t *ev, void *ud); /* on_event of a block's own fold; ud: its msgview_t */
 json_t *msg_ansi_spans(const char *styled); /* styled text as spans: attributes stay, colors are a terminal look */
-/* A notice row (`omp.notice.<tone>`): the icon (NULL: the tone's), the message (spans, taken), and `body` rows under it. In a
+/* A notice row (`omp.notice.<tone>`): the icon (NULL: the tone's), the message (spans or a string, taken), and `body` rows under it. In a
  * text terminal only the row is made: its look draws `term`. */
 tui_node_t *msg_notice(tui_node_t *parent, const char *tone, const char *icon, json_t *message, tui_node_t *const *body, size_t nbody);
 char *msg_grouped(int64_t v); /* 1234567 -> 1,234,567 (owned) */

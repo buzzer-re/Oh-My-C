@@ -1,0 +1,5 @@
+display:
+  cacheMissMarker: true
+  collapseCompacted: false
+  usage:
+    items: [turn.time, turn.tokens, turn.cost, request.stamp, request.input, request.output, request.cost]

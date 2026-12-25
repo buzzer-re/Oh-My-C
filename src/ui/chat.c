@@ -443,14 +443,16 @@ static tui_node_t *gap_describe(tui_component_t *c) {
     if (!tui_native_rendering()) return NULL;
     tui_node_t *n = tui_node_new("spacer");
     tui_node_set_str(n, "size", "sm");
+    if (c->user && *(const bool *)c->user) tui_node_settle(n);
     return n;
 }
 
-tui_component_t *ui_gap_new(void) {
+tui_component_t *ui_gap_new(const bool *final) {
     static const tui_component_vt GAP_VT = {"gap", gap_render, NULL, NULL, NULL};
     tui_component_t *c = xcalloc(1, sizeof *c);
     tui_component_init(c, &GAP_VT);
     c->version = gap_version;
+    c->user = (void *)final;
     c->describe = gap_describe;
     return c;
 }
@@ -1458,7 +1460,7 @@ static turn_end_t tally_add(const json_t *msg, unsigned items) {
         double elapsed = turn_elapsed(msg);
         end.ended = true;
         end.line = ui_usage_turn_line(elapsed, g_tally.input, g_tally.output, g_tally.cost, items);
-        if (end.line && tui_native_rendering()) end.title = turn_title(msg, elapsed, items);
+        if (end.line) end.title = turn_title(msg, elapsed, items);
     }
     g_tally.input = g_tally.output = g_tally.cost = 0;
     return end;
@@ -1479,7 +1481,14 @@ static msgview_t *usage_row_view(const json_t *msg, unsigned items) {
     double took = json_get_num(msg, "duration", 0), ttft = json_get_num(msg, "ttft", 0), at = json_get_num(msg, "timestamp", 0);
     char *row = ui_usage_row(us, took, ttft, at, turn_elapsed(msg), items);
     if (!row) return NULL;
-    msgview_t *v = ui_notice_view("usage", row, tui_native_rendering() ? ui_usage_native(us, took, ttft, at, turn_elapsed(msg), items) : NULL);
+    json_t *facts = json_obj(); /* a Tern terminal words the row itself: its clock is only known once it draws */
+    json_set(facts, "usage", json_clone(us));
+    json_set_num(facts, "duration", took);
+    json_set_num(facts, "ttft", ttft);
+    json_set_num(facts, "timestamp", at);
+    json_set_num(facts, "turn", turn_elapsed(msg));
+    json_set_int(facts, "items", items);
+    msgview_t *v = ui_notice_view("usage", row, facts);
     free(row);
     if (g_step_summaries && !read_usage_grouped(msg)) { /* a rebuilt standalone row: the caption saved for its step */
         char *k = step_summary_key(json_get_num(msg, "timestamp", 0));
