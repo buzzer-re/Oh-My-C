@@ -40,12 +40,6 @@ static char *show_draft(const char *prompt, const char *name, const char *label)
     return sb_detach(&b);
 }
 
-static bool on_prompt_fold(tui_node_t *n, const tui_event_t *ev, void *ud) {
-    if (ev->type != TUI_EV_TOGGLE) return false;
-    mv_set_expanded(ud, !ev->on);
-    return true;
-}
-
 tui_node_t *msg_skill(msgview_t *v) {
     const json_t *det = json_get(v->msg, "details");
     const char *given = json_get_str(det, "name"), *args = json_get_str(det, "args"), *said = json_get_str(det, "prompt");
@@ -99,7 +93,7 @@ tui_node_t *msg_skill(msgview_t *v) {
     tui_node_set(section, "head", msg_span(NULL, "prompt", "muted"));
     tui_node_set_bool(section, "collapsible", true);
     tui_node_set_bool(section, "collapsed", !expanded);
-    tui_node_set_handlers(section, &(tui_handlers_t){.on_event = on_prompt_fold, .ud = v});
+    tui_node_set_handlers(section, &(tui_handlers_t){.on_event = msg_on_fold, .ud = v});
     if (expanded) {
         char *text = prompt_text(v->msg);
         if (*text) msg_md(section, NULL, text);

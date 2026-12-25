@@ -764,7 +764,8 @@ static void post_notice(void *x) {
                       : !strcmp(e->name, "todo-reminder") ? "todo-reminder" /* TodoReminderComponent card */
                       : !strcmp(e->name, "auto_compaction_start") ? "auto_compaction_start" /* compaction.c events */
                       : !strcmp(e->name, "auto_compaction_end")   ? "auto_compaction_end"
-                                                          : "info";
+                      : !strcmp(e->name, "advisor")               ? "advisor"
+                                                                  : "info";
     if (!strcmp(e->name, "auto_compaction_start")) pred_cancel(e->u);
     /* a generated session title only shows in the status band / working row, as in omp */
     if (strcmp(e->name, "title")) add_notice(e->u, lvl, e->out);
@@ -913,15 +914,11 @@ static void fork_now(ui_t *u) {
     if (app_fork_from(u->app, NULL, "fork", &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
     else {
         sched_reload(u);
-        char *label = prev ? xasprintf("%s Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s",
-                                       tui_sym("status.success"), prev, prev)
-                           : xasprintf("%s Session forked", tui_sym("status.success"));
-        char *t = tui_fgs(NULL, TUI_TC_ACCENT, label);
-        tui_container_add(u->chat, &tui_spacer_new(1)->base);
-        tui_container_add(u->chat, &tui_text_new(t, 1, 1)->base);
-        free(t);
+        char *label = prev ? xasprintf("Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s", prev, prev)
+                           : xstrdup("Session forked");
+        tui_container_add(u->chat, ui_gap_new());
+        add_view(u, ui_notice_view("done", label, NULL));
         free(label);
-        tui_request_render(u->tui);
     }
     free(prev);
     free(err);
@@ -1411,11 +1408,8 @@ static void ui_transcript_reset(ui_t *u) {
  * it; `clear` resets the transcript first */
 static void ui_success_line(ui_t *u, const char *label, bool clear) {
     if (clear) ui_transcript_reset(u);
-    char *l = xasprintf("%s %s", tui_sym("status.success"), label);
-    char *t = tui_fgs(NULL, TUI_TC_ACCENT, l);
-    tui_container_add(u->chat, &tui_text_new(t, 1, 1)->base);
-    free(t);
-    free(l);
+    tui_container_add(u->chat, ui_gap_new());
+    add_view(u, ui_notice_view("done", label, NULL));
     tui_request_full_render(u->tui);
 }
 
@@ -5116,6 +5110,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* Tern knows omp's chat session by this role, and names every omp surface "omp". A pane it woke from hibernation keeps its
      * frozen transcript until the resumed one is drawn, but a picker has to show */
     bool woke = tui_take_hibernation_wake() && !(g_start && g_start->resume_picker);
+    ui_native_stylesheets();
     tui_set_host(u.tui, &(tui_host_opts_t){.title = "omp", .role = "omp.session", .dark = !light, .hold_first_frame = woke,
                                            .on_change = renderer_changed, .ud = &u});
     tui_container_t *root = tui_root(u.tui);

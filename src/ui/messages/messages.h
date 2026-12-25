@@ -18,6 +18,14 @@
 tui_node_t *msg_user(msgview_t *v);
 tui_node_t *msg_skill(msgview_t *v);
 tui_node_t *msg_assistant(msgview_t *v);
+tui_node_t *msg_notice_view(msgview_t *v);
+tui_node_t *msg_job_results(msgview_t *v); /* finished background jobs: v->msg {jobs} */
+tui_node_t *msg_job_reports(msgview_t *v); /* output running ones report: v->msg {reports} */
+tui_node_t *msg_rules(msgview_t *v);       /* rules a stream rewind injected: v->text names them */
+tui_node_t *msg_todo_reminder(msgview_t *v);
+tui_node_t *msg_summary(msgview_t *v);
+tui_node_t *msg_custom(msgview_t *v);
+tui_node_t *msg_irc(msgview_t *v);
 
 /* registers the looks; called before the first message is described */
 void msg_looks_init(void);
@@ -25,6 +33,10 @@ void msg_user_look(void);
 void msg_skill_look(void);
 void msg_assistant_look(void);
 void msg_marker_look(void);
+void msg_notice_look(void);
+void msg_activity_look(void);
+void msg_summary_look(void);
+void msg_frame_look(void);
 
 /* ---------- parts of a reply ---------- */
 
@@ -79,6 +91,12 @@ tui_node_t *msg_spans(tui_node_t *parent, const char *key, const char *role, jso
 tui_node_t *msg_icon(tui_node_t *parent, const char *key, const char *role, const char *name);
 tui_node_t *msg_md(tui_node_t *parent, const char *key, const char *text);
 void msg_click(tui_node_t *n, const char *act);
+bool msg_on_fold(tui_node_t *n, const tui_event_t *ev, void *ud); /* on_event of a block's own fold; ud: its msgview_t */
+json_t *msg_ansi_spans(const char *styled); /* styled text as spans: attributes stay, colors are a terminal look */
+/* A notice row (`omp.notice.<tone>`): the icon (NULL: the tone's), the message (spans, taken), and `body` rows under it. In a
+ * text terminal only the row is made: its look draws `term`. */
+tui_node_t *msg_notice(tui_node_t *parent, const char *tone, const char *icon, json_t *message, tui_node_t *const *body, size_t nbody);
+char *msg_grouped(int64_t v); /* 1234567 -> 1,234,567 (owned) */
 /* an icon that acts on a click, with its name as tooltip and for screen readers */
 void msg_tool(tui_node_t *parent, const char *key, const char *role, const char *name, const char *act, const char *title, const char *aria);
 /* The `actions.hold` menu of a turn (turn-actions.ts turnHoldEntries). */

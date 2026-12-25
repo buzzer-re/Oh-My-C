@@ -30,12 +30,24 @@
 
 typedef enum { MV_USER, MV_ASSISTANT, MV_TOOL, MV_NOTICE, MV_BASH, MV_CUSTOM, MV_SUMMARY, MV_TTSR, MV_TODO, MV_SKILL, MV_IRC } mv_kind_t;
 
+/* Where a status goes in a Tern terminal (omp StatusDelivery); a text terminal always gets the dim line */
+typedef enum {
+    UI_DELIVER_INLINE,   /* a readable row */
+    UI_DELIVER_TERMINAL, /* nowhere: the state shows elsewhere */
+    UI_DELIVER_SUCCESS,  /* a toast: a receipt of an effect that does not show */
+    UI_DELIVER_INFO,     /* a toast: a hint for right now */
+    UI_DELIVER_ADVICE,   /* the advisor's notes: their card */
+} ui_delivery_t;
+
 typedef struct {
     tui_component_t base;
     mv_kind_t kind;
     json_t *msg;        /* assistant / custom message or summary entry (owned clone) */
     char *text;         /* user/notice text */
-    const char *level;  /* notice level ("info", "warning", "error"); summary kind ("compaction", "branch") */
+    /* notice: "info" (a status), "warning", "error", "styled" (text with colors of its own), "done" (`✔ …`), "usage" (a request's
+     * metrics), "jobs" and "reports" (background work, in `msg`), "recap", "update"; summary: "compaction", "branch" */
+    const char *level;
+    ui_delivery_t delivery; /* notice "info" */
     bool synthetic;     /* user: agent-attributed input (dim) */
     bool streaming;     /* assistant: still receiving deltas */
     bool error_pinned;  /* assistant: its error is shown in the banner instead of inline */
@@ -49,7 +61,7 @@ typedef struct {
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
-    int64_t at;          /* user: when it was sent (its message's `timestamp`, ms), 0 unknown */
+    int64_t at;          /* user, IRC: when it was sent (its message's `timestamp`, ms), 0 unknown */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
     char *turn_usage;    /* assistant: the turn's usage line under the answer that ends it (display.usage.items) */
     char *turn_title;    /* ... its exact figures, a Tern terminal's tooltip */
@@ -259,6 +271,11 @@ void ui_mentions_free(struct mention_engine *e);
 const struct mention_chip_host *ui_mention_chip_host(void);
 
 void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.toolActivity) */
+/* a notice of one of msgview_t's other levels: `text` and `msg` (owned) as it wants them */
+msgview_t *ui_notice_view(const char *level, const char *text, json_t *msg);
+ui_delivery_t ui_status_delivery(const char *level, const char *text); /* of add_notice's status levels */
+tui_component_t *ui_gap_new(void); /* a blank row; in Tern the `sm` spacer that sets a block apart */
+void ui_native_stylesheets(void);  /* registers the stylesheets the transcript's nodes need in a Tern terminal */
 void add_styled_notice(ui_t *u, const char *styled); /* a pre-styled transcript line (rows split on newlines) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
 /* chrome/segment-track.ts renderSegmentTrack (modelhub.c); owned */

@@ -56,47 +56,6 @@ static double g_step_row_ts;
 static json_t *g_step_summaries;
 static void step_caption_forget(msgview_t *v);
 
-/* sanitizeStatusText: escapes stripped, controls/newlines/tabs -> space, space runs collapsed, trimmed */
-static char *sanitize_status_text(const char *s) {
-    char *plain = tui_strip_ansi(s ? s : "");
-    sb_t b = SB_INIT;
-    bool sp = false;
-    for (const unsigned char *c = (const unsigned char *)plain; *c; c++) {
-        if (*c == ' ' || *c < 0x20 || *c == 0x7f) {
-            sp = b.len > 0;
-            continue;
-        }
-        if (sp) sb_putc(&b, ' ');
-        sp = false;
-        sb_putc(&b, (char)*c);
-    }
-    free(plain);
-    return sb_detach(&b);
-}
-
-/* the usage row's caption line (omp.usage.step): `› caption`, accent marker and muted italics, one row whatever the
- * pane width (the caption cut to STEP_CAPTION_MAX_WIDTH cells, then the row to the pane, each with an ellipsis) */
-static void step_caption_row(strvec_t *o, const char *caption, int width) {
-    char *clean = sanitize_status_text(caption);
-    char *cut = tui_truncate_to_width(clean, STEP_CAPTION_MAX_WIDTH, "\xe2\x80\xa6");
-    free(clean);
-    if (!*cut) {
-        free(cut);
-        return;
-    }
-    int pad = tui_padding_x(1);
-    char *marker = fg(TUI_TC_ACCENT, "\xe2\x80\xba "), *em = tui_italic(cut), *muted = fg(TUI_TC_MUTED, em);
-    char *row = xasprintf("%s%s", marker, muted);
-    char *fit = tui_truncate_to_width(row, MAX(1, width - 2 * pad), "\xe2\x80\xa6");
-    strvec_push_own(o, xasprintf("%*s%s", pad, "", fit));
-    free(fit);
-    free(row);
-    free(muted);
-    free(em);
-    free(marker);
-    free(cut);
-}
-
 /* ---------------------------------------------------------------------- */
 /* transcript container                                                    */
 /* ---------------------------------------------------------------------- */
@@ -280,424 +239,6 @@ void ui_read_images(ui_t *u, const char *id, const json_t *content) {
     json_free(imgs);
 }
 
-static void render_notice(msgview_t *v, int width, strvec_t *o) {
-    char *styled;
-    if (str_eq(v->level, "styled")) { /* pre-styled TranscriptStatusBlock rows */
-        if (v->caption) step_caption_row(o, v->caption, width);
-        strvec_t rows = str_split(v->text, "\n");
-        for (size_t i = 0; i < rows.n; i++) msg_text_rows(o, rows.v[i], width);
-        strvec_free(&rows);
-        return;
-    }
-    if (str_eq(v->level, "error")) {
-        char *x = xasprintf("Error: %s", v->text);
-        styled = fg(TUI_TC_ERROR, x);
-        free(x);
-    } else if (str_eq(v->level, "warning")) {
-        char *x = xasprintf("Warning: %s", v->text);
-        styled = fg(TUI_TC_WARNING, x);
-        free(x);
-    } else {
-        styled = fg(TUI_TC_DIM, v->text);
-    }
-    msg_text_rows(o, styled, width);
-    free(styled);
-}
-
-/* Box(paddingX 1, paddingY 1) with a round border in `border` color and a background on the interior */
-static void boxed(strvec_t *o, const strvec_t *body, int width, tui_tc_t border, int bg) {
-    int inner = width - 2;
-    const char *h = tui_sym("boxRound.horizontal");
-    sb_t b = SB_INIT;
-    sb_append(&b, tui_sym("boxRound.topLeft"));
-    sb_repeat(&b, h, inner);
-    sb_append(&b, tui_sym("boxRound.topRight"));
-    strvec_push_own(o, fg(border, sb_cstr(&b)));
-    sb_clear(&b);
-    char *side = fg(border, tui_sym("boxRound.vertical"));
-    for (size_t i = 0; i < body->n + 2; i++) {
-        const char *row = i == 0 || i == body->n + 1 ? "" : body->v[i - 1];
-        char *x = xasprintf(" %s", row);
-        int pad = MAX(0, inner - tui_visible_width(x));
-        sb_t r = SB_INIT;
-        sb_append(&r, x);
-        tui_sb_spaces(&r, pad);
-        char *interior = bg >= 0 ? tui_bgs(TH(), (tui_tc_t)bg, sb_cstr(&r)) : sb_detach(&r);
-        if (bg >= 0) sb_free(&r);
-        strvec_push_own(o, xasprintf("%s%s%s", side, interior, side));
-        free(interior);
-        free(x);
-    }
-    sb_append(&b, tui_sym("boxRound.bottomLeft"));
-    sb_repeat(&b, h, inner);
-    sb_append(&b, tui_sym("boxRound.bottomRight"));
-    strvec_push_own(o, fg(border, sb_cstr(&b)));
-    sb_free(&b);
-    free(side);
-}
-
-static char *custom_text(const json_t *msg) {
-    const json_t *c = json_get(msg, "content");
-    if (json_is_str(c)) return xstrdup(json_sv(c));
-    sb_t b = SB_INIT;
-    const json_t *p;
-    bool first = true;
-    json_arr_foreach(c, i, p) {
-        if (!str_eq(json_get_str(p, "type"), "text")) continue;
-        if (!first) sb_putc(&b, '\n');
-        sb_append(&b, json_get_str(p, "text") ? json_get_str(p, "text") : "");
-        first = false;
-    }
-    return sb_detach(&b);
-}
-
-/* BtwToMain (ui/transcript/btw-aside.tsx): a request a /btw answer passed to the agent, as a `btw → main` head over its
- * Markdown text behind the success `btw.rail`, never a user bubble */
-static void render_btw_to_main(msgview_t *v, int width, strvec_t *o) {
-    char *glyph = xasprintf("%s ", tui_sym("btw.rail")), *rail = fg(TUI_TC_SUCCESS, glyph);
-    int inner = MAX(1, width - tui_visible_width(glyph));
-    strvec_t rows = {0};
-    char *head = fg(TUI_TC_ACCENT, "btw \xe2\x86\x92 main");
-    tui_wrap_text_with_ansi(head, inner, &rows);
-    free(head);
-    char *raw = ai_message_text(v->msg), *text = btw_sanitize_display(raw);
-    tui_md_opts_t mo;
-    tui_md_opts_default(&mo);
-    tui_md_render(text, inner, &mo, &rows);
-    for (size_t i = 0; i < rows.n; i++) strvec_push_own(o, xasprintf("%s%s", rail, rows.v[i]));
-    strvec_free(&rows);
-    free(raw), free(text), free(glyph), free(rail);
-}
-
-/* FramedMessageComponent: round-bordered box on customMessageBg, "<icon> <customType>" label, markdown body */
-static void render_custom(msgview_t *v, int width, strvec_t *o) {
-    if (width < 5) return;
-    const char *ctype = json_get_str(v->msg, "customType");
-    if (str_eq(ctype, "btw-inject")) {
-        render_btw_to_main(v, width, o);
-        return;
-    }
-    bool hook = str_eq(json_get_str(v->msg, "role"), "hookMessage");
-    strvec_t body = {0};
-    int cw = MAX(1, width - 4);
-    char *label = xasprintf("%s %s", tui_sym(hook ? "icon.extensionHook" : "icon.package"), ctype ? ctype : "custom-message");
-    char *bl = tui_bold(label);
-    char *cl = fg(TUI_TC_CUSTOM_MESSAGE_LABEL, bl);
-    strvec_t w = {0};
-    tui_wrap_text_with_ansi(cl, cw, &w);
-    for (size_t i = 0; i < w.n; i++) {
-        strvec_push_own(&body, w.v[i]);
-        w.v[i] = NULL;
-    }
-    strvec_free(&w);
-    strvec_push(&body, "");
-    char *text = custom_text(v->msg);
-    if (hook) {
-        size_t lines = 1;
-        for (const char *p = text; *p; p++) lines += *p == '\n';
-        if (!v->done && lines > 5) {
-            const char *p = text;
-            for (int k = 0; k < 5 && p; k++) {
-                p = strchr(p, '\n');
-                if (p && k < 4) p++;
-            }
-            if (p) {
-                char *x = xasprintf("%.*s\n\xe2\x80\xa6", (int)(p - text), text);
-                free(text);
-                text = x;
-            }
-        }
-    }
-    tui_md_opts_t mo;
-    tui_md_opts_default(&mo);
-    mo.text_slot = TUI_TC_CUSTOM_MESSAGE_TEXT;
-    tui_md_render(text, cw, &mo, &body);
-    boxed(o, &body, width, TUI_TC_BORDER_MUTED, TUI_TC_CUSTOM_MESSAGE_BG);
-    strvec_free(&body);
-    free(text);
-    free(cl);
-    free(bl);
-    free(label);
-}
-
-/* Number.prototype.toLocaleString (en-US): 1234567 -> 1,234,567 */
-static void locale_number(char *buf, size_t n, int64_t v) {
-    char raw[32];
-    snprintf(raw, sizeof raw, "%lld", (long long)(v < 0 ? -v : v));
-    size_t len = strlen(raw), k = 0;
-    if (v < 0 && k + 1 < n) buf[k++] = '-';
-    for (size_t i = 0; i < len && k + 2 < n; i++) {
-        if (i && (len - i) % 3 == 0) buf[k++] = ',';
-        buf[k++] = raw[i];
-    }
-    buf[k] = 0;
-}
-
-/* compaction / branch summary: a centered divider; Ctrl+O expands the summary into a box */
-static void render_summary(msgview_t *v, int width, strvec_t *o) {
-    char label[160];
-    bool branch = str_eq(v->level, "branch");
-    if (branch) {
-        snprintf(label, sizeof label, "%s branch", tui_sym("icon.branch"));
-    } else {
-        /* COMPACTION_METHOD_LABELS; legacy / extension entries read "compacted" */
-        const char *method = json_get_str(v->msg, "method");
-        const char *name = str_eq(method, "remote")        ? "remote-compacted"
-                           : str_eq(method, "soft")        ? "soft-compacted"
-                           : str_eq(method, "handoff")     ? "handed-off"
-                           : str_eq(method, "snapcompact") ? "snap-compacted"
-                           : str_eq(method, "shake")       ? "shaken"
-                                                           : "compacted";
-        int64_t before = json_get_int(v->msg, "tokensBefore", 0), after = json_get_int(v->msg, "tokensAfter", -1);
-        snprintf(label, sizeof label, "%s %s", tui_sym("icon.camera"), name);
-        if (after >= 0 && before > 0) {
-            char *a = fmt_number((double)before, -1), *b = fmt_number((double)after, -1);
-            size_t l = strlen(label);
-            snprintf(label + l, sizeof label - l, "%s%s\xe2\x86\x92%s", tui_sym("sep.dot"), a, b);
-            free(a);
-            free(b);
-        }
-        if (json_get_str(v->msg, "warning")) {
-            char *w = fg(TUI_TC_WARNING, tui_sym("icon.warning"));
-            size_t l = strlen(label);
-            snprintf(label + l, sizeof label - l, " %s", w);
-            free(w);
-        }
-    }
-    char *dot = msg_trim(tui_sym("sep.dot"));
-    char *hint = xasprintf("%s %s", dot, msg_expand_key());
-    free(dot);
-    int pw = tui_visible_width(label) + 1 + tui_visible_width(hint);
-    int remaining = width - pw - 2;
-    strvec_push(o, "");
-    if (remaining < 4) {
-        strvec_push_own(o, fg(TUI_TC_MUTED, label));
-    } else {
-        int left = remaining / 2, right = remaining - left;
-        const char *rule = tui_sym("tree.horizontal");
-        sb_t b = SB_INIT, l = SB_INIT, r = SB_INIT;
-        sb_repeat(&l, rule, left);
-        sb_repeat(&r, rule, right);
-        char *ls = fg(TUI_TC_DIM, sb_cstr(&l)), *rs = fg(TUI_TC_DIM, sb_cstr(&r));
-        char *ms = fg(TUI_TC_MUTED, label), *hs = fg(TUI_TC_DIM, hint);
-        sb_appendf(&b, "%s %s %s %s", ls, ms, hs, rs);
-        strvec_push_own(o, sb_detach(&b));
-        free(ls);
-        free(rs);
-        free(ms);
-        free(hs);
-        sb_free(&l);
-        sb_free(&r);
-    }
-    strvec_push(o, "");
-    free(hint);
-    if (g_ui && g_ui->expand_tools) {
-        const char *summary = json_get_str(v->msg, "summary");
-        char *md;
-        if (branch) md = xasprintf("**Branch summary**\n\n%s", summary ? summary : "");
-        else {
-            /* compactionDetailMarkdown */
-            int64_t before = json_get_int(v->msg, "tokensBefore", 0), after = json_get_int(v->msg, "tokensAfter", -1);
-            char b[32], a[32];
-            locale_number(b, sizeof b, before);
-            locale_number(a, sizeof a, after);
-            char *line = before > 0 ? (after >= 0 ? xasprintf("Compacted from %s to %s tokens", b, a) : xasprintf("Compacted from %s tokens", b))
-                                    : (after >= 0 ? xasprintf("Compacted to %s tokens", a) : xstrdup("Compacted context"));
-            const char *warning = json_get_str(v->msg, "warning");
-            char *wn = warning ? xasprintf("\n\n%s **Warning:** %s", tui_sym("icon.warning"), warning) : xstrdup("");
-            md = xasprintf("**%s**%s\n\n%s", line, wn, summary ? summary : "");
-            free(line);
-            free(wn);
-        }
-        tui_md_opts_t mo;
-        tui_md_opts_default(&mo);
-        mo.text_slot = TUI_TC_CUSTOM_MESSAGE_TEXT;
-        mo.bg_slot = TUI_TC_CUSTOM_MESSAGE_BG;
-        mo.padding_x = 1;
-        char *pad = tui_bgs(TH(), TUI_TC_CUSTOM_MESSAGE_BG, "");
-        char *row = tui_pad_to_width("", width);
-        char *blank = tui_bgs(TH(), TUI_TC_CUSTOM_MESSAGE_BG, row);
-        strvec_push(o, blank);
-        tui_md_render(md, width, &mo, o);
-        strvec_push(o, blank);
-        free(blank);
-        free(row);
-        free(pad);
-        free(md);
-    }
-}
-
-/* MessageNoticeComponent for TTSR (TtsrNotificationComponent): inverse warning box, padding 1 */
-static void notice_box(const strvec_t *body, int width, strvec_t *o);
-
-/* ruleDescription: the rule's description, else its content, trimmed; NULL when empty (the rule found by name in the
- * session's discovered rules) */
-static char *ttsr_rule_description(const char *name) {
-    const app_t *a = g_ui ? g_ui->app : NULL;
-    if (!a || !name) return NULL;
-    for (size_t i = 0; i < a->disc.rules.n; i++) {
-        const rule_t *r = &a->disc.rules.v[i];
-        if (!r->name || strcmp(r->name, name)) continue;
-        const char *d = r->description && *r->description ? r->description : r->content;
-        char *t = d ? str_trim(d) : NULL;
-        if (t && !*t) {
-            free(t);
-            t = NULL;
-        }
-        return t;
-    }
-    return NULL;
-}
-
-/* ttsrBox (ui/transcript/messages/notices.tsx): one rule shows its description (two lines collapsed), several rules
- * list `name: first line…` (four collapsed, then `… +N more`) */
-static void render_ttsr(msgview_t *v, int width, strvec_t *o) {
-    strvec_t rules = {0};
-    for (const char *p = v->text; p && *p;) {
-        const char *e = strstr(p, ", ");
-        strvec_push_own(&rules, xstrndup(p, e ? (size_t)(e - p) : strlen(p)));
-        p = e ? e + 2 : NULL;
-    }
-    bool expanded = g_ui && g_ui->expand_tools;
-    char *hint = expanded ? xstrdup("") : xasprintf(" (%s to expand)", msg_expand_key());
-    char *header;
-    strvec_t texts = {0};
-    if (rules.n <= 1) {
-        char *b = tui_bold(rules.n ? rules.v[0] : "");
-        header = xasprintf("%s Injecting rule: %s  %s", tui_sym("status.warning"), b, tui_sym("icon.rewind"));
-        free(b);
-        char *desc = ttsr_rule_description(rules.n ? rules.v[0] : NULL);
-        if (desc) {
-            size_t nl = 0;
-            const char *third = desc;
-            for (int k = 0; k < 2 && third; k++) {
-                third = strchr(third, '\n');
-                if (third) third++, nl++;
-            }
-            if (expanded || !third) {
-                strvec_push_own(&texts, tui_italic(desc));
-            } else {
-                char *two = xasprintf("%.*s\xe2\x80\xa6", (int)(third - desc - 1), desc);
-                strvec_push_own(&texts, tui_italic(two));
-                strvec_push_own(&texts, tui_italic(hint));
-                free(two);
-            }
-            free(desc);
-        }
-    } else {
-        header = xasprintf("%s Injecting %zu rules:  %s", tui_sym("status.warning"), rules.n, tui_sym("icon.rewind"));
-        size_t shown = expanded ? rules.n : MIN(rules.n, (size_t)4);
-        bool elided = false;
-        for (size_t i = 0; i < shown; i++) {
-            char *line = tui_bold(rules.v[i]);
-            char *desc = ttsr_rule_description(rules.v[i]);
-            if (desc) {
-                char *cut = expanded ? NULL : strchr(desc, '\n');
-                char *d;
-                if (cut) {
-                    elided = true;
-                    size_t n = (size_t)(cut - desc);
-                    while (n && isspace((unsigned char)desc[n - 1])) n--;
-                    d = xasprintf("%.*s\xe2\x80\xa6", (int)n, desc);
-                } else {
-                    d = xstrdup(desc);
-                }
-                char *it = tui_italic(d), *x = xasprintf("%s: %s", line, it);
-                free(line);
-                line = x;
-                free(it);
-                free(d);
-                free(desc);
-            }
-            strvec_push_own(&texts, line);
-        }
-        if (rules.n > shown) {
-            char *m = xasprintf("\xe2\x80\xa6 +%zu more%s", rules.n - shown, hint);
-            strvec_push_own(&texts, tui_italic(m));
-            free(m);
-        } else if (elided) {
-            strvec_push_own(&texts, tui_italic(hint));
-        }
-    }
-    strvec_t body = {0};
-    int cw = MAX(1, width - 2);
-    strvec_push(&body, "");
-    tui_wrap_text_with_ansi(header, cw, &body);
-    if (texts.n) {
-        strvec_push(&body, "");
-        for (size_t i = 0; i < texts.n; i++) tui_wrap_text_with_ansi(texts.v[i], cw, &body);
-    }
-    strvec_push(&body, "");
-    notice_box(&body, width, o);
-    strvec_free(&body);
-    strvec_free(&texts);
-    free(header);
-    free(hint);
-    strvec_free(&rules);
-}
-
-/* MessageNoticeComponent box: inverse(fg(warning)) rows, padding 1 */
-static void notice_box(const strvec_t *body, int width, strvec_t *o) {
-    const char *warn = tui_fg_seq(TH(), TUI_TC_WARNING);
-    for (size_t i = 0; i < body->n; i++) {
-        char *x = xasprintf(" %s", body->v[i]);
-        char *p = tui_pad_to_width(x, width);
-        /* inverse(fg(warning, row)): resets inside the row keep the box colors */
-        sb_t r = SB_INIT;
-        sb_append(&r, "\x1b[7m");
-        sb_append(&r, warn);
-        for (const char *q = p; *q;) {
-            if (!strncmp(q, "\x1b[0m", 4)) {
-                sb_append(&r, "\x1b[0m\x1b[7m");
-                sb_append(&r, warn);
-                q += 4;
-                continue;
-            }
-            sb_putc(&r, *q++);
-        }
-        sb_append(&r, "\x1b[39m\x1b[27m");
-        strvec_push_own(o, sb_detach(&r));
-        free(p);
-        free(x);
-    }
-}
-
-/* TodoReminderComponent: "<warning> N incomplete todos - reminder a/b" and the open items in italics */
-static void render_todo_reminder(msgview_t *v, int width, strvec_t *o) {
-    json_t *todos = json_get_arr(v->msg, "todos"), *t;
-    size_t n = json_len(todos);
-    char *header = xasprintf("%s %zu incomplete %s - reminder %lld/%lld", tui_sym("status.warning"), n, n == 1 ? "todo" : "todos",
-                             (long long)json_get_int(v->msg, "attempt", 0), (long long)json_get_int(v->msg, "maxAttempts", 0));
-    strvec_t body = {0};
-    int cw = MAX(1, width - 2);
-    strvec_push(&body, "");
-    tui_wrap_text_with_ansi(header, cw, &body);
-    strvec_push(&body, "");
-    sb_t list = SB_INIT;
-    json_arr_foreach(todos, i, t) {
-        if (i) sb_putc(&list, '\n');
-        sb_appendf(&list, "  %s %s", tui_sym("checkbox.unchecked"), json_get_str(t, "content") ? json_get_str(t, "content") : "");
-    }
-    strvec_t lines = str_split_lines(sb_cstr(&list), list.len);
-    for (size_t i = 0; i < lines.n; i++) {
-        char *it = tui_italic(lines.v[i]);
-        tui_wrap_text_with_ansi(it, cw, &body);
-        free(it);
-    }
-    strvec_free(&lines);
-    sb_free(&list);
-    strvec_push(&body, "");
-    notice_box(&body, width, o);
-    strvec_free(&body);
-    free(header);
-}
-
-/* buildParentIrcMessageCard: v->msg is the steer's parentIrc {from, body}, v->text the age taken at build time */
-static void render_irc(msgview_t *v, int width, strvec_t *o) {
-    tc_irc_incoming_card(json_get_str(v->msg, "from"), json_get_str(v->msg, "body"), v->text, g_ui && g_ui->expand_tools,
-                         width, o);
-}
-
 msgview_t *ui_parent_irc_view(const json_t *m) {
     const json_t *pi = json_get(m, "parentIrc");
     if (!json_is_obj(pi)) return NULL;
@@ -707,6 +248,7 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
     if (ts) {
         int64_t age = (int64_t)llround((double)(now_ms() - ts) / 1000.0);
         v->text = tc_format_age(age < 1 ? 1 : age);
+        v->at = ts;
     }
     return v;
 }
@@ -731,12 +273,6 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     switch (v->kind) {
     case MV_TOOL:
     case MV_BASH: render_tool(v, width, o); break;
-    case MV_NOTICE: render_notice(v, width, o); break;
-    case MV_CUSTOM: render_custom(v, width, o); break;
-    case MV_SUMMARY: render_summary(v, width, o); break;
-    case MV_TTSR: render_ttsr(v, width, o); break;
-    case MV_TODO: render_todo_reminder(v, width, o); break;
-    case MV_IRC: render_irc(v, width, o); break;
     default: break; /* mv_describe() */
     }
     v->cache_seq = ++g_view_seq;
@@ -763,14 +299,20 @@ static tui_node_t *mv_describe(tui_component_t *c) {
     case MV_USER: n = msg_user(v); break;
     case MV_ASSISTANT: n = msg_assistant(v); break;
     case MV_SKILL: n = msg_skill(v); break;
-    default: break;
+    case MV_NOTICE: n = msg_notice_view(v); break;
+    case MV_CUSTOM: n = msg_custom(v); break;
+    case MV_SUMMARY: n = msg_summary(v); break;
+    case MV_TTSR: n = msg_rules(v); break;
+    case MV_TODO: n = msg_todo_reminder(v); break;
+    case MV_IRC: n = msg_irc(v); break;
     }
     if (!n) {
         if (v->described) v->dirty = true; /* rows again */
         v->described = false;
         return NULL;
     }
-    if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) tui_node_set_bool(n, "hidden", true);
+    /* (a rewind notice hides the section inside its column, as in omp) */
+    if (v->activity && v->kind != MV_TTSR && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) tui_node_set_bool(n, "hidden", true);
     strvec_free(&v->cache);
     v->described = true;
     v->dirty = false;
@@ -893,6 +435,24 @@ void ui_toggle_tool_activity(ui_t *u) {
     char *msg = xasprintf("Tool activity: %s", TOOL_ACTIVITY_NAMES[next]);
     add_notice(u, "info", msg);
     free(msg);
+}
+
+static void gap_render(tui_component_t *c, int width, strvec_t *out) { strvec_push(out, ""); }
+static uint64_t gap_version(tui_component_t *c, int width) { return tui_native_rendering() ? 1 : 2; }
+static tui_node_t *gap_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *n = tui_node_new("spacer");
+    tui_node_set_str(n, "size", "sm");
+    return n;
+}
+
+tui_component_t *ui_gap_new(void) {
+    static const tui_component_vt GAP_VT = {"gap", gap_render, NULL, NULL, NULL};
+    tui_component_t *c = xcalloc(1, sizeof *c);
+    tui_component_init(c, &GAP_VT);
+    c->version = gap_version;
+    c->describe = gap_describe;
+    return c;
 }
 
 static msgview_t *last_view(ui_t *u) {
@@ -1148,6 +708,9 @@ static void auto_compaction_event(ui_t *u, bool start, const char *text) {
     json_free(ev);
 }
 
+/* a Tern terminal keeps every readable row: only popups replace each other (showStatus `collapse`) */
+static bool status_collapses(ui_delivery_t d) { return !tui_native_rendering() || d == UI_DELIVER_SUCCESS || d == UI_DELIVER_INFO; }
+
 /* showStatus / showWarning / showError. Consecutive status lines update in place instead of stacking. */
 void add_notice(ui_t *u, const char *level, const char *text) {
     if (!strcmp(level, "todo-reminder")) {
@@ -1219,11 +782,15 @@ void add_notice(ui_t *u, const char *level, const char *text) {
         tui_request_replay_keep_dock(u->tui); /* the dock stays at the bottom (omp c1b4efa086) */
         return;
     }
+    ui_delivery_t delivery = !strcmp(level, "advisor") ? UI_DELIVER_ADVICE : ui_status_delivery(level, text);
+    bool native = tui_native_rendering();
+    if (status && native && delivery == UI_DELIVER_TERMINAL) return;
     msgview_t *last = last_view(u);
-    if (status && last && last->kind == MV_NOTICE && str_eq(last->level, "info")) {
-        if (strcmp(last->text, text)) {
+    if (status && last && last->kind == MV_NOTICE && str_eq(last->level, "info") && status_collapses(delivery) && status_collapses(last->delivery)) {
+        if (!native && strcmp(last->text, text)) {
             free(last->text);
             last->text = xstrdup(text);
+            last->delivery = delivery;
             last->dirty = true;
             tui_request_render(u->tui);
             return;
@@ -1231,28 +798,28 @@ void add_notice(ui_t *u, const char *level, const char *text) {
         tui_container_remove(u->chat, &last->base);
         tui_component_destroy(&last->base);
     }
-    msgview_t *v = mv_new(MV_NOTICE);
-    v->level = status ? "info" : !strcmp(level, "error") ? "error" : "warning";
-    v->text = xstrdup(text);
+    msgview_t *v = ui_notice_view(status ? "info" : !strcmp(level, "error") ? "error" : "warning", text, NULL);
+    v->delivery = delivery;
     add_view(u, v);
+}
+
+msgview_t *ui_notice_view(const char *level, const char *text, json_t *msg) {
+    msgview_t *v = mv_new(MV_NOTICE);
+    v->level = level;
+    v->text = xstrdup(text);
+    v->msg = msg;
+    return v;
 }
 
 /* showWarning(…, {hideWithToolActivity: true}): a warning hidden tool activity hides with the tool cards */
 void add_activity_warning(ui_t *u, const char *text) {
-    msgview_t *v = mv_new(MV_NOTICE);
-    v->level = "warning";
-    v->text = xstrdup(text);
+    msgview_t *v = ui_notice_view("warning", text, NULL);
     v->activity = true;
     add_view(u, v);
 }
 
 /* a pre-styled transcript line (StatusBlock / outcome rows): `styled` carries its own colors, newlines split rows */
-void add_styled_notice(ui_t *u, const char *styled) {
-    msgview_t *v = mv_new(MV_NOTICE);
-    v->level = "styled";
-    v->text = xstrdup(styled);
-    add_view(u, v);
-}
+void add_styled_notice(ui_t *u, const char *styled) { add_view(u, ui_notice_view("styled", styled, NULL)); }
 
 /* ---------------------------------------------------------------------- */
 /* pinned error banner                                                     */
@@ -1764,53 +1331,18 @@ void ui_bg_compaction_stop(ui_t *u) {
 /* ---------------------------------------------------------------------- */
 
 
-/* omp buildAsyncResultBlock: one `✔ Background job completed|failed|cancelled [type] id (duration)` row per delivered
- * job, toned by the job's status (omp e89b6625fd; a job an older session wrote without a status reads as completed) */
-/* asyncNotifyRows: output running background jobs or services were asked to report, a head per source over its first
- * lines (detail rows at StatusRow indent 3: two cells past the notice's padding) */
-void ui_async_notify(ui_t *u, const json_t *m) {
-    sb_t b = SB_INIT;
-    const json_t *r;
-    json_arr_foreach(json_get_arr(json_get_obj(m, "details"), "reports"), i, r) {
-        const json_t *lines = json_get_arr(r, "lines");
-        size_t nl = json_len(lines), total = nl + (size_t)json_get_int(r, "omitted", 0);
-        char *head = xasprintf("%s %s", tui_sym("status.info"),
-                               str_eq(json_get_str(r, "type"), "service") ? "Supervised process output" : "Background job output");
-        char *cnt = tc_format_count("line", (int64_t)total), *tally = xasprintf("(%s)", cnt);
-        char *h = fg(TUI_TC_ACCENT, head), *id = fg(TUI_TC_ACCENT, json_get_str(r, "id") ? json_get_str(r, "id") : "");
-        char *t = fg(TUI_TC_DIM, tally);
-        if (b.len) sb_putc(&b, '\n');
-        sb_appendf(&b, "%s %s %s", h, id, t);
-        size_t shown = MIN(nl, (size_t)10); /* PREVIEW_LIMITS.OUTPUT_EXPANDED */
-        for (size_t k = 0; k < shown; k++) {
-            char *line = tc_replace_tabs(json_sv(json_at(lines, k)) ? json_sv(json_at(lines, k)) : "");
-            char *cut = tui_truncate_to_width(line, 110, NULL); /* TRUNCATE_LENGTHS.LINE */
-            char *d = fg(TUI_TC_DIM, cut);
-            sb_appendf(&b, "\n  %s", d);
-            free(d), free(cut), free(line);
-        }
-        if (total > shown) {
-            char *more = xasprintf("\xe2\x80\xa6 %zu more", total - shown), *d = fg(TUI_TC_DIM, more);
-            sb_appendf(&b, "\n  %s", d);
-            free(d), free(more);
-        }
-        if (json_get_bool(r, "stopped", false)) {
-            char *w = fg(TUI_TC_WARNING, "Matched too often: notify is off for it");
-            sb_appendf(&b, "\n  %s", w);
-            free(w);
-        }
-        free(t), free(id), free(h), free(tally), free(cnt), free(head);
-    }
-    if (!b.len) {
-        sb_free(&b);
-        return;
-    }
-    msgview_t *v = mv_new(MV_NOTICE);
-    v->level = "styled";
-    v->text = sb_detach(&b);
-    v->activity = true; /* ActivityRows wrap their rows in a ToolActivity */
+/* a block of background work (async-cards.tsx), hidden with tool activity: `what` of the message's details */
+static void add_job_block(ui_t *u, const json_t *m, const char *level, const char *what) {
+    const json_t *list = json_get_arr(json_get_obj(m, "details"), what);
+    if (!json_len(list)) return;
+    json_t *kept = json_obj();
+    json_set(kept, what, json_clone(list));
+    msgview_t *v = ui_notice_view(level, "", kept);
+    v->activity = true;
     add_view(u, v);
 }
+
+void ui_async_notify(ui_t *u, const json_t *m) { add_job_block(u, m, "reports", "reports"); }
 
 void ui_async_result(ui_t *u, const json_t *m) {
     if (str_eq(json_get_str(m, "customType"), "async-notify")) {
@@ -1821,42 +1353,9 @@ void ui_async_result(ui_t *u, const json_t *m) {
         }
         return;
     }
-    if (!str_eq(json_get_str(m, "customType"), "async-result")) return;
-    const json_t *jobs = json_get_arr(json_get_obj(m, "details"), "jobs");
-    if (!json_len(jobs)) return;
+    if (!str_eq(json_get_str(m, "customType"), "async-result") || !json_len(json_get_arr(json_get_obj(m, "details"), "jobs"))) return;
     toolcard_wait_close(u);
-    sb_t b = SB_INIT;
-    json_t *j;
-    json_arr_foreach(jobs, i, j) {
-        const char *status = json_get_str(j, "status");
-        bool failed = str_eq(status, "failed"), cancelled = str_eq(status, "cancelled");
-        char *head = xasprintf("%s Background job %s", tui_sym(failed ? "status.error" : cancelled ? "status.warning" : "status.success"),
-                               failed ? "failed" : cancelled ? "cancelled" : "completed");
-        char *type = xasprintf("[%s]", json_get_str(j, "type") ? json_get_str(j, "type") : "job");
-        char *h = fg(failed ? TUI_TC_ERROR : cancelled ? TUI_TC_WARNING : TUI_TC_SUCCESS, head), *t = fg(TUI_TC_DIM, type);
-        char *id = fg(TUI_TC_ACCENT, json_get_str(j, "jobId") ? json_get_str(j, "jobId") : "unknown");
-        if (b.len) sb_putc(&b, '\n');
-        sb_appendf(&b, "%s %s %s", h, t, id);
-        if (json_get(j, "durationMs")) {
-            char *du = fmt_duration(json_get_int(j, "durationMs", 0));
-            char *dp = xasprintf("(%s)", du);
-            char *dd = fg(TUI_TC_DIM, dp);
-            sb_appendf(&b, " %s", dd);
-            free(dd);
-            free(dp);
-            free(du);
-        }
-        free(id);
-        free(t);
-        free(h);
-        free(type);
-        free(head);
-    }
-    msgview_t *v = mv_new(MV_NOTICE);
-    v->level = "styled";
-    v->text = sb_detach(&b);
-    v->activity = true; /* buildAsyncResultBlock wraps its rows in a ToolActivityContainer */
-    add_view(u, v);
+    add_job_block(u, m, "jobs", "jobs");
 }
 
 /* ---------- usage lines (display.usage.*, usage-row.ts) ---------- */
@@ -1922,11 +1421,10 @@ static char *turn_title(const json_t *msg, double elapsed, unsigned items) {
     strvec_t parts = {0};
     if ((items & UI_USAGE_TURN_TIME) && elapsed > 0) strvec_push_own(&parts, usage_fmt_duration(elapsed));
     if (items & UI_USAGE_TURN_TOKENS) {
-        char in[32], out[32], all[32];
-        locale_number(all, sizeof all, json_d2i(g_tally.input + g_tally.output));
-        locale_number(in, sizeof in, json_d2i(g_tally.input));
-        locale_number(out, sizeof out, json_d2i(g_tally.output));
+        char *all = msg_grouped(json_d2i(g_tally.input + g_tally.output)), *in = msg_grouped(json_d2i(g_tally.input)),
+             *out = msg_grouped(json_d2i(g_tally.output));
         strvec_push_own(&parts, xasprintf("%s tokens (%s in \xc2\xb7 %s out)", all, in, out));
+        free(all), free(in), free(out);
     }
     if ((items & UI_USAGE_TURN_COST) && g_tally.cost > 0)
         strvec_push_own(&parts, g_tally.cost < 0.005 ? xstrdup("<$0.01") : xasprintf("$%.2f", g_tally.cost));
@@ -1969,12 +1467,10 @@ static bool read_usage_grouped(const json_t *msg);
 static msgview_t *usage_row_view(const json_t *msg, unsigned items) {
     const json_t *us = json_get_obj(msg, "usage");
     if (!(items & UI_USAGE_REQUEST) || !usage_billed(us)) return NULL;
-    char *row = ui_usage_row(us, json_get_num(msg, "duration", 0), json_get_num(msg, "ttft", 0), json_get_num(msg, "timestamp", 0),
-                             turn_elapsed(msg), items);
+    double took = json_get_num(msg, "duration", 0), ttft = json_get_num(msg, "ttft", 0), at = json_get_num(msg, "timestamp", 0);
+    char *row = ui_usage_row(us, took, ttft, at, turn_elapsed(msg), items);
     if (!row) return NULL;
-    msgview_t *v = mv_new(MV_NOTICE);
-    v->level = "styled";
-    v->text = fg(TUI_TC_DIM, row);
+    msgview_t *v = ui_notice_view("usage", row, tui_native_rendering() ? ui_usage_native(us, took, ttft, at, turn_elapsed(msg), items) : NULL);
     free(row);
     if (g_step_summaries && !read_usage_grouped(msg)) { /* a rebuilt standalone row: the caption saved for its step */
         char *k = step_summary_key(json_get_num(msg, "timestamp", 0));

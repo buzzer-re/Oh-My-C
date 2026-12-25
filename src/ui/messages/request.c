@@ -35,12 +35,6 @@ static json_t *row_spans(const rt_row_t *r) {
     return spans;
 }
 
-static bool on_fold(tui_node_t *n, const tui_event_t *ev, void *ud) {
-    if (ev->type != TUI_EV_TOGGLE) return false;
-    mv_set_expanded(ud, !ev->on);
-    return true;
-}
-
 void msg_request_line(tui_node_t *parent, msgview_t *v) {
     v->req_shown = false;
     if (!v->trace || !v->streaming) return;
@@ -53,7 +47,7 @@ void msg_request_line(tui_node_t *parent, msgview_t *v) {
         tui_node_t *section = msg_node(parent, "section", "request", "omp.assistant.request");
         tui_node_set_bool(section, "collapsible", true);
         tui_node_set_bool(section, "collapsed", !expanded);
-        tui_node_set_handlers(section, &(tui_handlers_t){.on_event = on_fold, .ud = v});
+        tui_node_set_handlers(section, &(tui_handlers_t){.on_event = msg_on_fold, .ud = v});
         json_t *term = json_obj();
         json_set_int(term, "frame", tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES)));
         tui_node_set(section, "term", term);

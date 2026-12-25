@@ -46,6 +46,50 @@ TOOLS = "seq:" + json.dumps([
     [["read", {"path": "a.txt"}], ["read", {"path": "big.txt"}], ["grep", {"pattern": "line 1", "path": "big.txt"}]],
     ["bash", {"command": "echo err >&2; exit 3"}], ["glob", {"pattern": "*.txt"}]])
 
+PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+
+def reply(content, stop="stop", **more):
+    return {"entry": {"type": "message", "message": dict({
+        "role": "assistant", "content": content, "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": stop,
+        "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"total": 0.01}}, "timestamp": 1793534400000}, **more)}}
+
+
+def custom(kind, content, **more):
+    return {"entry": dict({"type": "custom_message", "customType": kind, "content": content, "display": True}, **more)}
+
+
+def text(s):
+    return {"type": "text", "text": s}
+
+
+# every kind of message a session can hold (src/ui/messages/), beside what a model or tool writes
+MESSAGES = [
+    {"user": "look at [Image #1, 1x1] and agent://Anna, then ultrathink about `ultrathink`"},
+    reply([{"type": "thinking", "thinking": "First.\n\n```c\nint x;\n```", "duration": 4200}, {"type": "thinking", "thinking": "Second."}, text("One\n\n> [!NOTE] Mind\n> this"),
+           {"type": "toolCall", "id": "c1", "name": "read", "arguments": {"path": "dot.png"}}, text("after the call")], "toolUse"),
+    {"entry": {"type": "message", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "read", "isError": False, "timestamp": 1793534400000,
+                                              "content": [text("1x1"), {"type": "image", "data": PIXEL, "mimeType": "image/png"}]}}},
+    reply([text("done")], providerRetries=[{"attempt": 1, "status": 529}], ttft=61000, longestSilenceMs=65000),
+    {"user": "again"}, reply([], "error", errorMessage="503 upstream\n503 upstream overloaded\n" + "\n".join("line %d" % i for i in range(12))),
+    {"user": "stop"}, reply([text("partial")], "aborted", errorMessage="Request was aborted"),
+    {"user": "stop too"}, reply([], "aborted", errorMessage="the budget is spent"),
+    custom("some-extension", "An **extension** says\n\n- so"), custom("notes", [text("one"), text("two")]),
+    {"entry": {"type": "message", "message": {"role": "hookMessage", "customType": "hook", "display": True, "timestamp": 1793534400000,
+                                              "content": "\n".join("row %d" % i for i in range(9))}}},
+    custom("skill-prompt", "# Skill\n\nDo it.", attribution="user", details={"name": "review", "prompt": "/skill:review the **diff** ultrathink", "lineCount": 3}),
+    custom("skill-prompt", "One line.", attribution="user", details={"name": "review", "prompt": "please /skill:review it", "lineCount": 1}),
+    custom("async-result", "x", display=False, details={"jobs": [
+        {"jobId": "build", "type": "bash", "status": "completed", "durationMs": 1500, "label": "make"}, {"jobId": "t", "type": "task", "status": "failed"},
+        {"jobId": "z", "status": "cancelled"}]}),
+    custom("async-notify", "x", display=False, details={"reports": [
+        {"id": "srv", "type": "service", "lines": ["ready\tnow", "x" * 150], "omitted": 3}, {"id": "job", "lines": ["l%d" % i for i in range(12)], "stopped": True}]}),
+    {"entry": {"type": "message", "message": {"role": "user", "content": [text("x")], "timestamp": 1793534400000, "parentIrc": {"from": "Main", "body": "One\ntwo\nthree\nfour"}}}},
+    {"entry": {"type": "message", "message": {"role": "user", "content": [text("Please use **B**")], "customType": "btw-inject", "attribution": "user", "timestamp": 1793534400000}}},
+    {"entry": {"type": "branch_summary", "summary": "Tried **A**, went back."}},
+    {"entry": {"type": "compaction", "summary": "## Goal\nShip it.", "tokensBefore": 123456, "tokensAfter": 7890, "method": "soft", "warning": "images dropped", "firstKeptEntryId": "00001002"}},
+    {"user": "go on"}, {"say": "$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}]
+
 STEADY = "display:\n  smoothStreaming: false\n"
 SCENARIOS = {
     "stream": {"steps": [("say", STREAM), ("say", LONG), ("say", "think:a hidden thought\\nwith two lines|short answer"),
@@ -75,13 +119,18 @@ SCENARIOS = {
     "mouse": {"config": STEADY + "tui:\n  mouse: true\n", "steps": [("say", LONG), ("key", "\x1b[<35;5;5M"), ("key", "\x1b[<0;5;5M"), ("say", "say:clicked")]},
     "resume": {"session": 260, "steps": [("say", "say:first"), ("say", TOOLS), ("key", "\x0f"), ("key", "\x14"), ("size", (90, 24)), ("say", STREAM), ("say", "/compact"),
                                          ("say", "say:compacted")]},
+    "messages": {"session": MESSAGES, "config": STEADY + "  cacheMissMarker: true\n  usage:\n    items: [turn.time, turn.tokens, turn.cost, request.stamp, request.input, request.output, request.cost]\n",
+                 "steps": [("key", "\x0f"), ("size", (60, 24)), ("key", "\x0f"), ("key", "\x14"), ("say", STREAM), ("key", "\x14"), ("say", "/fork"), ("say", "/new")]},
+    # what a reply shows while it waits, thinks unseen, fails and is tried again
+    "waiting": {"motion": True, "config": "display:\n  requestStatusDelaySeconds: 0\nhideThinkingBlock: true\n", "steps": [
+        ("say", "slow:3:" + words(12, "s")), ("say", STREAM), ("key", "\x0f"), ("say", "slow:2:x"), ("say", "failfor:1:503:busy|say:recovered"), ("wait", 9000)]},
     "queue": {"steps": [("start", "slow:2:" + words(20, "s")), ("say", "say:steered"), ("say", "fail:400:broken request"), ("say", "say:after")]},
 }
 
 
 def write_session(path, cwd, turns):
-    spec = []
-    for i in range(turns):
+    spec = turns if isinstance(turns, list) else []
+    for i in range(turns if isinstance(turns, int) else 0):
         spec.append({"user": "question %d" % i})
         if i % 3 == 0:
             spec.append({"tool": "bash", "args": {"command": "echo %d" % i}, "text": "%d\nmore\n" % i, "details": {}})

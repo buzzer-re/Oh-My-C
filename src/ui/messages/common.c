@@ -74,6 +74,12 @@ void msg_tool(tui_node_t *parent, const char *key, const char *role, const char 
     msg_click(n, act);
 }
 
+bool msg_on_fold(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    if (ev->type != TUI_EV_TOGGLE) return false;
+    mv_set_expanded(ud, !ev->on);
+    return true;
+}
+
 /* ---------- a turn's menu ---------- */
 
 static void hold_entry(json_t *menu, const char *id, const char *label, const char *icon, const char *detail) {
@@ -225,4 +231,8 @@ void msg_looks_init(void) {
     msg_skill_look();
     msg_assistant_look();
     msg_marker_look();
+    msg_notice_look();
+    msg_activity_look();
+    msg_summary_look();
+    msg_frame_look();
 }
