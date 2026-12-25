@@ -1348,6 +1348,16 @@ static void test_editor_field(void) {
     FIELD_IS(ed, "say xsay x", 0);
     tui_editor_insert_atom(ed, "@1", "one", NULL);
     FIELD_IS(ed, "@1 ", 3);
+    /* a selection does not come back with its text */
+    tui_editor_clear(ed);
+    feed(ed, "ab\x1b[1;2D");
+    tui_editor_set_text(ed, "other");
+    feed(ed, "\x1f");
+    FIELD_IS(ed, "ab", 1);
+    feed(ed, "-");
+    FIELD_IS(ed, "a-b", 2);
+    tui_editor_clear(ed);
+    tui_editor_insert_atom(ed, "@1", "one", NULL);
 
     /* an atom moves, goes and comes back as one */
     CHECK(tern_edit(ed, 3, 3, "ab", -1));

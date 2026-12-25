@@ -69,11 +69,3 @@ col omp.editor
   row omp.composer.bar {"align":"center","gap":"sm"}
     kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
 picker omp.mention-picker {"anchor":{"caret":"@editor"},"columns":[{"format":"dim","id":"meta","min":4,"priority":1},{"format":"text","id":"right","min":6,"priority":2}],"completion":"/mock-1","density":"snug","empty":"No matching mentions","flow":"up","items":[{"chips":[{"dot":"thinkingHigh","on":true,"text":"DEFAULT"},{"dot":"thinkingMedium","on":true,"text":"medium"}],"detail":"mock/mock-1","facts":{"meta":"100K","right":"free"},"id":"model:mock/mock-1","label":"Mock One","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"}}],"layout":"rows","level":{"detail":"mock","keys":["shift","left","right"],"label":"Thinking","steps":[{"id":"auto","label":"default"},{"id":"minimal","label":"minimal"},{"id":"low","label":"low"},{"id":"medium","label":"medium"},{"id":"high","label":"high"},{"id":"xhigh","label":"xhigh"}],"value":"medium"},"modal":false,"order":["model:mock/mock-1"],"placeholder":"Models","preview":"none","query":"mock","scope":"models","scopes":[{"icon":"file","id":"files","label":"Files"},{"count":1,"icon":"cpu","id":"models","label":"Models"},{"icon":"message","id":"chat","label":"Chat"},{"icon":"git-branch","id":"git","label":"Git"},{"icon":"link","id":"integrations","label":"Integrations"},{"icon":"host","id":"ssh","label":"SSH"}],"search":"bar","selected":"model:mock/mock-1","size":"md"}
-== model-accepted
-focus=editor
-col omp.editor
-  row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
-  row omp.composer.line {"align":"start","gap":"sm"}
-    editor {"cursor":20,"decor":[{"atom":true,"from":0,"plain":"^mock/mock-1:medium","richAtom":{"name":"Mock One · medium","selector":"mock/mock-1:medium","thinkingLevel":"medium","type":"model"},"s":"statusLineModel strong","to":19}],"maxLines":18,"sendable":true,"text":" Mock One · medium "}
-  row omp.composer.bar {"align":"center","gap":"sm"}
-    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

@@ -1986,6 +1986,11 @@ for tsp in resumed messages; do
     CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done
+# and the composer: the field with its chips, cards and popups
+for tsp in typing multiline queue shell slash mention paste json image running ask; do
+    CHECK_TIMEOUT=280 check "native composer $tsp" "composers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
+        TSPD_DIR="$T/tspd-c-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" composer composer-$tsp
+done
 # editor I/O (WP-6) under a pty: Ctrl+G, Ctrl+R, paste chip / menu, raw paste, `#` actions and refs, `@` mentions
 mkdir -p "$T/eio"
 check "editor io" "editor io ok"  python3 -I "$ROOT/tests/e2e/editor_io.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/fake_editor.sh" "$T/eio"

@@ -628,6 +628,11 @@ static char *cur_line(tui_editor_t *ed) { return ed->lines.v[ed->cl]; }
 
 static void push_undo(tui_editor_t *ed, int action);
 
+/* the node a Tern terminal shows the text in, NULL while the editor draws rows */
+static tui_node_t *field_of(const tui_editor_t *ed) {
+    return ed->base.node && ed->base.focus_node ? ed->base.focus_node((tui_component_t *)&ed->base) : NULL;
+}
+
 /* collapseToAtom for every completed token the host recognizes (skill chips) */
 static void collapse_tokens(tui_editor_t *ed) {
     if (!ed->token_fn || ed->collapsing) return;
@@ -739,7 +744,14 @@ static void push_undo(tui_editor_t *ed, int action) {
     undo_push_raw(ed, snapshot_now(ed, ed->cl, ed->cc));
 }
 
+/* a selection does not outlive the draft it was made in, even when the same text comes back */
+static void field_unselect(tui_editor_t *ed) {
+    tui_node_t *field = field_of(ed);
+    if (field) pt_field(field)->anchor = -1;
+}
+
 static void restore_snapshot(tui_editor_t *ed, tui_editor_snapshot_t s) {
+    field_unselect(ed);
     strvec_free(&ed->lines);
     ed->lines = s.lines;
     if (!ed->lines.n) strvec_push(&ed->lines, "");
@@ -912,10 +924,6 @@ static bool overlaps_atom(const tui_editor_t *ed, size_t from, size_t to) {
 }
 
 /* ---------- the field a Tern terminal shows the text in ---------- */
-
-static tui_node_t *field_of(const tui_editor_t *ed) {
-    return ed->base.node && ed->base.focus_node ? ed->base.focus_node((tui_component_t *)&ed->base) : NULL;
-}
 
 /* the field's node holds the text and caret of now: its widget works on them */
 static void field_sync(tui_editor_t *ed) {
@@ -3037,6 +3045,7 @@ char *tui_editor_current_line(const tui_editor_t *ed) { return xstrdup(ed->lines
 bool tui_editor_is_empty(const tui_editor_t *ed) { return ed->lines.n == 1 && ed->lines.v[0][0] == 0; }
 
 void tui_editor_clear(tui_editor_t *ed) {
+    field_unselect(ed);
     strvec_free(&ed->lines);
     strvec_push(&ed->lines, "");
     ed->cl = ed->cc = 0;
