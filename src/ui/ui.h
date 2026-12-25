@@ -49,6 +49,7 @@ typedef struct {
     int body_rows;      /* assistant: rows of its last render that are the reply itself (no connection line or markers) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
+    int64_t at;          /* user: when it was sent (its message's `timestamp`, ms), 0 unknown */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
     char *turn_usage;    /* assistant: the turn's usage line under the answer that ends it (display.usage.items) */
     struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
@@ -63,6 +64,8 @@ typedef struct {
     int cache_w;
     strvec_t cache;
     uint64_t cache_seq; /* names the cached rows or the description: another number after each (tui_component_t.version) */
+    int8_t fold;        /* a Tern terminal folded (-1) or opened (1) the block itself (cardExpansion), 0: as the transcript */
+    bool fold_under;    /* the transcript's expand state that fold was made under */
     bool described;     /* the block is the node of its last mv_describe(); no rows are kept */
     bool dirty;
 } msgview_t;
@@ -192,6 +195,7 @@ char *ui_attachment_sgr(int n);
 char *ui_chip_label(int n);
 /* `[Image #N, WxH]` markers as chips; `reset` (may be NULL: plain labels) resumes the surrounding color */
 char *ui_collapse_image_markers(const char *text, const char *reset);
+bool ui_image_marker_at(const char *p, int *num, size_t *len); /* a `[Image #N…]` marker starts at `p` */
 
 /* hooksel.c - showHookSelector with option descriptions and a custom helpText (ui_hook_select in planreview.c
  * covers plain label lists): options in the composer's place; `cb` gets the chosen index, -1 on cancel. `help`
@@ -229,9 +233,17 @@ void push_wrapped(strvec_t *out, const char *text, int width, int indent);
 tui_container_t *ui_transcript_new(bool lead_gap);
 void ui_transcript_mount(tui_t *t, tui_container_t *c); /* adds it to the root as the session's transcript */
 msgview_t *mv_new(mv_kind_t k);
+/* Whether the block shows in full: the transcript-wide expand (Ctrl+O), unless a Tern terminal folded this one since */
+bool mv_expanded(msgview_t *v);
+void mv_set_expanded(msgview_t *v, bool on);
+/* A transcript action a Tern terminal sent (omp #onTranscriptAction, #onPromptAction): `edit-turn`, `retry-turn`, `rewind-turn`
+ * and `fork-turn` on the message of `role` sent at `at`; `copy-*` of `text`; `retry`, `switch-model`, `restart-request`.
+ * Runs after the event, since it may rebuild the transcript. */
+void ui_transcript_action(ui_t *u, const char *act, const char *role, int64_t at, const char *text);
 /* a parent-agent IRC steer (message with `parentIrc`) as an IRC card; NULL when `m` has none */
 msgview_t *ui_parent_irc_view(const json_t *m);
 void add_view(ui_t *u, msgview_t *v);
+void ui_prompt_sent(ui_t *u, const char *text, int64_t at); /* the drawn prompt's message went out, stamped `at` */
 /* "info" -> dim status line (consecutive ones update in place), "warning" -> "Warning: …",
  * "error" -> "Error: …"; "Injecting rule: …" becomes a TTSR notice, "Retrying (n/m) in Ns…" the retry row */
 void add_notice(ui_t *u, const char *level, const char *text);

@@ -903,6 +903,7 @@ static bool async_wait_stop(ui_t *u) {
 
 /* /fork: the session moves onto a new file holding the conversation so far */
 static bool g_fork_pending; /* /fork aborted a running turn: fork once it settled */
+static char *g_fork_entry;  /* the same for a turn's Fork from here */
 static void fork_now(ui_t *u) {
     ui_btw_dispose(u);
     char *err = NULL;
@@ -924,6 +925,35 @@ static void fork_now(ui_t *u) {
     }
     free(prev);
     free(err);
+}
+
+/* #forkAt */
+static void fork_entry(ui_t *u, const char *entry_id) {
+    ui_btw_dispose(u);
+    char *err = NULL;
+    session_t *s = u->app->session;
+    char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
+    if (app_fork_from(u->app, entry_id, "fork", &err) != 0) {
+        add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
+    } else {
+        sched_reload(u);
+        ui_chat_rebuild(u);
+        char *m = prev ? xasprintf("Forked into a new session \xc2\xb7 /resume %s returns", prev) : xstrdup("Forked into a new session");
+        add_notice(u, "info", m);
+        free(m);
+    }
+    free(prev);
+    free(err);
+}
+
+void ix_fork_at(ui_t *u, const char *entry_id) {
+    if (!u->worker_running) {
+        fork_entry(u, entry_id);
+        return;
+    }
+    free(g_fork_entry);
+    g_fork_entry = xstrdup(entry_id);
+    app_abort(u->app);
 }
 
 /* /fork pane|window|tab (CommandController #handleForkTerminalCommand): `omc --fork <session file>` in a new pane or
@@ -1103,6 +1133,12 @@ static void worker_done(void *ud) {
     if (g_fork_pending) {
         g_fork_pending = false;
         fork_now(u);
+    }
+    if (g_fork_entry) {
+        char *entry = g_fork_entry;
+        g_fork_entry = NULL;
+        fork_entry(u, entry);
+        free(entry);
     }
     move_settled(u);
     tc_rewind_settled(u);
@@ -1342,6 +1378,7 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
         msgview_t *v = mv_new(MV_USER);
         v->text = xstrdup(text);
         v->images = ui_user_images(attachments);
+        v->at = now_ms();
         add_view(u, v);
         strvec_push(&u->optimistic, text); /* its message_start is already drawn */
     }
@@ -4540,6 +4577,45 @@ static void retry_key(ui_t *u) {
     }
     u->worker_running = true;
     if (pthread_create(&u->worker, NULL, retry_main, u) != 0) u->worker_running = false;
+}
+
+typedef struct {
+    ui_t *u;
+    char *act, *role, *text;
+    int64_t at;
+} turn_act_t;
+
+static void transcript_action(void *ud) {
+    turn_act_t *a = ud;
+    ui_t *u = a->u;
+    size_t n = strlen(a->act);
+    if (str_starts(a->act, "copy-")) {
+        if (a->text && *a->text) {
+            tui_term_copy_osc52(tui_term(u->tui), a->text, strlen(a->text));
+            add_notice(u, "receipt", "Copied to clipboard");
+        }
+    } else if (n > 5 && !strcmp(a->act + n - 5, "-turn")) {
+        a->act[n - 5] = 0;
+        tc_turn_action(u, a->act, a->role, a->at);
+    } else if (!strcmp(a->act, "retry")) {
+        retry_key(u);
+    } else if (!strcmp(a->act, "switch-model")) {
+        ui_overlay_model_picker(u);
+    } else if (!strcmp(a->act, "restart-request")) {
+        app_t *view = ui_view_app(u);
+        reqtrace_t *live = view->requests ? reqmon_live(view->requests) : NULL;
+        restart_request(u, live);
+        reqtrace_unref(live);
+    }
+    tui_request_render(u->tui);
+    free(a->act), free(a->role), free(a->text);
+    free(a);
+}
+
+void ui_transcript_action(ui_t *u, const char *act, const char *role, int64_t at, const char *text) {
+    turn_act_t *a = xcalloc(1, sizeof *a);
+    *a = (turn_act_t){.u = u, .act = xstrdup(act ? act : ""), .role = xstrdup(role), .text = text ? xstrdup(text) : NULL, .at = at};
+    tui_post(u->tui, transcript_action, a);
 }
 
 /* #handleInlineMouse (tui.mouse): pointer motion moves the hover band over a HUD agent row, a left click

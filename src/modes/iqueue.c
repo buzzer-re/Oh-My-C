@@ -969,11 +969,14 @@ void iq_user_message_start(ui_t *u, const json_t *msg) {
             break;
         }
     }
+    int64_t at = json_d2i(json_get_num(msg, "timestamp", 0));
+    if (drawn) ui_prompt_sent(u, text, at);
     if (!drawn) {
         toolcard_break_group(u);
         msgview_t *v = mv_new(MV_USER);
         v->text = text;
         v->images = ui_user_images(json_get_arr(msg, "content"));
+        v->at = at;
         text = NULL;
         add_view(u, v);
     }

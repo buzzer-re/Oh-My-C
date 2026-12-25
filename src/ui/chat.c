@@ -7,6 +7,7 @@
  *   - the working row while the model runs (Loader + shimmer working message)
  *   - transcript replay from the session tree on resume/branch */
 #include "tui/motion.h"
+#include "ui/messages/messages.h"
 #include "ui/ui.h"
 #include "tui/mention.h"
 #include "tui/native/backend.h"
@@ -54,16 +55,6 @@ static const char *expand_key_hint(void) {
     const char *c = tui_sym("key.ctrl");
     snprintf(buf, sizeof buf, "%s%sO", c && *c ? c : "Ctrl", c && *c && isalpha((unsigned char)c[0]) ? "+" : "");
     return buf;
-}
-
-/* "Text" component (pi-tui Text with paddingX 1, paddingY 0): styled text wrapped at width-2, each row
- * indented by one column */
-static void text_rows(strvec_t *out, const char *styled, int width) {
-    int pad = tui_padding_x(1); /* tui.tight drops the column */
-    strvec_t w = {0};
-    tui_wrap_text_with_ansi(styled, MAX(1, width - 2 * pad), &w);
-    for (size_t i = 0; i < w.n; i++) strvec_push_own(out, xasprintf("%*s%s", pad, "", w.v[i]));
-    strvec_free(&w);
 }
 
 /* step captions (display.stepSummaries): the newest live usage row and its step's timestamp (#stepCaption), and the
@@ -245,330 +236,6 @@ tui_container_t *ui_transcript_new(bool lead_gap) {
 /* ---------------------------------------------------------------------- */
 /* message views                                                           */
 /* ---------------------------------------------------------------------- */
-
-/* foreground for text over a theme background: explicit theme color, else near-black/near-white by the
- * background's luma (Theme.getFgOnBgAnsi) */
-static void fg_on_bg(tui_tc_t fgslot, tui_tc_t bgslot, char out[48]) {
-    const tui_theme_t *th = TH();
-    const char *f = tui_fg_seq(th, fgslot);
-    snprintf(out, 48, "%s", f);
-    if (strcmp(f, "\x1b[39m") || !strcmp(tui_bg_seq(th, bgslot), "\x1b[49m") || th->rgb[bgslot] < 0) return;
-    int64_t c = th->rgb[bgslot];
-    double luma = (0.2126 * (double)((c >> 16) & 255) + 0.7152 * (double)((c >> 8) & 255) + 0.0722 * (double)(c & 255)) / 255.0;
-    int r = luma > 0.5 ? 0 : 0xe5, g = luma > 0.5 ? 0 : 0xe5, b = luma > 0.5 ? 0 : 0xe7;
-    if (th->mode == TUI_COLOR_TRUECOLOR) snprintf(out, 48, "\x1b[38;2;%d;%d;%dm", r, g, b);
-    else snprintf(out, 48, "\x1b[38;5;%dm", tui_rgb_to_256(r, g, b));
-}
-
-/* a mention chip as the bubble draws it (termChips pill): bold, its kind's color, on the custom-message tint */
-static char *mention_pill(const char *label, const char *style) {
-    const tui_theme_t *th = TH();
-    strvec_t tok = str_split(style ? style : "", " ");
-    int slot = tok.n ? tui_theme_slot_from_name(tok.v[0]) : -1;
-    strvec_free(&tok);
-    return xasprintf("\x1b[1m%s%s%s\x1b[0m", slot >= 0 ? tui_fg_seq(th, (tui_tc_t)slot) : "",
-                     tui_bg_seq(th, TUI_TC_CUSTOM_MESSAGE_BG), label);
-}
-
-/* chipText's mention URLs: each one's label in place of its URL (labels/styles of the chips drawn pushed to *labels) */
-static char *collapse_mentions(const char *text, strvec_t *labels, strvec_t *styles) {
-    mention_chips_t chips;
-    mention_url_chips(text, ui_mention_chip_host(), NULL, NULL, &chips);
-    sb_t b = SB_INIT;
-    size_t at = 0;
-    for (size_t i = 0; i < chips.n; i++) {
-        sb_appendn(&b, text + at, chips.v[i].from - at);
-        sb_append(&b, chips.v[i].label);
-        at = chips.v[i].to;
-        if (!strvec_contains(labels, chips.v[i].label)) {
-            strvec_push(labels, chips.v[i].label);
-            strvec_push(styles, chips.v[i].style);
-        }
-    }
-    sb_append(&b, text + at);
-    mention_chips_free(&chips);
-    return sb_detach(&b);
-}
-
-static void render_user(msgview_t *v, int width, strvec_t *o) {
-    char sgr[48];
-    /* display-only collapse: mention URLs show as their chips, `[Image #N, WxH]` markers as the composer's `📷 #N` */
-    strvec_t mlabels = {0}, mstyles = {0};
-    char *collapsed = collapse_mentions(v->text, &mlabels, &mstyles);
-    char *shown = ui_collapse_image_markers(collapsed, NULL);
-    free(collapsed);
-    tui_markdown_t *m = tui_markdown_new(shown, 1, 1);
-    if (v->synthetic) snprintf(sgr, sizeof sgr, "%s", tui_fg_seq(TH(), TUI_TC_DIM));
-    else fg_on_bg(TUI_TC_USER_MESSAGE_TEXT, TUI_TC_USER_MESSAGE_BG, sgr);
-    m->opts.text_sgr = sgr;
-    m->opts.bg_slot = TUI_TC_USER_MESSAGE_BG;
-    size_t first = o->n;
-    tui_component_render(&m->base, width, o);
-    tui_component_destroy(&m->base);
-    /* magic keywords glow in the sent bubble, statically; code spans keep their own color */
-    if (!v->synthetic) {
-        for (size_t i = first; i < o->n; i++) {
-            char *g = ui_keywords_paint(o->v[i], sgr, 0, sgr);
-            if (g) {
-                free(o->v[i]);
-                o->v[i] = g;
-            }
-        }
-    }
-    /* mention chips: pills, then the bubble's fg and background */
-    for (size_t k = 0; k < mlabels.n && !v->synthetic; k++) {
-        char *pill = mention_pill(mlabels.v[k], mstyles.v[k]);
-        char *restore = xasprintf("%s%s", sgr, tui_bg_seq(TH(), TUI_TC_USER_MESSAGE_BG));
-        char *with = xasprintf("%s%s", pill, restore);
-        for (size_t i = first; i < o->n; i++) {
-            if (!strstr(o->v[i], mlabels.v[k])) continue;
-            char *r = str_replace(o->v[i], mlabels.v[k], with);
-            free(o->v[i]);
-            o->v[i] = r;
-        }
-        free(pill), free(restore), free(with);
-    }
-    strvec_free(&mlabels);
-    strvec_free(&mstyles);
-    /* chips keep their identity color (userBubbleColor renderReference), the bubble fg resumes after */
-    if (strcmp(shown, v->text) && !v->synthetic) {
-        for (int n = 1; n <= 64; n++) {
-            char *label = ui_chip_label(n);
-            bool any = false;
-            for (size_t i = first; i < o->n; i++) any |= strstr(o->v[i], label) != NULL;
-            if (any) {
-                char *c = ui_attachment_sgr(n);
-                size_t ll = strlen(label);
-                for (size_t i = first; i < o->n; i++) {
-                    if (!strstr(o->v[i], label)) continue;
-                    sb_t b = SB_INIT;
-                    for (const char *p = o->v[i]; *p;) {
-                        const char *hit = strstr(p, label);
-                        if (!hit) {
-                            sb_append(&b, p);
-                            break;
-                        }
-                        sb_appendn(&b, p, (size_t)(hit - p));
-                        p = hit + ll;
-                        /* the bubble fg resumes only where prose follows (padding keeps the chip color, as in omp) */
-                        bool prose = false;
-                        for (const char *q = p; *q && !prose;) {
-                            if (*q == '\x1b') {
-                                while (*q && !isalpha((unsigned char)*q) && *q != 'm') q++;
-                                if (*q) q++;
-                            } else prose = *q++ != ' ';
-                        }
-                        sb_appendf(&b, "%s\x1b[1m%s\x1b[22m%s", c, label, prose ? sgr : "");
-                    }
-                    free(o->v[i]);
-                    o->v[i] = sb_detach(&b);
-                }
-                free(c);
-            }
-            free(label);
-        }
-    }
-    free(shown);
-    /* attached images under the bubble, one under another, where the terminal draws images; terminal.showImages hides
-     * them and a terminal without images keeps the bubble alone (omp ef7537bba6) */
-    if (v->images && ui_inline_images()) {
-        const json_t *img;
-        json_arr_foreach(v->images, k, img) {
-            const char *data = json_get_str(img, "data");
-            char *key = xasprintf("user:%016" PRIx64, img_hash(data, strlen(data))); /* by content: views rebuild */
-            strvec_push(o, "");
-            ui_image_rows(data, json_get_str(img, "mimeType"), key, width, 0, o);
-            free(key);
-        }
-    }
-}
-
-/* ---------- user-invoked skill (chat/skill-message.ts SkillMessageComponent) ---------- */
-
-/* theme.bgFill: `bg` re-armed after resets, padded to `width` */
-static char *bg_fill(const char *line, int width, const char *bg) {
-    sb_t b = SB_INIT;
-    sb_append(&b, bg);
-    for (const char *p = line; *p;) {
-        if (!strncmp(p, "\x1b[0m", 4) || !strncmp(p, "\x1b[49m", 5)) {
-            size_t l = p[2] == '0' ? 4 : 5;
-            sb_appendn(&b, p, l);
-            sb_append(&b, bg);
-            p += l;
-            continue;
-        }
-        sb_putc(&b, *p++);
-    }
-    tui_sb_spaces(&b, width - tui_visible_width(line));
-    sb_append(&b, "\x1b[49m");
-    return sb_detach(&b);
-}
-
-/* skillChipStyle: bold customMessageLabel over customMessageBg, then `restore` */
-static char *skill_chip(const char *label, const char *restore) {
-    const tui_theme_t *th = TH();
-    return xasprintf("%s%s\x1b[1m%s\x1b[22m%s", tui_bg_seq(th, TUI_TC_CUSTOM_MESSAGE_BG), tui_fg_seq(th, TUI_TC_CUSTOM_MESSAGE_LABEL),
-                     label, restore);
-}
-
-/* the rendered prompt's text blocks joined by newlines (#extractText) */
-static char *skill_prompt_text(const json_t *msg) {
-    const json_t *c = json_get(msg, "content");
-    if (json_is_str(c)) return xstrdup(json_sv(c));
-    sb_t b = SB_INIT;
-    const json_t *blk;
-    bool first = true;
-    json_arr_foreach(c, i, blk) {
-        if (!str_eq(json_get_str(blk, "type"), "text")) continue;
-        if (!first) sb_putc(&b, '\n');
-        sb_append(&b, json_get_str(blk, "text") ? json_get_str(blk, "text") : "");
-        first = false;
-    }
-    return sb_detach(&b);
-}
-
-/* SkillCallout: rows inside a Box(1, 1) on userMessageBg with the skill-colored rail on the left */
-static void skill_callout(const strvec_t *rows, int width, strvec_t *o) {
-    const tui_theme_t *th = TH();
-    const char *bg = tui_bg_seq(th, TUI_TC_USER_MESSAGE_BG);
-    int inner = MAX(1, width - 1);
-    char *rail_fg = fg(TUI_TC_CUSTOM_MESSAGE_LABEL, tui_sym("skill.rail"));
-    char *rail = xasprintf("%s%s\x1b[49m", bg, rail_fg);
-    free(rail_fg);
-    strvec_t all = {0};
-    strvec_push(&all, "");
-    for (size_t i = 0; i < rows->n; i++) {
-        char *x = xasprintf(" %s", rows->v[i]);
-        strvec_push_own(&all, x);
-    }
-    strvec_push(&all, "");
-    for (size_t i = 0; i < all.n; i++) {
-        char *f = bg_fill(all.v[i], inner, bg);
-        strvec_push_own(o, xasprintf("%s%s", rail, f));
-        free(f);
-    }
-    strvec_free(&all);
-    free(rail);
-}
-
-static void skill_markdown(const char *text, int width, const char *sgr, strvec_t *out) {
-    tui_md_opts_t mo;
-    tui_md_opts_default(&mo);
-    mo.text_sgr = sgr;
-    mo.bg_slot = TUI_TC_USER_MESSAGE_BG;
-    tui_md_render(text, width, &mo, out);
-}
-
-static void render_skill(msgview_t *v, int width, strvec_t *o) {
-    const json_t *det = json_get(v->msg, "details");
-    char *name = json_get_str(det, "name") ? str_trim(json_get_str(det, "name")) : xstrdup("");
-    if (!*name) {
-        free(name);
-        name = xstrdup("unknown");
-    }
-    const char *args = json_get_str(det, "args");
-    char *prompt = json_get_str(det, "prompt") ? xstrdup(json_get_str(det, "prompt"))
-                   : args                       ? xasprintf("/skill:%s %s", name, args)
-                                                : xasprintf("/skill:%s", name);
-    char *label = xasprintf("%s %s", tui_sym("icon.extensionSkill"), name);
-    /* collapseSkillTokens (display only): just the invoked skill's token becomes its chip */
-    sb_t disp = SB_INIT;
-    if (skill_tokens_allowed(prompt)) {
-        size_t pos = 0, s, e;
-        char *nm;
-        while (skill_token_next(prompt, pos, &s, &e, &nm)) {
-            sb_appendn(&disp, prompt + pos, s - pos);
-            sb_append(&disp, strcmp(nm, name) ? "" : label);
-            if (strcmp(nm, name)) sb_appendn(&disp, prompt + s, e - s);
-            free(nm);
-            pos = e;
-        }
-        sb_append(&disp, prompt + pos);
-    } else sb_append(&disp, prompt);
-    const char *display = sb_cstr(&disp);
-    size_t ll = strlen(label);
-    bool leading = str_starts(display, label) && (!display[ll] || isspace((unsigned char)display[ll]));
-    char sgr[48];
-    fg_on_bg(TUI_TC_USER_MESSAGE_TEXT, TUI_TC_USER_MESSAGE_BG, sgr);
-    char *restore = xasprintf("%s%s", sgr, tui_bg_seq(TH(), TUI_TC_USER_MESSAGE_BG));
-    bool expanded = g_ui && g_ui->expand_tools;
-    int cw = MAX(1, width - 3); /* rail + Box padding */
-    /* header: the chip, then the muted prompt size */
-    char *chip = skill_chip(label, restore);
-    sb_t hb = SB_INIT;
-    sb_append(&hb, chip);
-    if (json_get(det, "lineCount")) {
-        int64_t lc = json_get_int(det, "lineCount", 0);
-        char *cnt = xasprintf("%lld %s", (long long)lc, lc == 1 ? "line" : "lines");
-        char *m = fg(TUI_TC_MUTED, cnt);
-        sb_appendf(&hb, "  %s", m);
-        free(m);
-        free(cnt);
-    }
-    free(chip);
-    strvec_t rows = {0};
-    if (!leading) {
-        /* inline: a plain user bubble with the chip, the callout below it once expanded */
-        msgview_t tmp = {0};
-        tmp.text = (char *)display;
-        size_t first = o->n;
-        render_user(&tmp, width, o);
-        char *styled = skill_chip(label, restore);
-        for (size_t i = first; i < o->n; i++) {
-            if (!strstr(o->v[i], label)) continue;
-            sb_t b = SB_INIT;
-            for (const char *p = o->v[i]; *p;) {
-                const char *hit = strstr(p, label);
-                if (!hit) {
-                    sb_append(&b, p);
-                    break;
-                }
-                sb_appendn(&b, p, (size_t)(hit - p));
-                sb_append(&b, styled);
-                p = hit + ll;
-            }
-            free(o->v[i]);
-            o->v[i] = sb_detach(&b);
-        }
-        free(styled);
-        if (expanded) tui_wrap_text_with_ansi(sb_cstr(&hb), cw, &rows);
-    } else {
-        tui_wrap_text_with_ansi(sb_cstr(&hb), cw, &rows);
-        char *body = str_trim(display + ll);
-        if (*body) {
-            strvec_push(&rows, "");
-            size_t from = rows.n;
-            skill_markdown(body, cw, sgr, &rows);
-            /* magic keywords glow in the draft, as in a sent bubble (omp 46c53993c0) */
-            for (size_t i = from; i < rows.n; i++) {
-                char *g = ui_keywords_paint(rows.v[i], sgr, 0, sgr);
-                if (g) {
-                    free(rows.v[i]);
-                    rows.v[i] = g;
-                }
-            }
-        }
-        free(body);
-    }
-    if (expanded && (leading || rows.n)) { /* #promptSection */
-        char *text = skill_prompt_text(v->msg);
-        if (*text) {
-            strvec_push(&rows, "");
-            strvec_push_own(&rows, fg(TUI_TC_MUTED, "prompt"));
-            strvec_push(&rows, "");
-            skill_markdown(text, cw, sgr, &rows);
-        }
-        free(text);
-    }
-    if (rows.n) skill_callout(&rows, width, o);
-    strvec_free(&rows);
-    free(restore);
-    sb_free(&hb);
-    sb_free(&disp);
-    free(label);
-    free(prompt);
-    free(name);
-}
 
 /* thinking-display.ts canonicalizeMessage: empty when only dots/ellipses/whitespace */
 static bool canonical_nonempty(const char *s) {
@@ -939,7 +606,7 @@ static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
             } else {
                 char *t = xasprintf("[Image: %s]", mime);
                 char *c = fg(TUI_TC_TOOL_OUTPUT, t);
-                text_rows(o, c, width);
+                msg_text_rows(o, c, width);
                 free(c);
                 free(t);
             }
@@ -1038,7 +705,7 @@ static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
         /* resolveAssistantErrorPresentation compact-recovered: a dim note in place of the error */
         strvec_push(o, "");
         char *c = fg(TUI_TC_DIM, v->retry_note);
-        text_rows(o, c, width);
+        msg_text_rows(o, c, width);
         free(c);
         return;
     }
@@ -1048,7 +715,7 @@ static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
         if (label) {
             strvec_push(o, "");
             char *c = fg(TUI_TC_ERROR, label);
-            text_rows(o, c, width);
+            msg_text_rows(o, c, width);
             free(c);
         }
     } else if (str_eq(stop, "error") && (!v->error_pinned || (g_ui && g_ui->expand_tools))) {
@@ -1166,13 +833,13 @@ static void request_line_rows(msgview_t *v, int width, strvec_t *o) {
         char *frame = fg(warn ? TUI_TC_WARNING : TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
         char *text = paint_rt_row(&head);
         char *line = xasprintf("%s %s", frame, text);
-        text_rows(o, line, width);
+        msg_text_rows(o, line, width);
         free(line);
         free(text);
         free(frame);
         for (size_t i = 0; i < details.n; i++) {
             char *d = paint_rt_row(&details.v[i]);
-            text_rows(o, d, width);
+            msg_text_rows(o, d, width);
             free(d);
         }
     }
@@ -1256,7 +923,7 @@ static void render_assistant(msgview_t *v, int width, strvec_t *o) {
     if (v->turn_usage && !v->streaming) {
         char *icon = fg(TUI_TC_ACCENT, tui_sym("icon.time")), *text = fg(TUI_TC_DIM, v->turn_usage);
         char *row = xasprintf("%s %s", icon, text);
-        text_rows(o, row, width);
+        msg_text_rows(o, row, width);
         free(row), free(icon), free(text);
     }
 }
@@ -1266,7 +933,7 @@ static void render_notice(msgview_t *v, int width, strvec_t *o) {
     if (str_eq(v->level, "styled")) { /* pre-styled TranscriptStatusBlock rows */
         if (v->caption) step_caption_row(o, v->caption, width);
         strvec_t rows = str_split(v->text, "\n");
-        for (size_t i = 0; i < rows.n; i++) text_rows(o, rows.v[i], width);
+        for (size_t i = 0; i < rows.n; i++) msg_text_rows(o, rows.v[i], width);
         strvec_free(&rows);
         return;
     }
@@ -1281,7 +948,7 @@ static void render_notice(msgview_t *v, int width, strvec_t *o) {
     } else {
         styled = fg(TUI_TC_DIM, v->text);
     }
-    text_rows(o, styled, width);
+    msg_text_rows(o, styled, width);
     free(styled);
 }
 
@@ -1710,7 +1377,6 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     strvec_free(&v->cache);
     strvec_t *o = &v->cache;
     switch (v->kind) {
-    case MV_USER: render_user(v, width, o); break;
     case MV_ASSISTANT: render_assistant(v, width, o); break;
     case MV_TOOL:
     case MV_BASH: render_tool(v, width, o); break;
@@ -1719,8 +1385,8 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     case MV_SUMMARY: render_summary(v, width, o); break;
     case MV_TTSR: render_ttsr(v, width, o); break;
     case MV_TODO: render_todo_reminder(v, width, o); break;
-    case MV_SKILL: render_skill(v, width, o); break;
     case MV_IRC: render_irc(v, width, o); break;
+    default: break; /* mv_describe() */
     }
     v->cache_seq = ++g_view_seq;
     v->cache_w = width;
@@ -1739,9 +1405,12 @@ static uint64_t mv_version(tui_component_t *c, int width) {
 static tui_node_t *mv_describe(tui_component_t *c) {
     msgview_t *v = (msgview_t *)c;
     tui_node_t *n = NULL;
+    msg_looks_init();
     switch (v->kind) {
     case MV_TOOL:
     case MV_BASH: n = toolcard_describe(v); break;
+    case MV_USER: n = msg_user(v); break;
+    case MV_SKILL: n = msg_skill(v); break;
     default: break;
     }
     if (!n) {
@@ -1813,6 +1482,19 @@ static bool mv_live_card(tui_component_t *c) {
     return v->kind == MV_TOOL && !v->done && !toolcard_concise(v) && !json_get_arr(v->msg, "group");
 }
 
+bool mv_expanded(msgview_t *v) {
+    bool all = g_ui && g_ui->expand_tools;
+    if (v->fold && v->fold_under != all) v->fold = 0; /* the next transcript-wide change supersedes it */
+    return v->fold ? v->fold > 0 : all;
+}
+
+void mv_set_expanded(msgview_t *v, bool on) {
+    v->fold = on ? 1 : -1;
+    v->fold_under = g_ui && g_ui->expand_tools;
+    v->dirty = true;
+    if (g_ui) tui_request_render(g_ui->tui);
+}
+
 msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));
     tui_component_init(&v->base, &MV_VT);
@@ -1829,6 +1511,16 @@ msgview_t *mv_new(mv_kind_t k) {
 void add_view(ui_t *u, msgview_t *v) {
     tui_container_add(u->chat, &v->base);
     tui_request_render(u->tui);
+}
+
+void ui_prompt_sent(ui_t *u, const char *text, int64_t at) {
+    for (size_t i = u->chat->children.n; i-- > 0;) {
+        msgview_t *v = (msgview_t *)u->chat->children.v[i];
+        if (v->base.vt != &MV_VT || v->kind != MV_USER || strcmp(v->text, text) != 0) continue;
+        if (v->at != at) v->dirty = true;
+        v->at = at;
+        return;
+    }
 }
 
 static const char *const TOOL_ACTIVITY_NAMES[] = {"detailed", "concise", "hidden"};
@@ -2234,7 +1926,7 @@ static void banner_render(tui_component_t *c, int width, strvec_t *out) {
     strvec_push(out, line);
     error_block_rows(out, b->message, width, 4, true);
     char *d = fg(TUI_TC_DIM, "Dismissed when you send your next message.");
-    text_rows(out, d, width);
+    msg_text_rows(out, d, width);
     strvec_push(out, line);
     free(d);
     free(line);
@@ -3059,6 +2751,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
             msgview_t *v = mv_new(MV_USER);
             v->text = text;
             v->images = ui_user_images(json_get_arr(m, "content"));
+            v->at = json_d2i(json_get_num(m, "timestamp", 0));
             if (json_get_bool(m, "synthetic", false)) { /* hidden prompts: goal/advisor continuations, rules */
                 tui_component_destroy(&v->base);
                 ui_async_result(u, m);
