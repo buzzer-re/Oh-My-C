@@ -296,6 +296,54 @@ static void view_clear(tc_view_t *v) {
     json_free(v->term);
 }
 
+/* ---------- untrusted text ---------- */
+
+/* a control character other than a tab or line break anywhere in the strings of `v` */
+static bool has_control(const json_t *v) {
+    const json_t *x;
+    const char *k;
+    json_t *m;
+    if (json_is_str(v))
+        for (const unsigned char *p = (const unsigned char *)v->u.str.s; *p; p++)
+            if ((*p < 0x20 && *p != '\n' && *p != '\t') || *p == 0x7f) return true;
+    json_arr_foreach(v, i, x) if (has_control(x)) return true;
+    json_obj_foreach(v, i, k, m) if (has_control(m)) return true;
+    return false;
+}
+
+static json_t *without_control(const json_t *v) {
+    const json_t *x;
+    const char *k;
+    json_t *m;
+    if (json_is_str(v)) return json_str_own(pt_sanitize(v->u.str.s));
+    if (json_is_arr(v)) {
+        json_t *a = json_arr();
+        json_arr_foreach(v, i, x) json_push(a, without_control(x));
+        return a;
+    }
+    if (!json_is_obj(v)) return json_clone(v);
+    json_t *o = json_obj();
+    json_obj_foreach(v, i, k, m) json_set(o, k, without_control(m));
+    return o;
+}
+
+/* Models and tools write what a card shows: no prop but the text of an `ansi` reaches a Tern terminal with an escape sequence,
+ * whatever a presenter passed on. `term` never leaves omc. */
+static void make_plain(tui_node_t *n) {
+    const json_t *props = tui_node_props(n);
+    bool ansi = !strcmp(tui_node_kind(n), "ansi");
+    for (size_t i = 0; json_is_obj(props) && i < props->u.obj.n; i++) {
+        const char *k = props->u.obj.keys[i];
+        if (!strcmp(k, "term") || (ansi && !strcmp(k, "text")) || !has_control(props->u.obj.vals[i])) continue;
+        json_t *clean = without_control(props->u.obj.vals[i]);
+        char *key = xstrdup(k);
+        tui_node_set(n, key, clean);
+        free(key);
+        props = tui_node_props(n);
+    }
+    for (size_t i = 0; i < tui_node_count(n); i++) make_plain(tui_node_at(n, i));
+}
+
 tui_node_t *tc_describe(const tc_call_t *c) {
     const tc_presenter_t *p = tc_presenter_of(c);
     if (!p && !c->concise) return NULL;
@@ -314,6 +362,7 @@ tui_node_t *tc_describe(const tc_call_t *c) {
     for (size_t i = 0; i < v.body.n; i++) tui_node_add(n, v.body.v[i]);
     v.body.n = 0;
     view_clear(&v);
+    make_plain(n);
     return n;
 }
 
@@ -372,6 +421,7 @@ tui_node_t *tc_describe_command(const tc_call_t *c) {
     for (size_t i = 0; i < v.body.n; i++) tui_node_add(col, v.body.v[i]);
     v.body.n = 0;
     view_clear(&v);
+    make_plain(col);
     return col;
 }
 

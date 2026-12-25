@@ -353,6 +353,7 @@ static void lsp_head(const json_t *a, const char *new_name, tc_view_t *v) {
     char *title = action_title(json_get_str(a, "action"));
     const char *file = json_get_str(a, "file"), *symbol = json_get_str(a, "symbol");
     tc_head_str(v, "title", title);
+    json_set(tc_view_head(v), "meta", json_arr());
     if (file && *file) {
         char *line = arg_text(json_get(a, "line")), *target = line ? xasprintf("%s:%s", file, line) : xstrdup(file), *href = tc_abs_href(file);
         tc_head_str(v, "target", target);
@@ -465,9 +466,7 @@ static bool lsp_present(const tc_call_t *c, tc_view_t *v) {
     if (c->is_error) {
         const char *message = *text ? text : "Unknown error";
         char *first = xasprintf("\xe2\x80\x94 %.*s", (int)strcspn(message, "\n"), message);
-        json_t *head = tc_view_head(v), *meta = json_get_arr(head, "meta");
-        if (!meta) json_set(head, "meta", meta = json_arr());
-        json_push(meta, tc_spans(first, "muted"));
+        json_push(json_get_arr(tc_view_head(v), "meta"), tc_spans(first, "muted"));
         if (strchr(message, '\n')) tc_view_add(v, tc_spans_role("omp.tool.error", tc_spans(message, "error"), "word"));
         v->tone = "error";
         json_set_str(term, "message", message);
