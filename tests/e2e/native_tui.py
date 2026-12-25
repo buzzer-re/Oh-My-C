@@ -256,6 +256,40 @@ def concise():
 
 
 @case
+def resumed():
+    """every fold of a resumed session: it stays as clicked until the whole transcript is folded or opened, a thought beyond that"""
+    here = os.path.dirname(HERE)
+    session = os.path.join(SCRATCH, "resumed.jsonl")
+    work = os.path.join(SCRATCH, "resumed", "work")
+    os.makedirs(work, exist_ok=True)
+    with open(os.path.join(here, "fixtures/tsp/resumed.session.json")) as f: spec = json.load(f)
+    picture = {"type": "image", "mimeType": "image/png", "data": __import__("base64").b64encode(png(32, 16)).decode()}
+    spec.append({"entry": {"type": "message", "message": {"role": "user", "timestamp": 1793534400000,
+                                                          "content": [{"type": "text", "text": "see [Image #1, 32x16]"}, picture]}}})
+    with open(session + ".spec", "w") as f: json.dump(spec, f)
+    subprocess.run([sys.executable, "-I", os.path.join(here, "tui/mksession.py"), session + ".spec", work, session], check=True)
+    r = Run("resumed", "--resume", session)
+    r.do({"wait": {"surface": True, "node": {"role": "omp.compaction"}, "idle": 0.6}})
+    nodes = r.t.live().doc.nodes
+    inside = lambda n: n["id"].startswith("main/")
+    folds = lambda want: [n["id"] for n in nodes.values() if inside(n) and n["p"].get("collapsible") and n["p"].get("role") in FOLDS and bool(n["p"].get("collapsed")) == want]
+    FOLDS = ("omp.thinking", "omp.hook", "omp.skill.prompt", "omp.branch", "omp.compaction")
+    shut = folds(True)
+    r.expect({nodes[i]["p"]["role"] for i in shut} == set(FOLDS), "folded: %s" % [nodes[i]["p"]["role"] for i in shut])
+    for i in shut: r.do({"event": {"ev": "toggle", "collapsed": False, "id": i}}, {"sleep": 0.1})
+    r.say("say:more", "more")
+    r.expect(not r.t.errors, "%s" % r.t.errors[:2])
+    r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.6}})
+    r.expect(not folds(True), "still folded: %s" % folds(True))
+    r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.6}})
+    left = folds(False)
+    r.expect(folds(True) and [nodes[i]["p"]["role"] for i in left] == ["omp.thinking"], "still open: %s" % left)
+    images = [n for n in nodes.values() if n["k"] == "image" and "blob" in n["p"]]
+    r.expect([(n["p"]["w"], n["p"]["h"]) for n in images] == [(32, 16)], "the prompt's thumbnail: %s" % images)
+    r.quit()
+
+
+@case
 def reports():
     """the release notes of an upgrade, the debug tools' output, a finished background task"""
     r = Run("reports", marker="18.13.0")

@@ -158,7 +158,7 @@ surface inline title=omp role=omp.session
         md omp.btw.aside.answer {"text":"Please use **B**"}
       section omp.branch {"collapsed":true,"collapsible":true,"head":[{"s":"muted","t":"Branch summarized"}]}
         md {"text":"**Branch summary**\n\nTried **A**, went back."}
-      section omp.compaction {"collapsed":true,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"7.9K tokens"},{"s":"warning icon","t":""}]}
+      section omp.compaction {"collapsed":true,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"<n> tokens"},{"s":"warning icon","t":""}]}
         text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
         row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
           icon {"aria":"Warning","name":"warning","tone":"warning"}
@@ -364,7 +364,7 @@ surface inline title=omp role=omp.session
         md omp.btw.aside.answer {"text":"Please use **B**"}
       section omp.branch {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"Branch summarized"}]}
         md {"text":"**Branch summary**\n\nTried **A**, went back."}
-      section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"7.9K tokens"},{"s":"warning icon","t":""}]}
+      section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"<n> tokens"},{"s":"warning icon","t":""}]}
         text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
         row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
           icon {"aria":"Warning","name":"warning","tone":"warning"}
@@ -570,7 +570,7 @@ surface inline title=omp role=omp.session
         md omp.btw.aside.answer {"text":"Please use **B**"}
       section omp.branch {"collapsed":false,"collapsible":true,"head":[{"s":"muted","t":"Branch summarized"}]}
         md {"text":"**Branch summary**\n\nTried **A**, went back."}
-      section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"7.9K tokens"},{"s":"warning icon","t":""}]}
+      section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 123K"},{"s":"dim","t":" → "},{"s":"muted mono","t":"<n> tokens"},{"s":"warning icon","t":""}]}
         text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
         row omp.notice.warning {"align":"start","gap":"sm","tone":"warning"}
           icon {"aria":"Warning","name":"warning","tone":"warning"}
