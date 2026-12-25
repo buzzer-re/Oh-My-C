@@ -63,11 +63,9 @@ void ui_working_stop(ui_t *u) {
 }
 
 void ui_working_set_message(ui_t *u, const char *message) {
-    if (message && !*message) message = NULL;
-    if (str_eq(message, u->dock.message) || (!message && !u->dock.message)) return;
     free(u->dock.message);
-    u->dock.message = message ? xstrdup(message) : NULL;
-    tui_request_render(u->tui);
+    u->dock.message = message && *message ? xstrdup(message) : NULL;
+    tui_request_render(u->tui); /* also for the same label: a wait on jobs moves their clocks with it */
 }
 
 /* compactionLabel(method, "running"): `<glyph> Server compacting` (owned) */
