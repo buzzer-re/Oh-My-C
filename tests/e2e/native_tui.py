@@ -84,7 +84,10 @@ class Run:
                  "node": {"k": "editor"}}, {"sleep": 0.15})
 
     def say(self, text, shows, **more):
-        self.do({"paste": text}, {"wait": {"text": text.split("\n")[0][:20]}}, {"key": "enter"}, {"wait": dict({"text": shows, "idle": 0.7}, **more), "timeout": 30})
+        self.do({"paste": text}, {"wait": {"text": text.split("\n")[0][:20]}}, {"key": "enter"})
+        if text[0] != "/":  # a running turn sends nothing: quiet is not done
+            self.do({"wait": {"node": {"k": "editor", "text": ""}}}, {"wait": {"no_node": {"role": "omp.composer.stop"}}, "timeout": 30})
+        self.do({"wait": dict({"text": shows, "idle": 0.7}, **more), "timeout": 30})
 
     def text(self):
         """what went to the grid, without escape sequences"""
@@ -287,7 +290,11 @@ def composer_traffic():
     for c in typed[:20]: r.t.step({"keys": c})
     r.t.step({"event": {"ev": "edit", "from": 0, "to": 4, "text": "SAY:", "cursor": 31, "len": 31}, "node": FIELD})
     for c in typed[20:]: r.t.step({"keys": c})
-    r.do({"sleep": 0.3}, {"ack": True}, {"wait": {"node": dict(FIELD, text="SAY:traffic" + typed, cursor=37)}})
+    r.do({"sleep": 0.3})
+    # what echoes input may go out ahead of the acknowledgements, up to two frames
+    r.expect(len([w for w in r.t.warnings if "without a credit" in w["msg"]]) <= 2, "%s" % r.t.warnings)
+    r.t.warnings = [w for w in r.t.warnings if "without a credit" not in w["msg"]]
+    r.do({"ack": True}, {"wait": {"node": dict(FIELD, text="SAY:traffic" + typed, cursor=37)}})
     # an edit of a text the draft no longer is does nothing
     r.do({"event": {"ev": "edit", "from": 0, "to": 5, "text": "", "cursor": 0, "len": 5}, "node": FIELD}, {"sleep": 0.3})
     r.expect(r.draft() == "SAY:traffic" + typed, "a stale edit was taken: %r" % r.draft())
