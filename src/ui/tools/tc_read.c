@@ -715,6 +715,7 @@ static tui_node_t *concise_node(const tc_call_t *c) {
 }
 
 tui_node_t *tc_describe_reads(const tc_call_t *calls, size_t n) {
+    tc_presenter_for(NULL); /* registers the look: a group may be the first card there is */
     size_t concise = 0;
     for (size_t i = 0; i < n; i++) concise += calls[i].concise != NULL;
     if (!concise) return group_node(calls, n);
