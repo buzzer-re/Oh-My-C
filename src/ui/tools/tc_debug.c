@@ -111,7 +111,6 @@ static bool debug_present(const tc_call_t *c, tc_view_t *v) {
     char *text = tc_result_text(c->content), *output = tc_trim_end(text);
     const json_t *snap = json_get_obj(c->details, "snapshot");
     json_t *facts = snap ? session_facts(snap) : NULL;
-    if (json_len(c->content)) json_set(term, "output", json_str_own(tc_text_of(c->content)));
     if (c->is_error) {
         char *t = str_trim(output);
         v->tone = "error";
@@ -131,9 +130,9 @@ static bool debug_present(const tc_call_t *c, tc_view_t *v) {
             tui_node_set(kv, "items", items);
             tc_view_add(v, kv);
         }
-        if (*output) tc_view_add(v, tc_text_node("ansi", output));
-        else tc_view_add(v, tc_spans_node(tc_spans("No output", "muted"), "word"));
+        tc_view_add(v, *output ? tc_text_node("ansi", output) : tc_spans_node(tc_spans("No output", "muted"), "word"));
     }
+    tc_term_text(v, v->body.v[v->body.n - 1], json_len(c->content) ? tc_text_of(c->content) : NULL);
     if (facts) json_set(term, "session", facts);
     free(output), free(text);
     return true;
@@ -163,7 +162,9 @@ static void debug_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
         ns++;
     }
     strvec_t all = {0}, *lines = &secs[ns].lines;
-    const char *output = tc_term_str(&p, "output");
+    /* the output is the last node, below the session's facts */
+    const char *output = tc_term_str(&p, "text");
+    if (!output && !tc_term_flag(&p, "empty")) output = pt_keep(cx, tc_node_plain(tc_look_at(n, tc_look_count(n) - 1)));
     secs[ns++].label = pt_fg(cx, TUI_TC_TOOL_TITLE, "Output");
     tc_split_lines(output ? pt_tabs(cx, output) : "No output", &all);
     size_t shown = MIN(all.n, (size_t)(p.expanded ? EXPANDED_LINES : COLLAPSED_LINES));

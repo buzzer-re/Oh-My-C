@@ -35,6 +35,9 @@ void tc_set_copy(json_t *o, const char *key, const json_t *v); /* a copy of `v`,
 char *tc_abs_href(const char *path);                         /* fileHref: the `file:` URI of an absolute path, else NULL */
 /* FileRow (`omp.tool.file`): the file's icon and path, a count badge titled `title` */
 tui_node_t *tc_file_row(const char *key, const char *path, int64_t count, const char *title);
+/* what a look draws in place of the text of `n`, the body's node: kept in `term.text` only when `text` (owned, NULL: nothing) is
+ * not what the node says, so a long output is not held twice */
+void tc_term_text(tc_view_t *v, const tui_node_t *n, char *text);
 json_t *tc_lines_json(const strvec_t *lines);                /* an array of strings */
 
 /* A message from another agent as a card (`omp.irc.incoming`). `ts`: when it was sent, 0 unknown; a terminal shows `age`, the text
@@ -63,5 +66,6 @@ bool tc_term_flag(const tc_facts_t *p, const char *key);
 char *tc_node_plain(const tui_node_t *n); /* nodePlain: the characters of a `text`, `md` or `code` node */
 const char *tc_span_at(const json_t *spans, size_t i); /* the text of span `i` of a text value, "" past its end */
 void tc_json_lines(const json_t *arr, strvec_t *out);  /* the strings of an array */
+char *tc_body_text(const tc_facts_t *p);               /* what tc_term_text() was given: `term.text`, else the first node's text */
 
 #endif

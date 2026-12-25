@@ -110,24 +110,30 @@ static void wait_text(tc_view_t *v, const char *text, bool branch) {
 
 /* a result that is text: Markdown, an error, or nothing; `lines` (owned) is what the terminal lists, NULL: nothing */
 static void text_result(tc_view_t *v, const char *raw, char *lines, bool failed) {
-    json_t *term = tc_view_term(v);
     char *text = str_trim(raw);
-    json_set_bool(term, "result", true);
+    tui_node_t *n;
+    json_set_bool(tc_view_term(v), "result", true);
     if (failed) {
         const char *message = *text ? text : "request failed";
         v->tone = "error";
-        tc_view_add(v, tc_spans_role("omp.tool.error", tc_spans(message, "error"), "word"));
+        n = tc_spans_role("omp.tool.error", tc_spans(message, "error"), "word");
     } else if (*text) {
         char *t = tc_replace_tabs(text);
         v->preview = tc_preview_lines(COLLAPSED_LINES);
-        tc_view_add(v, tc_text_node("md", t));
+        n = tc_text_node("md", t);
         free(t);
     } else {
         v->tone = "warning";
-        tc_view_add(v, tc_spans_node(tc_spans("no output", "muted"), "word"));
+        n = tc_spans_node(tc_spans("no output", "muted"), "word");
     }
-    tc_set_str(term, "text", lines);
-    free(lines), free(text);
+    if (lines) {
+        char *t = tc_replace_tabs(lines);
+        free(lines);
+        lines = t;
+    }
+    tc_term_text(v, n, lines);
+    tc_view_add(v, n);
+    free(text);
 }
 
 /* a run as the terminal draws it: {id, name, jobs: [{name, state, duration, summary, steps}]} */
@@ -523,8 +529,9 @@ static void gitlab_watch(const tc_call_t *c, tc_view_t *v, const json_t *w, cons
         char *raw = tc_result_text(c->content), *text = display_text(raw), *summary = str_trim(text), *lines = output_lines(text);
         if (!v->tone) v->tone = "warning";
         v->preview = tc_preview_lines(COLLAPSED_LINES);
-        tc_view_add(v, tc_spans_node(tc_spans(*summary ? summary : "No pipelines found.", c->is_error ? "error" : "muted"), "word"));
-        if (*lines) json_set_str(term, "text", lines);
+        tui_node_t *n = tc_spans_node(tc_spans(*summary ? summary : "No pipelines found.", c->is_error ? "error" : "muted"), "word");
+        tc_term_text(v, n, *lines ? xstrdup(lines) : NULL);
+        tc_view_add(v, n);
         free(lines), free(summary), free(text), free(raw);
         return;
     }
@@ -667,7 +674,7 @@ static void call_paint(const tc_facts_t *p, const char *head, tui_block_t *out) 
 
 static void forge_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
     tc_facts_t p = tc_facts(n, cx);
-    const char *subject = tc_term_str(&p, "subject"), *text = tc_term_str(&p, "text"), *tone = tc_look_str(n, "tone");
+    const char *subject = tc_term_str(&p, "subject"), *tone = tc_look_str(n, "tone");
     const json_t *runs = tc_look_term(n, "runs"), *logs = tc_look_term(n, "failedLogs"), *r, *job;
     bool failed = str_eq(tone, "error"), result = tc_term_flag(&p, "result");
     const char *title = pt_fg(cx, failed && !p.active ? TUI_TC_ERROR : TUI_TC_ACCENT, tc_term_str(&p, "title")), *glyph;
@@ -697,8 +704,9 @@ static void forge_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
             log_lines(&p, logs, inner, &secs[ns++].lines);
         }
     } else {
-        char *none = !text && tc_look_count(n) ? tc_node_plain(tc_look_at(n, 0)) : NULL;
+        char *text = tc_body_text(&p), *none = !text && tc_look_count(n) ? tc_node_plain(tc_look_at(n, 0)) : NULL;
         if (text) tc_split_lines(text, &lines);
+        free(text);
         if (lines.n <= 1 && !subject) {
             tc_push_wrapped(&out->rows, head, p.width);
             tc_push_wrapped(&out->rows, lines.n ? pt_fg(cx, TUI_TC_MUTED, pt_tabs(cx, lines.v[0])) : pt_fg(cx, TUI_TC_DIM, none ? none : ""), p.width);

@@ -65,6 +65,14 @@ void tc_set_copy(json_t *o, const char *key, const json_t *v) {
     if (v) json_set(o, key, json_clone(v));
 }
 
+void tc_term_text(tc_view_t *v, const tui_node_t *n, char *text) {
+    char *own = tc_node_plain(n);
+    if (!text) json_set_bool(tc_view_term(v), "empty", true);
+    else if (strcmp(own, text) != 0) json_set_str(tc_view_term(v), "text", text);
+    free(own);
+    free(text);
+}
+
 json_t *tc_lines_json(const strvec_t *lines) {
     json_t *a = json_arr();
     for (size_t i = 0; i < lines->n; i++) json_push_str(a, lines->v[i]);
@@ -136,6 +144,12 @@ void tc_json_lines(const json_t *arr, strvec_t *out) {
 char *tc_node_plain(const tui_node_t *n) {
     const json_t *spans = pt_prop(n, "spans");
     return tc_plain_text(spans ? spans : pt_prop(n, "text"));
+}
+
+char *tc_body_text(const tc_facts_t *p) {
+    const char *own = tc_term_str(p, "text");
+    if (own) return xstrdup(own);
+    return tc_term_flag(p, "empty") || !tc_look_count(p->node) ? NULL : tc_node_plain(tc_look_at(p->node, 0));
 }
 
 const char *tc_span_at(const json_t *spans, size_t i) {
