@@ -56,7 +56,7 @@ YML
     [ -n "${TSPD_CONFIG:-}" ] && printf '%b\n' "$TSPD_CONFIG" >> "$R/agent/config.yml"
     local var=PI_CODING_AGENT_DIR; [ "$2" = omc ] && var=OMC_CODING_AGENT_DIR
     # shellcheck disable=SC2086 # TSPD_ARGS is a word list
-    (cd "$R/work" && env -u LM_STUDIO_BASE_URL HOME="$R/home" "$var=$R/agent" MOCK_KEY=x TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \
+    (cd "$R/work" && env -u LM_STUDIO_BASE_URL HOME="$R/home" "$var=$R/agent" MOCK_KEY=x SHELL=/bin/bash TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \
         OMC_NO_UPDATE_CHECK=1 PI_NO_DESKTOP_NOTIFY=1 timeout 240 python3 -I "$ROOT/tests/e2e/mock_tern.py" --tern-env --cols "${size%x*}" \
         --rows "${size#*x}" --timeout 200 ${TSPD_ARGS:-} --script "$script" --dump "$D/$1.json" -- "$3" </dev/null) >"$D/$1.log" 2>&1
     rc=$?

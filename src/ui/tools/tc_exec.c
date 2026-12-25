@@ -143,7 +143,7 @@ static void paint_exec(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
     bool python = str_eq(pt_str(n, "name"), "eval"), expanded = tc_look_expanded(n);
     tui_tc_t key = pt_term(n, "excluded") ? TUI_TC_DIM : python ? TUI_TC_PYTHON_MODE : TUI_TC_BASH_MODE;
     int width = tui_paint_width(cx), pad = tui_padding_x(1), inner = MAX(1, width - 2 * pad); /* tui.tight (omp dd598b052d) */
-    const tui_node_t *input = tc_look_find(n, "input"), *output = tc_look_find(n, "output");
+    const tui_node_t *run = tui_node_at(n, 0), *input = tc_look_find(run, "input"), *output = tc_look_find(run, "output");
     strvec_t rows = {0};
     prompt_rows(cx, key, python, tc_look_text(input), inner, &rows);
     size_t hidden = output ? output_rows(cx, tc_look_text(output), expanded, inner, &rows) : 0;

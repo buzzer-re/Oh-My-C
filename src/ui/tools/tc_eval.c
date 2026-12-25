@@ -1,19 +1,174 @@
-/* tc_eval.c - eval card (port of omp tools/eval.ts and render/code-cell.ts): one framed code cell per cell
- * (language icon, status, [i/n], title, duration; highlighted code with a viewport tail window; Output
- * section with a tail preview). Not ported: status events (agent/mcp progress rows), json/markdown views,
- * and the display re-indenter (eval-format) that normalizes oddly indented model code. */
-#include "ui/tools/tc.h"
+/* tc_eval.c - `eval`: notebook cells run in a kernel (omp ui/tools/eval.tsx, ui/styles/tools/eval.ts and code-cell.ts). Each cell
+ * is one run box; the terminal frames each as a code cell. Not ported: status events (helper calls, agent and mcp progress
+ * rows), json/table/markdown views, and the display re-indenter (eval-format) that normalizes oddly indented model code. */
+#include "ui/tools/tc_view.h"
+
+#include <math.h>
 
 #include "tui/ansi.h"
 #include "tui/color.h"
+#include "tui/term/painters.h"
+#include "ui/tools/tc_run.h"
+
+#define OUTPUT_ROWS 10 /* rows of a collapsed output (DEFAULT_PREVIEW_LINES) */
+
+/* ---------- presenter ---------- */
+
+static const char *lang_of(const json_t *cell) { return str_eq(json_get_str(cell, "language"), "js") ? "js" : "python"; }
+
+static bool has_text(const char *s) { return s && s[strspn(s, " \t\r\n\v\f")]; }
+
+/* the head: a single cell's title (else "Eval"), a badge per language, `background`, the cell count */
+static void eval_head(tc_view_t *v, const json_t *const *cells, size_t n, const json_t *details) {
+    json_t *badges = json_arr();
+    char *title = n == 1 && json_get_str(cells[0], "title") ? str_trim(json_get_str(cells[0], "title")) : xstrdup("");
+    tc_head_str(v, "title", *title ? title : "Eval");
+    free(title);
+    for (size_t i = 0; i < n; i++) {
+        bool known = false;
+        for (size_t k = 0; k < i; k++) known |= str_eq(lang_of(cells[k]), lang_of(cells[i]));
+        if (known) continue;
+        json_t *b = json_obj();
+        json_set_str(b, "text", lang_of(cells[i]));
+        json_push(badges, b);
+    }
+    const json_t *job = json_get_obj(details, "async");
+    if (str_eq(json_get_str(job, "state"), "running")) {
+        json_t *b = json_obj();
+        json_set_str(b, "text", "background");
+        json_set(b, "title", json_str_own(xasprintf("Backgrounded as job %s", json_get_str(job, "jobId"))));
+        json_push(badges, b);
+    }
+    if (json_len(badges)) json_set(tc_view_head(v), "badges", badges);
+    else json_free(badges);
+    if (n > 1) {
+        char *count = xasprintf("%zu cells", n);
+        tc_head_meta(v, count);
+        free(count);
+    }
+    v->preview = json_str("children");
+}
+
+/* one cell's box without its foot, and its facts for the look */
+static tui_node_t *cell_box(tc_view_t *v, const json_t *cell, size_t i, size_t n, const char *output, tc_run_state_t state) {
+    char key[32];
+    const char *title = json_get_str(cell, "title"), *code = json_get_str(cell, "code");
+    json_t *facts = json_obj(), *cells = json_get_arr(tc_view_term(v), "cells");
+    if (!cells) json_set(tc_view_term(v), "cells", cells = json_arr());
+    json_push(cells, facts);
+    if (title) json_set_str(facts, "title", title);
+    snprintf(key, sizeof key, "cell-%zu", i);
+    tui_node_t *box = tc_run_box(key, state);
+    if (n > 1) {
+        json_t *spans = json_arr();
+        char *at = xasprintf("%zu/%zu", i + 1, n), *t = title ? str_trim(title) : xstrdup(""), *named = xasprintf(" %s", t);
+        json_push(spans, tc_span(at, "muted"));
+        if (*t) json_push(spans, tc_span(named, "toolTitle"));
+        tui_node_t *caption = tc_spans_node(spans, NULL);
+        tui_node_set_key(caption, "caption");
+        tui_node_set_str(caption, "role", "omp.run.caption");
+        tui_node_add(box, caption);
+        free(named);
+        free(t);
+        free(at);
+    }
+    if (has_text(code)) tui_node_add(box, tc_run_input(code, "omp.tool.eval.input", str_eq(lang_of(cell), "js") ? "javascript" : "python", false));
+    else if (code && *code) json_set_str(facts, "code", code);
+    if (has_text(output)) tui_node_add(box, tc_run_output(output, "omp.tool.eval.output", OUTPUT_ROWS, "output"));
+    else if (output && *output) json_set_str(facts, "output", output);
+    tc_view_add(v, box);
+    return box;
+}
+
+/* the call's cells: `cells`, else the arguments as one */
+static size_t arg_cells(const json_t *args, const json_t ***out) {
+    const json_t *arr = json_get_arr(args, "cells"), *cell;
+    VEC(const json_t *) cells = {0};
+    json_arr_foreach(arr, i, cell) if (json_is_obj(cell)) vec_push(&cells, cell);
+    if (!arr && json_get_str(args, "code")) vec_push(&cells, args);
+    *out = cells.v;
+    return cells.n;
+}
+
+static void set_facts(const json_t *d, tc_run_foot_t *foot) {
+    if (json_get_str(d, "notice")) strvec_push(&foot->facts, json_get_str(d, "notice"));
+    foot->meta = json_get_obj(d, "meta");
+}
+
+static tc_run_state_t cell_state(const char *status) {
+    return str_eq(status, "running") || str_eq(status, "pending") ? TC_RUN_RUNNING : str_eq(status, "error") ? TC_RUN_FAILED : TC_RUN_DONE;
+}
+
+/* a result that says how each cell went */
+static void present_cells(const tc_call_t *c, tc_view_t *v, const json_t *cells) {
+    size_t n = json_len(cells), last = n;
+    const json_t *const *list = (const json_t *const *)cells->u.arr.items, *cell;
+    int64_t earlier = 0;
+    json_arr_foreach(cells, i, cell) if (!str_eq(json_get_str(cell, "status"), "pending")) last = i;
+    json_arr_foreach(cells, i, cell) {
+        const char *status = json_get_str(cell, "status") ? json_get_str(cell, "status") : "complete";
+        tc_run_state_t state = cell_state(status);
+        tui_node_t *box = cell_box(v, cell, i, n, json_get_str(cell, "output"), state);
+        json_t *facts = json_at(json_get_arr(v->term, "cells"), i);
+        json_set_str(facts, "status", status);
+        int64_t took = json_get(cell, "durationMs") ? json_get_int(cell, "durationMs", 0) : -1;
+        if (took >= 0) json_set_int(facts, "durationMs", took);
+        if (!str_eq(status, "pending")) {
+            tc_run_foot_t foot = {.state = state, .exit_code = json_get_int(cell, "exitCode", 0), .elapsed_ms = took};
+            if (state == TC_RUN_RUNNING) foot.elapsed_ms = c->elapsed_ms < 0 ? -1 : MAX(0, c->elapsed_ms - earlier);
+            if (i == last) set_facts(c->details, &foot);
+            tui_node_add(box, tc_run_foot(&foot));
+        }
+        earlier += MAX(0, took);
+    }
+    eval_head(v, list, n, c->details);
+}
+
+static bool eval_present(const tc_call_t *c, tc_view_t *v) {
+    const json_t *d = c->details, *results = json_get_arr(d, "cells"), **cells;
+    json_t *term = tc_view_term(v);
+    if (c->has_result) {
+        const json_t *job = json_get_obj(d, "async");
+        if (json_get_str(d, "notice")) json_set_str(term, "notice", json_get_str(d, "notice"));
+        if (str_eq(json_get_str(job, "state"), "running")) json_set_str(term, "jobId", json_get_str(job, "jobId") ? json_get_str(job, "jobId") : "");
+        json_set_str(term, "phase", json_len(results) ? "cells" : "output");
+        if (json_len(results)) {
+            present_cells(c, v, results);
+            return true;
+        }
+    }
+    size_t n = arg_cells(c->args, &cells);
+    if (!c->has_result) {
+        for (size_t i = 0; i < n; i++) {
+            tui_node_t *box = cell_box(v, cells[i], i, n, NULL, TC_RUN_RUNNING);
+            if (i == 0 && c->exec_started)
+                tui_node_add(box, tc_run_foot(&(tc_run_foot_t){.state = c->sealed ? TC_RUN_CANCELLED : TC_RUN_RUNNING, .elapsed_ms = c->elapsed_ms}));
+        }
+    } else { /* the call's output belongs to its last cell */
+        json_t *blank = n ? NULL : json_obj();
+        tc_run_foot_t foot = {.state = c->partial ? TC_RUN_RUNNING : c->is_error ? TC_RUN_FAILED : TC_RUN_DONE,
+                              .elapsed_ms = c->partial ? c->elapsed_ms : c->has_took ? c->took_ms : -1};
+        char *raw = tc_text_of(c->content), *output = tc_trim_end(raw);
+        for (size_t i = 0; i + 1 < n; i++) cell_box(v, cells[i], i, n, NULL, TC_RUN_DONE);
+        tui_node_t *box = cell_box(v, n ? cells[n - 1] : blank, n ? n - 1 : 0, n, output, foot.state);
+        set_facts(d, &foot);
+        tui_node_add(box, tc_run_foot(&foot));
+        json_free(blank);
+        free(output);
+        free(raw);
+    }
+    eval_head(v, cells, n, d);
+    free(cells);
+    return true;
+}
+
+/* ---------- look ---------- */
 
 typedef struct {
     const char *code, *title, *output;
     const char *status; /* pending running complete error */
     int64_t duration;   /* < 0: none */
-    bool error_output;
 } cell_t;
-typedef VEC(cell_t) cells_t;
 
 static char *py_icon(void) {
     const char *icon = tc_lang_icon("python");
@@ -128,121 +283,73 @@ static void cell_output(const char *output, bool err, bool expanded, int preview
     strvec_free(&lines);
 }
 
-static int window_rows(const tc_call_t *c) { return tc_preview_window_rows(c->term_rows); }
-
-static void arg_cells(const json_t *a, cells_t *cells) {
-    const json_t *arr = json_get_arr(a, "cells");
-    if (arr) {
-        json_t *x;
-        json_arr_foreach(arr, i, x) {
-            if (!json_is_obj(x)) continue;
-            cell_t cl = {.code = json_get_str(x, "code") ? json_get_str(x, "code") : "", .title = json_get_str(x, "title"),
-                         .duration = -1};
-            vec_push(cells, cl);
-        }
-    } else if (json_get_str(a, "code")) {
-        cell_t cl = {.code = json_get_str(a, "code"), .title = json_get_str(a, "title"), .duration = -1};
-        vec_push(cells, cl);
-    }
+static cell_t cell_of(const tui_node_t *n, size_t i) {
+    const tui_node_t *box = tc_look_at(n, i), *input = tc_look_find(box, "input"), *output = tc_look_find(box, "output");
+    const json_t *facts = json_at(tc_look_term(n, "cells"), i);
+    return (cell_t){.code = input ? tc_look_text(input) : json_get_str(facts, "code") ? json_get_str(facts, "code") : "",
+                    .title = json_get_str(facts, "title"),
+                    .output = output ? tc_look_text(output) : json_get_str(facts, "output"),
+                    .status = json_get_str(facts, "status"),
+                    .duration = json_get_int(facts, "durationMs", -1)};
 }
 
-void tc_eval(const tc_call_t *c, int width, strvec_t *out) {
-    int wr = window_rows(c);
-    if (!c->has_result) {
-        cells_t cells = {0};
-        arg_cells(c->args, &cells);
-        if (!cells.n) {
-            char *p = tc_fg(TUI_TC_ACCENT, ">>>");
-            char *t = xasprintf("\x1b[1m%s \xe2\x80\xa6\x1b[22m", p);
-            char *r = tc_fg(TUI_TC_TOOL_TITLE, t);
-            tc_push_wrapped(out, r, width);
-            free(r);
-            free(t);
-            free(p);
-            return;
-        }
-        for (size_t i = 0; i < cells.n; i++) {
-            cells.v[i].status = c->spinner >= 0 ? "running" : "pending";
-            code_cell(&cells.v[i], (int)i, (int)cells.n, c->spinner, c->expanded, wr, width, NULL, out);
-            if (i + 1 < cells.n) strvec_push(out, "");
-        }
-        vec_free(&cells);
+/* the text of a result without per-cell details, its tail while collapsed */
+static void output_rows(tui_paint_t *cx, const char *text, bool expanded, int preview, strvec_t *out) {
+    int width = tui_paint_width(cx);
+    strvec_t lines = {0}, rows = {0};
+    tc_split_lines(text, &lines);
+    if (!expanded) strvec_push(&rows, "");
+    for (size_t i = 0; i < lines.n; i++) tc_push_wrapped(&rows, pt_fg(cx, TUI_TC_TOOL_OUTPUT, lines.v[i]), width);
+    size_t skipped = !expanded && rows.n > (size_t)preview ? rows.n - (size_t)preview : 0;
+    if (skipped) {
+        char *k = tc_expand_key();
+        const char *t = pt_fmt(cx, PT_ELLIPSIS " (%zu earlier lines, showing %zu of %zu) (%s to expand)", skipped, rows.n - skipped, rows.n, k);
+        free(k);
+        strvec_push(out, "");
+        strvec_push(out, pt_cut(cx, pt_fg(cx, TUI_TC_DIM, t), width, NULL));
+    }
+    for (size_t i = skipped; i < rows.n; i++) strvec_push(out, rows.v[i]);
+    strvec_free(&rows);
+    strvec_free(&lines);
+}
+
+static void note_row(tui_paint_t *cx, const char *before, const json_t *note, strvec_t *out) {
+    if (note)
+        strvec_push(out, pt_fg(cx, TUI_TC_DIM, pt_fmt(cx, "%s%s%s%s", tc_sym("format.bracketLeft"), before, json_sv(note), tc_sym("format.bracketRight"))));
+}
+
+static void paint_eval(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
+    int width = tui_paint_width(cx), window = tc_look_window(), preview = MIN(OUTPUT_ROWS, window), spinner = tc_look_spinner(n, cx);
+    bool expanded = tc_look_expanded(n);
+    const char *phase = json_sv(tc_look_term(n, "phase"));
+    size_t count = json_len(tc_look_term(n, "cells"));
+    if (!phase && !count) { /* no code yet */
+        char *bold = xasprintf("\x1b[1m%s " PT_ELLIPSIS "\x1b[22m", pt_fg(cx, TUI_TC_ACCENT, ">>>"));
+        tc_push_wrapped(&out->rows, pt_fg(cx, TUI_TC_TOOL_TITLE, bold), width);
+        free(bold);
         return;
     }
-    const json_t *d = c->details;
-    const json_t *rc = json_get_arr(d, "cells");
-    int preview = MIN(10, wr);
-    const json_t *as = json_get_obj(d, "async");
-    char *async_line = NULL;
-    if (str_eq(json_get_str(as, "state"), "running")) {
-        char *t = xasprintf("%sBackgrounded: %s%s", tc_sym("format.bracketLeft"), json_get_str(as, "jobId") ? json_get_str(as, "jobId") : "",
-                            tc_sym("format.bracketRight"));
-        async_line = tc_fg(TUI_TC_DIM, t);
-        free(t);
-    }
-    char *notice_line = NULL;
-    if (json_get_str(d, "notice")) {
-        char *t = xasprintf("%s%s%s", tc_sym("format.bracketLeft"), json_get_str(d, "notice"), tc_sym("format.bracketRight"));
-        notice_line = tc_fg(TUI_TC_DIM, t);
-        free(t);
-    }
-    if (json_len(rc)) {
-        size_t n = json_len(rc);
-        for (size_t i = 0; i < n; i++) {
-            const json_t *x = json_at(rc, i);
-            cell_t cl = {.code = json_get_str(x, "code") ? json_get_str(x, "code") : "", .title = json_get_str(x, "title"),
-                         .status = json_get_str(x, "status") ? json_get_str(x, "status") : "complete",
-                         .duration = json_get(x, "durationMs") ? json_get_int(x, "durationMs", 0) : -1};
-            strvec_t ol = {0};
-            cell_output(json_get_str(x, "output"), str_eq(cl.status, "error"), c->expanded, preview, width, &ol);
-            code_cell(&cl, (int)i, (int)n, c->spinner, c->expanded, wr, width, &ol, out);
-            strvec_free(&ol);
-            if (i + 1 < n) strvec_push(out, "");
-        }
-        if (notice_line) strvec_push(out, notice_line);
-        if (async_line) strvec_push(out, async_line);
-        free(notice_line);
-        free(async_line);
-        return;
-    }
-    /* no per-cell details: the output text */
-    char *raw = tc_text_of(c->content);
-    char *outp = tc_trim_end(raw);
-    free(raw);
-    if (!*outp) {
-        if (notice_line) strvec_push(out, notice_line);
-        if (async_line) strvec_push(out, async_line);
+    if (str_eq(phase, "output")) {
+        cell_t last = cell_of(n, count - 1);
+        if (last.output && *last.output) output_rows(cx, last.output, expanded, preview, &out->rows);
     } else {
-        strvec_t lines = {0}, styled = {0};
-        tc_split_lines(outp, &lines);
-        for (size_t i = 0; i < lines.n; i++) strvec_push_own(&styled, tc_fg(TUI_TC_TOOL_OUTPUT, lines.v[i]));
-        if (c->expanded) {
-            for (size_t i = 0; i < styled.n; i++) tc_push_wrapped(out, styled.v[i], width);
-        } else {
-            strvec_t vis = {0};
-            strvec_push(&vis, "");
-            for (size_t i = 0; i < styled.n; i++) tui_wrap_text_with_ansi(styled.v[i], MAX(1, width), &vis);
-            size_t skipped = vis.n > (size_t)preview ? vis.n - (size_t)preview : 0;
-            if (skipped) {
-                strvec_push(out, "");
-                char *k = tc_expand_key();
-                char *t = xasprintf("\xe2\x80\xa6 (%zu earlier lines, showing %zu of %zu) (%s to expand)", skipped,
-                                    vis.n - skipped, vis.n, k);
-                free(k);
-                char *dl = tc_fg(TUI_TC_DIM, t);
-                strvec_push_own(out, tui_truncate_to_width(dl, width, NULL));
-                free(dl);
-                free(t);
-            }
-            for (size_t i = skipped; i < vis.n; i++) strvec_push(out, vis.v[i]);
-            strvec_free(&vis);
+        for (size_t i = 0; i < count; i++) {
+            cell_t cell = cell_of(n, i);
+            strvec_t lines = {0};
+            if (!phase) cell.status = spinner >= 0 ? "running" : "pending";
+            cell_output(cell.output, str_eq(cell.status, "error"), expanded, preview, width, &lines);
+            code_cell(&cell, (int)i, (int)count, spinner, expanded, window, width, &lines, &out->rows);
+            strvec_free(&lines);
+            if (i + 1 < count) strvec_push(&out->rows, "");
         }
-        if (notice_line) strvec_push(out, notice_line);
-        if (async_line) strvec_push(out, async_line);
-        strvec_free(&styled);
-        strvec_free(&lines);
     }
-    free(outp);
-    free(notice_line);
-    free(async_line);
+    note_row(cx, "", tc_look_term(n, "notice"), &out->rows);
+    note_row(cx, "Backgrounded: ", tc_look_term(n, "jobId"), &out->rows);
+}
+
+void tc_eval_init(void) {
+    static const tc_presenter_t PRESENTER = {.present = eval_present};
+    static const tc_look_t LOOK = {.paint = paint_eval, .margin = true, .animated = true};
+    tc_presenter_define("eval", &PRESENTER);
+    tc_look_define("eval", &LOOK);
 }

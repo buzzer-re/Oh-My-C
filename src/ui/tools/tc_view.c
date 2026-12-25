@@ -402,7 +402,6 @@ tui_node_t *tc_look_find(const tui_node_t *n, const char *key) {
     for (size_t i = 0; i < tui_node_count(n); i++) {
         tui_node_t *c = tui_node_at(n, i);
         if (str_eq(tui_node_key(c), key)) return c;
-        if ((c = tc_look_find(c, key))) return c;
     }
     return NULL;
 }
@@ -435,6 +434,11 @@ int64_t tc_look_elapsed(const tui_node_t *tool, tui_paint_t *cx) {
     if (!tui_spinner_animated()) return json_get_int(tui_node_props(tool), "age", 0);
     return MAX(0, tui_paint_now(cx, false) - start->u.num.i);
 }
+
+int (*tc_term_rows_fn)(void);
+static int g_term_rows; /* tc_render()'s call says */
+
+int tc_look_window(void) { return tc_preview_window_rows(g_term_rows > 0 || !tc_term_rows_fn ? g_term_rows : tc_term_rows_fn()); }
 
 tc_status_t tc_look_status(const tui_node_t *tool) {
     return tc_look_active(tool) ? TC_ST_PENDING : tc_look_failed(tool) ? TC_ST_ERROR : TC_ST_SUCCESS;
@@ -531,7 +535,9 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     static tui_paint_env_t *env;
     if (!env) env = tui_paint_env_new();
     tui_paint_env_set_now(env, now);
+    g_term_rows = c->term_rows;
     const tui_block_t *b = tui_paint_node(env, n, MAX(1, width), -1);
+    g_term_rows = 0;
     for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);
     tui_node_unref(n);
 }
@@ -540,4 +546,5 @@ void tc_tools_init(void) {
     tc_default_init();
     tc_toolcmd_init();
     tc_shell_init();
+    tc_eval_init();
 }

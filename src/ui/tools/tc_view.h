@@ -92,7 +92,7 @@ const char *tc_look_str(const tui_node_t *tool, const char *prop); /* NULL unles
 const json_t *tc_look_term(const tui_node_t *tool, const char *fact);
 size_t tc_look_count(const tui_node_t *tool);
 tui_node_t *tc_look_at(const tui_node_t *tool, size_t i);
-tui_node_t *tc_look_find(const tui_node_t *n, const char *key); /* by node key, depth first; NULL: none */
+tui_node_t *tc_look_find(const tui_node_t *n, const char *key); /* a child by its node key; NULL: none */
 const char *tc_look_text(const tui_node_t *n);                  /* a text kind's text as the tool gave it */
 bool tc_look_nested(const tui_node_t *tool);
 bool tc_look_expanded(const tui_node_t *tool); /* an explicit fold wins over the transcript's expand state */
@@ -102,6 +102,8 @@ bool tc_look_failed(const tui_node_t *tool);   /* its last result, partial or no
 int tc_look_spinner(const tui_node_t *tool, tui_paint_t *cx);
 /* ms the call has been running at the paint clock, or ran; -1: unknown */
 int64_t tc_look_elapsed(const tui_node_t *tool, tui_paint_t *cx);
+/* rows a collapsed preview may take in the terminal's viewport */
+int tc_look_window(void);
 /* the still head glyph: success, error, info for a skipped call; pending while it works */
 tc_status_t tc_look_status(const tui_node_t *tool);
 
@@ -113,5 +115,6 @@ void tc_tools_init(void);
 void tc_default_init(void);
 void tc_toolcmd_init(void);
 void tc_shell_init(void);
+void tc_eval_init(void);
 
 #endif

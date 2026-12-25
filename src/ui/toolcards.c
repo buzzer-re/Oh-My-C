@@ -692,7 +692,10 @@ static void image_rows(const json_t *image, const char *key, int width, strvec_t
     ui_image_rows(json_get_str(image, "data"), json_get_str(image, "mimeType"), key, width, 0, out);
 }
 
-void toolcards_init(void) { tc_image_rows_fn = image_rows; }
+void toolcards_init(void) {
+    tc_image_rows_fn = image_rows;
+    tc_term_rows_fn = term_rows;
+}
 
 void render_tool(msgview_t *v, int width, strvec_t *out) {
     json_t *st = state_of(v);

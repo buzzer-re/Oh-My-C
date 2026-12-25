@@ -138,6 +138,8 @@ char *tc_trim_end(const char *s);
 /* expandKeyLabel (owned): the key bound to app.tools.expand as the symbol preset spells it; the host sets the hook */
 extern char *(*tc_expand_key_fn)(void);
 char *tc_expand_key(void);
+/* the terminal's height, which bounds collapsed previews; the host sets the hook */
+extern int (*tc_term_rows_fn)(void);
 /* the rows of a result's image block at `width`, `key` naming the picture between repaints; the host sets the hook, and
  * without it no result shows pictures */
 extern void (*tc_image_rows_fn)(const json_t *image, const char *key, int width, strvec_t *out);
@@ -215,7 +217,6 @@ void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out);
 void tc_debug(const tc_call_t *c, int width, strvec_t *out);
 void tc_task(const tc_call_t *c, int width, strvec_t *out);
-void tc_eval(const tc_call_t *c, int width, strvec_t *out);
 void tc_wait(const tc_call_t *c, int width, strvec_t *out);
 /* a parent-agent IRC steer as an incoming IRC card (buildParentIrcMessageCard) */
 void tc_irc_incoming_card(const char *from, const char *body, const char *age, bool expanded, int width, strvec_t *out);

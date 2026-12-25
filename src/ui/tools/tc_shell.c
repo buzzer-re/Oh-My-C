@@ -550,7 +550,7 @@ static bool bash_present(const tc_call_t *c, tc_view_t *v) {
 
 /* the command: a dim `$ prefix`, then its highlighted lines */
 static void input_rows(tui_node_t *n, tui_paint_t *cx, strvec_t *rows) {
-    const tui_node_t *input = tc_look_find(n, "input");
+    const tui_node_t *input = tc_look_find(tc_look_at(n, 0), "input");
     if (!input) return;
     const char *prefix = json_sv(tc_look_term(n, "prefix")), *text = tc_look_text(input);
     if (prefix) text += MIN(strlen(prefix) + 1, strlen(text));
@@ -585,7 +585,7 @@ static const char *stats_line(const tui_node_t *n, tui_paint_t *cx) {
 
 /* the tool commands the run invoked lead what it printed, a blank row between them (omp 18a893ec37) */
 static void output_rows(tui_node_t *n, tui_paint_t *cx, int cw, strvec_t *rows) {
-    const tui_node_t *run = tc_look_at(n, 0), *printed = tc_look_find(n, "output");
+    const tui_node_t *run = tc_look_at(n, 0), *printed = tc_look_find(run, "output");
     for (size_t i = 0; i < tui_node_count(run); i++) {
         tui_node_t *c = tui_node_at(run, i);
         if (!str_eq(tui_node_role(c), TC_COMMAND_ROLE)) continue;
