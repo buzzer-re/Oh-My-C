@@ -1,0 +1,23 @@
+[
+ {"user": "look at [Image #1, 1x1] and agent://Anna, then ultrathink about `ultrathink`"},
+ {"entry": {"type": "message", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "First.\n\n```c\nint x;\n```", "duration": 4200}, {"type": "thinking", "thinking": "Second."}, {"type": "text", "text": "One\n\n> [!NOTE] Mind\n> this"}], "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "stop", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"total": 0.01}}, "timestamp": 1793534400000}}},
+ {"entry": {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "stop", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"total": 0.01}}, "timestamp": 1793534400000, "providerRetries": [{"attempt": 1, "status": 529}], "ttft": 61000, "longestSilenceMs": 65000}}},
+ {"user": "again"},
+ {"entry": {"type": "message", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "error", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"total": 0.01}}, "timestamp": 1793534400000, "errorMessage": "503 upstream\n503 upstream overloaded\nline 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11"}}},
+ {"user": "stop"},
+ {"entry": {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "partial"}], "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "aborted", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"total": 0.01}}, "timestamp": 1793534400000, "errorMessage": "Request was aborted"}}},
+ {"user": "stop too"},
+ {"entry": {"type": "message", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "aborted", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"total": 0.01}}, "timestamp": 1793534400000, "errorMessage": "the budget is spent"}}},
+ {"entry": {"type": "custom_message", "customType": "some-extension", "content": "An **extension** says\n\n- so", "display": true}},
+ {"entry": {"type": "custom_message", "customType": "notes", "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}], "display": true}},
+ {"entry": {"type": "message", "message": {"role": "hookMessage", "customType": "hook", "display": true, "timestamp": 1793534400000, "content": "row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8"}}},
+ {"entry": {"type": "custom_message", "customType": "skill-prompt", "content": "# Skill\n\nDo it.", "display": true, "attribution": "user", "details": {"name": "review", "prompt": "/skill:review the **diff** ultrathink", "lineCount": 3, "path": "/skills/review/SKILL.md"}}},
+ {"entry": {"type": "custom_message", "customType": "skill-prompt", "content": "One line.", "display": true, "attribution": "user", "details": {"name": "review", "prompt": "please /skill:review it", "lineCount": 1, "path": "/skills/review/SKILL.md"}}},
+ {"entry": {"type": "custom_message", "customType": "async-notify", "content": "x", "display": true, "details": {"reports": [{"id": "srv", "type": "service", "lines": ["ready\tnow", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"], "omitted": 3}, {"id": "job", "lines": ["l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11"], "stopped": true, "omitted": 0, "type": "job"}]}}},
+ {"entry": {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "x"}], "timestamp": 1793534400000, "parentIrc": {"from": "Main", "body": "One\ntwo\nthree\nfour"}}}},
+ {"entry": {"type": "custom_message", "customType": "btw-inject", "content": "Please use **B**", "display": true, "attribution": "user"}},
+ {"entry": {"type": "branch_summary", "summary": "Tried **A**, went back."}},
+ {"entry": {"type": "compaction", "summary": "## Goal\nShip it.", "tokensBefore": 123456, "tokensAfter": 7890, "method": "soft", "warning": "images dropped", "firstKeptEntryId": "00001002"}},
+ {"user": "go on"},
+ {"say": "$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}
+]

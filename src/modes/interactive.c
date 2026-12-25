@@ -355,7 +355,7 @@ static void ui_apply_event(void *ud) {
         iq_user_message_start(u, e->msg);
         break;
     case AGENT_EV_MESSAGE_END:
-        if (str_eq(json_get_str(e->msg, "role"), "user")) ui_async_result(u, e->msg);
+        if (str_eq(json_get_str(e->msg, "role"), "user")) ui_async_delivered(u, e->msg);
         if (str_eq(json_get_str(e->msg, "role"), "assistant")) {
             ui_apply_partial(u);
             release_intent_after_reply(u, e->msg);
@@ -764,7 +764,9 @@ static void post_notice(void *x) {
                       : !strcmp(e->name, "todo-reminder") ? "todo-reminder" /* TodoReminderComponent card */
                       : !strcmp(e->name, "auto_compaction_start") ? "auto_compaction_start" /* compaction.c events */
                       : !strcmp(e->name, "auto_compaction_end")   ? "auto_compaction_end"
-                                                          : "info";
+                      : !strcmp(e->name, "advisor")               ? "advisor"
+                      : !strcmp(e->name, "receipt")               ? "receipt"
+                                                                  : "info";
     if (!strcmp(e->name, "auto_compaction_start")) pred_cancel(e->u);
     /* a generated session title only shows in the status band / working row, as in omp */
     if (strcmp(e->name, "title")) add_notice(e->u, lvl, e->out);
@@ -903,6 +905,7 @@ static bool async_wait_stop(ui_t *u) {
 
 /* /fork: the session moves onto a new file holding the conversation so far */
 static bool g_fork_pending; /* /fork aborted a running turn: fork once it settled */
+static char *g_fork_entry;  /* the same for a turn's Fork from here */
 static void fork_now(ui_t *u) {
     ui_btw_dispose(u);
     char *err = NULL;
@@ -912,18 +915,43 @@ static void fork_now(ui_t *u) {
     if (app_fork_from(u->app, NULL, "fork", &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
     else {
         sched_reload(u);
-        char *label = prev ? xasprintf("%s Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s",
-                                       tui_sym("status.success"), prev, prev)
-                           : xasprintf("%s Session forked", tui_sym("status.success"));
-        char *t = tui_fgs(NULL, TUI_TC_ACCENT, label);
-        tui_container_add(u->chat, &tui_spacer_new(1)->base);
-        tui_container_add(u->chat, &tui_text_new(t, 1, 1)->base);
-        free(t);
+        char *label = prev ? xasprintf("Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s", prev, prev)
+                           : xstrdup("Session forked");
+        tui_container_add(u->chat, ui_gap_new(NULL));
+        add_view(u, ui_notice_view("done", label, NULL));
         free(label);
-        tui_request_render(u->tui);
     }
     free(prev);
     free(err);
+}
+
+/* #forkAt */
+static void fork_entry(ui_t *u, const char *entry_id) {
+    ui_btw_dispose(u);
+    char *err = NULL;
+    session_t *s = u->app->session;
+    char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
+    if (app_fork_from(u->app, entry_id, "fork", &err) != 0) {
+        add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
+    } else {
+        sched_reload(u);
+        ui_chat_rebuild(u);
+        char *m = prev ? xasprintf("Forked into a new session \xc2\xb7 /resume %s returns", prev) : xstrdup("Forked into a new session");
+        add_notice(u, "info", m);
+        free(m);
+    }
+    free(prev);
+    free(err);
+}
+
+void ix_fork_at(ui_t *u, const char *entry_id) {
+    if (!u->worker_running) {
+        fork_entry(u, entry_id);
+        return;
+    }
+    free(g_fork_entry);
+    g_fork_entry = xstrdup(entry_id);
+    app_abort(u->app);
 }
 
 /* /fork pane|window|tab (CommandController #handleForkTerminalCommand): `omc --fork <session file>` in a new pane or
@@ -1104,6 +1132,12 @@ static void worker_done(void *ud) {
         g_fork_pending = false;
         fork_now(u);
     }
+    if (g_fork_entry) {
+        char *entry = g_fork_entry;
+        g_fork_entry = NULL;
+        fork_entry(u, entry);
+        free(entry);
+    }
     move_settled(u);
     tc_rewind_settled(u);
     iq_flush_deferred(u);
@@ -1183,7 +1217,7 @@ static void job_wake_cb(void *ud) {
     if (u->wake_suppressed) { /* the user stopped waiting: fold the results in without a turn */
         json_t *m = app_fold_job_results(u->app);
         if (m) {
-            ui_async_result(u, m);
+            ui_async_delivered(u, m);
             json_free(m);
             tui_request_render(u->tui);
         }
@@ -1330,7 +1364,7 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
      * ahead of the message, instead of starting a turn of its own after it */
     json_t *held = app_fold_job_results(u->app);
     if (held) {
-        ui_async_result(u, held);
+        ui_async_delivered(u, held);
         json_free(held);
     }
     /* session.prompt expands file commands and prompt templates (drawn expanded, like the transcript row
@@ -1342,6 +1376,7 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
         msgview_t *v = mv_new(MV_USER);
         v->text = xstrdup(text);
         v->images = ui_user_images(attachments);
+        v->at = now_ms();
         add_view(u, v);
         strvec_push(&u->optimistic, text); /* its message_start is already drawn */
     }
@@ -1374,11 +1409,8 @@ static void ui_transcript_reset(ui_t *u) {
  * it; `clear` resets the transcript first */
 static void ui_success_line(ui_t *u, const char *label, bool clear) {
     if (clear) ui_transcript_reset(u);
-    char *l = xasprintf("%s %s", tui_sym("status.success"), label);
-    char *t = tui_fgs(NULL, TUI_TC_ACCENT, l);
-    tui_container_add(u->chat, &tui_text_new(t, 1, 1)->base);
-    free(t);
-    free(l);
+    tui_container_add(u->chat, ui_gap_new(NULL));
+    add_view(u, ui_notice_view("done", label, NULL));
     tui_request_full_render(u->tui);
 }
 
@@ -1388,7 +1420,7 @@ static void ui_session_banner(ui_t *u, const char *label) { ui_success_line(u, l
 static void ui_plan_restore(ui_t *u) {
     if (app_plan_restore_from_session(u->app) == 1) {
         char *m = xasprintf("Plan mode enabled. Plan file: %s", u->app->plan_file);
-        add_notice(u, "info", m);
+        add_notice(u, "state", m);
         free(m);
     }
 }
@@ -1791,7 +1823,6 @@ typedef struct {
 
 static json_t *g_plan_ann; /* resolved plan path -> PlanReviewAnnotationState */
 
-static void plan_status(ui_t *u, const char *text) { add_notice(u, "info", text); }
 
 /* $VISUAL / $EDITOR on a temp file with the TUI stopped (utils/external-editor.ts openInEditor); owned
  * result, NULL when unchanged / failed */
@@ -1941,7 +1972,7 @@ static void plan_review_hide(ui_t *u) {
 static void pr_cb_copy(void *ud, const char *content) {
     ui_t *u = ud;
     tui_term_copy_osc52(tui_term(u->tui), content, strlen(content));
-    plan_status(u, "Copied plan to clipboard");
+    add_notice(u, "receipt", "Copied plan to clipboard");
 }
 
 static void pr_cb_external(void *ud) {
@@ -2041,7 +2072,7 @@ typedef struct {
     bool has_exec;
 } plan_exec_t;
 
-static void post_status(ui_t *u, const char *text) { ui_notice(u, "info", text); }
+static void post_status(ui_t *u, const char *level, const char *text) { ui_notice(u, level, text); }
 
 static void plan_exec_clear_chat(void *ud) { ui_transcript_reset(ud); }
 
@@ -2108,7 +2139,7 @@ static void *plan_exec_main(void *p) {
     char *saved = app_plan_autosave(a, x->title, x->content, &aerr);
     if (saved) {
         char *sp = tc_shorten_path(saved), *m = xasprintf("Saved plan to %s.", sp);
-        post_status(u, m);
+        post_status(u, "receipt", m);
         free(m);
         free(sp);
     } else if (aerr) {
@@ -2268,7 +2299,7 @@ static void plan_save_done_now(ui_t *u, const char *path) {
         } else {
             char *m = xasprintf("Saved plan to %s", sp);
             if (g_pr.open && g_pr.ov) ui_plan_review_set_save_notice(g_pr.ov, m); /* the review hides the transcript */
-            plan_status(u, m);
+            add_notice(u, "receipt", m);
             free(m);
         }
         free(sp);
@@ -2354,7 +2385,7 @@ static void pr_finish(ui_t *u, const char *choice) {
             if (g_plan_ann && key) json_del(g_plan_ann, key);
             if (u->worker_running) agent_follow_up(u->app->agent, msg_user_text(fb));
             else start_prompt(u, fb);
-        } else plan_status(u, "Refine plan: enter a follow-up prompt.");
+        } else add_notice(u, "info", "Refine plan: enter a follow-up prompt.");
         free(key);
         free(fb);
         return;
@@ -2523,7 +2554,7 @@ static void plan_exit_confirmed(void *ud, bool yes) {
     if (g_pr.open || g_pr.exec_pending) pr_finish(u, NULL);
     if (u->worker_running) app_abort_user(u->app); /* abort({reason: USER_INTERRUPT_LABEL}) */
     app_exit_plan_mode(u->app, false);
-    add_notice(u, "info", "Plan mode disabled.");
+    add_notice(u, "state", "Plan mode disabled.");
     tui_request_render(u->tui);
 }
 
@@ -2604,18 +2635,18 @@ static void goal_command(ui_t *u, const char *arg) {
         goal_show(u);
     } else if (!strcmp(sub, "pause")) {
         if (app_goal_pause(a) != 0) add_notice(u, "warning", "No goal to pause.");
-        else add_notice(u, "info", "Goal paused.");
+        else add_notice(u, "state", "Goal paused.");
     } else if (!strcmp(sub, "resume")) {
         if (app_goal_resume(a, &err) != 0) add_notice(u, "warning", err);
         else {
-            add_notice(u, "info", "Goal resumed.");
+            add_notice(u, "state", "Goal resumed.");
             char *c = app_goal_after_run(a, NULL, false, "interactive");
             if (c && !u->worker_running) start_hidden(u, c, "goal-continuation");
             free(c);
         }
     } else if (!strcmp(sub, "drop")) {
         app_goal_drop(a);
-        add_notice(u, "info", "Goal dropped; goal mode ended.");
+        add_notice(u, "state", "Goal dropped; goal mode ended.");
     } else if (!strcmp(sub, "budget")) {
         /* parseGoalBudget: `12k` or `1e6` is refused, not read as 12 or 1 (omp 6e6bc804a1) */
         int64_t b = 0;
@@ -2740,7 +2771,7 @@ static void export_command(ui_t *u, const char *arg) {
             free(m);
         } else {
             char *m = xasprintf("Session exported to: %s", written);
-            add_notice(u, "info", m);
+            add_notice(u, "receipt", m);
             free(m);
             ui_open_in_browser(written);
         }
@@ -3764,7 +3795,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         } else {
             app_enter_plan_mode(a, NULL, true);
             char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
-            add_notice(u, "info", m);
+            add_notice(u, "state", m);
             free(m);
             if (*arg) start_prompt(u, arg);
         }
@@ -3791,7 +3822,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             else if (!*h) add_notice(u, "error", "Advisor has no history yet.");
             else {
                 tui_term_copy_osc52(tui_term(u->tui), h, strlen(h));
-                add_notice(u, "info", "Advisor history copied to clipboard");
+                add_notice(u, "receipt", "Advisor history copied to clipboard");
             }
             free(h);
         }
@@ -3849,7 +3880,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             } else {
                 reload_chat(u);
                 char *m = app_shake_summary(&r);
-                add_notice(u, "info", m);
+                add_notice(u, "state", m);
                 free(m);
             }
         }
@@ -3859,7 +3890,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         if (t && *t) {
             session_set_title(a->session, t, "user");
             char *m = xasprintf("Session renamed to \"%s\".", t);
-            add_notice(u, "info", m);
+            add_notice(u, "state", m);
             free(m);
         } else add_notice(u, "info", "Could not generate a session title. Use /rename <title> to set one.");
         free(t);
@@ -4178,7 +4209,7 @@ static bool focused_command(ui_t *u, const char *t) {
 static void main_session_required(ui_t *u) {
     char *ll = ui_double_tap_hint("left");
     char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
-    add_notice(u, "info", m);
+    add_notice(u, "hint", m);
     free(m), free(ll);
 }
 
@@ -4260,7 +4291,7 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
             g_armed_bare_session = xstrdup(sid);
             tui_editor_set_text(ed, t);
             char *m = xasprintf("Press Enter again to run %s; add a leading space to send \"%s\" as a message", bare, t);
-            add_notice(u, "info", m);
+            add_notice(u, "hint", m);
             free(m);
             free(bare);
             free(t);
@@ -4360,7 +4391,7 @@ static bool gate_clear(ui_t *u, int64_t now) {
         } else {
             last_tap = now;
             char *k = ui_editor_key("app.clear"), *m = xasprintf("Press %s again to clear the prompt", k);
-            add_notice(u, "info", m);
+            add_notice(u, "hint", m);
             free(m), free(k);
         }
         return true;
@@ -4399,7 +4430,7 @@ static bool gate_exit(ui_t *u) {
         }
         last_tap = now;
         char *k = ui_editor_key("app.exit"), *m = xasprintf("Press %s again to exit", k);
-        add_notice(u, "info", m);
+        add_notice(u, "hint", m);
         free(m), free(k);
         return true;
     }
@@ -4429,7 +4460,7 @@ static void toggle_thinking_blocks(ui_t *u) {
     settings_set_global("hideThinkingBlock", json_bool(u->hide_thinking));
     for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
     tui_request_full_render(u->tui); /* resetDisplay: already-scrolled rows re-render too */
-    add_notice(u, "info", u->hide_thinking ? "Thinking blocks: hidden" : "Thinking blocks: visible");
+    add_notice(u, "state", u->hide_thinking ? "Thinking blocks: hidden" : "Thinking blocks: visible");
 }
 
 /* app.clipboard.copyLine / copyPrompt (handleCopyCurrentLine / handleCopyPrompt) */
@@ -4456,7 +4487,7 @@ static void copy_editor_text(ui_t *u, bool line) {
         for (int i = 0; i < n && *p; i++) p++;
     }
     char *m = xasprintf("%s%s%s", line ? "Copied line: " : "Copied: ", sb_cstr(&pv), chars > 30 ? "..." : "");
-    add_notice(u, "info", m);
+    add_notice(u, "receipt", m);
     free(m);
     sb_free(&pv);
     free(text);
@@ -4540,6 +4571,45 @@ static void retry_key(ui_t *u) {
     }
     u->worker_running = true;
     if (pthread_create(&u->worker, NULL, retry_main, u) != 0) u->worker_running = false;
+}
+
+typedef struct {
+    ui_t *u;
+    char *act, *role, *text;
+    int64_t at;
+} turn_act_t;
+
+static void transcript_action(void *ud) {
+    turn_act_t *a = ud;
+    ui_t *u = a->u;
+    size_t n = strlen(a->act);
+    if (str_starts(a->act, "copy-")) {
+        if (a->text && *a->text) {
+            tui_term_copy_osc52(tui_term(u->tui), a->text, strlen(a->text));
+            add_notice(u, "receipt", "Copied to clipboard");
+        }
+    } else if (n > 5 && !strcmp(a->act + n - 5, "-turn")) {
+        a->act[n - 5] = 0;
+        tc_turn_action(u, a->act, a->role, a->at);
+    } else if (!strcmp(a->act, "retry")) {
+        retry_key(u);
+    } else if (!strcmp(a->act, "switch-model")) {
+        ui_overlay_model_picker(u);
+    } else if (!strcmp(a->act, "restart-request")) {
+        app_t *view = ui_view_app(u);
+        reqtrace_t *live = view->requests ? reqmon_live(view->requests) : NULL;
+        restart_request(u, live);
+        reqtrace_unref(live);
+    }
+    tui_request_render(u->tui);
+    free(a->act), free(a->role), free(a->text);
+    free(a);
+}
+
+void ui_transcript_action(ui_t *u, const char *act, const char *role, int64_t at, const char *text) {
+    turn_act_t *a = xcalloc(1, sizeof *a);
+    *a = (turn_act_t){.u = u, .act = xstrdup(act ? act : ""), .role = xstrdup(role), .text = text ? xstrdup(text) : NULL, .at = at};
+    tui_post(u->tui, transcript_action, a);
 }
 
 /* #handleInlineMouse (tui.mouse): pointer motion moves the hover band over a HUD agent row, a left click
@@ -4741,7 +4811,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         }
         u->expand_tools = !u->expand_tools;
         u->expand_seq++;
-        add_notice(u, "info", u->expand_tools ? "Tool output expansion: enabled" : "Tool output expansion: disabled");
+        add_notice(u, "state", u->expand_tools ? "Tool output expansion: enabled" : "Tool output expansion: disabled");
         for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
         tui_request_render(t);
         return true;
@@ -4970,15 +5040,18 @@ static void restore_cb(void *ud) {
     json_free(branch);
 }
 
-static tui_container_t *g_header_after;
-
 static void whats_new_cb(void *ud) {
     ui_t *u = ud;
     if (!tui_has_rendered(u->tui)) {
         tui_add_timer(u->tui, 10, false, whats_new_cb, u);
         return;
     }
-    xc_whats_new(u, g_header_after);
+    tui_container_t *notes = tui_container_new(), *root = tui_root(u->tui);
+    xc_whats_new(u, notes);
+    size_t at = 0;
+    while (at < root->children.n && root->children.v[at] != &u->chat->base) at++;
+    if (notes->children.n) tui_container_insert(root, at, &notes->base); /* right above the transcript */
+    else tui_component_destroy(&notes->base);
     tui_request_render(u->tui);
 }
 
@@ -5041,6 +5114,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* Tern knows omp's chat session by this role, and names every omp surface "omp". A pane it woke from hibernation keeps its
      * frozen transcript until the resumed one is drawn, but a picker has to show */
     bool woke = tui_take_hibernation_wake() && !(g_start && g_start->resume_picker);
+    ui_native_stylesheets();
     tui_set_host(u.tui, &(tui_host_opts_t){.title = "omp", .role = "omp.session", .dark = !light, .hold_first_frame = woke,
                                            .on_change = renderer_changed, .ud = &u});
     tui_container_t *root = tui_root(u.tui);
@@ -5081,12 +5155,12 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* header: welcome banner between one-row spacers (omp Composer#rebuildHeader) */
     if (!settings_bool("startup.quiet", false)) {
         u.welcome = ui_welcome_new();
-        tui_container_add(root, &tui_spacer_new(1)->base);
+        bool *final = ui_welcome_final(u.welcome);
+        *final = a->opts.resume || a->opts.continue_recent;
+        tui_container_add(root, ui_gap_new(final));
         tui_container_add(root, u.welcome);
-        tui_container_add(root, &tui_spacer_new(1)->base);
+        tui_container_add(root, ui_gap_new(final));
         /* headerAfter: the startup release notes (modes/extractl.c), added after the first session-bound frame */
-        g_header_after = tui_container_new();
-        tui_container_add(root, &g_header_after->base);
         tui_add_timer(u.tui, 1, false, whats_new_cb, &u);
     }
     u.chat = ui_transcript_new(false); /* the welcome banner brings its own trailing spacer */
@@ -5157,7 +5231,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
         app_enter_plan_mode(a, NULL, true);
         char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
-        add_notice(&u, "info", m);
+        add_notice(&u, "state", m);
         free(m);
     }
     ix_view_subscribe(&u, a, true);

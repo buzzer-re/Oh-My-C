@@ -11,6 +11,7 @@
 #include "ui/overlays.h"
 #include "ui/ui.h"
 #include "ui/usage.h"
+#include "tui/native/backend.h"
 #include "tui/termcaps.h"
 
 #include "config/settings.h"
@@ -231,7 +232,8 @@ static const char *get_str(const char *path, const char *def) {
 static bool condition_ok(const char *c) {
     if (!c) return true;
     if (!strcmp(c, "macOS")) return omc_platform_darwin();
-    if (!strcmp(c, "hasImageProtocol") || !strcmp(c, "nativeRendering")) return false;
+    if (!strcmp(c, "hasImageProtocol")) return false;
+    if (!strcmp(c, "nativeRendering")) return tui_native_rendering();
     if (!strcmp(c, "advisorEnabled")) return get_bool("advisor.enabled", false);
     if (!strcmp(c, "vimModeEnabled")) return get_bool("tui.vimMode", false);
     if (!strcmp(c, "composerPredictionsEnabled")) return get_bool("composer.predictions", true);
@@ -1839,6 +1841,8 @@ static void apply_change(settings_view_t *v, const char *path) {
         app_set_thinking_level(u->app, get_str(path, "high"));
     }
     if (!strcmp(path, "hideThinkingBlock")) u->hide_thinking = get_bool(path, false);
+    if (!strcmp(path, "expandThinkingBlocks"))
+        for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
     if (!strcmp(path, "display.toolActivity")) ui_set_tool_activity(u, ui_tool_activity_mode(get_str(path, "detailed")));
     if (!strcmp(path, "tui.hyperlinks")) tui_hyperlinks_apply_setting(get_str(path, "auto"));
     if (!strcmp(path, "tui.resizeScrollback")) /* applies without a restart (omp fd44ed342a) */

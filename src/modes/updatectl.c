@@ -25,61 +25,11 @@ extern char **environ;
 #define CHECK_TIMEOUT_MS 5000
 #define POLL_MS 250
 
-/* ---------- the notice (TranscriptNotice: DynamicBorder / Text(title + line, 1, 0) / DynamicBorder) ---------- */
-
-typedef struct {
-    tui_component_t base;
-    char *version;
-} notice_t;
-
-static void warning_border(strvec_t *out, int width) {
-    sb_t r = SB_INIT;
-    sb_repeat(&r, tui_sym("boxRound.horizontal"), MAX(1, width));
-    strvec_push_own(out, fg(TUI_TC_WARNING, sb_cstr(&r)));
-    sb_free(&r);
-}
-
-static void notice_render(tui_component_t *c, int width, strvec_t *out) {
-    notice_t *n = (notice_t *)c;
-    warning_border(out, width);
-    /* styled at render time (Text.setStyleFn), so a theme switch repaints it in the new colors */
-    char *title = fg(TUI_TC_WARNING, "Update Available"), *bold = tui_bold(title);
-    char *prefix_raw = xasprintf("New version %s is available. Run: ", n->version);
-    char *prefix = fg(TUI_TC_MUTED, prefix_raw), *cmd = fg(TUI_TC_ACCENT, "omc update");
-    char *text = xasprintf("%s\n%s%s", bold, prefix, cmd);
-    int pad = tui_padding_x(1);
-    strvec_t w = {0};
-    tui_wrap_text_with_ansi(text, MAX(1, width - 2 * pad), &w);
-    for (size_t i = 0; i < w.n; i++) {
-        sb_t b = SB_INIT;
-        tui_sb_spaces(&b, pad);
-        sb_append(&b, w.v[i]);
-        strvec_push_own(out, sb_detach(&b));
-    }
-    strvec_free(&w);
-    free(text);
-    free(cmd);
-    free(prefix);
-    free(prefix_raw);
-    free(bold);
-    free(title);
-    warning_border(out, width);
-}
-
-static void notice_destroy(tui_component_t *c) {
-    free(((notice_t *)c)->version);
-    free(c);
-}
-
-static const tui_component_vt NOTICE_VT = {"update-notice", notice_render, NULL, NULL, notice_destroy};
+/* ---------- the notice ---------- */
 
 static void show_notice(ui_t *u, const char *version) {
     if (!settings_bool("startup.checkUpdate", true)) return; /* notifyNewVersion */
-    notice_t *n = xcalloc(1, sizeof *n);
-    tui_component_init(&n->base, &NOTICE_VT);
-    n->version = xstrdup(version);
-    tui_container_add(u->chat, &n->base);
-    tui_request_render(u->tui);
+    add_view(u, ui_notice_view("update", version, NULL));
 }
 
 /* ---------- posting from the worker thread ---------- */

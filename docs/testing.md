@@ -187,7 +187,7 @@ to `src/modes/acp.c` or to what tools report.
 |---|---|
 | `compare.sh start [cols rows]` / `keys` / `shot` / `diff` / `restart` / `replay <spec>` / `stop` | run omp and omc side by side in tmux against the mock with throwaway agent dirs and HOME (the user's `~/.omp` is never touched); send identical keys; capture plain and ANSI panes |
 | `celldiff.py a.ansi b.ansi [anchor]` | cell-level diff (glyph, fg, bg, attributes) of two captures |
-| `bytediff.sh <baseline omc> [scenario...]` | for a change that must not show: plays 14 scripted sessions at two sizes with the baseline and with `build/omc` and compares every byte each step writes, with nothing normalised; a step that differs also says whether the screen or the scrollback does (`vt.py`). Linux only: `detclock.c` (LD_PRELOAD) gives omc, what it spawns and the mock one clock that moves only when nothing can run, and lets omc's threads take turns, so load does not matter. About 90 s. `BYTEDIFF_ORDER=newest` and `BYTEDIFF_PACE=0.005` run other schedules |
+| `bytediff.sh <baseline omc> [scenario...]` | for a change that must not show: plays 16 scripted sessions at two sizes with the baseline and with `build/omc` and compares every byte each step writes, with nothing normalised; a step that differs also says whether the screen or the scrollback does (`vt.py`). Linux only: `detclock.c` (LD_PRELOAD) gives omc, what it spawns and the mock one clock that moves only when nothing can run, and lets omc's threads take turns, so load does not matter. About 90 s. `BYTEDIFF_ORDER=newest` and `BYTEDIFF_PACE=0.005` run other schedules |
 | `mksession.py spec.json cwd out.jsonl` | write an omp v3 session from a compact spec (`tests/tui/specs/*.json`), so `replay` renders identical transcripts and tool cards in both apps without running tools |
 | `mkgolden.py` | cut a region of an omp capture into a golden file |
 | `mock_mcp.py` | MCP server for MCP card checks |
@@ -205,7 +205,7 @@ A script waits for nodes or text, types, pastes, resizes, injects events and tak
 documents and every message as JSON. Its header lists the options, steps and the dump's shape. `mock_tern_check.py`
 (in the e2e suite) checks the mock itself. `native_tui.py <omc> <models.yml> <scratch dir> [case...]`, also in the suite, runs omc
 under it: whole sessions, every kind of start and fallback, lost and evicted parts, Ctrl+Z, the external editor, a
-hibernation wake, the pickers and setup, and exits by signal; each case ends with the shell's terminal as it was.
+hibernation wake, the pickers and setup, folds, copies, turn actions and the error card, and exits by signal; each case ends with the shell's terminal as it was.
 
 `tests/parity/tsp_diff.sh [script]` runs omp and omc under it with the same script and mock model and diffs the documents
 (kinds, roles, props, order; ids, clocks, versions and paths replaced by `tests/parity/tsp_doc.py`). `check` compares omc
@@ -214,6 +214,9 @@ agree. The capture there is omp 19.8.14's. The scripts `tools-agent`, `tools-tas
 tools; the last needs `TSPD_SETUP=$PWD/tests/parity/tsp_setup.sh` (the mock MCP server, `gh` and `glab` faked).
 `tools-shell`, `tools-eval`, `tools-files`, `tools-search` and `tools-ast` run the others, with
 `TSPD_CONFIG='display:\n  shellVisualization: false'` (`tools-ast` also with `\nastGrep:\n  enabled: true`).
+agree. `main` compares only the transcript's documents and `outline` only what surrounds the contents; the suite runs `outline`
+for `session` and `main` for `resumed` and `messages`. A `<script>.session.json` (a `mksession.py` spec) makes both apps resume
+that session, a `<script>.config.yml` is added to both configurations. The capture there is omp 19.8.14's.
 
 ## Golden captures
 

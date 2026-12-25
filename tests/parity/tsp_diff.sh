@@ -4,10 +4,13 @@
 # snapshot of the script, volatile values replaced (tests/parity/tsp_doc.py).
 #   tests/parity/tsp_diff.sh [script]          both apps, live
 #   tests/parity/tsp_diff.sh check [script]    omc against the saved capture of omp (no omp needed)
+#   tests/parity/tsp_diff.sh main [script]     the same, but only the `main` region: the transcript's documents, props included
 #   tests/parity/tsp_diff.sh outline [script]  the same, but only what surrounds the contents: surfaces, regions, the order of
 #                                              the blocks and when they settle (the capture's .outline.txt)
 #   tests/parity/tsp_diff.sh record [script]   omp only: writes the capture, twice over, and fails when the two runs differ
 # `script` names tests/fixtures/tsp/<script>.script.json (default: session); its capture is <script>.omp.txt beside it.
+# With a <script>.session.json (tests/tui/mksession.py's spec) beside it both apps resume that session; <script>.config.yml is
+# added to both configurations.
 # Env: TSPD_DIR (scratch, default $TMPDIR/omc-tspdiff; the raw dumps with every message stay there as <app>.json), OMP_BIN
 # (default omp), OMC_BIN (default build/omc), TSPD_SIZE (default 120x40), TSPD_CONFIG (extra config.yml lines for both),
 # TSPD_SETUP (a command run as <command> <agent dir> <work dir> before each app starts: MCP servers, project files),
@@ -18,7 +21,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
 mode=both
-case "${1:-}" in check | outline | record) mode=$1; shift ;; esac
+case "${1:-}" in check | main | outline | record) mode=$1; shift ;; esac
 name=${1:-session}
 script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
 [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
@@ -54,13 +57,19 @@ providers:
         maxTokens: 4096
 YML
     printf 'modelRoles:\n  default: mock/mock-1\nstartup:\n  checkUpdate: false\nsetupVersion: 3\n' > "$R/agent/config.yml"
+    [ -f "$ROOT/tests/fixtures/tsp/$name.config.yml" ] && cat "$ROOT/tests/fixtures/tsp/$name.config.yml" >> "$R/agent/config.yml"
     [ -n "${TSPD_CONFIG:-}" ] && printf '%b\n' "$TSPD_CONFIG" >> "$R/agent/config.yml"
     [ -n "${TSPD_SETUP:-}" ] && { "$TSPD_SETUP" "$R/agent" "$R/work" </dev/null || return 1; }
     local var=PI_CODING_AGENT_DIR; [ "$2" = omc ] && var=OMC_CODING_AGENT_DIR
+    local resume=()
+    if [ -f "$ROOT/tests/fixtures/tsp/$name.session.json" ]; then
+        python3 -I "$ROOT/tests/tui/mksession.py" "$ROOT/tests/fixtures/tsp/$name.session.json" "$R/work" "$R/session.jsonl" || return 1
+        resume=(--resume "$R/session.jsonl")
+    fi
     # shellcheck disable=SC2086 # TSPD_ARGS is a word list
     (cd "$R/work" && env -u LM_STUDIO_BASE_URL HOME="$R/home" "$var=$R/agent" MOCK_KEY=x SHELL=/bin/bash TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \
         OMC_NO_UPDATE_CHECK=1 PI_NO_DESKTOP_NOTIFY=1 timeout 240 python3 -I "$ROOT/tests/e2e/mock_tern.py" --tern-env --cols "${size%x*}" \
-        --rows "${size#*x}" --timeout 200 ${TSPD_ARGS:-} --script "$script" --dump "$D/$1.json" -- "$3" </dev/null) >"$D/$1.log" 2>&1
+        --rows "${size#*x}" --timeout 200 ${TSPD_ARGS:-} --script "$script" --dump "$D/$1.json" -- "$3" "${resume[@]}" </dev/null) >"$D/$1.log" 2>&1
     rc=$?
     kill $mp 2>/dev/null; wait $mp 2>/dev/null
     # omp leaves a detached worker daemon behind: ours is the one whose environment names this run's directory
@@ -71,6 +80,7 @@ YML
     [ -s "$D/$1.json" ] || { echo "$1: no dump"; return 1; }
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --outline "$script" >"$D/$1.outline.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.txt" || return 1
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --main --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.main.txt" || return 1
     return $rc
 }
 
@@ -87,15 +97,20 @@ both)
     run omp omp "$OMP" || bad=1
     run omc omc "$OMC" || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.outline.txt" "$D/omc.outline.txt" outlines || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.main.txt" "$D/omc.main.txt" transcripts || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
 check)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.txt" ] && compare "$saved" "$D/omc.txt" || bad=1 ;;
+main)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.main.txt" ] && compare "${saved%.txt}.main.txt" "$D/omc.main.txt" transcripts || bad=1 ;;
 outline)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
     run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp.txt" "$D/again.txt" || exit 1
-    cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" && echo "wrote ${saved#"$ROOT"/}" ;;
+    cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" &&
+        cp "$D/omp.main.txt" "${saved%.txt}.main.txt" && echo "wrote ${saved#"$ROOT"/}" ;;
 esac
 exit $bad

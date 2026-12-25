@@ -44,6 +44,8 @@ unsigned ui_usage_items(void);
  * assistant message's usage; duration_ms / ttft_ms / timestamp / turn_ms are 0 when unknown. NULL when nothing shows.
  * Owned. */
 char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items);
+/* the same for a Tern terminal: {line: `18:02 · in 18K · out 640 · 42.1 tok/s`, stamp?: the exact time} (owned) */
+json_t *ui_usage_native(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items);
 /* formatTurnUsage: `4.0s · 3K tok · $0.02 this turn` of the selected `turn.*` items (elapsed_ms 0 = unknown); NULL when
  * none shows. Owned. */
 char *ui_usage_turn_line(double elapsed_ms, double input, double output, double cost, unsigned items);

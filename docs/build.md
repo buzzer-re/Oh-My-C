@@ -52,8 +52,8 @@ Every object is compiled with:
 
 and the executable is linked with `-pie -rdynamic -Wl,-z,relro,-z,now` (full RELRO, PIE). The
 shared library also gets `-z relro -z now`. `-MMD -MP` produce header dependency files, so
-incremental builds are correct. The Makefile compiles every `src/*.c`, `src/*/*.c` and
-`src/ui/tools/*.c` automatically, so a new source file needs no Makefile edit.
+incremental builds are correct. The Makefile compiles every `src/*.c`, `src/*/*.c`,
+`src/ui/messages/*.c`, `src/ui/tools/*.c`, `src/tui/term/*.c` and `src/tui/native/*.c` automatically, so a new source file needs no Makefile edit.
 
 ## Embedded assets
 

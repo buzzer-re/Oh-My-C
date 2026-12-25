@@ -825,7 +825,7 @@ static void copy_answer(btw_ctl_t *c, const char *answer, const char *history_re
     c->copy_in_flight = true;
     btw_req_t *inline_req = history_record_id ? NULL : c->active;
     tui_term_copy_osc52(tui_term(c->u->tui), tr, strlen(tr));
-    add_notice(c->u, "info", "Copied /btw answer to clipboard");
+    add_notice(c->u, "receipt", "Copied /btw answer to clipboard");
     if (history_record_id) {
         if (c->hist) hist_mark_copied(c->hist, history_record_id, answer);
     } else if (inline_req && c->visible && c->active == inline_req && panel_copyable(&inline_req->panel)) {

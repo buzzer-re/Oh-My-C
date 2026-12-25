@@ -30,27 +30,43 @@
 
 typedef enum { MV_USER, MV_ASSISTANT, MV_TOOL, MV_NOTICE, MV_BASH, MV_CUSTOM, MV_SUMMARY, MV_TTSR, MV_TODO, MV_SKILL, MV_IRC } mv_kind_t;
 
+/* Where a status goes in a Tern terminal (omp StatusDelivery); a text terminal always gets the dim line */
+typedef enum {
+    UI_DELIVER_INLINE,   /* a readable row */
+    UI_DELIVER_TERMINAL, /* nowhere: the state shows elsewhere */
+    UI_DELIVER_SUCCESS,  /* a toast: a receipt of an effect that does not show */
+    UI_DELIVER_INFO,     /* a toast: a hint for right now */
+    UI_DELIVER_ADVICE,   /* the advisor's notes: their card */
+} ui_delivery_t;
+
 typedef struct {
     tui_component_t base;
     mv_kind_t kind;
     json_t *msg;        /* assistant / custom message or summary entry (owned clone) */
     char *text;         /* user/notice text */
-    const char *level;  /* notice level ("info", "warning", "error"); summary kind ("compaction", "branch") */
+    /* notice: "info" (a status), "warning", "error", "styled" (text with colors of its own), "done" (`✔ …`), "usage" (a request's
+     * metrics), "jobs" and "reports" (background work, in `msg`), "recap", "update"; summary: "compaction", "branch" */
+    const char *level;
+    ui_delivery_t delivery; /* notice "info" */
     bool synthetic;     /* user: agent-attributed input (dim) */
     bool streaming;     /* assistant: still receiving deltas */
     bool error_pinned;  /* assistant: its error is shown in the banner instead of inline */
     char *retry_note;   /* assistant: failed attempt recovered by a retry ("switched model; retried") */
+    char *retry_detail; /* ... why it failed and what recovered it, in full */
+    int retry_attempt;  /* ... how many attempts it took */
     size_t revealed;    /* assistant: smooth streaming reveal position (codepoints of visible text) */
     int reveal_timer;
     bool activity;      /* tool activity (cards, read groups, TTSR / todo notices, job rows): hidden by
                          * display.toolActivity: hidden (omp ToolActivityComponent) */
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
-    int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
-    int body_rows;      /* assistant: rows of its last render that are the reply itself (no connection line or markers) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
+    int64_t at;          /* user, IRC: when it was sent (its message's `timestamp`, ms), 0 unknown */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
     char *turn_usage;    /* assistant: the turn's usage line under the answer that ends it (display.usage.items) */
+    char *turn_title;    /* ... its exact figures, a Tern terminal's tooltip */
+    bool ends_turn;      /* assistant: it ends a turn, whether or not a usage line shows */
+    struct msg_live *live; /* assistant: its thinking as it streamed (ui/messages/messages.h), NULL when none was seen */
     struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
     bool req_shown;         /* assistant: the connection line drew in the last render */
     /* tool */
@@ -59,11 +75,9 @@ typedef struct {
     char *output;
     bool done, is_error;
     int frame_row;      /* the last frame's row of its first drawn row (-1: not drawn) */
-    /* cache */
-    int cache_w;
-    strvec_t cache;
-    uint64_t cache_seq; /* names the cached rows or the description: another number after each (tui_component_t.version) */
-    bool described;     /* the block is the node of its last mv_describe(); no rows are kept */
+    uint64_t seq;       /* names the description: another number after each (tui_component_t.version) */
+    int8_t fold;        /* a Tern terminal folded (-1) or opened (1) the block itself (cardExpansion), 0: as the transcript */
+    bool fold_under;    /* the transcript's expand state that fold was made under */
     bool dirty;
 } msgview_t;
 
@@ -195,6 +209,7 @@ char *ui_attachment_sgr(int n);
 char *ui_chip_label(int n);
 /* `[Image #N, WxH]` markers as chips; `reset` (may be NULL: plain labels) resumes the surrounding color */
 char *ui_collapse_image_markers(const char *text, const char *reset);
+bool ui_image_marker_at(const char *p, int *num, size_t *len); /* a `[Image #N…]` marker starts at `p` */
 
 /* hooksel.c - showHookSelector with option descriptions and a custom helpText (ui_hook_select in planreview.c
  * covers plain label lists): options in the composer's place; `cb` gets the chosen index, -1 on cancel. `help`
@@ -232,10 +247,19 @@ void push_wrapped(strvec_t *out, const char *text, int width, int indent);
 tui_container_t *ui_transcript_new(bool lead_gap);
 void ui_transcript_mount(tui_t *t, tui_container_t *c); /* adds it to the root as the session's transcript */
 msgview_t *mv_new(mv_kind_t k);
+/* Whether the block shows in full: the transcript-wide expand (Ctrl+O), unless a Tern terminal folded this one since */
+bool mv_expanded(msgview_t *v);
+void mv_set_expanded(msgview_t *v, bool on);
+/* A transcript action a Tern terminal sent (omp #onTranscriptAction, #onPromptAction): `edit-turn`, `retry-turn`, `rewind-turn`
+ * and `fork-turn` on the message of `role` sent at `at`; `copy-*` of `text`; `retry`, `switch-model`, `restart-request`.
+ * Runs after the event, since it may rebuild the transcript. */
+void ui_transcript_action(ui_t *u, const char *act, const char *role, int64_t at, const char *text);
 /* a parent-agent IRC steer (message with `parentIrc`) as an IRC card; NULL when `m` has none */
 msgview_t *ui_parent_irc_view(const json_t *m);
 void add_view(ui_t *u, msgview_t *v);
-/* "info" -> dim status line (consecutive ones update in place), "warning" -> "Warning: …",
+void ui_prompt_sent(ui_t *u, const char *text, int64_t at); /* the drawn prompt's message went out, stamped `at` */
+/* "info" -> dim status line (consecutive ones update in place); "receipt" (an effect that does not show), "hint" (for right now) and
+ * "state" (it shows elsewhere) are the same in a text terminal and go where omp sends them in Tern; "warning" -> "Warning: …",
  * "error" -> "Error: …"; "Injecting rule: …" becomes a TTSR notice, "Retrying (n/m) in Ns…" the retry row */
 void add_notice(ui_t *u, const char *level, const char *text);
 /* setHookStatus: a keyed status row under the status bar (NULL / "" removes it; statusLine.showHookStatus) */
@@ -247,6 +271,12 @@ void ui_mentions_free(struct mention_engine *e);
 const struct mention_chip_host *ui_mention_chip_host(void);
 
 void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.toolActivity) */
+/* a notice of one of msgview_t's other levels: `text` and `msg` (owned) as it wants them */
+msgview_t *ui_notice_view(const char *level, const char *text, json_t *msg);
+ui_delivery_t ui_status_delivery(const char *level, const char *text); /* of add_notice's status levels */
+/* a blank row; in Tern the `sm` spacer that sets a block apart, settled while `*final` (may be NULL: the transcript says) */
+tui_component_t *ui_gap_new(const bool *final);
+void ui_native_stylesheets(void);  /* registers the stylesheets the transcript's nodes need in a Tern terminal */
 void add_styled_notice(ui_t *u, const char *styled); /* a pre-styled transcript line (rows split on newlines) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
 /* chrome/segment-track.ts renderSegmentTrack (modelhub.c); owned */
@@ -255,6 +285,7 @@ char *ui_segment_track(const char *const *labels, size_t n, int active);
 size_t ui_segment_palette(size_t n, int *out);
 /* `• Background job completed …` rows for a delivered async-result prompt (no-op for other messages) */
 void ui_async_result(ui_t *u, const json_t *msg);
+void ui_async_delivered(ui_t *u, const json_t *msg); /* the same as it arrives: finished tasks are a toast in a Tern terminal */
 void ui_retry_recovered(ui_t *u, const char *notes); /* "\n"-separated notes for the failed attempts */
 void ui_retry_failed(ui_t *u, int attempts, const char *final_error, const char *error);
 /* auto_retry_end failure that supersedes nothing (a classifier refusal with no model left to walk to) */
@@ -498,6 +529,7 @@ int ui_mcp_complete(ui_t *u, const char *arg, tui_ac_result_t *out);
 tui_component_t *ui_welcome_new(void);
 void ui_welcome_play_intro(tui_component_t *w, tui_t *tui); /* nothing where Tern draws */
 void ui_welcome_skip_intro(tui_component_t *w);
+bool *ui_welcome_final(tui_component_t *w); /* set: nothing of the card will change (a resumed session), so Tern need not keep it */
 void ui_welcome_set_tip(tui_component_t *w, const char *tip); /* fixed tip (tests); NULL = random */
 /* the background auto-update after the version label (welcome.ts VersionUpdate): UI_UPD_UPDATING (fraction in 0..1,
  * < 0 before bytes are counted), UI_UPD_READY, UI_UPD_FAILED; UI_UPD_NONE or a NULL version clears it */

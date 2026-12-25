@@ -317,6 +317,14 @@ static void test_startup_changelog(void) {
     CHECK(str_eq(sum, "Updated to v19.8.11 \xc2\xb7 60 changes across 3 releases\n12 added \xc2\xb7 8 changed \xc2\xb7 40 fixed \xc2\xb7 "
                       "+24 earlier releases \xc2\xb7 Use /changelog full for history."));
     free(sum);
+    size_t *order = changelog_startup_order(&s);
+    CHECK(s.categories.n == 3 && s.items.n == 3 && str_eq(s.categories.v[order[0]], "Added") && str_eq(s.categories.v[order[2]], "Fixed"));
+    for (size_t i = 0; i < s.items.n; i++) { /* as many items as counted, and nothing of another section */
+        int marks = 0;
+        for (const char *q = s.items.v[i]; q; q = strstr(q, "\n- ") ? strstr(q, "\n- ") + 1 : NULL) marks++;
+        CHECK(marks == s.counts.v[i] && !strncmp(s.items.v[i], "- ", 2) && !strstr(s.items.v[i], "\n#"));
+    }
+    free(order);
     changelog_startup_free(&s);
     m = marker_read(marker);
     CHECK(str_eq(m, "19.8.11"));

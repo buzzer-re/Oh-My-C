@@ -1092,3 +1092,20 @@ tui_component_t *ui_rewind_selector_new(ui_t *u, const ui_rewind_cb_t *cb) {
     r->selected = r->targets.n - 1;
     return &r->base;
 }
+
+static bool select_entry(rewind_t *r, const char *id) {
+    for (size_t i = r->targets.n; i > 0; i--) {
+        const target_t *t = &r->targets.v[i - 1];
+        if (!str_eq(t->entry_id, id) && !str_eq(t->turn_id, id)) continue;
+        r->selected = i - 1;
+        return true;
+    }
+    return false;
+}
+
+void ui_rewind_start_at(tui_component_t *c, const char *entry_id) {
+    rewind_t *r = (rewind_t *)c;
+    if (select_entry(r, entry_id) || !r->truncated) return;
+    load_full(r);
+    if (!select_entry(r, entry_id)) r->selected = r->targets.n - 1;
+}

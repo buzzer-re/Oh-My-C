@@ -59,5 +59,6 @@ void tui_native_stylesheet(const char *name, const char *css);
 bool tui_native_rendering(void);
 bool tui_native_supports(const char *kind);
 bool tui_native_feature(const char *feature);
+int tui_native_hour12(void); /* the terminal's clock: 1, 0, or -1 when it has not said */
 
 #endif

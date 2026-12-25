@@ -37,7 +37,7 @@ def png(w, h):
 class Run:
     """omc in a fresh home, agent and work directory, started from a shell"""
 
-    def __init__(self, name, *args, config="setupVersion: 3\n", env=None, tern=True, again=None, **mock):
+    def __init__(self, name, *args, config="setupVersion: 3\n", env=None, tern=True, again=None, marker=None, **mock):
         self.dir = os.path.join(SCRATCH, name)
         if not again:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -45,6 +45,8 @@ class Run:
             with open(MODELS) as f, open(self.path("agent/models.yml"), "w") as g:
                 g.write(f.read().replace("- id: mock-1\n", "- id: mock-1\n        input: [text, image]\n", 1))
             with open(self.path("agent/config.yml"), "w") as f: f.write(CONFIG + config)
+            if marker:
+                with open(self.path("agent/last-changelog-version"), "w") as f: f.write(marker)
         e = tern_env()
         if not tern: e.update(TERM="xterm-256color", TERM_PROGRAM="other")
         if not tern: e.pop("KITTY_WINDOW_ID")
@@ -71,6 +73,10 @@ class Run:
         s = self.t.grid.decode("utf-8", "replace")
         s = re.sub(r"\x1b[\]P_^X].*?(?:\x1b\\|\a)", "", s, flags=re.S)
         return re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[ -/]*[0-~])", "", s)
+
+    def requests(self):
+        log = os.environ.get("MOCK_LOG")
+        return sum(1 for _ in open(log)) if log and os.path.exists(log) else -1
 
     def sent(self, verb): return [m["body"] for m in self.t.messages if m["dir"] == "out" and m["verb"] == verb]
 
@@ -119,7 +125,7 @@ def session():
     o = r.sent("o")
     r.expect(o == [{"id": "s:1", "mode": "inline", "title": "omp", "role": "omp.session"}], "opened %s" % o)
     main = r.region("main")
-    r.expect(any("v" in "".join(n["p"].get("lines", [])) for n in main), "no welcome")
+    r.expect([n["k"] for n in main] == ["spacer", "card", "spacer"] and main[1]["p"]["role"] == "omp.welcome", "no welcome: %s" % main)
     r.expect("\\ue0b0" in json.dumps(r.sent("f")[0]) or "\\uf" in json.dumps(r.sent("f")[0]), "not the nerd symbols")
     # an answer with thinking, then tool calls: each block settles once it is final
     r.say("think:Weigh it.|Here is **bold** text.\n\n- one\n- two", "two")
@@ -127,9 +133,9 @@ def session():
     r.say("seq:" + json.dumps([["bash", {"command": "echo from-$((40+2))"}], ["read", {"path": "shot.png"}]]), "from-42", node={"k": "image"})
     s = r.t.live()
     blocks = [n["id"] in s.doc.settled for n in r.region("main") if not n["p"].get("hidden")]
-    r.expect(blocks[1:] and all(blocks[1:]) and not blocks[0], "unsettled blocks: %s of %s" % (s.doc.settled, s.doc.nodes["main"]["c"]))
-    _, image = r.t.find({"k": "image"})
-    r.expect(image["p"].get("w") == 2 * image["p"].get("h") and r.t.blobs[image["p"]["blob"]]["mime"].startswith("image/"), "image %s" % image["p"])
+    r.expect(blocks[3:] and all(blocks[3:]) and not any(blocks[:3]), "unsettled blocks: %s of %s" % (s.doc.settled, s.doc.nodes["main"]["c"]))
+    image = next(n for n in s.doc.nodes.values() if n["k"] == "image" and "blob" in n["p"])  # not the welcome's logo
+    r.expect(image["p"].get("w") and image["p"]["w"] == 2 * image["p"]["h"] and r.t.blobs[image["p"]["blob"]]["mime"].startswith("image/"), "image %s" % image)
     r.expect(all(n["p"].get("cols") <= (120 if place == "dock" else 100) for place in ("main", "dock") for n in r.region(place) if n["k"] == "rows" and n["p"].get("lines")),
              "a canvas wider than its place")
     # the caret is a cell in reverse; what is typed shows up in the dock
@@ -151,6 +157,174 @@ def session():
     r.say("say:after the resize", "after the resize")
     titles = re.findall(r"\x1b\]0;(.*?)\x1b\\", r.t.grid.decode())
     r.expect(titles and all("π" not in x for x in titles), "titles %s" % titles)
+    r.quit()
+
+
+def act(what, where, n=0, **more):
+    """a click or menu pick of `what` on the n-th node that matches"""
+    return {"event": dict({"ev": "action", "act": what}, **more), "node": where}
+
+
+def lines(r, place): return [l for n in r.region(place) for l in n["p"].get("lines", [])]
+
+
+def plain(line): return re.sub(r"\x1b\[[0-9;]*m", "", line)
+
+
+def roles(r): return [n["p"].get("role") or n["k"] for n in r.region("main")]
+
+
+@case
+def replies():
+    """folds, copies and the error card's actions"""
+    r = Run("replies", config="setupVersion: 3\n")
+    r.ready()
+    r.say("think:Weigh it.|The **answer**.\\n\\nSecond.", "Second.", node={"k": "row", "role": "omp.turn.usage"})
+    r.expect(r.t.holds({"node": {"k": "section", "role": "omp.thinking", "collapsed": True}}), "the thought is not folded")
+    # Tern folds and opens by itself: the program keeps to it without sending the block again
+    frames = len(r.sent("f"))
+    r.do({"event": {"ev": "toggle", "collapsed": False}, "node": {"k": "section", "role": "omp.thinking"}}, {"sleep": 0.4})
+    r.expect(not any("omp.thinking" in json.dumps(f) for f in r.sent("f")[frames:]), "a fold came back: %s" % r.sent("f")[frames:])
+    copied = lambda text: "\x1b]52;c;" + __import__("base64").b64encode(text.encode()).decode() in r.t.grid.decode("utf-8", "replace")
+    r.do(act("copy-answer", {"k": "icon", "role": "omp.turn.copy"}), {"wait": {"node": {"k": "toast", "text": "Copied to clipboard", "tone": "success"}}})
+    r.expect(copied("The **answer**.\n\nSecond."), "the answer was not copied")
+    r.do(act("copy-message", {"k": "icon", "name": "copy", "role": "omp.user.tool"}), {"sleep": 0.3})
+    r.expect(copied("think:Weigh it.|The **answer**.\\n\\nSecond."), "the prompt was not copied")
+    r.expect(roles(r).count("omp.toast.status") == 1, "two toasts: %s" % roles(r))
+    # a state it shows elsewhere stays out of the document, a result does not
+    r.do({"key": "ctrl+t"}, {"sleep": 0.3})
+    r.expect(not r.t.holds({"text": "Thinking blocks"}), "a state echo was sent")
+    r.do({"wait": {"no_node": {"role": "omp.thinking"}}}, {"key": "ctrl+t"}, {"wait": {"node": {"role": "omp.thinking"}}})
+    # a failed request: one card, no banner over the composer
+    r.do({"paste": "fail:400:broken\nbroken in detail"}, {"key": "enter"}, {"wait": {"node": {"k": "card", "role": "omp.error"}, "idle": 0.7}})
+    r.expect("Dismissed when" not in json.dumps(r.region("dock")), "the error is pinned as well")
+    r.do(act("copy-error", {"k": "row", "role": "omp.error.action", "title": "Copy the error message"}), {"sleep": 0.3})
+    r.expect(copied("broken in detail (type=invalid_request_error)") or "YnJva2VuIGluIGRldGFpbA" in r.t.grid.decode("utf-8", "replace"), "the error was not copied")
+    asked = r.requests()
+    r.do(act("retry", {"k": "row", "role": "omp.error.action", "title": "Retry the failed turn"}), {"sleep": 1.5})
+    r.expect(r.requests() > asked, "retry sent nothing")
+    r.do(act("switch-model", {"k": "row", "role": "omp.error.action", "title": "Pick another model for this session"}), {"wait": {"node": {"k": "overlay"}, "text": "mock-2"}},
+         {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}}})
+    r.quit()
+
+
+@case
+def turns():
+    """a turn's Edit, Retry, Rewind and Fork"""
+    r = Run("turns")
+    r.ready()
+    for i in range(3): r.say("say:answer %d here" % i, "answer %d here" % i, node={"k": "row", "role": "omp.turn.usage"})
+    r.expect(roles(r).count("omp.user") == 3, "blocks %s" % roles(r))
+    last = [n for n in r.region("main") if n["p"].get("role") == "omp.user"][-1]["id"]
+    r.do({"event": {"ev": "action", "act": "edit-turn", "id": last}}, {"wait": {"idle": 0.7}})
+    r.expect(roles(r).count("omp.user") == 2 and "say:answer 2 here" in json.dumps(r.region("dock")), "edit: %s" % roles(r))
+    r.do({"event": {"ev": "action", "act": "retry-turn", "id": [n for n in r.region("main") if n["p"].get("role") == "omp.user"][-1]["id"]}}, {"wait": {"idle": 0.7}})
+    r.expect(roles(r).count("omp.user") == 2 and r.t.holds({"node": {"k": "text", "text": "Send or clear the draft to retry this turn"}})
+             or r.t.holds({"node": {"k": "toast", "text": "Send or clear the draft to retry this turn"}}), "a draft did not stop the retry")
+    asked = r.requests()
+    reply = [n for n in r.region("main") if n["p"].get("role") == "omp.assistant"][-1]["id"]
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2}, {"event": {"ev": "action", "act": "retry-turn", "id": reply}}, {"sleep": 0.8}, {"wait": {"text": "answer 1 here", "idle": 0.7}})
+    r.expect(r.requests() > asked and roles(r).count("omp.user") == 2, "retry: %s" % roles(r))
+    first = [n for n in r.region("main") if n["p"].get("role") == "omp.user"][0]["id"]
+    r.do({"event": {"ev": "action", "act": "rewind-turn", "id": first}}, {"wait": {"text": "Rewind", "node": {"k": "rows", "cols": 120}, "idle": 0.4}})
+    r.expect(r.t.live().mode == "screen", "no rewind page")
+    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.4}})
+    reply = [n for n in r.region("main") if n["p"].get("role") == "omp.assistant"][0]["id"]
+    r.do({"event": {"ev": "action", "act": "fork-turn", "id": reply}}, {"wait": {"text": "Forked into a new session", "idle": 0.5}})
+    r.expect(roles(r).count("omp.user") == 1, "fork: %s" % roles(r))
+    r.say("say:in the fork", "in the fork")
+    r.quit()
+
+
+@case
+def concise():
+    """a run of compact blocks stands in one column, which settles with its last block"""
+    r = Run("concise", config="setupVersion: 3\ndisplay:\n  toolActivity: concise\n")
+    r.ready()
+    three = [["bash", {"command": "echo a%d" % i}] for i in range(3)]
+    r.say("batch:" + json.dumps(three), "Tool said:")
+    runs = [n for n in r.region("main") if n["p"].get("role") == "omp.compact"]
+    r.expect(len(runs) == 1 and len(runs[0]["c"]) == 3 and runs[0]["id"] in r.t.live().doc.settled, "runs %s in %s" % (runs, [n["p"] for n in r.region("main")]))
+    r.say("say:between", "between")
+    r.say("seq:" + json.dumps(three), "Tool said:")
+    before = roles(r)
+    r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.5}})  # the full cards stand alone again
+    r.expect("omp.compact" not in roles(r), "expanded: %s" % roles(r))
+    r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.5}})
+    r.expect(roles(r) == before, "folded again: %s, before %s" % (roles(r), before))
+    r.quit()
+
+
+@case
+def expanded_thinking():
+    """expandThinkingBlocks: finished thoughts stay open; the settings page offers it in a Tern terminal, and it applies at once"""
+    r = Run("expanded_thinking", config="setupVersion: 3\nexpandThinkingBlocks: true\n")
+    r.ready()
+    r.say("think:Weigh it.|Done here.", "Done here.", node={"k": "row", "role": "omp.turn.usage"})
+    r.expect(r.t.holds({"node": {"k": "section", "role": "omp.thinking", "collapsed": False}}), "the thought was folded")
+    r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
+    r.do({"keys": "expand thinking"}, {"wait": {"text": "Expand Thinking Blocks", "idle": 0.4}}, {"key": "enter"}, {"sleep": 0.4})
+    for _ in range(3):  # out of the search, then of the page
+        if r.t.live().mode != "screen": break
+        r.do({"key": "escape"}, {"sleep": 0.4})
+    r.do({"wait": {"surface": "s:1", "node": {"k": "section", "role": "omp.thinking", "collapsed": True}}})
+    r.quit()
+
+
+@case
+def resumed():
+    """every fold of a resumed session: it stays as clicked until the whole transcript is folded or opened, a thought beyond that"""
+    here = os.path.dirname(HERE)
+    session = os.path.join(SCRATCH, "resumed.jsonl")
+    work = os.path.join(SCRATCH, "resumed", "work")
+    os.makedirs(work, exist_ok=True)
+    with open(os.path.join(here, "fixtures/tsp/resumed.session.json")) as f: spec = json.load(f)
+    picture = {"type": "image", "mimeType": "image/png", "data": __import__("base64").b64encode(png(32, 16)).decode()}
+    spec.append({"entry": {"type": "message", "message": {"role": "user", "timestamp": 1793534400000,
+                                                          "content": [{"type": "text", "text": "see [Image #1, 32x16]"}, picture]}}})
+    with open(session + ".spec", "w") as f: json.dump(spec, f)
+    subprocess.run([sys.executable, "-I", os.path.join(here, "tui/mksession.py"), session + ".spec", work, session], check=True)
+    r = Run("resumed", "--resume", session)
+    r.do({"wait": {"surface": True, "node": {"role": "omp.compaction"}, "idle": 0.6}})
+    nodes = r.t.live().doc.nodes
+    inside = lambda n: n["id"].startswith("main/")
+    folds = lambda want: [n["id"] for n in nodes.values() if inside(n) and n["p"].get("collapsible") and n["p"].get("role") in FOLDS and bool(n["p"].get("collapsed")) == want]
+    FOLDS = ("omp.thinking", "omp.hook", "omp.skill.prompt", "omp.branch", "omp.compaction")
+    shut = folds(True)
+    r.expect({nodes[i]["p"]["role"] for i in shut} == set(FOLDS), "folded: %s" % [nodes[i]["p"]["role"] for i in shut])
+    for i in shut: r.do({"event": {"ev": "toggle", "collapsed": False, "id": i}}, {"sleep": 0.1})
+    r.say("say:more", "more")
+    r.expect(not r.t.errors, "%s" % r.t.errors[:2])
+    r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.6}})
+    r.expect(not folds(True), "still folded: %s" % folds(True))
+    r.do({"key": "ctrl+o"}, {"wait": {"idle": 0.6}})
+    left = folds(False)
+    r.expect(folds(True) and [nodes[i]["p"]["role"] for i in left] == ["omp.thinking"], "still open: %s" % left)
+    images = [n for n in nodes.values() if n["k"] == "image" and "blob" in n["p"]]
+    r.expect([(n["p"]["w"], n["p"]["h"]) for n in images] == [(32, 16)], "the prompt's thumbnail: %s" % images)
+    r.quit()
+
+
+@case
+def reports():
+    """the release notes of an upgrade, the debug tools' output, a finished background task"""
+    r = Run("reports", marker="18.13.0")
+    r.ready()
+    r.do({"wait": {"node": {"k": "card", "role": "omp.changelog"}, "idle": 0.3}})
+    main = r.region("main")
+    notes = next(n for n in main if n["p"].get("role") == "omp.changelog")
+    nodes = r.t.live().doc.nodes
+    r.expect(main.index(notes) == 3 and "releases" in notes["p"]["meta"] and
+             [nodes[i]["p"]["head"][0]["t"] for i in notes["c"]] == ["Added", "Changed", "Fixed"] and all(nodes[i]["p"]["collapsed"] for i in notes["c"]),
+             "release notes %s" % notes)
+    r.do({"paste": "/debug"}, {"wait": {"text": "/debug"}}, {"key": "enter"}, {"wait": {"text": "View: system info", "idle": 0.3}})
+    tools = [l for l in map(plain, lines(r, "dock")) if ": " in l]
+    at = [next(i for i, l in enumerate(tools) if name in l) for name in ("Open: artifact folder", "View: system info")]
+    for _ in range(at[1] - at[0]): r.do({"key": "down"}, {"sleep": 0.1})
+    r.do({"key": "enter"}, {"wait": {"text": "System Information", "idle": 0.4}})
+    block = r.region("main")[-1]
+    kids = [nodes[i] for i in block["c"]] if block["id"] in nodes else []
+    r.expect(block["k"] == "col" and [k["p"].get("hidden", False) for k in kids] == [True, False, True], "system info: %s %s" % (block, kids))
     r.quit()
 
 
@@ -512,4 +686,4 @@ def main():
     return 1 if bad else 0
 
 
-sys.exit(main())
+if __name__ == "__main__": sys.exit(main())

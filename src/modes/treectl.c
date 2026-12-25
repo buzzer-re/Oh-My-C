@@ -9,8 +9,9 @@
  * off the UI thread behind a "Summarizing branch... (Esc to cancel)" row; typed input queues meanwhile, Esc aborts and
  * reopens the picker. The path the leaf leaves stays in the session file as a branch; a picked user request rewinds
  * past itself and its draft replaces the editor text, any other pick is kept. Shift+L labels are appended as label
- * entries. omp's Undo is a native toast button (the terminal line has none), and its turn hold-menu Edit / Retry and
- * the `ask` re-answer are not in omc. */
+ * entries. A Tern terminal's hover tools and hold menu act on one turn (tc_turn_action, omp runTurnAction): Edit and Retry move
+ * past its prompt without the summary prompt, Rewind opens the selector on it, Fork continues in a new session. omp's Undo (a
+ * native toast button) and the `ask` re-answer are not in omc. */
 #include "modes/interactive.h"
 
 #include "config/settings.h"
@@ -35,6 +36,7 @@ static struct {
     tui_component_t *rewind;
     char *rewind_after; /* a pick made while a turn ran: the move follows once it settled */
     bool withdraw;      /* the move withdraws an unanswered turn (Esc): no summary prompt, the draft merged */
+    enum { TURN_NONE, TURN_EDIT, TURN_RETRY } turn; /* the move of a turn's action: no summary prompt; RETRY sends again */
 } g;
 
 static void navigate(ui_t *u, bool summarize, const char *custom);
@@ -72,6 +74,8 @@ static void reopen(ui_t *u) {
 /* ---------- the move (#rewindTo) ---------- */
 
 static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
+    bool resend = g.turn == TURN_RETRY && rc == 0 && res->editor_text;
+    g.turn = TURN_NONE;
     if (rc == 1) { /* the summary was aborted: back to the picker */
         picker_done(u);
         reopen(u);
@@ -100,6 +104,7 @@ static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
     res->attachments = NULL;
     free(err);
     g.withdraw = false;
+    if (resend) tui_editor_submit(u->editor);
     tui_request_render(u->tui);
 }
 
@@ -181,6 +186,7 @@ static void rewind_go(ui_t *u, char *id) {
     const json_t *e = s ? session_get(s, id) : NULL;
     if (!e) {
         picker_done(u);
+        g.turn = TURN_NONE;
         free(id);
         return;
     }
@@ -196,7 +202,7 @@ static void rewind_go(ui_t *u, char *id) {
     }
     free(g.target);
     g.target = id;
-    if (!g.withdraw && !g.summarize && settings_bool("branchSummary.enabled", false)) {
+    if (!g.withdraw && !g.turn && !g.summarize && settings_bool("branchSummary.enabled", false)) {
         picker_done(u);
         summary_prompt(u);
     } else navigate(u, g.summarize, NULL);
@@ -204,6 +210,7 @@ static void rewind_go(ui_t *u, char *id) {
 
 /* a pick from either picker: running work stops first, the move follows once the turn settled */
 static void rewind_to(ui_t *u, char *id, picker_t from, bool summarize) {
+    if (from == PICK_TREE || summarize) g.turn = TURN_NONE;
     g.from = from;
     g.summarize = summarize;
     if (u->worker_running) {
@@ -305,6 +312,7 @@ static void rewind_picked(void *p) {
     ui_t *u = p;
     char *id = g.pending_id;
     g.pending_id = NULL;
+    g.turn = TURN_NONE;
     if (id) rewind_to(u, id, PICK_REWIND, false);
 }
 
@@ -322,7 +330,7 @@ static void rewind_cancel(void *ud) {
     tui_post(u->tui, rewind_cancel_posted, u);
 }
 
-void tc_rewind_open(ui_t *u) {
+static void rewind_open(ui_t *u, const char *start_at) {
     if (g.rewind || g.rewind_after) return;
     if (g.running) {
         add_notice(u, "warning", "Cannot switch branches while the agent is running.");
@@ -334,12 +342,56 @@ void tc_rewind_open(ui_t *u) {
         add_notice(u, "info", "No messages to branch from");
         return;
     }
+    if (start_at) ui_rewind_start_at(c, start_at);
     g.rewind = c;
     /* fullscreen page on the alternate screen: the parked transcript stays untouched until the rewind */
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, c, &o);
     tui_request_render(u->tui);
+}
+
+void tc_rewind_open(ui_t *u) { rewind_open(u, NULL); }
+
+/* ---------- a turn's actions (runTurnAction) ---------- */
+
+void tc_turn_action(ui_t *u, const char *turn, const char *role, int64_t at) {
+    bool retry = !strcmp(turn, "retry"), edit = !strcmp(turn, "edit");
+    if (retry && ix_composer_has_draft(u)) {
+        add_notice(u, "hint", "Send or clear the draft to retry this turn");
+        return;
+    }
+    if (g.running || g.rewind_after || g.rewind) {
+        add_notice(u, "warning", "Cannot switch branches while the agent is running.");
+        return;
+    }
+    session_t *s = u->app->session;
+    json_t *branch = s ? session_current_path(s) : NULL;
+    ssize_t found = -1;
+    for (size_t i = json_len(branch); i > 0 && found < 0; i--) {
+        const json_t *e = json_at(branch, i - 1), *m = json_get(e, "message");
+        if (str_eq(json_get_str(e, "type"), "message") && str_eq(json_get_str(m, "role"), role) &&
+            json_d2i(json_get_num(m, "timestamp", 0)) == at)
+            found = (ssize_t)i - 1;
+    }
+    /* the turn's prompt: the message itself, or the last one asked before the answer */
+    ssize_t prompt = found;
+    if ((retry || edit) && strcmp(role, "user") != 0)
+        while (prompt >= 0 && !user_request(json_at(branch, (size_t)prompt))) prompt--;
+    char *id = prompt >= 0 ? xstrdup(json_get_str(json_at(branch, (size_t)prompt), "id")) : NULL;
+    json_free(branch);
+    if (!id) {
+        add_notice(u, "info", found < 0 ? "That message is no longer on this branch" : "No prompt to resend before this answer");
+    } else if (retry || edit) {
+        g.turn = retry ? TURN_RETRY : TURN_EDIT;
+        rewind_to(u, id, PICK_REWIND, false); /* takes `id` */
+        return;
+    } else if (!strcmp(turn, "rewind")) {
+        rewind_open(u, id);
+    } else if (!strcmp(turn, "fork")) {
+        ix_fork_at(u, id);
+    }
+    free(id);
 }
 
 /* ---------- lifecycle ---------- */

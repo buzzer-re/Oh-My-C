@@ -13,6 +13,7 @@
 #include "coding/reqtrace.h"
 #include "config/settings.h"
 #include "tui/ansi.h"
+#include "ui/messages/messages.h"
 #include "tui/notify.h"
 #include "tui/termcaps.h"
 #include "tools/outsink.h"
@@ -27,6 +28,8 @@
 typedef struct {
     tui_component_t base;
     strvec_t rows; /* "\x01" = DynamicBorder, else styled text */
+    json_t *lines; /* what a Tern terminal draws: a list of spans per line */
+    bool framed;   /* text between two rules, which Tern leaves out */
 } block_t;
 
 static void block_render(tui_component_t *c, int width, strvec_t *out) {
@@ -48,7 +51,27 @@ static void block_render(tui_component_t *c, int width, strvec_t *out) {
     }
 }
 
+/* debug/index.tsx Lines and Framed */
+static tui_node_t *block_describe(tui_component_t *c) {
+    const block_t *b = (block_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *col = msg_node(NULL, "col", NULL, NULL);
+    const json_t *spans;
+    if (b->framed) tui_node_set_bool(msg_node(col, "col", "top", NULL), "hidden", true);
+    json_arr_foreach(b->lines, i, spans) {
+        char key[24];
+        snprintf(key, sizeof key, "%zu", i);
+        tui_node_t *t = msg_spans(col, b->framed ? "text" : key, NULL, json_clone(spans));
+        if (b->framed) tui_node_set_str(t, "wrap", "word");
+    }
+    if (b->framed) tui_node_set_bool(msg_node(col, "col", "bottom", NULL), "hidden", true);
+    return col;
+}
+
+static uint64_t block_version(tui_component_t *c, int width) { return tui_native_rendering(); } /* in cells: drawn each time */
+
 static void block_destroy(tui_component_t *c) {
+    json_free(((block_t *)c)->lines);
     strvec_free(&((block_t *)c)->rows);
     free(c);
 }
@@ -58,10 +81,16 @@ static const tui_component_vt BLOCK_VT = {"debug-block", block_render, NULL, NUL
 static block_t *block_new(void) {
     block_t *b = xcalloc(1, sizeof *b);
     tui_component_init(&b->base, &BLOCK_VT);
+    b->base.describe = block_describe;
+    b->base.version = block_version;
+    b->lines = json_arr();
     return b;
 }
 
-static void block_text(block_t *b, tui_tc_t tc, const char *text) { strvec_push_own(&b->rows, fg(tc, text)); }
+static void block_text(block_t *b, tui_tc_t tc, const char *text) {
+    strvec_push_own(&b->rows, fg(tc, text));
+    json_push(b->lines, msg_span(NULL, text, tc == TUI_TC_SUCCESS ? "success" : tc == TUI_TC_WARNING ? "warning" : "dim"));
+}
 
 static void present(ui_t *u, block_t *b) {
     tui_container_add(u->chat, &b->base);
@@ -69,7 +98,15 @@ static void present(ui_t *u, block_t *b) {
 }
 
 /* formatFileHyperlink: OSC 8 file:// link around the path */
-static char *file_link(const char *path) { return xasprintf("\x1b]8;;file://%s\x07%s\x1b]8;;\x07", path, path); }
+static void block_file(block_t *b, const char *path) {
+    char *link = xasprintf("\x1b]8;;file://%s\x07%s\x1b]8;;\x07", path, path), *url = msg_file_url(path);
+    strvec_push_own(&b->rows, fg(TUI_TC_DIM, link));
+    json_t *spans = msg_span(NULL, path, "dim");
+    json_set_str(json_at(spans, 0), "href", url);
+    json_push(b->lines, spans);
+    free(url);
+    free(link);
+}
 
 /* ---------- handlers ---------- */
 
@@ -121,9 +158,7 @@ static void report(ui_t *u, bool memory) {
     } else {
         block_t *b = block_new();
         block_text(b, TUI_TC_SUCCESS, memory ? "+ Memory report saved" : "+ Report bundle saved");
-        char *link = file_link(path);
-        block_text(b, TUI_TC_DIM, link);
-        free(link);
+        block_file(b, path);
         char *f = xasprintf("Files: %zu", files.n);
         block_text(b, TUI_TC_DIM, f);
         free(f);
@@ -142,6 +177,8 @@ static void bordered(ui_t *u, const char *text) {
     block_t *b = block_new();
     strvec_push(&b->rows, "\x01");
     strvec_push(&b->rows, text);
+    json_push(b->lines, msg_span(NULL, text, NULL));
+    b->framed = true;
     strvec_push(&b->rows, "\x01");
     present(u, b);
 }

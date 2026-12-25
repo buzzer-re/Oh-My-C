@@ -25,6 +25,8 @@ bool ix_composer_has_draft(ui_t *u);                  /* #composerHasDraft: trim
 /* #invokeSkillCommand: build the skill-prompt message and run it (or queue it as a steer / follow-up while
  * streaming); a skill that fails to load reports "Failed to load skill: ..." and restores the draft */
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up);
+/* Fork from here: the session moves onto a new file holding the conversation up to `entry_id`, once a running turn stopped */
+void ix_fork_at(ui_t *u, const char *entry_id);
 void ix_async_wait_restore(ui_t *u);
 bool ix_plan_review_open(void);
 size_t ix_schedule_count(void); /* the /schedule'd prompts pending */ /* a Plan Review awaits the user's pick (idle maintenance waits) */ /* the working row's label for a run waiting on background work */
@@ -66,6 +68,8 @@ void iq_hold(ui_t *u, bool on);
 /* treectl.c (SelectorController.showTreeSelector / showUserMessageSelector) */
 void tc_tree_open(ui_t *u);   /* /tree: session tree selector, optional branch summary */
 void tc_rewind_open(ui_t *u); /* /branch, /rewind, doubleEscapeAction: fullscreen rewind selector */
+/* a turn's `edit`, `retry`, `rewind` or `fork` on the message of `role` sent at `at` (ms) */
+void tc_turn_action(ui_t *u, const char *turn, const char *role, int64_t at);
 void tc_rewind_settled(ui_t *u); /* the turn a rewind or tree pick aborted settled: move now */
 /* restoreUnstartedTurn: withdraw the running turn past its prompt (the Edit move): the run stops, the leaf moves past
  * the last user request and its text returns to the editor ahead of what was typed since; no status */

@@ -2,6 +2,7 @@
 """The documents of a mock_tern.py dump as text for tsp_diff.sh: one line per node (indented; kind, role, the other props
 as JSON), one section per snapshot, with what changes from run to run replaced by placeholders.
   tsp_doc.py <dump.json> [--strip DIR]...   DIR: a run's scratch directory, printed as <dir>
+  tsp_doc.py <dump.json> --main [--strip DIR]...  the `main` region of each snapshot only
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -10,9 +11,10 @@ DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
-    (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)"), "<version>"),
+    (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP equivalent\))?"), "<version>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b(?: \d+s\b)?"), "<duration>"),
+    (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
     (re.compile(r"\b127\.0\.0\.1:\d+"), "127.0.0.1:<port>"),
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
@@ -41,6 +43,8 @@ def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
+    if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
+        p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]
     row = "  " * depth + n["k"] + (" " + role if isinstance(role, str) else "")
     if p: row += " " + json.dumps(normal(p, ids, strip), ensure_ascii=False, separators=(",", ":"))
     out.append(row)
@@ -56,6 +60,15 @@ def surface(s, strip, out):
     out.append("  focus=%s settled=%s sheets=%s" % (
         ids.get(s["focus"], s["focus"]), "".join("x" if c["id"] in settled else "." for c in main.get("c") or []), ",".join(s["sheets"])))
     lines(s["doc"], {k: v for k, v in ids.items() if "/" in k}, strip, 1, out)
+
+
+def main_region(s, strip, out):
+    """the transcript: what `main` holds, with its settle marks"""
+    ids, settled = {}, set(s["settled"])
+    names(s["doc"], ids)
+    for n in next((c for c in s["doc"].get("c") or [] if c["id"] == "main"), {}).get("c") or []:
+        out.append("settled" if n["id"] in settled else "live")
+        lines(n, {k: v for k, v in ids.items() if "/" in k}, strip, 1, out)
 
 
 def words(v):
@@ -96,11 +109,19 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
+    only_main = "--main" in args
+    if only_main: args.remove("--main")
     while "--strip" in args:
         at = args.index("--strip")
         strip.append(args[at + 1])
         del args[at:at + 2]
     d = json.load(open(args[0], encoding="utf-8"))
+    if only_main:
+        out = []
+        for name, found in d["snapshots"].items():
+            out.append("== " + name)
+            for s in found: main_region(s, strip, out)
+        return print("\n".join(out))
     out = ["hello " + json.dumps(normal(d["hello"] or {}, {}, strip), ensure_ascii=False)]
     sections = list(d["snapshots"].items()) + ([("exit", d["surfaces"] + d["removed"])] if d["exit"] is not None else [])
     for name, found in sections:

@@ -40,6 +40,7 @@ typedef struct {
     int change_count;
     strvec_t categories;     /* `###` section names in first-seen order ("Other" before any heading) */
     VEC(int) counts;         /* top-level list items per category */
+    strvec_t items;          /* those items as Markdown, one string per category */
 } changelog_startup_t;
 
 /* the bundled changelog's newest version: what the marker records (omc ships omp's changelog). Static. */
@@ -50,6 +51,8 @@ const char *changelog_current_version(void);
  * the marker advances. True when there is something to show. */
 bool changelog_startup_resolve(const char *mode, const char *marker_path, changelog_startup_t *out);
 void changelog_startup_free(changelog_startup_t *s);
+/* The categories in the order they are shown (indexes; categories.n of them), owned. */
+size_t *changelog_startup_order(const changelog_startup_t *s);
 /* formatStartupChangelogSummary (owned) */
 char *changelog_startup_summary(const changelog_startup_t *s);
 

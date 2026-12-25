@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #include "ui/ui.h"
 #include "ui/usage.h"
+#include "tui/native/backend.h"
 
 #include "coding/slashcmd.h"
 #include "config/settings.h"
@@ -2183,14 +2184,16 @@ unsigned ui_usage_items(void) {
     return items;
 }
 
-char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items) {
+/* the metrics in display order: with their icons, or named and as a Tern terminal writes them */
+static void usage_metrics(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items, bool named,
+                          strvec_t *out) {
     strvec_t parts = {0};
     if ((items & UI_USAGE_REQ_STAMP) && timestamp > 0 && isfinite(timestamp)) {
         time_t t = (time_t)(timestamp / 1000);
         struct tm tm;
         localtime_r(&t, &tm);
         char buf[32];
-        strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tm);
+        strftime(buf, sizeof buf, !named ? "%Y-%m-%d %H:%M:%S" : tui_native_hour12() > 0 ? "%I:%M %p" : "%H:%M", &tm);
         strvec_push(&parts, buf);
     }
     if ((items & UI_USAGE_REQ_DELTA) && turn_ms > 0) {
@@ -2206,29 +2209,55 @@ char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, doub
     /* billedInput / billedOutput / billedCacheRead: provider orchestration tokens included */
     const json_t *orch = json_get_obj(usage, "orchestration");
     double in = json_get_num(usage, "input", 0) + json_get_num(usage, "cacheWrite", 0) + json_get_num(orch, "input", 0),
-           out = json_get_num(usage, "output", 0) + json_get_num(orch, "output", 0),
+           sent = json_get_num(usage, "output", 0) + json_get_num(orch, "output", 0),
            cr = json_get_num(usage, "cacheRead", 0) + json_get_num(orch, "cacheRead", 0);
     const struct {
         unsigned item;
-        const char *icon;
+        const char *icon, *name;
         double n;
-    } counts[] = {{UI_USAGE_REQ_INPUT, "icon.input", in}, {UI_USAGE_REQ_OUTPUT, "icon.output", out}, {UI_USAGE_REQ_CACHE, "icon.cache", cr}};
+    } counts[] = {{UI_USAGE_REQ_INPUT, "icon.input", "in", in}, {UI_USAGE_REQ_OUTPUT, "icon.output", "out", sent},
+                  {UI_USAGE_REQ_CACHE, "icon.cache", "cache", cr}};
     for (size_t i = 0; i < ARRAY_LEN(counts); i++) {
         if (!(items & counts[i].item) || (counts[i].item == UI_USAGE_REQ_CACHE && !(cr > 0))) continue;
         char *n = fmt_number(counts[i].n, -1);
-        strvec_push_own(&parts, xasprintf("%s %s", tui_sym(counts[i].icon), n));
+        strvec_push_own(&parts, xasprintf("%s %s", named ? counts[i].name : tui_sym(counts[i].icon), n));
         free(n);
     }
-    if ((items & UI_USAGE_REQ_TTFT) && ttft_ms > 0) strvec_push_own(&parts, xasprintf("%s %.1fs", tui_sym("icon.time"), ttft_ms / 1000));
+    if ((items & UI_USAGE_REQ_TTFT) && ttft_ms > 0) strvec_push_own(&parts, xasprintf("%s %.1fs", named ? "ttft" : tui_sym("icon.time"), ttft_ms / 1000));
     double cost = json_get_num(json_get_obj(usage, "cost"), "total", 0);
     if ((items & UI_USAGE_REQ_COST) && cost > 0) strvec_push_own(&parts, usage_fmt_cost(cost));
     /* outputRate: the request's own output over at least 100 ms */
     double raw_out = json_get_num(usage, "output", 0);
     if ((items & UI_USAGE_REQ_RATE) && raw_out > 0 && duration_ms >= 100)
-        strvec_push_own(&parts, xasprintf("%s %.1f/s", tui_sym("icon.throughput"), raw_out * 1000 / duration_ms));
+        strvec_push_own(&parts, named ? xasprintf("%.1f tok/s", raw_out * 1000 / duration_ms)
+                                      : xasprintf("%s %.1f/s", tui_sym("icon.throughput"), raw_out * 1000 / duration_ms));
+    *out = parts;
+}
+
+char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items) {
+    strvec_t parts;
+    usage_metrics(usage, duration_ms, ttft_ms, timestamp, turn_ms, items, false, &parts);
     char *r = parts.n ? strvec_join(&parts, "  ") : NULL;
     strvec_free(&parts);
     return r;
+}
+
+json_t *ui_usage_native(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items) {
+    strvec_t parts;
+    usage_metrics(usage, duration_ms, ttft_ms, timestamp, turn_ms, items, true, &parts);
+    char *line = strvec_join(&parts, " \xc2\xb7 ");
+    json_t *o = json_obj();
+    json_set(o, "line", json_str_own(line));
+    if ((items & UI_USAGE_REQ_STAMP) && timestamp > 0 && isfinite(timestamp)) {
+        time_t t = (time_t)(timestamp / 1000);
+        struct tm tm;
+        char buf[40];
+        localtime_r(&t, &tm);
+        strftime(buf, sizeof buf, tui_native_hour12() > 0 ? "%Y-%m-%d %I:%M:%S %p" : "%Y-%m-%d %H:%M:%S", &tm);
+        json_set_str(o, "stamp", buf);
+    }
+    strvec_free(&parts);
+    return o;
 }
 
 char *ui_usage_turn_line(double elapsed_ms, double input, double output, double cost, unsigned items) {

@@ -1655,7 +1655,7 @@ static void assign_role(hub_t *h, const ai_model_t *m, const char *role, const c
         status = xasprintf("%s%s model: %s", scope_label, lab, sel);
         free(lab);
     }
-    add_notice(u, "info", status);
+    add_notice(u, "state", status);
     free(status);
     free(val);
     free(sel);
@@ -1671,7 +1671,7 @@ static void unassign_role(hub_t *h, const char *role, int scope) {
     else settings_set_global_entry("modelRoles", role, NULL);
     char *lab = role_label_of(role);
     char *st = xasprintf("%s%s role cleared \xe2\x80\x94 auto-selection applies", scope_label, lab);
-    add_notice(u, "info", st);
+    add_notice(u, "state", st);
     free(st);
     free(lab);
     /* a newly exposed persisted default switches the live session (without writing it back) */
@@ -1685,7 +1685,7 @@ static void unassign_role(hub_t *h, const char *role, int scope) {
                 char *err = NULL;
                 if (app_set_model(u->app, k, &err) == 0) {
                     char *m = xasprintf("Default model: %s", k);
-                    add_notice(u, "info", m);
+                    add_notice(u, "state", m);
                     free(m);
                 } else {
                     add_notice(u, "error", err);
@@ -1710,7 +1710,7 @@ static void set_fallback_chain(hub_t *h, const char *key, const strvec_t *chain)
     char *lab = role_label_of(key);
     char *joined = strvec_join(chain, " \xe2\x86\x92 ");
     char *st = chain->n ? xasprintf("%s fallbacks: %s", lab, joined) : xasprintf("%s fallbacks cleared", lab);
-    add_notice(h->u, "info", st);
+    add_notice(h->u, "state", st);
     free(st);
     free(joined);
     free(lab);
@@ -1723,7 +1723,7 @@ static void set_cycle_order(hub_t *h, const strvec_t *order) {
     settings_set_global("cycleOrder", arr);
     char *joined = strvec_join(order, " \xe2\x86\x92 ");
     char *st = order->n ? xasprintf("Quick-switch cycle: %s", joined) : xstrdup("Quick-switch cycle cleared");
-    add_notice(h->u, "info", st);
+    add_notice(h->u, "state", st);
     free(st);
     free(joined);
     refresh_after_mutation(h);

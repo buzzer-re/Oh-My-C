@@ -205,27 +205,40 @@ const char *changelog_current_version(void) {
     return buf;
 }
 
-static void cat_add(changelog_startup_t *s, const char *name) {
-    for (size_t i = 0; i < s->categories.n; i++)
-        if (!strcmp(s->categories.v[i], name)) {
-            s->counts.v[i]++;
-            return;
-        }
-    strvec_push(&s->categories, name);
-    vec_push(&s->counts, 1);
+/* the item [p, end) joins its category, trimmed */
+static void cat_add(changelog_startup_t *s, const char *name, const char *p, const char *end) {
+    size_t at = 0;
+    while (at < s->categories.n && strcmp(s->categories.v[at], name)) at++;
+    if (at == s->categories.n) {
+        strvec_push(&s->categories, name);
+        vec_push(&s->counts, 0);
+        strvec_push(&s->items, "");
+    }
+    char *raw = xstrndup(p, (size_t)(end - p)), *item = str_trim(raw), *old = s->items.v[at];
+    s->items.v[at] = xasprintf("%s%s%s", old, *old ? "\n" : "", item);
+    s->counts.v[at]++;
+    s->change_count++;
+    free(old), free(item), free(raw);
 }
 
 /* summarizeChangelogEntries: top-level list items per `###` section ("Other" before any heading); a bare marker
- * announces nothing */
+ * announces nothing. An item runs to the next one, a heading, or a paragraph after a blank line. */
 static void summarize(changelog_startup_t *s, const char *entry) {
     char *cat = xstrdup("Other");
-    bool fence = false;
+    bool fence = false, blank = false;
+    const char *item = NULL; /* the open one */
     for (const char *p = entry; *p;) {
         const char *nl = strchr(p, '\n');
         size_t n = nl ? (size_t)(nl - p) : strlen(p);
         char *line = xstrndup(p, n);
-        size_t ind = 0;
-        while (line[ind] == ' ') ind++;
+        size_t ind = strspn(line, " ");
+        bool empty = !line[strspn(line, " \t\r")];
+        bool mark = !fence && ind == 0 && (line[0] == '-' || line[0] == '*' || line[0] == '+') &&
+                    (line[1] == ' ' || line[1] == '\t' || !line[1]);
+        if (item && !fence && (mark || line[0] == '#' || (blank && !empty && ind == 0))) {
+            cat_add(s, cat, item, p);
+            item = NULL;
+        }
         if (ind < 4 && (!strncmp(line + ind, "```", 3) || !strncmp(line + ind, "~~~", 3))) fence = !fence;
         else if (!fence && !strncmp(line, "### ", 4)) {
             free(cat);
@@ -234,20 +247,16 @@ static void summarize(changelog_startup_t *s, const char *entry) {
                 free(cat);
                 cat = xstrdup("Other");
             }
-        } else if (!fence && ind == 0 && (line[0] == '-' || line[0] == '*' || line[0] == '+') &&
-                   (line[1] == ' ' || line[1] == '\t' || !line[1])) {
+        } else if (mark) {
             char *t = str_trim(line + 1);
-            bool task = !strncmp(t, "[ ]", 3) || !strncasecmp(t, "[x]", 3);
-            if (*t || task) {
-                cat_add(s, cat);
-                s->change_count++;
-            }
+            if (*t) item = p;
             free(t);
         }
+        blank = empty;
         free(line);
-        if (!nl) break;
-        p = nl + 1;
+        p = nl ? nl + 1 : p + n;
     }
+    if (item) cat_add(s, cat, item, item + strlen(item));
     free(cat);
 }
 
@@ -268,6 +277,7 @@ void changelog_startup_free(changelog_startup_t *s) {
     free(s->markdown);
     strvec_free(&s->categories);
     vec_free(&s->counts);
+    strvec_free(&s->items);
     memset(s, 0, sizeof *s);
 }
 
@@ -328,12 +338,26 @@ bool changelog_startup_resolve(const char *mode, const char *marker_path, change
 
 static const char *const CATEGORY_ORDER[] = {"Breaking Changes", "Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"};
 
-static int cmp_str(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+static size_t category_rank(const char *c) {
+    size_t k = 0;
+    while (k < ARRAY_LEN(CATEGORY_ORDER) && strcmp(c, CATEGORY_ORDER[k])) k++;
+    return k;
+}
 
-static bool known_category(const char *c) {
-    for (size_t k = 0; k < ARRAY_LEN(CATEGORY_ORDER); k++)
-        if (!strcmp(c, CATEGORY_ORDER[k])) return true;
-    return false;
+size_t *changelog_startup_order(const changelog_startup_t *s) {
+    size_t *order = xcalloc(s->categories.n + 1, sizeof *order);
+    for (size_t i = 0; i < s->categories.n; i++) { /* the known ones in their order, then the others by name */
+        const char *name = s->categories.v[i];
+        size_t rank = category_rank(name), k = i;
+        for (; k > 0; k--) {
+            const char *before = s->categories.v[order[k - 1]];
+            size_t r = category_rank(before);
+            if (r < rank || (r == rank && strcmp(before, name) < 0)) break;
+            order[k] = order[k - 1];
+        }
+        order[k] = i;
+    }
+    return order;
 }
 
 char *changelog_startup_summary(const changelog_startup_t *s) {
@@ -342,24 +366,15 @@ char *changelog_startup_summary(const changelog_startup_t *s) {
     const char *cw = s->change_count == 1 ? "change" : "changes";
     if (s->selected == 1) sb_appendf(&b, "Updated to v%s \xc2\xb7 %d %s in 1 release", s->latest, s->change_count, cw);
     else sb_appendf(&b, "Updated to v%s \xc2\xb7 %d %s across %d releases", s->latest, s->change_count, cw, s->selected);
-    /* the known categories in order, then the others sorted */
-    strvec_t order = {0}, extra = {0};
-    for (size_t k = 0; k < ARRAY_LEN(CATEGORY_ORDER); k++)
-        for (size_t i = 0; i < s->categories.n; i++)
-            if (!strcmp(s->categories.v[i], CATEGORY_ORDER[k]) && s->counts.v[i]) strvec_push(&order, CATEGORY_ORDER[k]);
-    for (size_t i = 0; i < s->categories.n; i++)
-        if (!known_category(s->categories.v[i])) strvec_push(&extra, s->categories.v[i]);
-    if (extra.n) xqsort(extra.v, extra.n, sizeof *extra.v, cmp_str);
-    for (size_t i = 0; i < extra.n; i++) strvec_push(&order, extra.v[i]);
+    size_t *order = changelog_startup_order(s);
     sb_t br = SB_INIT;
-    for (size_t k = 0; k < order.n; k++) {
-        int c = 0;
-        for (size_t i = 0; i < s->categories.n; i++)
-            if (!strcmp(s->categories.v[i], order.v[k])) c = s->counts.v[i];
+    for (size_t k = 0; k < s->categories.n; k++) {
+        const char *name = s->categories.v[order[k]];
+        int c = s->counts.v[order[k]];
         char *label;
-        if (!strcmp(order.v[k], "Breaking Changes")) label = xstrdup(c == 1 ? "breaking change" : "breaking changes");
+        if (!strcmp(name, "Breaking Changes")) label = xstrdup(c == 1 ? "breaking change" : "breaking changes");
         else {
-            label = xstrdup(order.v[k]);
+            label = xstrdup(name);
             for (char *q = label; *q; q++) *q = (char)tolower((unsigned char)*q);
         }
         sb_appendf(&br, "%s%d %s", k ? " \xc2\xb7 " : "", c, label);
@@ -372,7 +387,6 @@ char *changelog_startup_summary(const changelog_startup_t *s) {
     else sb_appendf(&b, "\n%s", hint);
     free(hint);
     sb_free(&br);
-    strvec_free(&order);
-    strvec_free(&extra);
+    free(order);
     return sb_detach(&b);
 }

@@ -13,7 +13,8 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - "streamerr:<msg>|<text>" the same with <msg> as the error message (e.g. a retryable "503 Service Unavailable")
   - "failfor:<secs>:<status>:<msg>|<prompt>" requests for this prompt within <secs> of the first reply like "fail:"
                              (the transport's immediate retries included), later ones answer <prompt> like a prompt
-  - "chunks:<JSON list>"     one content delta per string as is (a ["r", <text>] item is a reasoning_content delta)
+  - "chunks:<JSON list>"     one content delta per string as is (a ["r", <text>] item is a reasoning_content delta; a
+                             number waits so many seconds)
   - "seq:[[tool, args], ...]" one tool call per turn, in order, then the usual "Tool said:" answer; a later step written
     as a list of [tool, args] pairs is several calls in one assistant message
   - "calls:[[tool, args, text?], ...]" sequential tool calls (an optional text streams before its call), then
@@ -397,6 +398,9 @@ class H(BaseHTTPRequestHandler):
                 name, args = json.loads(rest)[0]
             elif kind == "chunks":  # chunks:<JSON list>: each string is one content delta; ["r", s] a reasoning_content one
                 for c in json.loads(rest):
+                    if isinstance(c, (int, float)):
+                        chunks.append(float(c))
+                        continue
                     delta = {"reasoning_content": c[1]} if isinstance(c, list) else {"content": c}
                     chunks.append({**base, "choices": [{"index": 0, "delta": delta}]})
                 chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})

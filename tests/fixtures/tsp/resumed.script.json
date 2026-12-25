@@ -1,0 +1,11 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 2.5}, "timeout": 60},
+ {"snapshot": "resumed"},
+ {"key": "ctrl+o"},
+ {"wait": {"idle": 1.5}},
+ {"snapshot": "expanded"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

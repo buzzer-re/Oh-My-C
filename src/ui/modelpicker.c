@@ -383,7 +383,7 @@ static void apply_now(ui_t *u, const ai_model_t *m, const char *level) {
         hint = tui_key_hint("alt+m");
     }
     char *msg = xasprintf("Session-only model: %s/%s. Use %s or /model for roles.", m->provider, m->id, hint);
-    add_notice(u, "info", msg);
+    add_notice(u, "state", msg);
     free(msg);
     free(hint);
     tui_request_render(u->tui);

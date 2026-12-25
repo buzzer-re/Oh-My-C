@@ -697,7 +697,7 @@ bool ui_attach_paste_clipboard(ui_t *u) {
 /* ---------- submit: compactImageMarkers ---------- */
 
 /* `[Image #N` + optional `,...` + `]` at p; sets *num and *len */
-static bool vision_marker_at(const char *p, int *num, size_t *len) {
+bool ui_image_marker_at(const char *p, int *num, size_t *len) {
     if (strncmp(p, "[Image #", 8)) return false;
     const char *q = p + 8;
     if (*q < '1' || *q > '9') return false;
@@ -731,7 +731,7 @@ json_t *ui_attach_take(ui_t *u, const char *text, char **out_text) {
     for (const char *p = text; *p; p++) {
         int num;
         size_t len;
-        if (vision_marker_at(p, &num, &len) && num <= count && num <= 256 && !seen[num]) {
+        if (ui_image_marker_at(p, &num, &len) && num <= count && num <= 256 && !seen[num]) {
             seen[num] = true;
             keep[nkeep++] = num;
         }
@@ -748,7 +748,7 @@ json_t *ui_attach_take(ui_t *u, const char *text, char **out_text) {
     for (const char *p = text; *p;) {
         int num;
         size_t len;
-        if (vision_marker_at(p, &num, &len) && num <= 256 && remap[num]) {
+        if (ui_image_marker_at(p, &num, &len) && num <= 256 && remap[num]) {
             const char *tail = p + 8;
             while (isdigit((unsigned char)*tail)) tail++;
             sb_appendf(&b, "[Image #%d%.*s", remap[num], (int)(p + len - tail), tail);
@@ -783,7 +783,7 @@ char *ui_collapse_image_markers(const char *text, const char *reset) {
     for (const char *p = text; *p;) {
         int num;
         size_t len;
-        if (vision_marker_at(p, &num, &len)) {
+        if (ui_image_marker_at(p, &num, &len)) {
             char *sgr = ui_attachment_sgr(num), *label = ui_chip_label(num);
             if (reset) sb_appendf(&b, "%s\x1b[1m%s\x1b[22m%s", sgr, label, reset);
             else sb_append(&b, label);
