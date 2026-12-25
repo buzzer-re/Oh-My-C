@@ -178,8 +178,49 @@ static size_t utf16_len(const char *s, size_t n) {
     return units;
 }
 
+/* Where in `a` the text starts that runs to its end and begins `b`: what a sliding window kept; `an`: nothing */
+static size_t kept_from(const char *a, size_t an, const char *b, size_t bn) {
+    size_t probe = MIN(MIN(an, bn), 256);
+    const char *at = a, *end = a + an;
+    for (int tries = 0; probe && tries < 16 && (size_t)(end - at) >= probe; tries++, at++) {
+        at = memmem(at, (size_t)(end - at), b, probe);
+        if (!at) break;
+        if ((size_t)(end - at) <= bn && memcmp(at, b, (size_t)(end - at)) == 0) return (size_t)(at - a);
+    }
+    return an;
+}
+
+/* A command's output past its limit: a head that stays, a line that counts what is left out, and a tail that slides. Cuts
+ * the lines that left and appends the new ones; false: `b` is no such text. */
+static bool slide_op(tsp_ops_t *ops, const rec_t *rec, const char *a, size_t an, const char *b, size_t bn) {
+    size_t head = 0, tail, from;
+    while (head < an && head < bn && a[head] == b[head]) head++;
+    while (head && ((head < an && is_cont(a[head])) || (head < bn && is_cont(b[head])))) head--;
+    tail = head;
+    from = head + kept_from(a + head, an - head, b + tail, bn - tail);
+    const char *nl = from == an ? memchr(b + head, '\n', bn - head) : NULL;
+    if (nl) {
+        tail = (size_t)(nl - b) + 1;
+        from = head + kept_from(a + head, an - head, b + tail, bn - tail);
+    }
+    if (from == an) return false;
+    sb_t rest = SB_INIT;
+    sb_appendf(&rest, "%zu,%zu,", utf16_len(a, head), utf16_len(a + head, from - head));
+    json_js_quote_sb(&rest, b + head, tail - head);
+    push_op(ops, TSP_OP_SPLICE, rec->id, &rest);
+    size_t end = tail + (an - from);
+    if (end < bn) {
+        sb_t more = SB_INIT;
+        sb_append(&more, "\"append\",");
+        json_js_quote_sb(&more, b + end, bn - end);
+        push_op(ops, TSP_OP_TEXT, rec->id, &more);
+    }
+    return true;
+}
+
 /* The op taking a node's primary text from `a` to `b`: an append when it only grew, else a splice of the changed range for
- * an edited field or a streaming answer (whose speculatively closed tail is rewritten as it arrives), else a replace. */
+ * an edited field or a streaming answer (whose speculatively closed tail is rewritten as it arrives), else a replace. Beyond omp, a
+ * command's output past its limit goes out as what changed, where omp sends all of it again. */
 static void text_op(tsp_ops_t *ops, const rec_t *rec, const char *a, size_t an, const char *b, size_t bn) {
     sb_t rest = SB_INIT;
     /* a character still being written goes out as U+FFFD: what completes it is no append */
@@ -205,6 +246,7 @@ static void text_op(tsp_ops_t *ops, const rec_t *rec, const char *a, size_t an, 
             return;
         }
     }
+    if (strcmp(rec->kind, "ansi") == 0 && utf8_valid(a, an) && utf8_valid(b, bn) && slide_op(ops, rec, a, an, b, bn)) return;
     sb_append(&rest, "\"replace\",");
     json_js_quote_sb(&rest, b, bn);
     push_op(ops, TSP_OP_TEXT, rec->id, &rest);

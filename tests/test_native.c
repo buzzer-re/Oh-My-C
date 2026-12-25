@@ -1032,7 +1032,9 @@ static void test_identity(void) {
 static void test_text(void) {
     h_t *h = open_h("text ops", (opt_t){0});
     tui_node_t *md = N("md", NULL, "{\"stream\":true,\"text\":\"Hello\"}"), *ed = N("editor", NULL, "{\"text\":\"a😀b\"}");
+    tui_node_t *out = N("ansi", NULL, "{\"text\":\"first\"}");
     tui_node_add(MAIN(h), md);
+    tui_node_add(MAIN(h), out);
     tui_node_add(DOCK(h), ed);
     start(h, false);
     tui_node_append_text(md, ", wörld", strlen(", wörld"));
@@ -1052,6 +1054,23 @@ static void test_text(void) {
     EXPECT_OPS(h, "[[\"splice\",\"dock/0\",1,2,\"😁\"]]");
     set_text(ed, "");
     EXPECT_OPS(h, "[[\"splice\",\"dock/0\",0,5,\"\"]]");
+    /* a command's output past its limit: the head stays, the line counting what is left out changes, the tail slides */
+    char kept[400];
+    memset(kept, '-', sizeof kept - 1);
+    kept[sizeof kept - 1] = 0;
+#define OUTPUT(before, after) (free(shown), shown = xasprintf("%s€%s%s", before, kept, after))
+    char *shown = NULL;
+    set_text(out, OUTPUT("one\n[2 left out]\n€ four\n", ""));
+    settle_down(h);
+    json_free(take_ops(h));
+    set_text(out, OUTPUT("one\n[3 left out]\n", "\nseven"));
+    EXPECT_OPS(h, "[[\"splice\",\"main/1\",5,19,\"3 left out]\\n\"],[\"text\",\"main/1\",\"append\",\"\\nseven\"]]");
+    set_text(out, OUTPUT("", "\nseven\neight"));
+    EXPECT_OPS(h, "[[\"splice\",\"main/1\",0,17,\"\"],[\"text\",\"main/1\",\"append\",\"\\neight\"]]");
+    set_text(out, "nothing of it");
+    EXPECT_OPS(h, "[[\"text\",\"main/1\",\"replace\",\"nothing of it\"]]");
+    free(shown);
+#undef OUTPUT
     h->no_check = true; /* a character cut off in the middle shows as U+FFFD until the rest is there */
     set_text(md, "Bye \xe2\x82");
     settle_down(h);

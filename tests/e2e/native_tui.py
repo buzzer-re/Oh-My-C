@@ -155,6 +155,61 @@ def session():
 
 
 @case
+def tools():
+    """a running command's output is appended, not sent again; a click folds a card and Ctrl+O all of them"""
+    r = Run("tools")
+    os.makedirs(r.path("work/src"))
+    for name in ("a.txt", "b.txt", "c.txt"):
+        with open(r.path("work/src/" + name), "w") as f: f.write("needle %s\n" % name)
+    r.ready()
+    # what a command prints goes out once, also past the limit of what a card keeps
+    rows = 3000
+    r.say("bash:for i in $(seq 1 %d); do echo \"row $i %s\"; [ $((i %% 10)) = 0 ] && sleep 0.005; done" % (rows, "." * 50),
+          "row %d ." % rows, no_node={"k": "tool", "status": "running"}, node={"k": "tool", "name": "bash", "status": "done"})
+    card = r.t.find({"k": "tool", "name": "bash"})[1]["id"]
+    ops = [len(json.dumps(op)) for f in r.sent("f") for op in f["ops"] if op[1].startswith(card)]
+    r.expect(len(ops) > 60 and sum(ops) < 1.5 * 60 * rows, "%d ops with %d bytes for %d of output" % (len(ops), sum(ops), 60 * rows))
+
+    def fold(collapsed, **node):
+        r.do({"event": {"ev": "toggle", "collapsed": collapsed}, "node": node}, {"wait": {"node": dict(node, collapsed=collapsed), "idle": 0.3}})
+    r.say("seq:" + json.dumps([["grep", {"pattern": "needle", "path": "src"}]]), "1 more file")
+    grep, third = {"k": "tool", "name": "grep"}, {"k": "code", "text": "needle c.txt"}
+    r.expect(not r.t.holds({"node": third}), "a folded grep lists every file")
+    fold(False, **grep)
+    r.expect(r.t.holds({"node": third}) and r.t.holds({"node": {"k": "tool", "name": "bash", "collapsed": True}}), "only grep unfolds")
+    fold(True, **grep)
+    r.expect(not r.t.holds({"node": third}), "a grep folded again lists every file")
+    # Ctrl+O unfolds every card, one folded by hand too
+    r.do({"key": "ctrl+o"}, {"wait": {"node": third, "no_node": {"k": "tool", "collapsed": True}}})
+    fold(True, k="tool", name="bash")
+    r.do({"key": "ctrl+o"}, {"wait": {"no_node": {"k": "tool", "collapsed": False}}})
+    r.quit()
+
+
+@case
+def concise():
+    """concise tool activity: a call is a line of its own that opens into its card"""
+    r = Run("concise", config="setupVersion: 3\ndisplay:\n  toolActivity: concise\n")
+    r.ready()
+    r.say("bash:echo from-$((40+2)); echo two", "", node={"k": "tool", "name": "bash", "status": "done"})
+    output = {"k": "ansi", "text": "from-42\ntwo"}
+    r.expect(not r.t.holds({"node": output}), "a concise call shows its output")
+    r.do({"event": {"ev": "toggle", "collapsed": False}, "node": {"k": "tool", "name": "bash"}}, {"wait": {"node": output, "idle": 0.3}})
+    r.do({"event": {"ev": "toggle", "collapsed": True}, "node": {"k": "tool", "name": "bash"}}, {"wait": {"no_node": output, "idle": 0.3}})
+    # a run of reads is one block; each opens on its own
+    for name in ("a", "b"):
+        with open(r.path("work/%s.txt" % name), "w") as f: f.write(name)
+    r.say("seq:" + json.dumps([["read", {"path": "a.txt"}], ["read", {"path": "b.txt"}]]), "", no_node={"k": "tool", "status": "running"})
+    reads = lambda: [(n["p"]["target"], n["p"]["collapsible"]) for n in r.t.live().doc.nodes.values() if n["p"].get("name") == "read"]
+    folded = reads()
+    r.expect(len(folded) == 2 and all(c for _, c in folded), "the reads: %s" % folded)
+    first = {"k": "tool", "name": "read"}
+    r.do({"event": {"ev": "toggle", "collapsed": False}, "node": first}, {"wait": {"idle": 0.3}})
+    r.expect(sorted(c for _, c in reads()) == [False, True], "one read open: %s" % reads())
+    r.quit()
+
+
+@case
 def ask():
     r = Run("ask")
     r.ready()
