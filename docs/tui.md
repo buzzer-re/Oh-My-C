@@ -56,6 +56,10 @@ converted one by one; a converted component has no second implementation in `ren
 again on the next tick by the renderer; such components need no timer. Tool cards split into presenters and looks
 (`ui/tools/tc_view.h`), like omp's `ui/tools` and `ui/styles/tools`.
 
+A text that only grew goes to a Tern terminal as an append, an edited field or a streaming Markdown answer as a splice. A
+command's output past its limit (a head that stays, a line that counts what is left out, a sliding tail) goes out as a splice
+and an append too, where omp sends all of it with every update.
+
 ### Differential renderer
 
 `tui_run()` owns the loop. Each frame:
@@ -471,12 +475,19 @@ animates it. `native/backend.h` is the interface: a program opens it on a connec
 | `mcpcmd.c`, `mcpwizard.c`, `sshcmd.c` | `/mcp` (help/list/resources/prompts/notifications reports; add, remove, test, reauth, unauth, enable, disable, reconnect, reload as bordered command messages; the animated `Connecting to "x"...` row; the `━━━ OAuth Authorization Required ━━━` block with the wrapped copy-URL rows; Esc stops an OAuth wait or a running `/mcp test`, `/login <value>` pastes the code), the startup `Connected to MCP server: x.` status, live MCP tool / prompt refresh and the `mcp.notifications` injection; the Add MCP Server wizard in the composer's place (name, transport, command/args or URL, connection test with auth detection, OAuth sign-in + health check or API key, scope, review); `/ssh add\|list\|remove\|help`; server-name argument completion for `/mcp` | `controllers/mcp-command-controller.ts`, `overlays/mcp-add-wizard.ts`, `controllers/ssh-command-controller.ts`, `slash-commands/builtin-completions.ts` |
 | `appearance.c`, `widgets.c`, `slash.c` | theme/glyph/color-blind state, box chrome and key hints, slash-command metadata | `theme/theme.ts`, `chrome/overlay-box.ts`, `slash-commands/builtin-*.ts` |
 
-Tool card renderers in `src/ui/tools/` are pure functions from a `tc_call_t` snapshot (args, result
-content and details, lifecycle flags) to ANSI lines at a fixed width. This keeps them unit-testable
-without a running UI. Their input is omp's `details` shape, so a session written by omp renders the
-same in omc.
+**Tool cards** (`src/ui/tools/`, contract in `tc_view.h`) are pure functions of a `tc_call_t` snapshot (args, result
+content and details, lifecycle flags), so they are unit-tested without a running UI. Their input is omp's `details` shape: a
+session written by omp renders the same in omc. A converted tool has two halves. Its presenter turns the call into omp's
+`tool` node (head facts and a body of nodes; no rows, widths or colours); its look draws that node in any other terminal and
+reads nothing but the node. What only the look needs is in the node's `term` prop, which is never sent. bash, `!cmd` and
+`$code` runs, eval, read and read groups, write, edit, apply_patch, grep, glob, find, ast_grep, ast_edit and the generic card
+are converted. The others still draw rows (`tc_render_unconverted`), which a Tern terminal shows as terminal text.
 
-**URL write cards** (`tc_files.c`, omp `ui/tools/write.tsx` + the `write-card` look in `styles/tools/write.ts`): a
+In a Tern terminal a click on a card's head folds or unfolds that card; with concise tool activity it opens a call's line into
+its card, in a run of reads each read on its own. Ctrl+O and a change of the tool activity end such folds. A search card lists
+the first two files while folded and all of them unfolded, so folding describes the call again.
+
+**URL write cards** (`tc_write.c`, omp `ui/tools/write.tsx` + the `write-card` look in `styles/tools/write.ts`): a
 `write` to `agent://` is a peer message (`✉ IRC ➤ <recipient>` with the receipt outcome or `broadcast · N delivered ·
 N failed`, the message quoted behind a dim rail, three lines collapsed with `… +N more lines ⟦Ctrl+O: Expand⟧`, whole
 and wrapped expanded, receipts on tree branches when several or any failed); `proc://` is `Proc stdin|mode|kill <id>`
@@ -485,7 +496,7 @@ with the service's facts, the input quoted and cancelled jobs on branches; `cfg:
 become one of these URLs the call draws nothing. The write results carry `details.message` (`op`, `from`, `to`,
 `receipts`), `details.proc` and `details.cfg` as omp's do.
 
-**Tool commands in bash cards** (`tc_shell.c`, omp `styles/tools/tool-command.ts`): the cards of the tool commands a
+**Tool commands in bash cards** (`tc_toolcmd.c`, omp `styles/tools/tool-command.ts`): the cards of the tool commands a
 `bash` run invoked lead its `Output` section, a blank row before what the run printed. A command without a look of its
 own draws the generic card bare (no tint or pad) on one row while collapsed: its tool's icon in muted (the error glyph
 when it failed), the label and the args summary; it carries output only when it stands for the whole run.
