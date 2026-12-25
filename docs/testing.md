@@ -210,7 +210,8 @@ hibernation wake, the pickers and setup, and exits by signal; each case ends wit
 `tests/parity/tsp_diff.sh [script]` runs omp and omc under it with the same script and mock model and diffs the documents
 (kinds, roles, props, order; ids, clocks, versions and paths replaced by `tests/parity/tsp_doc.py`). `check` compares omc
 with the saved capture of omp, `tests/fixtures/tsp/<script>.omp.txt`; `record` rewrites that capture, after two runs that
-agree. The capture there is omp 19.8.14's.
+agree. The capture there is omp 19.8.14's. The scripts `tools-agent`, `tools-task`, `tools-ask` and `tools-servers` run the agent
+tools; the last needs `TSPD_SETUP=$PWD/tests/parity/tsp_setup.sh` (the mock MCP server, `gh` and `glab` faked).
 
 ## Golden captures
 

@@ -64,9 +64,12 @@ static bool mcp_present(const tc_call_t *c, tc_view_t *v) {
             tui_node_set(n, "value", value);
             tc_view_add(v, n);
         } else {
-            tui_node_t *n = tc_text_node(tc_mcp_markdown ? "md" : "ansi", text);
+            char *raw = tc_result_text(c->content);
+            tui_node_t *n = tc_text_node(tc_mcp_markdown ? "md" : "ansi", raw);
+            char *shown = tc_trim_end(pt_str(n, "text"));
             tc_view_add(v, n);
-            if (!str_eq(pt_str(n, "text"), text)) json_set_str(term, "text", text); /* a terminal keeps its colors */
+            if (strcmp(shown, text) != 0) json_set_str(term, "text", text); /* a terminal keeps colors, and parts blocks */
+            free(shown), free(raw);
         }
         free(text);
     }
@@ -150,7 +153,11 @@ static void mcp_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
             json_free(value);
         } else if (str_eq(kind, "json")) json_rows(&p, pt_prop(body, "value"), false, &rows);
         else if (str_eq(kind, "text")) strvec_push(&rows, pt_fg(cx, TUI_TC_DIM, "(no output)"));
-        else text_rows(&p, tc_term_str(&p, "text") ? tc_term_str(&p, "text") : pt_str(body, "text"), str_eq(kind, "md"), &rows);
+        else {
+            char *text = tc_body_text(&p), *shown = tc_trim_end(text);
+            text_rows(&p, shown, str_eq(kind, "md"), &rows);
+            free(shown), free(text);
+        }
     }
     for (size_t i = 0; i < rows.n; i++) tc_push_wrapped(&out->rows, rows.v[i], p.width);
     strvec_free(&rows);
