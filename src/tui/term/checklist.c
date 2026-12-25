@@ -24,7 +24,7 @@ static const char *roman(tui_paint_t *cx, size_t n) {
     return pt_keep(cx, sb_detach(&b));
 }
 
-static const char *phase_title(tui_paint_t *cx, const json_t *phase, size_t index, bool folded) {
+const char *pt_phase_title(tui_paint_t *cx, const json_t *phase, size_t index, bool folded) {
     const json_t *items = json_get(phase, "items"), *item;
     size_t done = 0;
     json_arr_foreach(items, i, item) done += closed(item);
@@ -65,7 +65,7 @@ static void full_rows(tui_paint_t *cx, tui_block_t *out, const items_t *phases, 
     bool multi = phases->n > 1;
     for (size_t p = 0; p < phases->n; p++) {
         bool folded = json_get_bool(phases->v[p], "collapsed", false);
-        if (multi) pt_wrap(phase_title(cx, phases->v[p], p, folded), width, &out->rows);
+        if (multi) pt_wrap(pt_phase_title(cx, phases->v[p], p, folded), width, &out->rows);
         if (multi && folded) continue;
         const json_t *items = json_get(phases->v[p], "items"), *item;
         VEC(const char *) lines = {0};

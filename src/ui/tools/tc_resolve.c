@@ -1,166 +1,177 @@
-/* tc_resolve.c - cards for the staged-action and plan tools run top-level (omp packages/tui/src/tools/resolve.ts,
- * report-tool-issue.ts): `resolve` / `reject` (the accepted or discarded preview as an inverse block), `propose` and
- * `report_issue` (omp 19.4's labelPresenter and `propose` look: `Title: <first line>`, then the result text). */
-#include "tc.h"
-
+/* tc_resolve.c - the staged-action and plan tools (port of omp ui/tools/{resolve,propose}.tsx and ui/styles/tools/{resolve,
+ * propose}.ts): `resolve` / `reject` (the accepted or discarded preview as an inverse banner), `propose` and `report_issue`
+ * (`Title: <first line>`, then the result text). */
 #include "tui/ansi.h"
+#include "ui/tools/tc_common.h"
 
-/* labelPresenter(title, field) and the `propose` look (ui/tools/propose.tsx, ui/styles/tools/propose.ts): the still
- * mark, the accent title and `: <first line>` muted, wrapped; then the result text (muted, or in the error color).
- * Nested in a bash run (tool-command.tsx) the look paints the command-tool column: its props carry no title or status,
- * so the first row is the success mark alone, then the label row (`Propose <subject>`) and the body. */
-static void label_look(const tc_call_t *c, const char *title, const char *field, bool nested, int width, strvec_t *out) {
-    const char *v = json_get_str(c->args, field);
-    char *line = v ? xstrndup(v, strcspn(v, "\n")) : xstrdup("");
-    char *trimmed = str_trim(line), *subject = tc_replace_tabs(trimmed);
-    free(line);
-    free(trimmed);
-    bool done = c->has_result && !c->partial;
-    char *mark = nested || (done && !c->is_error) ? tc_styled_sym("status.success", TUI_TC_SUCCESS)
-                 : done ? tc_styled_sym("status.error", TUI_TC_ERROR)
-                        : tc_styled_sym("status.pending", TUI_TC_MUTED);
-    char *muted = *subject ? tc_fg(TUI_TC_MUTED, subject) : NULL;
-    char *head;
-    if (nested) {
-        char *empty = tc_fg(TUI_TC_ACCENT, "");
-        head = xasprintf("%s %s", mark, empty);
-        tc_push_wrapped(out, head, width);
-        free(head);
-        free(empty);
-        char *b = tc_bold(title), *t = tc_fg(TUI_TC_TOOL_TITLE, b);
-        head = muted ? xasprintf("%s %s", t, muted) : xstrdup(t);
-        free(b);
-        free(t);
-    } else {
-        char *t = tc_fg(TUI_TC_ACCENT, title);
-        head = muted ? xasprintf("%s %s: %s", mark, t, muted) : xasprintf("%s %s", mark, t);
-        free(t);
-    }
-    tc_push_wrapped(out, head, width);
-    free(head);
-    if (done) {
-        /* resultText: the text blocks joined as they are */
-        sb_t b = SB_INIT;
-        const json_t *blk;
-        bool any = false;
-        json_arr_foreach(c->content, i, blk) {
-            const char *t = str_eq(json_get_str(blk, "type"), "text") ? json_get_str(blk, "text") : NULL;
-            if (!t) continue;
-            if (any && b.len) sb_putc(&b, '\n');
-            sb_append(&b, t);
-            any = true;
-        }
-        if (b.len || c->is_error) {
-            char *col = tc_fg(c->is_error ? TUI_TC_ERROR : TUI_TC_MUTED, sb_cstr(&b));
-            tc_push_wrapped(out, col, width);
-            free(col);
-        }
-        sb_free(&b);
-    }
-    free(muted);
-    free(mark);
-    free(subject);
+/* characters of the reason a call's row shows */
+#define REASON_CHARS 72
+
+/* the still status mark of an inline head: pending while working, else the outcome */
+static char *still_mark(const tc_facts_t *p) {
+    return tc_status_icon(p->active ? TC_ST_PENDING : p->failed ? TC_ST_ERROR : TC_ST_SUCCESS, -1);
 }
 
-bool tc_propose_nested(const tc_call_t *c, int width, strvec_t *out) {
-    const char *n = c->name ? c->name : "";
-    if (!strcmp(n, "propose")) label_look(c, "Propose", "title", true, width, out);
-    else if (!strcmp(n, "report_issue")) label_look(c, "Report Tool Issue", "report", true, width, out);
-    else return false;
+/* ---------- propose, report_issue ---------- */
+
+/* labelPresenter(title, field) */
+static bool label_present(const tc_call_t *c, tc_view_t *v, const char *title, const char *field) {
+    const char *s = json_get_str(c->args, field);
+    char *line = xstrndup(s ? s : "", strcspn(s ? s : "", "\n")), *trimmed = str_trim(line), *subject = tc_replace_tabs(trimmed);
+    v->label = tc_spans(title, "toolTitle strong");
+    if (*subject) {
+        json_push(v->label, tc_span(" ", NULL));
+        json_push(v->label, tc_span(subject, "muted"));
+    }
+    free(subject), free(trimmed), free(line);
+    json_set_str(tc_view_term(v), "look", "propose");
+    if (!c->has_result || c->partial) return true;
+    char *text = tc_result_text(c->content);
+    if (c->is_error) v->tone = "error";
+    if (c->is_error || *text) tc_view_add(v, tc_spans_node(tc_spans(text, c->is_error ? "error" : "muted"), "word"));
+    free(text);
     return true;
 }
 
-/* resolutionRenderer(defaultAction).renderCall */
-static void resolution_call(const tc_call_t *c, const char *default_action, strvec_t *out) {
+static bool propose_present(const tc_call_t *c, tc_view_t *v) { return label_present(c, v, "Propose", "title"); }
+static bool report_present(const tc_call_t *c, tc_view_t *v) { return label_present(c, v, "Report Tool Issue", "report"); }
+
+/* Inside a bash run the look paints the command's column, which carries neither title nor status: the first row is the
+ * success mark alone, then the label row and the body. */
+static void propose_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
+    tc_facts_t p = tc_facts(n, cx);
+    const json_t *title = tc_look_prop(n, "title");
+    const char *subject = json_len(title) > 2 ? pt_fg(cx, TUI_TC_MUTED, tc_span_at(title, 2)) : NULL;
+    if (tc_look_nested(n)) {
+        char *mark = tc_status_icon(TC_ST_SUCCESS, -1);
+        const char *head = pt_fg(cx, TUI_TC_TOOL_TITLE, pt_keep(cx, tc_bold(tc_span_at(title, 0))));
+        tc_push_wrapped(&out->rows, pt_fmt(cx, "%s %s", mark, pt_fg(cx, TUI_TC_ACCENT, "")), p.width);
+        tc_push_wrapped(&out->rows, subject ? pt_fmt(cx, "%s %s", head, subject) : head, p.width);
+        free(mark);
+    } else {
+        char *mark = still_mark(&p);
+        const char *head = pt_fmt(cx, "%s %s", mark, pt_fg(cx, TUI_TC_ACCENT, tc_span_at(title, 0)));
+        tc_push_wrapped(&out->rows, subject ? pt_fmt(cx, "%s: %s", head, subject) : head, p.width);
+        free(mark);
+    }
+    for (size_t i = 0; i < tc_look_count(n); i++)
+        tc_push_wrapped(&out->rows, pt_text(cx, pt_prop(tc_look_at(n, i), "spans")), p.width);
+}
+
+/* ---------- resolve, reject ---------- */
+
+static char *clean_reason(const char *s) {
+    char *t = tc_replace_tabs(s ? s : ""), *r = str_trim(t);
+    free(t);
+    return r;
+}
+
+static void resolve_call(const tc_call_t *c, tc_view_t *v, const char *default_action) {
     const char *action = json_get_str(c->args, "action");
     if (!action) action = default_action;
     bool apply = str_eq(action, "apply");
-    const char *reason_raw = json_get_str(c->args, "reason");
-    char *reason_trim = reason_raw ? str_trim(reason_raw) : xstrdup("");
-    char *reason = *reason_trim ? tui_truncate_to_width(reason_trim, 72, "") : NULL;
-    char *meta = reason ? tc_fg(TUI_TC_MUTED, reason) : NULL;
-    const char *metas[1] = {meta};
-    tc_status_line_t sl = {.icon = TC_ST_PENDING,
-                           .spinner = -1,
-                           .title = "Resolve",
-                           .title_slot = -1,
-                           .description = action,
-                           .badge = apply ? "proposed -> resolved" : "proposed -> rejected",
-                           .badge_slot = apply ? TUI_TC_SUCCESS : TUI_TC_WARNING,
-                           .meta = meta ? metas : NULL,
-                           .nmeta = meta ? 1 : 0};
-    strvec_push_own(out, tc_status_line(&sl));
-    free(meta);
+    v->label = tc_spans("Resolve", "toolTitle strong");
+    json_push(v->label, tc_span(" ", NULL));
+    json_push(v->label, tc_span(action, "muted"));
+    json_push(v->label, tc_span(" ", NULL));
+    json_push(v->label, tc_span(apply ? "proposed \xe2\x86\x92 resolved" : "proposed \xe2\x86\x92 rejected", apply ? "success" : "warning"));
+    char *reason = clean_reason(json_get_str(c->args, "reason"));
+    if (*reason) {
+        tui_node_t *t = tc_spans_node(tc_spans(reason, "muted"), "word");
+        tui_node_set_int(t, "lines", 1);
+        tc_view_add(v, t);
+    }
     free(reason);
-    free(reason_trim);
 }
 
-/* resolutionRenderer.renderResult: a blank-framed inverse block in the outcome colour */
-static void resolution_result(const tc_call_t *c, int width, strvec_t *out) {
+static void resolve_result(const tc_call_t *c, tc_view_t *v) {
     const json_t *d = c->details;
-    char *label = tc_replace_tabs(json_get_str(d, "label") ? json_get_str(d, "label") : "pending action");
-    char *rtrim = json_get_str(d, "reason") ? str_trim(json_get_str(d, "reason")) : xstrdup("");
-    char *reason = tc_replace_tabs(*rtrim ? rtrim : "No reason provided");
     const char *action = json_get_str(d, "action") ? json_get_str(d, "action") : "apply";
-    bool is_apply = str_eq(action, "apply") && !c->is_error, failed_apply = str_eq(action, "apply") && c->is_error;
-    tui_tc_t bg = c->is_error ? TUI_TC_ERROR : is_apply ? TUI_TC_SUCCESS : TUI_TC_WARNING;
-    const char *icon = tc_sym(is_apply ? "tool.resolve" : "status.error");
-    const char *verb = is_apply ? "Accept" : failed_apply ? "Failed" : "Discard";
-    const char *sep = strstr(label, ": ");
-    char *source = NULL, *summary;
-    if (sep && sep > label) {
-        char *s = xstrndup(label, (size_t)(sep - label));
-        source = str_trim(s);
-        free(s);
-        summary = str_trim(sep + 2);
-    } else {
-        summary = xstrdup(label);
+    bool apply = str_eq(action, "apply");
+    v->tone = c->is_error ? "error" : apply ? "success" : "warning";
+    /* a failed discard still reads as a discard; only a failed apply is "Failed" */
+    const char *verb = !apply ? "Discard:" : c->is_error ? "Failed:" : "Accept:";
+    char *label = tc_replace_tabs(json_get_str(d, "label") ? json_get_str(d, "label") : "pending action");
+    char *cut = strstr(label, ": ");
+    if (cut == label) cut = NULL;
+    char *strong = xasprintf("strong %s", v->tone), *summary = str_trim(cut ? cut + 2 : label);
+    v->label = tc_spans(verb, strong);
+    json_push(v->label, tc_span(" ", NULL));
+    json_push(v->label, tc_span(summary, NULL));
+    if (cut) {
+        *cut = 0;
+        char *tool = str_trim(label), *tag = xasprintf("[%s]", tool);
+        json_push(v->label, tc_span(" ", NULL));
+        json_push(v->label, tc_span(tag, "strong muted"));
+        free(tag), free(tool);
     }
-    char *vb = xasprintf("%s:", verb), *bverb = tc_bold(vb);
-    char *badge = NULL;
-    if (source && *source) {
-        char *br = xasprintf("%s%s%s", tc_sym("format.bracketLeft"), source, tc_sym("format.bracketRight"));
-        badge = tc_bold(br);
-        free(br);
-    }
-    char *header = xasprintf("%s %s %s%s%s", icon, bverb, summary, badge ? " " : "", badge ? badge : "");
-    char *ital = tc_italic(reason);
-    const char *lines[] = {"", header, "", ital, ""};
-    int lw = MAX(3, width), inner = MAX(1, lw - 2);
-    for (size_t i = 0; i < ARRAY_LEN(lines); i++) {
-        char *tr = tui_truncate_to_width(lines[i], inner, "");
-        char *pt = tui_pad_to_width(tr, inner);
-        char *framed = xasprintf(" %s ", pt);
-        char *padded = tui_pad_to_width(framed, lw);
-        char *col = tc_fg(bg, padded);
-        strvec_push_own(out, tui_inverse(col));
-        free(col);
-        free(padded);
-        free(framed);
-        free(pt);
-        free(tr);
-    }
-    free(ital);
-    free(header);
-    free(badge);
-    free(bverb);
-    free(vb);
-    free(summary);
-    free(source);
-    free(reason);
-    free(rtrim);
-    free(label);
+    char *reason = clean_reason(json_get_str(d, "reason"));
+    tc_view_add(v, tc_spans_node(tc_spans(*reason ? reason : "No reason provided", "muted"), "word"));
+    free(reason), free(summary), free(strong), free(label);
 }
 
-bool tc_resolve_tools(const tc_call_t *c, int width, strvec_t *out) {
-    const char *n = c->name ? c->name : "";
-    if (!strcmp(n, "propose")) label_look(c, "Propose", "title", false, width, out);
-    else if (!strcmp(n, "report_issue")) label_look(c, "Report Tool Issue", "report", false, width, out);
-    else if (!strcmp(n, "resolve") || !strcmp(n, "reject")) {
-        if (c->has_result && !c->partial) resolution_result(c, width, out);
-        else resolution_call(c, !strcmp(n, "reject") ? "discard" : "apply", out);
-    } else {
-        return false;
-    }
+static bool resolution_present(const tc_call_t *c, tc_view_t *v, const char *default_action) {
+    json_set_str(tc_view_term(v), "look", "resolve");
+    if (c->has_result && !c->partial) resolve_result(c, v);
+    else resolve_call(c, v, default_action);
     return true;
+}
+
+static bool resolve_present(const tc_call_t *c, tc_view_t *v) { return resolution_present(c, v, "apply"); }
+static bool reject_present(const tc_call_t *c, tc_view_t *v) { return resolution_present(c, v, "discard"); }
+
+static void resolve_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
+    tc_facts_t p = tc_facts(n, cx);
+    const json_t *title = tc_look_prop(n, "title");
+    const char *tone = tc_look_str(n, "tone");
+    char *body = tc_look_count(n) ? tc_node_plain(tc_look_at(n, 0)) : NULL;
+    if (p.active || !tone) {
+        bool apply = str_ends(tc_span_at(title, 4), "resolved");
+        char *reason = body ? tui_truncate_to_width(body, REASON_CHARS, "") : NULL;
+        const char *meta[1] = {reason ? pt_fg(cx, TUI_TC_MUTED, reason) : NULL};
+        tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = tc_span_at(title, 0), .title_slot = -1,
+                               .description = tc_span_at(title, 2), .badge = apply ? "proposed -> resolved" : "proposed -> rejected",
+                               .badge_slot = apply ? TUI_TC_SUCCESS : TUI_TC_WARNING, .meta = meta, .nmeta = reason ? 1 : 0};
+        strvec_push_own(&out->rows, tc_status_line(&sl));
+        free(reason);
+        free(body);
+        return;
+    }
+    /* a blank-framed banner in reverse video of the outcome's color */
+    tui_tc_t color = str_eq(tone, "error") ? TUI_TC_ERROR : str_eq(tone, "warning") ? TUI_TC_WARNING : TUI_TC_SUCCESS;
+    sb_t head = SB_INIT;
+    char *verb = tc_bold(tc_span_at(title, 0));
+    sb_appendf(&head, "%s %s %s", tc_sym(color == TUI_TC_SUCCESS ? "tool.resolve" : "status.error"), verb, tc_span_at(title, 2));
+    free(verb);
+    const char *tool = tc_span_at(title, 4);
+    if (strlen(tool) > 2) {
+        char *b = xasprintf("%s%.*s%s", tc_sym("format.bracketLeft"), (int)strlen(tool) - 2, tool + 1, tc_sym("format.bracketRight")),
+             *bb = tc_bold(b);
+        sb_appendf(&head, " %s", bb);
+        free(bb), free(b);
+    }
+    char *reason = tc_italic(body ? body : "");
+    const char *lines[] = {"", sb_cstr(&head), "", reason, ""};
+    int lw = MAX(3, p.width), inner = MAX(1, lw - 2);
+    for (size_t i = 0; i < ARRAY_LEN(lines); i++) {
+        char *cut = tui_truncate_to_width(lines[i], inner, "");
+        const char *row = pt_pad(cx, pt_fmt(cx, " %s ", pt_pad(cx, cut, inner)), lw);
+        strvec_push_own(&out->rows, tui_inverse(pt_fg(cx, color, row)));
+        free(cut);
+    }
+    free(reason);
+    sb_free(&head);
+    free(body);
+}
+
+void tc_resolve_init(void) {
+    static const tc_presenter_t PROPOSE = {.present = propose_present, .inline_ = true}, REPORT = {.present = report_present, .inline_ = true},
+                                RESOLVE = {.present = resolve_present, .inline_ = true}, REJECT = {.present = reject_present, .inline_ = true};
+    static const tc_look_t PROPOSE_LOOK = {.paint = propose_paint}, RESOLVE_LOOK = {.paint = resolve_paint, .margin = true};
+    tc_presenter_define("propose", &PROPOSE);
+    tc_presenter_define("report_issue", &REPORT);
+    tc_presenter_define("resolve", &RESOLVE);
+    tc_presenter_define("reject", &REJECT);
+    tc_look_define("propose", &PROPOSE_LOOK);
+    tc_look_define("resolve", &RESOLVE_LOOK);
 }

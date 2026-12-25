@@ -74,6 +74,7 @@ json_t *tc_span(const char *t, const char *style);               /* `{t, s}`, pl
 tui_node_t *tc_spans_node(json_t *spans, const char *wrap);      /* a `text` of spans */
 json_t *tc_preview_lines(int n);                                 /* `{lines: n}` */
 char *tc_plain_text(const json_t *text);                         /* a TspText without its styles (owned) */
+char *tc_args_summary(const json_t *args, size_t max);           /* argsSummaryChars, for a head's target (owned) */
 /* what the generic card shows, for a presenter that cannot make sense of its arguments */
 bool tc_default_present(const tc_call_t *c, tc_view_t *v);
 

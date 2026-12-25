@@ -1,6 +1,6 @@
 /* tc_view.c - see tc_view.h (omp ui/tools/{contract,registry}.ts, ui/transcript/tool-block.tsx toolNodeProps and
  * ui/styles/tools/{look,block}.ts). */
-#include "ui/tools/tc_view.h"
+#include "ui/tools/tc_common.h"
 
 #include <time.h>
 
@@ -528,4 +528,7 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     tui_node_unref(n);
 }
 
-void tc_tools_init(void) { tc_default_init(); }
+void tc_tools_init(void) {
+    tc_default_init();
+    tc_agent_tools_init();
+}

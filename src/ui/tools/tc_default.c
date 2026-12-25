@@ -13,7 +13,7 @@
 /* ---------- presenter ---------- */
 
 /* argsSummaryChars: `query="retry", limit=10, nested={2 keys}` within `max` characters; later pairs give way to `…` */
-static char *args_summary_chars(const json_t *args, size_t max) {
+char *tc_args_summary(const json_t *args, size_t max) {
     sb_t b = SB_INIT;
     const char *key;
     json_t *val;
@@ -58,7 +58,7 @@ static char *with_image_labels(char *text, const json_t *content) {
 bool tc_default_present(const tc_call_t *c, tc_view_t *v) {
     json_t *term = tc_view_term(v);
     json_set_str(term, "look", "default");
-    char *summary = json_is_obj(c->args) ? args_summary_chars(c->args, SUMMARY_CHARS) : xstrdup("");
+    char *summary = json_is_obj(c->args) ? tc_args_summary(c->args, SUMMARY_CHARS) : xstrdup("");
     if (*summary) tc_head_str(v, "target", summary);
     free(summary);
     json_set_str(tc_view_head(v), "targetKind", "text");

@@ -532,7 +532,7 @@ static void tool_command_card(const tc_call_t *c, const json_t *dispatch, const 
                     .args_complete = true, .nested = true, .exit_code = (int)json_get_int(dispatch, "exitCode", 0),
                     /* an unmounted MCP name has no presenter: the generic card draws it */
                     .unregistered = !args || (!strncmp(tool, "mcp__", 5) && !(c->label_of && c->label_of(tool)))};
-    if (!args || !tc_propose_nested(&in, width, out)) tc_render(&in, width, out);
+    tc_render(&in, width, out);
     json_free(empty);
     json_free(content);
     free(glyph);

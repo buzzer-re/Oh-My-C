@@ -207,25 +207,14 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out);
 void tc_read(const tc_call_t *c, int width, strvec_t *out);
 void tc_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_glob(const tc_call_t *c, int width, strvec_t *out);
-void tc_todo(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
-void tc_mcp(const tc_call_t *c, int width, strvec_t *out);
-void tc_web_search(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out);
-void tc_debug(const tc_call_t *c, int width, strvec_t *out);
 void tc_task(const tc_call_t *c, int width, strvec_t *out);
 void tc_eval(const tc_call_t *c, int width, strvec_t *out);
 void tc_wait(const tc_call_t *c, int width, strvec_t *out);
 /* a parent-agent IRC steer as an incoming IRC card (buildParentIrcMessageCard) */
 void tc_irc_incoming_card(const char *from, const char *body, const char *age, bool expanded, int width, strvec_t *out);
-void tc_github(const tc_call_t *c, int width, strvec_t *out);
-void tc_gitlab(const tc_call_t *c, int width, strvec_t *out);
-void tc_lsp(const tc_call_t *c, int width, strvec_t *out);
-/* resolve / reject / propose / report_issue run top-level (tc_resolve.c); false for any other tool */
-bool tc_resolve_tools(const tc_call_t *c, int width, strvec_t *out);
-/* propose / report_issue run as a tool command inside bash (their look painting the nested column); false for others */
-bool tc_propose_nested(const tc_call_t *c, int width, strvec_t *out);
 
 /* grouped-file-output helpers (tc_search.c) */
 char *tc_scoped_subject(const char *subject, const char *scope); /* formatScopedSubject; NULL when both are absent */
@@ -269,7 +258,6 @@ void tc_grouped_fit(const tc_grouped_t *g, const tc_ggroup_t *groups, size_t ngr
 typedef char *(*tc_gstyle_fn)(tc_grouped_t *g, size_t index, void *ud);
 void tc_grouped_tree(tc_grouped_t *g, const tc_ggroup_t *shown, size_t nshown, const char *summary, tc_gstyle_fn style, void *ud, strvec_t *out);
 void tc_ask(const tc_call_t *c, int width, strvec_t *out);
-void tc_goal(const tc_call_t *c, int width, strvec_t *out);
 void tc_find(const tc_call_t *c, int width, strvec_t *out);
 char *tc_progress_bar(double frac, int width, tui_tc_t filled_slot, tui_tc_t empty_slot);
 char *tc_italic(const char *s);
