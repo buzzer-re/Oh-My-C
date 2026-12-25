@@ -2,9 +2,10 @@
  * packages/tui chat/chrome/status-line/prompt layers). The controller lives in modes/interactive.c;
  * each visual area has its own module here:
  *   chat.c        transcript (blank-row separated blocks), message views (user, assistant, notices,
- *                 custom/summary/TTSR), pinned error banner, retry/compaction rows, transcript replay
+ *                 custom/summary/TTSR), transcript replay
+ *   dock/         the live rows between transcript and composer: working row, job lines, queue, pinned error, …
  *   toolcards.c   tool execution cards
- *   statusline.c  status band / bottom bar, composer wiring, working-row title, key hints
+ *   statusline.c  status band / bottom bar, composer wiring, key hints
  *   welcome.c     welcome banner (gradient logo + intro, wordmark, version, tip)
  */
 #ifndef OMC_UI_H
@@ -93,16 +94,39 @@ char *ui_concise_activity_summary(const char *tool, const json_t *args, const ch
 typedef struct ui ui_t;
 extern ui_t *g_ui; /* the running interactive UI (one per process) */
 
+/* what holds the status row (omp modes/interactive/working.ts) */
+typedef enum { UI_ROW_NONE, UI_ROW_TURN, UI_ROW_RETRY, UI_ROW_COMPACTION } ui_row_t;
+/* what the dock shows; written by ui/dock/ only */
+typedef struct {
+    ui_row_t row;
+    int64_t started;      /* mono ms the row's work began */
+    char *message;        /* the turn row's label, NULL: `Working…` */
+    char *compaction, *compaction_native; /* the compaction row's label, in cells and in Tern */
+    struct {
+        int attempt, max;
+        int64_t delay;    /* ms from `started` */
+        char *reason;     /* the failed attempt's error as one line, NULL: unknown */
+        int64_t reset;    /* ms from `started` the account's usage limit resets, 0: none; counted down after the reason */
+    } retry;
+    struct {
+        char *label, *native; /* in cells and in Tern; NULL: no compaction runs in the background */
+        int64_t started;
+    } background;
+    bool retry_hint;      /* the idle `F5 to retry` row */
+    bool occupied;        /* the status row drew rows this frame */
+    bool jobs_shown;      /* so did the job lines */
+    char *error;          /* the pinned error, NULL: none */
+    bool error_open;      /* natively: its Details are open */
+    strvec_t track;       /* the Ctrl+P role track; empty: not shown */
+    int track_active, track_timer;
+} ui_dock_t;
+
 struct ui {
     app_t *app;
     tui_t *tui;
     tui_container_t *chat;    /* ui_transcript_new() */
-    tui_container_t *banner;  /* pinned error banner, between the transcript and the working row */
-    tui_container_t *model_cycle; /* Ctrl+P role track (modelCycleContainer), cleared after 4 s */
-    int model_cycle_timer;
-    tui_component_t *working; /* ui_working_new(): retry countdown / compaction rows (chat.c) */
+    ui_dock_t dock;
     tui_editor_t *editor;
-    tui_loader_t *loader;     /* the "Working…" row, drawn by the status row (statusline.c) */
     tui_component_t *status;
     msgview_t *cur_assistant;
     msgview_t *pinned_error; /* assistant view whose error the banner shows */
@@ -146,16 +170,12 @@ struct ui {
     json_t *picker_data;
     /* chrome (welcome.c / statusline.c) */
     tui_component_t *welcome;
-    bool status_row_occupied; /* the working/idle-title row rendered lines this frame */
-    bool job_lines_shown;     /* the job lines under the working row drew this frame */
-    bool retry_hint;          /* the idle "F5 to retry" row is mounted in the status row (ui_sync_retry_hint) */
     json_t *att_images; /* pending composer image attachments [{image, path?, w?, h?}] (attach.c) */
     json_t *cmd_attachments; /* the submitted draft's attachments while its slash command runs (iqueue.c); a whole-draft
                               * command (/btw) may take them, setting it NULL */
     struct btw_ctl *btw;      /* /btw controller (btw.c), created on first use */
     /* message queue and background input work (queue.c, modes/interactive.c) */
     tui_container_t *pending_shell; /* `!`/`$` runs started while streaming (omp pendingShellContainer) */
-    tui_component_t *queue_band;    /* ui_queue_band_new */
     strvec_t q_steer, q_follow;     /* band snapshot (ui_queue_refresh) */
     json_t *compaction_queue;       /* [{text, mode: steer|followUp}] typed while compacting / behind a yield compaction */
     char *yield_compaction;         /* `/compact …` queued with the follow-up key while streaming */
@@ -163,7 +183,6 @@ struct ui {
     bool resume_pending;            /* `.`/`c` interrupted the running turn: the continuation starts once it unwinds */
     strvec_t optimistic;            /* submitted prompts already drawn: their user message_start is not drawn again */
     int bg_kind;                    /* running maintenance op: 0 none, 1 compaction, 2 handoff */
-    tui_component_t *bg_hud;        /* the background compaction HUD (chat.c) */
     bool bg_commit_posted;          /* a background compaction asked the UI thread to apply it once idle */
     /* iq_compact_then: runs once the manual compaction settles (ok: committed or nothing to compact) */
     void (*after_compact)(ui_t *u, bool ok, void *ud);
@@ -302,21 +321,42 @@ void ui_request_restore(ui_t *u);
 void ui_request_settled(msgview_t *v);
 void ui_tool_started(ui_t *u, const char *tool_call_id); /* tool card added: post-tool text follows */
 void ui_agent_start(ui_t *u);                 /* agent_start: unpin/clear the banner, start the working row */
+
+/* ---------- ui/dock/: the live rows between the transcript and the composer ---------- */
+
+/* mounts every dock slot around the composer, whose editor exists, and names their order in a Tern terminal */
+void ui_dock_mount(ui_t *u);
+void ui_dock_free(ui_t *u);
+/* the error pinned over the composer until the next message */
 void ui_error_banner_show(ui_t *u, const char *message);
 void ui_error_banner_clear(ui_t *u);
-tui_component_t *ui_working_new(ui_t *u);
+/* the working row of a turn; its label stands until another is set (NULL: `Working…`), whether the row shows or not */
 void ui_working_start(ui_t *u);
-void ui_working_stop(ui_t *u);
+void ui_working_stop(ui_t *u); /* takes down whatever row holds the status row */
 void ui_working_set_message(ui_t *u, const char *message);
-/* the retry countdown row; `reason` (the failed attempt's error, may be NULL) follows the wait */
-/* the retry row: `reset_ms` > 0 is when (from now) the account's usage limit resets, counted down after the reason */
+bool ui_working_shown(const ui_t *u); /* the turn's row holds the status row */
+bool ui_working_busy(const ui_t *u);  /* a retry countdown or a compaction does */
+/* the retry countdown; `reason` (the failed attempt's error, may be NULL) follows the wait. `reset_ms` > 0 is when (from now)
+ * the account's usage limit resets, counted down after the reason */
 void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason, int64_t reset_ms);
-void ui_working_compaction(ui_t *u, const char *label);
-/* background compaction (/handoff): its working row while idle, a HUD row beside a running turn */
-tui_component_t *ui_bg_compaction_hud_new(ui_t *u);
-void ui_bg_compaction_start(ui_t *u, const char *label);
+/* `reason` and `method` make the label in Tern: `Idle: Snapcompacting…` (both may be NULL) */
+void ui_working_compaction(ui_t *u, const char *label, const char *reason, const char *method);
+/* background compaction (/handoff): its working row while idle, a progress row beside a running turn */
+void ui_bg_compaction_start(ui_t *u, const char *label, const char *method);
 void ui_bg_compaction_stop(ui_t *u);
-bool ui_working_busy(ui_t *u); /* a retry countdown or compaction row replaces the working/title row */
+/* interruptFromPointer (modes/interactive.c): what the interrupt key does, from a Stop button: an explicit stop, so it skips
+ * input.confirmInterrupt. The key itself keeps asking. */
+void ui_interrupt(ui_t *u);
+/* syncRetryHintRow: mount the idle "F5 to retry" row when the last turn died on a tool call and the status row is
+ * free, unmount it when stale. Runs at turn end and after every transcript replay; a working row replaces it. */
+void ui_sync_retry_hint(ui_t *u);
+void ui_show_model_cycle_track(ui_t *u, int active); /* the Ctrl+P role track, for 4 s */
+char *ui_dock_right(const char *left, const char *right, int width); /* one row, `right` docked a cell from the edge */
+/* the slots alone (ui_dock_mount() makes them) */
+tui_component_t *ui_status_row_new(ui_t *u);
+tui_component_t *ui_editor_gap_new(ui_t *u); /* blank row above the editor (collapses under band) */
+tui_component_t *ui_queue_band_new(ui_t *u); /* "Steering · N" / "After yield · N" band */
+tui_component_t *ui_todo_hud_new(ui_t *u);
 /* highlightMagicKeywords over a rendered row: paints each keyword standing as prose with its gradient; escapes in the row are
  * kept. `reset_to`: the SGR restored after a keyword (NULL: foreground reset); `only_fg`: only paint where this is the active
  * foreground. NULL when nothing was painted. */
@@ -413,13 +453,6 @@ tui_component_t *ui_status_new(ui_t *u);   /* standalone bottom bar (pi/borderle
 void ui_chrome_setup(ui_t *u);              /* composer shape, chrome colors, status top, hint, cursor */
 void ui_chrome_turn(ui_t *u, bool active);  /* agent turn start/end: brand spinner, time_spent */
 void ui_chrome_renderer_changed(ui_t *u);   /* a Tern terminal draws the UI from now on, or cells do: whose clocks run */
-tui_component_t *ui_status_row_new(ui_t *u, tui_component_t *loader); /* loader, else idle title row */
-/* syncRetryHintRow: mount the idle "F5 to retry" row when the last turn died on a tool call and the status row is
- * free, unmount it when stale. Runs at turn end and after every transcript replay; a loader replaces it. */
-void ui_sync_retry_hint(ui_t *u);
-tui_component_t *ui_editor_gap_new(ui_t *u); /* blank row above the editor (collapses under band) */
-tui_component_t *ui_job_lines_new(ui_t *u); /* the main session's background jobs under the working row */
-char *ui_title_trailer(ui_t *u);            /* band: dim italic session title for the working row */
 const char *ui_composer_shape(void);        /* composer.shape setting (default band) */
 char *ui_status_render(ui_t *u, int width, const char *layout); /* box|band|plain-full|plain-left|plain-right */
 void ui_hint_record(const char *id);        /* composer hint gesture used ("effort", "agents") */
@@ -455,7 +488,6 @@ bool ui_btw_key(ui_t *u, const tui_key_t *k); /* Esc while the panel shows; c/f/
 void ui_btw_dispose(ui_t *u);                 /* session switch / fork / exit: cancel, hide, forget */
 void ui_btw_free(ui_t *u);
 /* queue.c */
-tui_component_t *ui_queue_band_new(ui_t *u); /* "Steering · N" / "After yield · N" band */
 void ui_queue_refresh(ui_t *u);              /* re-read the agent + compaction queues into the band */
 const char *ui_queue_shorthand(const char *text); /* body after a leading `->` / `=>`, else NULL */
 void ui_split_queued_messages(const char *text, strvec_t *out); /* queue-input.ts splitQueuedMessages */
@@ -469,15 +501,12 @@ typedef VEC(ui_qrange_t) ui_qranges_t;
 bool ui_queue_marks(const char *text, size_t *prefix_len, ui_qranges_t *markers);
 void ui_queue_shorthand_attach(ui_t *u); /* queue-shorthand.ts attachQueueShorthand on the composer */
 
-/* todohud.c - the todo HUD docked above the composer (ui/dock/todo.tsx) */
-tui_component_t *ui_todo_hud_new(ui_t *u);
+/* dock/todo.c - the todo HUD docked above the composer (ui/dock/todo.tsx) */
 void ui_todo_hud_set(ui_t *u, json_t *phases); /* setTodos (takes `phases`); syncs the persisted visibility */
 void ui_todo_hud_reload(ui_t *u);              /* the session's latest todo snapshot (loadTodoList) */
 void ui_todo_hud_refresh(ui_t *u);             /* reload when the session or its plan changed */
 bool ui_todo_hud_expanded(void);
 void ui_todo_hud_set_expanded(ui_t *u, bool expanded);
-char *ui_todo_compact_line(ui_t *u); /* the HUD folded into the status row under 18 rows, else NULL */
-char *ui_dock_right(const char *left, const char *right, int width); /* statusline.c dockRight */
 json_t *ui_todo_current_phases(app_t *a); /* todocmd.c: the latest todo snapshot on the branch, else the live state */
 
 /* agenthub.c - subagent HUD, Agent Hub (/hub, Alt+A, ←←), transcript viewer, session focus */

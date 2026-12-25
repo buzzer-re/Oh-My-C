@@ -1,0 +1,23 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"snapshot": "idle"},
+ {"paste": "bash:sleep 5; echo from-bash"},
+ {"wait": {"idle": 0.4}},
+ {"key": "enter"},
+ {"wait": {"node": {"k": "tool", "status": "running"}}, "timeout": 30},
+ {"sleep": 2},
+ {"snapshot": "running"},
+ {"event": {"ev": "action", "act": "interrupt"}, "node": {"role": "omp.working.stop"}},
+ {"wait": {"no_node": {"role": "omp.working"}, "idle": 1.5}, "timeout": 30},
+ {"snapshot": "stopped"},
+ {"paste": "seq:[[\"todo\",{\"op\":\"init\",\"list\":[{\"phase\":\"Look\",\"items\":[\"Read the code\",\"Find the cause\"]},{\"phase\":\"Fix\",\"items\":[\"Patch it\"]}]}],[\"todo\",{\"op\":\"done\",\"task\":\"Read the code\"}],[\"bash\",{\"command\":\"sleep 3; echo planned\"}]]"},
+ {"wait": {"idle": 0.4}},
+ {"key": "enter"},
+ {"wait": {"node": {"k": "tool", "name": "bash", "status": "running"}}, "timeout": 30},
+ {"sleep": 1.5},
+ {"snapshot": "plan"},
+ {"wait": {"text": "Tool said:", "no_node": {"role": "omp.working"}, "idle": 2}, "timeout": 40},
+ {"snapshot": "plan idle"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

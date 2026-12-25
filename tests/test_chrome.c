@@ -14,6 +14,7 @@
 #include "tui/color.h"
 #include "tui/symbols.h"
 #include "tui/termcaps.h"
+#include "ui/dock/dock.h"
 #include "ui/messages/messages.h"
 #include "ui/ui.h"
 
@@ -223,9 +224,7 @@ static void render_screen(ui_t *u, tui_component_t *welcome, int width, strvec_t
         tui_component_render(welcome, width, out);
         strvec_push(out, "");
     }
-    tui_loader_t *loader = tui_loader_new(u->tui, "Working\xe2\x80\xa6");
-    loader->base.hidden = true;
-    tui_component_t *row = ui_status_row_new(u, &loader->base);
+    tui_component_t *row = ui_status_row_new(u);
     tui_component_t *gap = ui_editor_gap_new(u);
     tui_component_render(row, width, out);
     tui_component_render(gap, width, out);
@@ -492,6 +491,71 @@ static void test_tool_activity(ui_t *u) {
     settings_set_global("display.toolActivity", NULL);
 }
 
+/* the plain rows of a dock slot at `width` */
+static strvec_t dock_rows(tui_component_t *c, int width) {
+    strvec_t out = {0}, plain = {0};
+    tui_component_render(c, width, &out);
+    for (size_t i = 0; i < out.n; i++) strvec_push_own(&plain, tui_strip_ansi(out.v[i]));
+    strvec_free(&out);
+    return plain;
+}
+
+/* the dock's looks (ui/styles/dock) where no capture has them: a retry, compactions, the retry hint, a pinned error */
+static void test_dock_looks(ui_t *u) {
+    tui_component_t *status = ui_status_row_new(u), *progress = dock_progress_new(u), *banner = dock_error_banner_new(u);
+    ui_working_retry(u, 2, 10, 7230000, "busy now", 0); /* the wait shows whole minutes */
+    strvec_t r = dock_rows(status, 80);
+    CHECK(r.n == 2 && !*r.v[0] && strstr(r.v[1], " Retrying (2/10) in 2h \xc2\xb7 busy now (\xe2\x8e\x8b to cancel)"), "retry row: %s", r.n > 1 ? r.v[1] : "");
+    CHECK(ui_working_busy(u) && !ui_working_shown(u) && u->dock.occupied, "a retry holds the row");
+    strvec_free(&r);
+    r = dock_rows(status, 20);
+    CHECK(r.n == 2 && tui_visible_width(r.v[1]) == 20 && !strstr(r.v[1], "\xe2\x80\xa6"), "a cut retry row: %s", r.n > 1 ? r.v[1] : "");
+    strvec_free(&r);
+    ui_working_compaction(u, "Compacting context...", NULL, "soft");
+    r = dock_rows(status, 80);
+    CHECK(r.n == 2 && strstr(r.v[1], " Compacting context... (\xe2\x8e\x8b to cancel)"), "compaction row: %s", r.n > 1 ? r.v[1] : "");
+    strvec_free(&r);
+    ui_working_stop(u);
+    /* in the background: the row while idle, a progress row docked right beside a turn */
+    ui_bg_compaction_start(u, "Compacting context in the background", "handoff");
+    r = dock_rows(status, 80);
+    CHECK(r.n == 2 && strstr(r.v[1], " Compacting context in the background\xe2\x80\xa6 ("), "background row: %s", r.n > 1 ? r.v[1] : "");
+    strvec_free(&r);
+    r = dock_rows(progress, 80);
+    CHECK(r.n == 0, "no progress row while idle: %zu", r.n);
+    strvec_free(&r);
+    u->worker_running = true;
+    ui_working_start(u);
+    r = dock_rows(progress, 80);
+    CHECK(r.n == 1 && tui_visible_width(r.v[0]) == 80 && strstr(r.v[0], "  Compacting context in the background (\xe2\x8e\x8b to cancel) "), "progress row: '%s'",
+          r.n ? r.v[0] : "");
+    strvec_free(&r);
+    r = dock_rows(status, 80);
+    CHECK(r.n == 2 && strstr(r.v[1], "\xe2\x8e\x8b Working\xe2\x80\xa6"), "the turn keeps its row: %s", r.n > 1 ? r.v[1] : "");
+    strvec_free(&r);
+    u->worker_running = false;
+    ui_bg_compaction_stop(u);
+    ui_working_stop(u);
+    CHECK(!ui_working_busy(u) && !ui_working_shown(u), "the row is free");
+    u->dock.retry_hint = true;
+    r = dock_rows(status, 80);
+    CHECK(r.n == 2 && str_eq(r.v[1], "  F5 to retry"), "retry hint: '%s'", r.n > 1 ? r.v[1] : "");
+    strvec_free(&r);
+    u->dock.retry_hint = false;
+    r = dock_rows(banner, 40);
+    CHECK(r.n == 0, "no error, no banner");
+    strvec_free(&r);
+    ui_error_banner_show(u, "\x1b[31mfirst\x1b[0m\n2\n3\n4\n5\n6\n");
+    r = dock_rows(banner, 60);
+    CHECK(r.n == 9 && strstr(r.v[2], "first") && str_eq(r.v[5], "   4") && strstr(r.v[6], "+2 more lines") && strstr(r.v[7], "Dismissed when you send") && str_eq(r.v[1], r.v[8]),
+          "banner: %zu rows, '%s'", r.n, r.n > 6 ? r.v[6] : "");
+    strvec_free(&r);
+    ui_error_banner_clear(u);
+    tui_component_destroy(status);
+    tui_component_destroy(progress);
+    tui_component_destroy(banner);
+}
+
 /* a recovered retry's note names why the attempt failed and what recovered it (omp adbbbd1ece) */
 /* the todo HUD (ui/dock/todo.tsx): a blank row, TODO, the active stage's tasks on the spine, the next stage's title,
  * the elbow tail; progress paints the spine (rows checked against omp 19.4.0 in tests/tui/compare.sh) */
@@ -663,6 +727,7 @@ int main(void) {
     test_tool_activity(u);
     test_recovered_note(u);
     test_todo_hud(u);
+    test_dock_looks(u);
     test_fence_settles(u);
     test_connection_line_holds(u);
     test_user_images();

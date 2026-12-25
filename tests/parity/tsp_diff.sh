@@ -5,6 +5,8 @@
 #   tests/parity/tsp_diff.sh [script]          both apps, live
 #   tests/parity/tsp_diff.sh check [script]    omc against the saved capture of omp (no omp needed)
 #   tests/parity/tsp_diff.sh main [script]     the same, but only the `main` region: the transcript's documents, props included
+#   tests/parity/tsp_diff.sh dock [script]     the same, but only the `dock` region without the insides of the composer and the tray
+#                                              (the scripts dock-*)
 #   tests/parity/tsp_diff.sh outline [script]  the same, but only what surrounds the contents: surfaces, regions, the order of
 #                                              the blocks and when they settle (the capture's .outline.txt)
 #   tests/parity/tsp_diff.sh facts [script]    the same, but only the composer's facts: the context meter, the model, effort and rate
@@ -23,7 +25,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
 mode=both
-case "${1:-}" in check | main | outline | facts | record) mode=$1; shift ;; esac
+case "${1:-}" in check | main | dock | outline | facts | record) mode=$1; shift ;; esac
 name=${1:-session}
 script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
 [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
@@ -85,6 +87,7 @@ YML
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --main --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.main.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --facts --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.facts.txt" || return 1
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --dock --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.dock.txt" || return 1
     return $rc
 }
 
@@ -103,6 +106,7 @@ both)
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.outline.txt" "$D/omc.outline.txt" outlines || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.main.txt" "$D/omc.main.txt" transcripts || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.facts.txt" "$D/omc.facts.txt" facts || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.dock.txt" "$D/omc.dock.txt" docks || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
 check)
     run omc omc "$OMC" || bad=1
@@ -113,11 +117,16 @@ main)
 facts)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.facts.txt" ] && compare "${saved%.txt}.facts.txt" "$D/omc.facts.txt" facts || bad=1 ;;
+dock)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.dock.txt" ] && compare "${saved%.txt}.dock.txt" "$D/omc.dock.txt" docks || bad=1 ;;
 outline)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
-    run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp.txt" "$D/again.txt" || exit 1
+    part=; [[ $name == dock-* ]] && part=.dock
+    run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp$part.txt" "$D/again$part.txt" || exit 1
+    if [ -n "$part" ]; then cp "$D/omp.dock.txt" "${saved%.txt}.dock.txt" && echo "wrote $name.omp.dock.txt"; exit; fi
     cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" &&
         cp "$D/omp.main.txt" "${saved%.txt}.main.txt" && cp "$D/omp.facts.txt" "${saved%.txt}.facts.txt" && echo "wrote ${saved#"$ROOT"/}" ;;
 esac

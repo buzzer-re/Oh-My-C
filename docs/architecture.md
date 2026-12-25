@@ -251,6 +251,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `tui/fuzzy.c`, `ansi.c` | `fuzzy.ts`, width/slice helpers in `utils.ts` |
 | `ui/chat.c` | `chat/*`, `chrome/{transcript-container,error-block,...}.ts` |
 | `ui/messages/*.c` | `ui/transcript/messages/*.tsx`, `ui/styles/messages/*.ts` |
+| `ui/dock/*.c` | `ui/dock/*.tsx`, `ui/styles/dock/*.ts`, `ui/shell/dock.ts` |
 | `ui/toolcards.c`, `ui/tools/tc_*.c` | `chat/tool-execution.ts`, `chat/read-tool-group.ts`, `tui/src/tools/*`, `render/*` |
 | `ui/status/*.c` | `ui/status/*.ts`, `modes/interactive/status-line.ts`, `view-model/status-line/*.ts` |
 | `ui/statusline.c` | `ui/status/status-line.tsx`, `ui/styles/status/*.ts`, `prompt/composer-hints.ts` |
