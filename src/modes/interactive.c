@@ -5039,15 +5039,18 @@ static void restore_cb(void *ud) {
     json_free(branch);
 }
 
-static tui_container_t *g_header_after;
-
 static void whats_new_cb(void *ud) {
     ui_t *u = ud;
     if (!tui_has_rendered(u->tui)) {
         tui_add_timer(u->tui, 10, false, whats_new_cb, u);
         return;
     }
-    xc_whats_new(u, g_header_after);
+    tui_container_t *notes = tui_container_new(), *root = tui_root(u->tui);
+    xc_whats_new(u, notes);
+    size_t at = 0;
+    while (at < root->children.n && root->children.v[at] != &u->chat->base) at++;
+    if (notes->children.n) tui_container_insert(root, at, &notes->base); /* right above the transcript */
+    else tui_component_destroy(&notes->base);
     tui_request_render(u->tui);
 }
 
@@ -5151,12 +5154,10 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* header: welcome banner between one-row spacers (omp Composer#rebuildHeader) */
     if (!settings_bool("startup.quiet", false)) {
         u.welcome = ui_welcome_new();
-        tui_container_add(root, &tui_spacer_new(1)->base);
+        tui_container_add(root, ui_gap_new());
         tui_container_add(root, u.welcome);
-        tui_container_add(root, &tui_spacer_new(1)->base);
+        tui_container_add(root, ui_gap_new());
         /* headerAfter: the startup release notes (modes/extractl.c), added after the first session-bound frame */
-        g_header_after = tui_container_new();
-        tui_container_add(root, &g_header_after->base);
         tui_add_timer(u.tui, 1, false, whats_new_cb, &u);
     }
     u.chat = ui_transcript_new(false); /* the welcome banner brings its own trailing spacer */

@@ -1,7 +1,8 @@
-/* welcome.c - welcome banner (port of omp packages/tui/src/prompt/welcome.ts): the gradient π
- * logo beside the half-block `omc` wordmark with the version under it, and the tip of the
- * session centered below. A 3 s intro sweeps the gradient (with a fading shine) before the
- * banner settles on its resting frame. */
+/* welcome.c - the welcome card (port of omp coding-agent/src/ui/welcome/welcome.tsx, tips.ts and ui/styles/welcome): the mark
+ * beside the `omc` wordmark with the version (and a self-update) under it, and the session's tip. A text terminal draws the
+ * gradient π logo and a half-block wordmark, the tip centered below; a 3 s intro sweeps the gradient (with a fading shine)
+ * before it settles on its resting frame. A Tern terminal draws the card with its own animated mark. */
+#include "ui/messages/messages.h"
 #include "ui/ui.h"
 
 #include "core/embed.h"
@@ -46,8 +47,7 @@ typedef struct {
     int upd_phase;      /* VersionUpdate after the version label: UI_UPD_* (0 = none) */
     char *upd_version;
     double upd_fraction; /* < 0: bytes not counted yet */
-    int cache_w;
-    strvec_t cache;
+    uint64_t seq;        /* names the description; 0: it is due again */
 } welcome_t;
 
 /* ---------- tips ---------- */
@@ -65,12 +65,7 @@ static void load_tips(void) {
     for (char *line = strtok(all, "\n"); line; line = strtok(NULL, "\n")) {
         char *t = str_trim(line);
         if (*t) {
-            const char *body = t;
-            if (str_starts(body, "[NO-TERN]")) { /* classic renderer: marker stripped, tip kept */
-                body += 9;
-                while (*body == ' ' || *body == '\t') body++;
-            }
-            strvec_push(&g_tips, body);
+            strvec_push(&g_tips, t);
         }
         free(t);
     }
@@ -83,18 +78,27 @@ static bool is_new_tip(const char *t) {
     return n >= 5 && !strncmp(t + n - 5, "[NEW]", 5);
 }
 
-/* pickWeightedTip: "[NEW]" tips weigh 4, others 1 */
+/* a pick by weight: "[NEW]" tips weigh 4, others 1; a `[NO-TERN]` one (a pitch for Tern) is left out in Tern */
 static const char *pick_tip(double r) {
     load_tips();
-    if (!g_tips.n) return NULL;
-    double total = 0;
-    for (size_t i = 0; i < g_tips.n; i++) total += is_new_tip(g_tips.v[i]) ? 4 : 1;
-    double acc = r * total;
-    for (size_t i = 0; i < g_tips.n; i++) {
-        acc -= is_new_tip(g_tips.v[i]) ? 4 : 1;
-        if (acc < 0) return g_tips.v[i];
+    double total = 0, acc;
+    const char *last = NULL;
+    for (int pass = 0; pass < 2; pass++) {
+        acc = r * total;
+        for (size_t i = 0; i < g_tips.n; i++) {
+            const char *tip = g_tips.v[i];
+            if (str_starts(tip, "[NO-TERN]")) {
+                if (tui_native_rendering()) continue;
+                tip += strlen("[NO-TERN]");
+                tip += strspn(tip, " \t");
+            }
+            double weight = is_new_tip(tip) ? 4 : 1;
+            if (pass == 0) total += weight;
+            else if ((acc -= weight) < 0) return tip;
+            last = tip;
+        }
     }
-    return g_tips.v[g_tips.n - 1];
+    return last;
 }
 
 static const char *welcome_tip(welcome_t *w) {
@@ -244,20 +248,46 @@ static char *new_tag(double phase) {
     return sb_detach(&b);
 }
 
+/* the tip without its `[NEW]` marker, its keys as this terminal writes them (owned) */
+static char *tip_body(const char *tip) {
+    char *t = str_trim(tip);
+    if (is_new_tip(t)) {
+        size_t n = strlen(t) - strlen("[NEW]");
+        while (n && isspace((unsigned char)t[n - 1])) n--;
+        t[n] = 0;
+    }
+    char *body = expand_tip_keys(t);
+    free(t);
+    return body;
+}
+
+/* the body with `[label](url)` as link spans (tipText); NULL when it has none */
+static json_t *tip_spans(const char *body) {
+    json_t *spans = NULL;
+    const char *from = body;
+    for (const char *p = body; (p = strchr(p, '['));) {
+        const char *rb = strchr(p, ']'), *rp = rb && rb > p + 1 && rb[1] == '(' ? strchr(rb + 2, ')') : NULL;
+        if (!rp || rp == rb + 2 || memchr(rb + 2, ' ', (size_t)(rp - rb - 2))) {
+            p++;
+            continue;
+        }
+        char *before = xstrndup(from, (size_t)(p - from)), *label = xstrndup(p + 1, (size_t)(rb - p - 1)), *url = xstrndup(rb + 2, (size_t)(rp - rb - 2));
+        if (*before) spans = msg_span(spans, before, NULL);
+        spans = msg_span(spans, label, "link");
+        json_set_str(json_at(spans, json_len(spans) - 1), "href", url);
+        free(before), free(label), free(url);
+        from = p = rp + 1;
+    }
+    if (spans && *from) msg_span(spans, from, NULL);
+    return spans;
+}
+
 /* renderWelcomeTip: `Tip:` and the body wrapped together to `width`, unindented */
 void ui_welcome_tip_lines(const char *tip, int width, double phase, strvec_t *out) {
     const char *label = "Tip: ";
     if (width - 5 < 8) return;
     bool isnew = is_new_tip(tip);
-    char *t = xstrdup(tip);
-    if (isnew) {
-        size_t n = strlen(t);
-        while (n && isspace((unsigned char)t[n - 1])) n--;
-        n -= 5;
-        while (n && isspace((unsigned char)t[n - 1])) n--;
-        t[n] = 0;
-    }
-    char *ex = expand_tip_keys(t);
+    char *ex = tip_body(tip);
     char *body = link_tip_text(ex);
     char *full = xasprintf("%s%s", label, body);
     char *tabs = tui_replace_tabs(full);
@@ -293,7 +323,7 @@ void ui_welcome_tip_lines(const char *tip, int width, double phase, strvec_t *ou
         }
     }
     strvec_free(&wrapped);
-    free(t), free(ex), free(body), free(full), free(tabs);
+    free(ex), free(body), free(full), free(tabs);
 }
 
 /* ---------- gradient logo ---------- */
@@ -350,13 +380,9 @@ static void gradient_logo(double phase, double shine_strength, double shine_pos,
     }
 }
 
-static void logo_frame(welcome_t *w, strvec_t *out) {
-    if (!w->anim_start) {
-        gradient_logo(0, 0, 0, out);
-        return;
-    }
-    double el = (double)(mono_ms() - w->anim_start);
-    if (el >= INTRO_MS) {
+/* `el`: how long the intro has run, ms; < 0: at rest */
+static void logo_frame(double el, strvec_t *out) {
+    if (el < 0 || el >= INTRO_MS) {
         gradient_logo(0, 0, 0, out);
         return;
     }
@@ -374,16 +400,16 @@ static void logo_frame(welcome_t *w, strvec_t *out) {
 /* terminal forms, widest first: `→ v<new>` with a progress bar and percent while downloading (`updating…` before
  * bytes are counted), `✔ next launch` once ready, `⚠ update failed` when stopped; then the arrow and version with
  * the bare percent */
-static void update_labels(const welcome_t *w, strvec_t *out) {
-    tui_tc_t tone = w->upd_phase == UI_UPD_READY ? TUI_TC_SUCCESS : w->upd_phase == UI_UPD_FAILED ? TUI_TC_WARNING : TUI_TC_ACCENT;
-    char *arrow = xasprintf("\xe2\x86\x92 v%s", w->upd_version), *head = fg(tone, arrow);
+static void update_labels(int phase, const char *version, double fraction, strvec_t *out) {
+    tui_tc_t tone = phase == UI_UPD_READY ? TUI_TC_SUCCESS : phase == UI_UPD_FAILED ? TUI_TC_WARNING : TUI_TC_ACCENT;
+    char *arrow = xasprintf("\xe2\x86\x92 v%s", version), *head = fg(tone, arrow);
     free(arrow);
     char *detail, *compact = xstrdup(head);
-    if (w->upd_phase == UI_UPD_UPDATING) {
-        if (w->upd_fraction < 0) {
+    if (phase == UI_UPD_UPDATING) {
+        if (fraction < 0) {
             detail = fg(TUI_TC_MUTED, "updating\xe2\x80\xa6");
         } else {
-            double f = MIN(1.0, MAX(0.0, w->upd_fraction));
+            double f = MIN(1.0, MAX(0.0, fraction));
             char *pct_raw = xasprintf("%d%%", (int)floor(f * 100)), *pct = fg(TUI_TC_ACCENT, pct_raw);
             int filled = (int)floor(f * UPDATE_BAR_WIDTH + 0.5);
             sb_t a = SB_INIT, e = SB_INIT;
@@ -401,7 +427,7 @@ static void update_labels(const welcome_t *w, strvec_t *out) {
             free(pct);
         }
     } else {
-        bool ready = w->upd_phase == UI_UPD_READY;
+        bool ready = phase == UI_UPD_READY;
         char *t = xasprintf("%s %s", tui_sym(ready ? "status.success" : "status.warning"), ready ? "next launch" : "update failed");
         detail = fg(tone, t);
         free(t);
@@ -413,11 +439,11 @@ static void update_labels(const welcome_t *w, strvec_t *out) {
 }
 
 /* the widest form that fits after the version label, keeping the right margin column clear; nothing when none fits */
-static void append_update(const welcome_t *w, strvec_t *lines, size_t row, int width) {
-    if (!w->upd_phase || !w->upd_version || row >= lines->n) return;
+static void append_update(int phase, const char *version, double fraction, strvec_t *lines, size_t row, int width) {
+    if (!version || row >= lines->n) return;
     int room = width - 2 - tui_visible_width(lines->v[row]);
     strvec_t forms = {0};
-    update_labels(w, &forms);
+    update_labels(phase, version, fraction, &forms);
     for (size_t i = 0; i < forms.n; i++) {
         if (tui_visible_width(forms.v[i]) > room) continue;
         char *r = xasprintf("%s %s", lines->v[row], forms.v[i]);
@@ -434,7 +460,7 @@ void ui_welcome_set_update(tui_component_t *c, int phase, const char *version, d
     w->upd_phase = version ? phase : UI_UPD_NONE;
     w->upd_version = version ? xstrdup(version) : NULL;
     w->upd_fraction = fraction;
-    w->cache_w = -1;
+    w->seq = 0;
 }
 
 /* ---------- component ---------- */
@@ -453,8 +479,10 @@ static void center_block(strvec_t *lines, size_t from, int width, int block_w) {
     }
 }
 
-static void render_lines(welcome_t *w, int width, strvec_t *out) {
-    int room = width - 2;
+static void paint_welcome(tui_node_t *n, tui_paint_t *cx, tui_block_t *block) {
+    strvec_t *out = &block->rows;
+    const json_t *term = pt_prop(n, "term");
+    int width = tui_paint_width(cx), room = width - 2;
     if (room < 4) return;
     /* the logo sits where omp centers it (its lockup holds a bare "v<version>"); omc's label then runs on to the
      * right, or stays bare when the row has no room for it */
@@ -464,7 +492,7 @@ static void render_lines(welcome_t *w, int width, strvec_t *out) {
     char *version = fg(TUI_TC_DIM, labeled ? OMC_VERSION_LABEL : bare);
     free(bare);
     strvec_t logo = {0};
-    logo_frame(w, &logo);
+    logo_frame(json_get_num(term, "intro", -1), &logo);
     size_t start = out->n;
     if (room >= lockup_w) {
         for (int i = 0; i < 5; i++) {
@@ -484,14 +512,14 @@ static void render_lines(welcome_t *w, int width, strvec_t *out) {
     }
     center_block(out, start, width, room >= lockup_w ? lockup_w : 0);
     /* centered without the update indicator, which then trails the version: the lockup stays put as it appears */
-    if (room >= lockup_w) append_update(w, out, start + 4, width);
+    if (room >= lockup_w)
+        append_update((int)json_get_int(term, "phase", 0), json_get_str(term, "update"), json_get_num(term, "fraction", -1), out, start + 4, width);
     strvec_free(&logo);
     free(version);
-    const char *tip = width >= TIP_MIN_COLUMNS ? welcome_tip(w) : NULL;
+    const char *tip = width >= TIP_MIN_COLUMNS ? json_get_str(term, "tip") : NULL;
     if (tip) {
         strvec_t tl = {0};
-        double phase = is_new_tip(tip) ? (double)mono_ms() / 1500.0 : 0;
-        ui_welcome_tip_lines(tip, MIN(room, TIP_MEASURE), phase, &tl);
+        ui_welcome_tip_lines(tip, MIN(room, TIP_MEASURE), json_get_num(term, "hue", 0), &tl);
         if (tl.n) {
             strvec_push(out, "");
             for (size_t i = 0; i < tl.n; i++) {
@@ -504,44 +532,93 @@ static void render_lines(welcome_t *w, int width, strvec_t *out) {
     }
 }
 
-static void welcome_render(tui_component_t *c, int width, strvec_t *out) {
-    welcome_t *w = (welcome_t *)c;
-    bool animating = w->anim_start != 0;
-    /* omp: the header retires to native history only after the intro settles */
-    if (animating) tui_hold_history(c->tui ? c->tui : w->tui, out->n);
-    if (!animating && w->cache_w == width) {
-        for (size_t i = 0; i < w->cache.n; i++) strvec_push(out, w->cache.v[i]);
-        return;
-    }
-    strvec_t lines = {0};
-    render_lines(w, width, &lines);
-    for (size_t i = 0; i < lines.n; i++) strvec_push(out, lines.v[i]);
-    strvec_free(&w->cache);
-    if (animating) {
-        strvec_free(&lines);
-        w->cache_w = -1;
+/* the update after the version, natively */
+static void update_spans(const welcome_t *w, json_t *spans) {
+    if (!w->upd_phase || !w->upd_version) return;
+    const char *tone = w->upd_phase == UI_UPD_READY ? "success" : w->upd_phase == UI_UPD_FAILED ? "warning" : "accent";
+    char *head = xasprintf(" \xe2\x86\x92 v%s", w->upd_version), *style = xasprintf("%s mono", tone);
+    msg_span(spans, head, style);
+    if (w->upd_phase == UI_UPD_READY) {
+        msg_span(spans, " next launch", tone);
+    } else if (w->upd_phase == UI_UPD_FAILED) {
+        msg_span(spans, " update failed", tone);
+    } else if (w->upd_fraction < 0) {
+        msg_span(spans, " updating\xe2\x80\xa6", "muted");
     } else {
-        w->cache = lines;
-        w->cache_w = width;
+        char *pct = xasprintf(" %d%%", (int)floor(MIN(1.0, MAX(0.0, w->upd_fraction)) * 100));
+        msg_span(spans, pct, style);
+        free(pct);
     }
+    free(style);
+    free(head);
 }
 
-static void welcome_invalidate(tui_component_t *c) {
-    welcome_t *w = (welcome_t *)c;
-    w->cache_w = -1;
+static void native_card(tui_node_t *card, const welcome_t *w, const char *tip) {
+    tui_node_t *lockup = msg_node(card, "row", "lockup", "omp.welcome.lockup");
+    tui_node_set_str(lockup, "align", "center");
+    tui_node_set_str(lockup, "gap", "md");
+    tui_node_t *logo = msg_node(lockup, "image", "logo", "omp.welcome.logo");
+    tui_node_set_str(logo, "builtin", "omp");
+    tui_node_set_str(logo, "alt", "omc");
+    tui_node_set_int(logo, "w", 128);
+    tui_node_t *mark = msg_node(lockup, "col", "mark", "omp.welcome.mark");
+    tui_node_set_str(msg_spans(mark, "omp.welcome.wordmark", "omp.welcome.wordmark", msg_span(NULL, "omc", "strong")), "wrap", "none");
+    json_t *version = msg_span(NULL, OMC_VERSION_LABEL, "dim mono");
+    update_spans(w, version);
+    tui_node_set_str(msg_spans(mark, "omp.welcome.version", "omp.welcome.version", version), "wrap", "none");
+    if (!tip) return;
+    tui_node_t *row = msg_node(card, "row", "tip", "omp.welcome.tip");
+    tui_node_set_str(row, "align", "start");
+    tui_node_set_str(row, "gap", "sm");
+    msg_icon(row, NULL, "omp.welcome.tip-icon", "lightbulb");
+    char *body = tip_body(tip);
+    json_t *spans = tip_spans(body);
+    tui_node_t *text = spans ? msg_spans(row, NULL, "omp.welcome.tip-text", spans) : msg_text(row, NULL, "omp.welcome.tip-text", body);
+    tui_node_set_str(text, "wrap", "word");
+    free(body);
+    if (is_new_tip(tip)) tui_node_set_str(msg_node(row, "shimmer", NULL, "omp.welcome.new"), "text", "New");
 }
+
+static tui_node_t *welcome_describe(tui_component_t *c) {
+    static uint64_t seq;
+    static bool look;
+    welcome_t *w = (welcome_t *)c;
+    if (!look) tui_painter_define_role("card", "omp.welcome", false, paint_welcome);
+    look = true;
+    bool animating = w->anim_start != 0;
+    /* omp: the header retires to native history only after the intro settles */
+    if (animating) tui_hold_history(c->tui ? c->tui : w->tui, 0);
+    const char *tip = welcome_tip(w);
+    tui_node_t *card = msg_node(NULL, "card", NULL, "omp.welcome");
+    json_t *term = json_obj();
+    if (animating) json_set_num(term, "intro", (double)(mono_ms() - w->anim_start));
+    if (tip) json_set_str(term, "tip", tip);
+    if (tip && is_new_tip(tip)) json_set_num(term, "hue", (double)mono_ms() / 1500.0);
+    if (w->upd_phase && w->upd_version) {
+        json_set_int(term, "phase", w->upd_phase);
+        json_set_str(term, "update", w->upd_version);
+        json_set_num(term, "fraction", w->upd_fraction);
+    }
+    tui_node_set(card, "term", term);
+    if (tui_native_rendering()) native_card(card, w, tip);
+    w->seq = animating ? 0 : ++seq;
+    return card;
+}
+
+static uint64_t welcome_version(tui_component_t *c, int width) { return ((welcome_t *)c)->seq; }
+static void welcome_render(tui_component_t *c, int width, strvec_t *out) {} /* always described */
+static void welcome_invalidate(tui_component_t *c) { ((welcome_t *)c)->seq = 0; }
 
 static void stop_intro(welcome_t *w) {
     if (w->timer && w->tui) tui_remove_timer(w->tui, w->timer);
     w->timer = 0;
     w->anim_start = 0;
-    w->cache_w = -1;
+    w->seq = 0;
 }
 
 static void welcome_destroy(tui_component_t *c) {
     welcome_t *w = (welcome_t *)c;
     stop_intro(w);
-    strvec_free(&w->cache);
     free(w->tip_override);
     free(w->upd_version);
     free(w);
@@ -552,7 +629,8 @@ static const tui_component_vt WELCOME_VT = {"welcome", welcome_render, NULL, wel
 tui_component_t *ui_welcome_new(void) {
     welcome_t *w = xcalloc(1, sizeof *w);
     tui_component_init(&w->base, &WELCOME_VT);
-    w->cache_w = -1;
+    w->base.version = welcome_version;
+    w->base.describe = welcome_describe;
     return &w->base;
 }
 
@@ -560,7 +638,7 @@ void ui_welcome_set_tip(tui_component_t *c, const char *tip) {
     welcome_t *w = (welcome_t *)c;
     free(w->tip_override);
     w->tip_override = tip ? xstrdup(tip) : NULL;
-    w->cache_w = -1;
+    w->seq = 0;
 }
 
 static void intro_tick(void *ud) {
