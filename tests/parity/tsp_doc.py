@@ -4,6 +4,8 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
   tsp_doc.py <dump.json> [--strip DIR]...   DIR: a run's scratch directory, printed as <dir>
   tsp_doc.py <dump.json> --main [--strip DIR]...  the `main` region of each snapshot only
   tsp_doc.py <dump.json> --composer [--strip DIR]...  the composer and what hangs over it only, without the session's facts in it
+  tsp_doc.py <dump.json> --facts [--strip DIR]...  the composer's facts only: the meter, the chips, the bar's items, the cost;
+                                            without what omc leaves out on purpose
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -72,9 +74,6 @@ def main_region(s, strip, out):
         lines(n, {k: v for k, v in ids.items() if "/" in k}, strip, 1, out)
 
 
-FACTS = {"omp.composer." + x for x in ("context", "model", "effort", "rate", "extras", "usage")}
-
-
 # what one product has and the other lacks: commands, a mention scope, omp's eval preludes counted among the integrations
 COMMANDS = set("""vibe precise text-tools dose browser live autoresearch security ratchet secrets perf commit restart marketplace green
 annotate import-transcript switch-folder ultrafast""".split())
@@ -106,6 +105,24 @@ def composer(s, strip, out):
         if region["id"] == "layer":
             for n in region.get("c") or []: lines(common(n), ids, strip, 0, out)
         else: find(region)
+FACTS = ["omp.composer." + r for r in ("context", "model", "effort", "rate", "extras", "usage")]
+
+
+# omc has no git screen to open, and estimates its own first request, which is not omp's
+OWN_FACTS = [(r'"actions":\{"click":"status\.git"\},', ""),
+             (r'"label":"\d+%"(.*)"title":"Context \d+% used\\n[\d.]+K of(.*)"value":[\d.]+', r'"label":"<n>"\1"title":"Context <n> used\\n<n> of\2"value":<n>')]
+
+
+def facts(n, ids, strip, out):
+    """what the status line tells the composer: these nodes in document order, and Tern's own chips the bar takes"""
+    p = n.get("p") or {}
+    if p.get("role") in FACTS:
+        found = []
+        lines(n, ids, strip, 1, found)
+        for old, new in OWN_FACTS: found = [re.sub(old, new, x) for x in found]
+        return out.extend(found)
+    if "hostChips" in p: out.append("  hostChips " + json.dumps(p["hostChips"]))
+    for c in n.get("c") or []: facts(c, ids, strip, out)
 
 
 def words(v):
@@ -146,6 +163,8 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
+    only_facts = "--facts" in args
+    if only_facts: args.remove("--facts")
     only_main = "--main" in args
     if only_main: args.remove("--main")
     only_composer = "--composer" in args
@@ -160,6 +179,12 @@ def main():
         for name, found in d["snapshots"].items():
             out.append("== " + name)
             for s in found: composer(s, strip, out)
+        return print("\n".join(out))
+    if only_facts:
+        out = []
+        for name, found in d["snapshots"].items():
+            out.append("== " + name)
+            for s in found: facts(s["doc"], {}, strip, out)
         return print("\n".join(out))
     if only_main:
         out = []

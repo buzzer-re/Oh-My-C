@@ -700,6 +700,46 @@ def cells(r, typed="", opened=False):
 
 
 @case
+def facts():
+    """the composer's facts: they follow the session, a click opens what it names, and nothing is sent while a clock runs"""
+    r = Run("facts", config="setupVersion: 3\ncomposer:\n  bar: [mode, path, git, time_spent, cost]\n")
+    git = "git -c user.name=t -c user.email=t@t -c init.defaultBranch=main"
+    subprocess.run(["sh", "-c", "rm -rf .git && %s init -q && echo a >a && %s add a && %s commit -qm one && echo b >>a" % (git, git, git)],
+                   cwd=r.path("work"), check=True, stdin=subprocess.DEVNULL)
+    os.makedirs(r.path("work/else where"))
+    r.ready()
+    model, bar = {"role": "omp.composer.model"}, {"role": "omp.composer.bar"}
+    git_fact = {"k": "seg", "role": "omp.composer.fact", "icon": "branch"}
+    r.do({"wait": {"node": git_fact, "text": " *1"}})
+    # Tern shows the checkout itself, then no longer
+    r.do({"event": {"ev": "checkout", "shown": True}}, {"wait": {"no_node": git_fact}}, {"event": {"ev": "checkout", "shown": False}}, {"wait": {"node": git_fact}})
+    # the level: the next one, then one picked in Tern's menu
+    level = lambda: next(n["p"]["level"] for n in r.t.live().doc.nodes.values() if n["k"] == "effort")
+    was = level()
+    r.do(act("thinking.cycle", {"k": "effort"}), {"wait": {"idle": 0.3}})
+    r.expect(level() != was, "the level is still %s" % was)
+    r.do(act("thinking.set", {"k": "effort"}, value="low"), {"wait": {"node": {"k": "effort", "level": "low"}}})
+    # what each control opens
+    r.do(act("status.model", model), {"wait": {"text": "mock-2", "node": {"k": "overlay"}}}, {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
+    r.do(act("status.context", {"role": "omp.composer.context"}), {"wait": {"text": "Context \u00b7 mock-1", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Context \u00b7 mock-1", "idle": 0.3}})
+    r.do(act("status.cost", {"role": "omp.composer.usage"}), {"wait": {"text": "sage", "idle": 0.5}}, {"key": "escape"}, {"wait": {"idle": 0.3}})
+    # Tern's clock runs on its own: the bar is not described again for it
+    r.do({"paste": "bash:sleep 4; echo slept"}, {"wait": {"idle": 0.4}}, {"key": "enter"}, {"wait": {"node": {"k": "elapsed", "format": "short"}}, "timeout": 10})
+    timers = {i for i, n in r.t.live().doc.nodes.items() if n["k"] == "elapsed" and n["p"].get("format") == "short"}
+    before = len(r.sent("f"))
+    r.do({"sleep": 1.5})
+    clocks = [op for f in r.sent("f")[before:] for op in f["ops"] if op[1] in timers]
+    r.expect(not clocks, "a running clock was sent again: %s" % clocks[:2])
+    r.do({"wait": {"text": "Tool said:", "idle": 1}, "timeout": 20})
+    r.expect(any(n["k"] == "elapsed" and n["p"].get("stopped") for n in r.t.live().doc.nodes.values()), "the clock goes on after the turn")
+    r.do(act("status.cache", bar), {"wait": {"text": "Session Info", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Session Info", "idle": 0.3}})
+    r.do(act("status.tree", bar), {"wait": {"text": "Session Tree", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Session Tree", "idle": 0.3}})
+    # the folder picked on Tern's chip
+    r.do(act("session.move", bar, value=r.path("work/else where")), {"wait": {"text": "Moved to", "idle": 0.5}})
+    r.quit()
+
+
+@case
 def declined():
     """DA1 without the hello: TERM_PROGRAM=tern was inherited by another terminal, which never sees a surface"""
     r = Run("declined", hello=False)

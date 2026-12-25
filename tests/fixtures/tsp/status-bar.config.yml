@@ -1,0 +1,9 @@
+composer:
+  tokenRate: true
+  providerIcon: true
+  bar: [token_total, mode, git, tree, cache, cache_hit, cache_read, cache_write, token_in, token_out, time_spent, status, pr]
+statusLine:
+  compactThinkingLevel: false
+  preset: custom
+  leftSegments: [model, mode, git, tree, cache, cache_hit, token_total, token_in, token_out, cache_read, cache_write, time_spent]
+  rightSegments: [cost, context_pct]

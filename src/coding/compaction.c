@@ -2925,6 +2925,18 @@ static bool spec_trylock(void) {
 }
 static void spec_unlock(void) { pthread_mutex_unlock(&g_spec_mu); }
 
+int cmp_speculation(app_t *a) {
+    static const app_t *seen_app;
+    static int seen;
+    if (spec_trylock()) {
+        const struct cmp_spec *sp = a->cmp_spec;
+        seen_app = a;
+        seen = !sp ? 0 : !spec_done(sp) ? 1 : sp->armed ? 2 : 0;
+        spec_unlock();
+    }
+    return seen_app == a ? seen : 0;
+}
+
 /* #startSpeculationRun: the branch snapshot is prepared here; only the model requests run in the background */
 static void spec_start(app_t *a, int64_t ctx, const char *method) {
     struct cmp_spec *sp = xcalloc(1, sizeof *sp);

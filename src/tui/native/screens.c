@@ -238,4 +238,5 @@ void tui_native_redescribe(tui_native_t *n, tui_node_t *node) {
 bool tui_native_rendering(void) { return g_drawing != NULL; }
 bool tui_native_supports(const char *kind) { return g_drawing && tsp_conn_kind(g_drawing->conn, kind); }
 bool tui_native_feature(const char *feature) { return g_drawing && tsp_conn_feature(g_drawing->conn, feature); }
+bool tui_native_checkout_shown(void) { return g_drawing && tsp_conn_checkout_shown(g_drawing->conn); }
 int tui_native_hour12(void) { return g_drawing ? tsp_conn_hour12(g_drawing->conn) : -1; }

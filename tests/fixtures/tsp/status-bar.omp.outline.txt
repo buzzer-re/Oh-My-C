@@ -1,0 +1,34 @@
+== idle
+surface inline title=omp role=omp.session
+  dock: composer
+== after a turn
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  dock: composer
+== running
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: live block
+  dock: composer
+== after two
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: settled block
+  main: settled block
+  dock: composer
+== plan
+surface inline title=omp role=omp.session
+  main: settled prompt
+  main: settled block
+  main: settled prompt
+  main: settled empty
+  main: settled block
+  main: settled block
+  dock: composer

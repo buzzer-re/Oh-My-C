@@ -69,6 +69,15 @@ change (`tui_component_stable()`), which is how a streaming reply reaches the sc
 by the node's `on_event`; a turn's Edit, Retry, Rewind and Fork go to `ui_transcript_action()`. The welcome (`welcome.c`), the
 release notes and `/debug` output describe themselves the same way. Still canvases: the output of `/mcp` and `/ssh`, which omp also sends as drawn rows.
 
+**Status line** (`ui/status/`, omp's `ui/status`): `status_facts()` gathers what the status line shows as plain data, `status_segment()`
+turns it into a segment's view (spans, icon, tone, title, motion for a Tern terminal; pieces for any other), and `status_look()` draws
+the pieces. `statusline.c` lays them out as the terminal's bar. In a Tern terminal there is no bar: `composer_facts()` hands the
+composer the context meter, the model and effort chips, the token rate, the items of `composer.bar` and the cost as nodes, and
+`composer_bar_action()` carries out their clicks. A segment is changed in `segments.c`, for both. Facts are read only for segments the
+status line lists (`statusLine.*`), as in omp, so an item of `composer.bar` such as `cache` or `git` shows only while the status line has
+it too. `tests/fixtures/chrome/status.txt` pins the bar's bytes (`test_status record` writes it), `tests/parity/tsp_diff.sh facts` compares
+the nodes with omp's.
+
 ### Differential renderer
 
 `tui_run()` owns the loop. Each frame:

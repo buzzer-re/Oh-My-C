@@ -65,7 +65,7 @@ omc uses plain pthreads. There is no event loop library and no green threads.
 | tool threads | `execute_tools()` in `agent.c` | Every tool call of one assistant message runs in its own thread; a call waits on the earlier ones it depends on (`tool_ctx_wait_earlier`). |
 | job threads | `tools/jobs.c` | Async/auto-backgrounded bash, subagent `task` jobs, service watchers. Results are delivered as follow-ups. |
 | reader threads | MCP stdio/SSE, LSP, DAP, eval kernel, Cursor reader/writer | Each owns the read side of one pipe or socket. |
-| background helpers | title (`title.c`), advisor review (`advisor.c`), memory pipeline (`memory.c`), auto-learn capture (`autolearn.c`), eval completions/judge batches (`evalhost.c`), login workers (`ui/login.c`), git status (`ui/statusline.c`) | Each shuts down (cancel + join) in the owner's free function. |
+| background helpers | title (`title.c`), advisor review (`advisor.c`), memory pipeline (`memory.c`), auto-learn capture (`autolearn.c`), eval completions/judge batches (`evalhost.c`), login workers (`ui/login.c`), git status (`ui/status/vcs.c`) | Each shuts down (cancel + join) in the owner's free function. |
 | worker pools | `text/walker.c`, `text/search.c` | Parallel directory walk and search with deterministic ordering. |
 
 Cancellation is cooperative. Long operations poll a `volatile sig_atomic_t *cancel` flag
@@ -255,7 +255,8 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `ui/composer/chips.c` | `ui/composer/chips.tsx`, `ui/composer/atom-decor.ts` |
 | `ui/composer/popup.c` | `ui/composer/completion-popup.tsx`, the mention picker of `composer.tsx` |
 | `ui/toolcards.c`, `ui/tools/tc_*.c` | `chat/tool-execution.ts`, `chat/read-tool-group.ts`, `tui/src/tools/*`, `render/*` |
-| `ui/statusline.c` | `status-line/*`, `prompt/composer-hints.ts` |
+| `ui/status/*.c` | `ui/status/*.ts`, `modes/interactive/status-line.ts`, `view-model/status-line/*.ts` |
+| `ui/statusline.c` | `ui/status/status-line.tsx`, `ui/styles/status/*.ts`, `prompt/composer-hints.ts` |
 | `ui/welcome.c` | `prompt/welcome.ts` |
 | `ui/setup.c`, `login.c`, `modelbrowser.c`, `modelhub.c`, `sessions.c`, `settings.c`, `ask.c`, `formdlg.c`, `overlays.c`, `appearance.c`, `widgets.c`, `slash.c` | `setup/*`, `overlays/{oauth-selector,login-dialog,model-browser,model-hub,hub-frame,session-selector,settings-selector,ask-dialog,thinking-selector,report-panel,composer-shape-preview}.ts`, `html-form/{dialog,media}.ts`, `theme/theme.ts`, `slash-commands/builtin-*.ts` metadata |
 
