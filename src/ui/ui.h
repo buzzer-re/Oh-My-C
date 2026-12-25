@@ -361,7 +361,7 @@ void toolcard_run_track(const char *id, msgview_t *v); /* a card this run drew f
 void toolcard_run_end(void);                           /* the run settled: its cards become the prior turn's */
 void toolcard_prior_evict(ui_t *u, const char *id);    /* tool start: drop the prior turn's card for `id` */
 void toolcard_prior_reset(ui_t *u);                    /* transcript rebuilt: the tracked cards are gone */
-/* a view is being destroyed (chat.c mv_destroy): every registry that borrows it lets go (repaint ticker, previews,
+/* a view is being destroyed (chat.c mv_destroy): every registry that borrows it lets go (previews,
  * background frames, run/prior cards, the call-id map, synthetic cards, current/pinned assistant) */
 void toolcard_forget(msgview_t *v);
 bool toolcard_tracked(const msgview_t *v); /* some registry above still borrows `v` (tests) */

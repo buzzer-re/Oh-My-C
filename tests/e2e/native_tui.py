@@ -231,10 +231,10 @@ def jobs():
                                           ["task", {"context": "c", "tasks": [{"name": "Anna", "task": "slow:5:child here"}]}], ["wait", {}]])},
          {"sleep": 0.3}, {"key": "enter"}, {"wait": {"node": {"k": "tool", "name": "wait", "status": "done"}}})
     r.expect(tile("Nightly build") and tile("Anna"), "no tiles: %s" % json.dumps(r.region("main"))[-900:])
-    foot = {"role": "omp.run.foot"}
-    r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"node": foot}})
-    r.expect("built-42" in json.dumps(r.t.find({"role": "omp.wait.output"})[1]["p"]), "not its output: %s" % (r.t.find({"role": "omp.wait.output"}),))
-    r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"no_node": foot}})
+    output = {"role": "omp.wait.output"}  # a bash card has a run box too
+    r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"node": output}})
+    r.expect("built-42" in json.dumps(r.t.find(output)[1]["p"]), "not its output: %s" % (r.t.find(output),))
+    r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"no_node": output}})
     r.do({"event": {"ev": "action", "act": "fleet.open=Anna", "id": tile("Anna")}}, {"wait": {"text": "child here", "no_node": {"k": "tool", "name": "wait"}, "idle": 0.3}})
     r.quit()
 

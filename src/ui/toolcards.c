@@ -815,7 +815,7 @@ static bool forget_in(hmap_t *m, const msgview_t *v) {
 
 /* The registries above, the transcript's call-id map and the run's synthetic/current/pinned views borrow their
  * cards. A card that leaves the transcript any way (a rebuild after compaction, a focus switch, a superseded retry,
- * an evicted prior card) is dropped from all of them before its memory goes, so the repaint ticker, previews,
+ * an evicted prior card) is dropped from all of them before its memory goes, so the previews,
  * background frames and later tool events never reach a freed card. */
 void toolcard_forget(msgview_t *v) {
     if (g_read_group == v) g_read_group = NULL;
