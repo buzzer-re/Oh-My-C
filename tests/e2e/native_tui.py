@@ -493,9 +493,10 @@ def dock_retry():
     ops, values = r.ops(frames), [o[2]["value"] for o in r.ops(frames) if o[0] == "set" and "value" in o[2]]
     r.expect(3 <= len(values) <= 5 and values == sorted(values, reverse=True) and len(ops) == len(values), "the countdown %s" % ops)
     r.expect(r.t.holds({"node": {"k": "row", "role": "omp.working.stop", "title": "Cancel  esc"}}), "no Cancel")
-    asked = r.requests()
+    asked = lambda: sum("fail:503:busy" in l for l in open(os.environ["MOCK_LOG"])) if os.environ.get("MOCK_LOG") else 0  # other cases log there too
+    before = asked()
     r.do(act("interrupt", {"role": "omp.working.stop"}), {"wait": {"no_node": {"role": "omp.working"}}, "timeout": 5}, {"sleep": 0.5})
-    r.expect(r.requests() == asked, "it was sent again")
+    r.expect(asked() == before, "it was sent again")
     r.do({"key": "ctrl+u"}, {"sleep": 0.6})
     r.quit()
 
