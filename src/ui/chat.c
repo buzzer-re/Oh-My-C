@@ -3,8 +3,6 @@
  *   - user bubbles (UserMessageComponent), assistant turns with thinking/text/error presentation
  *     (AssistantMessageComponent), status/warning/error notices (showStatus/showWarning/showError),
  *     framed custom messages, compaction/branch summary dividers, TTSR rule notices
- *   - the pinned error banner above the editor (ErrorBannerComponent)
- *   - the working row while the model runs (Loader + shimmer working message)
  *   - transcript replay from the session tree on resume/branch */
 #include "tui/motion.h"
 #include "ui/messages/messages.h"
@@ -441,8 +439,6 @@ static msgview_t *last_view(ui_t *u) {
     return c->vt == &MV_VT ? (msgview_t *)c : NULL;
 }
 
-static int working_mode(ui_t *u);
-
 /* whether `v` is still a transcript view (a rebuild destroys views) */
 static bool chat_holds(ui_t *u, msgview_t *v) {
     for (size_t i = 0; i < u->chat->children.n; i++)
@@ -658,7 +654,7 @@ static void auto_compaction_event(ui_t *u, bool start, const char *text) {
                           : str_eq(reason, "idle")       ? "Idle "
                                                          : "";
         char *l = xasprintf("%s%s\xe2\x80\xa6", pre, label);
-        ui_working_compaction(u, l);
+        ui_working_compaction(u, l, str_eq(reason, "idle") ? "Idle: " : pre, action);
         free(l);
         json_free(ev);
         return;
@@ -760,7 +756,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
     bool status = strcmp(level, "warning") && strcmp(level, "error");
     if (status && !strcmp(text, "Compacting context\xe2\x80\xa6")) {
         /* auto compaction from the agent (a manual /compact sets its own label first) */
-        if (working_mode(u) != 3) ui_working_compaction(u, "Auto context-full maintenance\xe2\x80\xa6");
+        if (u->dock.row != UI_ROW_COMPACTION) ui_working_compaction(u, "Auto context-full maintenance\xe2\x80\xa6", NULL, NULL);
         return;
     }
     if (status && !strcmp(text, "Context compacted")) {
@@ -809,57 +805,6 @@ void add_activity_warning(ui_t *u, const char *text) {
 
 /* a pre-styled transcript line (StatusBlock / outcome rows): `styled` carries its own colors, newlines split rows */
 void add_styled_notice(ui_t *u, const char *styled) { add_view(u, ui_notice_view("styled", styled, NULL)); }
-
-/* ---------------------------------------------------------------------- */
-/* pinned error banner                                                     */
-/* ---------------------------------------------------------------------- */
-
-typedef struct {
-    tui_component_t base;
-    char *message;
-} banner_t;
-
-static void banner_render(tui_component_t *c, int width, strvec_t *out) {
-    banner_t *b = (banner_t *)c;
-    sb_t rule = SB_INIT;
-    sb_repeat(&rule, tui_sym("boxRound.horizontal"), MAX(1, width));
-    char *line = fg(TUI_TC_ERROR, sb_cstr(&rule));
-    strvec_push(out, "");
-    strvec_push(out, line);
-    msg_error_rows(out, b->message, width, 4, true);
-    char *d = fg(TUI_TC_DIM, "Dismissed when you send your next message.");
-    msg_text_rows(out, d, width);
-    strvec_push(out, line);
-    free(d);
-    free(line);
-    sb_free(&rule);
-}
-
-static void banner_destroy(tui_component_t *c) {
-    banner_t *b = (banner_t *)c;
-    free(b->message);
-    free(b);
-}
-
-static const tui_component_vt BANNER_VT = {"error-banner", banner_render, NULL, NULL, banner_destroy};
-
-void ui_error_banner_show(ui_t *u, const char *message) {
-    if (!u->banner) return;
-    tui_container_clear(u->banner);
-    banner_t *b = xcalloc(1, sizeof *b);
-    tui_component_init(&b->base, &BANNER_VT);
-    char *plain = tui_strip_ansi(message ? message : "");
-    b->message = msg_trim(plain);
-    free(plain);
-    tui_container_add(u->banner, &b->base);
-    tui_request_render(u->tui);
-}
-
-void ui_error_banner_clear(ui_t *u) {
-    if (!u->banner || !u->banner->children.n) return;
-    tui_container_clear(u->banner);
-    tui_request_render(u->tui);
-}
 
 /* message_end for an assistant turn: a provider error is pinned above the editor and its inline block is
  * suppressed until the next turn starts */
@@ -998,321 +943,6 @@ void ui_agent_start(ui_t *u) {
         ui_working_set_message(u, NULL);
     }
     ui_working_start(u);
-}
-
-/* ---------------------------------------------------------------------- */
-/* working row                                                             */
-/* ---------------------------------------------------------------------- */
-
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    int timer;
-    int mode; /* 0 idle, 1 working, 2 retry, 3 compaction */
-    int frame;
-    int64_t started;
-    char *message;
-    int retry_attempt, retry_max;
-    int64_t retry_delay;
-    char *retry_reason; /* previewLine(sanitizeText(errorMessage), 80); NULL when blank */
-    int64_t retry_reset; /* ms after `started` the account's usage limit resets (0: none): the reason counts it down */
-    char *compaction_label;
-} working_t;
-
-static void format_duration(char *buf, size_t n, int64_t ms) {
-    if (ms <= 0) snprintf(buf, n, "0ms");
-    else if (ms < 1000) snprintf(buf, n, "%lldms", (long long)ms);
-    else if (ms < 60000) {
-        long long tenths = (ms + 50) / 100;
-        if (tenths < 600) snprintf(buf, n, "%lld.%llds", tenths / 10, tenths % 10);
-        else snprintf(buf, n, "1m");
-    } else if (ms < 3600000) {
-        long long m = ms / 60000, s = (ms % 60000) / 1000;
-        if (s) snprintf(buf, n, "%lldm%llds", m, s);
-        else snprintf(buf, n, "%lldm", m);
-    } else {
-        long long h = ms / 3600000, m = (ms % 3600000) / 60000;
-        if (m) snprintf(buf, n, "%lldh%lldm", h, m);
-        else snprintf(buf, n, "%lldh", h);
-    }
-}
-
-static void working_render(tui_component_t *c, int width, strvec_t *out) {
-    working_t *w = (working_t *)c;
-    if (!w->mode) return;
-    const tui_theme_t *th = TH();
-    sb_t b = SB_INIT;
-    sb_putc(&b, ' ');
-    if (w->mode == 3) {
-        const char *const *frames;
-        size_t nf = tui_sym_spinner("activity", &frames);
-        tui_fg(&b, th, TUI_TC_ACCENT, nf ? frames[(size_t)w->frame % nf] : "*");
-        sb_putc(&b, ' ');
-        char *msg = xasprintf("%s (%s to cancel)", w->compaction_label ? w->compaction_label : "", tui_sym("key.esc"));
-        tui_fg(&b, th, TUI_TC_MUTED, msg);
-        free(msg);
-    } else if (w->mode == 2) {
-        const char *const *frames;
-        size_t nf = tui_sym_spinner("activity", &frames);
-        const char *frame = nf ? frames[(size_t)w->frame % nf] : "*";
-        tui_fg(&b, th, TUI_TC_WARNING, frame);
-        sb_putc(&b, ' ');
-        char d[32];
-        int64_t left = w->retry_delay - (mono_ms() - w->started);
-        format_duration(d, sizeof d, left);
-        char *reason = w->retry_reason ? xstrdup(w->retry_reason) : NULL;
-        if (w->retry_reset > 0) { /* retryReason: `<reason>; resets in <left>` */
-            char *rd = usage_fmt_duration((double)MAX(0, w->retry_reset - (mono_ms() - w->started)));
-            char *r = reason ? xasprintf("%s; resets in %s", reason, rd) : xasprintf("resets in %s", rd);
-            free(reason), free(rd);
-            reason = r;
-        }
-        char *msg = reason ? xasprintf("Retrying (%d/%d) in %s \xc2\xb7 %s (%s to cancel)", w->retry_attempt, w->retry_max, d, reason,
-                                       tui_sym("key.esc"))
-                           : xasprintf("Retrying (%d/%d) in %s\xe2\x80\xa6 (%s to cancel)", w->retry_attempt, w->retry_max, d,
-                                       tui_sym("key.esc"));
-        free(reason);
-        tui_fg(&b, th, TUI_TC_MUTED, msg);
-        free(msg);
-    } else {
-        sb_free(&b);
-        return;
-    }
-    char *line = sb_detach(&b);
-    if (tui_visible_width(line) > width) {
-        char *t = tui_truncate_to_width(line, width, "");
-        free(line);
-        line = t;
-    }
-    strvec_push(out, "");
-    strvec_push_own(out, line);
-}
-
-static void working_tick(void *ud) {
-    working_t *w = ud;
-    w->frame = tui_spinner_tick();
-    if (w->u && w->u->tui) tui_request_render(w->u->tui);
-}
-
-static void working_timer(working_t *w, int interval) {
-    if (w->timer && w->u && w->u->tui) tui_remove_timer(w->u->tui, w->timer);
-    w->timer = interval > 0 && w->u && w->u->tui ? tui_add_clock_timer(w->u->tui, NULL, working_tick, w) : 0;
-}
-
-static void working_destroy(tui_component_t *c) {
-    working_t *w = (working_t *)c;
-    working_timer(w, 0);
-    free(w->message);
-    free(w->retry_reason);
-    free(w->compaction_label);
-    free(w);
-}
-
-static const tui_component_vt WORKING_VT = {"working", working_render, NULL, NULL, working_destroy};
-
-static int working_mode(ui_t *u) { return u->working ? ((working_t *)u->working)->mode : 0; }
-
-bool ui_working_busy(ui_t *u) { return working_mode(u) >= 2; }
-
-tui_component_t *ui_working_new(ui_t *u) {
-    working_t *w = xcalloc(1, sizeof *w);
-    tui_component_init(&w->base, &WORKING_VT);
-    w->u = u;
-    w->message = xstrdup("Working\xe2\x80\xa6");
-    return &w->base;
-}
-
-/* the plain working row is the chrome's status row around u->loader; this component only draws the retry
- * countdown and compaction rows (which replace it while they run) */
-static void loader_visible(ui_t *u, bool on) {
-    if (!u->loader) return;
-    u->loader->base.hidden = !on;
-    if (on) tui_loader_start(u->loader);
-    else tui_loader_stop(u->loader);
-}
-
-void ui_working_start(ui_t *u) {
-    u->retry_hint = false; /* the loader takes the status row (disposeChildren) */
-    working_t *w = (working_t *)u->working;
-    if (w) {
-        w->mode = 0;
-        working_timer(w, 0);
-    }
-    loader_visible(u, true);
-    tui_request_render(u->tui);
-}
-
-void ui_working_stop(ui_t *u) {
-    working_t *w = (working_t *)u->working;
-    if (w) {
-        w->mode = 0;
-        working_timer(w, 0);
-    }
-    /* clearWorking -> restoreAsyncWait: a run that yielded into a wait on background work keeps its wait row when
-     * another row (an error, a maintenance step, a settled prompt) comes down (omp d5b9795cca, a1b62c30dd) */
-    if (u->async_wait && !u->worker_running) {
-        loader_visible(u, true);
-        ix_async_wait_restore(u);
-        tui_request_render(u->tui);
-        return;
-    }
-    loader_visible(u, false);
-    tui_request_render(u->tui);
-}
-
-void ui_working_set_message(ui_t *u, const char *message) {
-    if (u->loader) tui_loader_set_message(u->loader, message && *message ? message : "Working\xe2\x80\xa6");
-    tui_request_render(u->tui);
-}
-
-void ui_working_compaction(ui_t *u, const char *label) {
-    u->retry_hint = false; /* the loader takes the status row (disposeChildren) */
-    working_t *w = (working_t *)u->working;
-    if (!w) return;
-    free(w->compaction_label);
-    w->compaction_label = xstrdup(label);
-    w->mode = 3;
-    loader_visible(u, false);
-    working_timer(w, 80);
-    tui_request_render(u->tui);
-}
-
-void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason, int64_t reset_ms) {
-    u->retry_hint = false; /* the loader takes the status row (disposeChildren) */
-    working_t *w = (working_t *)u->working;
-    if (!w) return;
-    w->mode = 2;
-    free(w->retry_reason);
-    w->retry_reason = NULL;
-    if (reason) { /* previewLine: flattened to one line, at most 80 columns */
-        char *san = tc_sanitize_line(reason);
-        for (char *q = san; *q; q++)
-            if (*q == '\n' || *q == '\r') *q = ' ';
-        char *t = str_trim(san);
-        free(san);
-        if (*t) w->retry_reason = tui_truncate_to_width(t, 80, NULL);
-        free(t);
-    }
-    loader_visible(u, false);
-    w->retry_attempt = attempt;
-    w->retry_max = max;
-    w->retry_delay = delay_ms;
-    w->retry_reset = reset_ms;
-    w->started = mono_ms();
-    working_timer(w, 80);
-    tui_request_render(u->tui);
-}
-
-/* BackgroundCompactionHud (progress-hud.ts): a background compaction (/handoff) leaves the composer free. While no
- * turn holds the status row it shows its working row there; beside a turn, a right-aligned HUD row above the
- * working line, `<dim label> <elapsed>`, instead, so neither replaces the other. */
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    int timer;
-    int64_t started;
-    char *label; /* NULL: no background compaction */
-} bghud_t;
-
-static char *bg_cancel_hint(void) {
-    char *k = ui_editor_key("app.interrupt");
-    char *h = xasprintf("(%s to cancel)", k);
-    free(k);
-    return h;
-}
-
-static void bghud_render(tui_component_t *c, int width, strvec_t *out) {
-    bghud_t *h = (bghud_t *)c;
-    if (!h->label || !h->u->worker_running || width <= 0) return;
-    const tui_theme_t *th = TH();
-    char d[32];
-    format_duration(d, sizeof d, mono_ms() - h->started);
-    sb_t took = SB_INIT;
-    tui_fg(&took, th, TUI_TC_TEXT, d);
-    char *tail = sb_detach(&took);
-    int remaining = width - tui_visible_width(tail);
-    if (remaining > 1) {
-        char *hint = bg_cancel_hint();
-        char *full = xasprintf("%s %s", h->label, hint);
-        char *lab = tui_truncate_to_width(full, remaining - 1, "");
-        if (*lab) {
-            sb_t b = SB_INIT;
-            tui_fg(&b, th, TUI_TC_DIM, lab);
-            sb_putc(&b, ' ');
-            sb_append(&b, tail);
-            free(tail);
-            tail = sb_detach(&b);
-        }
-        free(lab), free(full), free(hint);
-    }
-    if (tui_visible_width(tail) > width) {
-        free(tail);
-        sb_t b = SB_INIT;
-        tui_fg(&b, th, TUI_TC_TEXT, d);
-        char *fb = sb_detach(&b);
-        tail = tui_truncate_to_width(fb, width, "");
-        free(fb);
-    }
-    int pad = width - tui_visible_width(tail);
-    sb_t row = SB_INIT;
-    for (int i = 0; i < pad; i++) sb_putc(&row, ' ');
-    sb_append(&row, tail);
-    free(tail);
-    strvec_push_own(out, sb_detach(&row));
-}
-
-static void bghud_destroy(tui_component_t *c) {
-    bghud_t *h = (bghud_t *)c;
-    if (h->timer && h->u && h->u->tui) tui_remove_timer(h->u->tui, h->timer);
-    free(h->label);
-    free(h);
-}
-
-static const tui_component_vt BGHUD_VT = {"bg-compaction-hud", bghud_render, NULL, NULL, bghud_destroy};
-
-tui_component_t *ui_bg_compaction_hud_new(ui_t *u) {
-    bghud_t *h = xcalloc(1, sizeof *h);
-    tui_component_init(&h->base, &BGHUD_VT);
-    h->u = u;
-    u->bg_hud = &h->base;
-    return &h->base;
-}
-
-/* the idle working row: `<label>… (Esc to cancel)` while nothing else holds the status row */
-static void bghud_idle_row(bghud_t *h) {
-    ui_t *u = h->u;
-    if (!h->label || u->worker_running || working_mode(u) != 0) return;
-    char *l = xasprintf("%s\xe2\x80\xa6", h->label);
-    ui_working_compaction(u, l);
-    free(l);
-}
-
-static void bghud_tick(void *ud) {
-    bghud_t *h = ud;
-    bghud_idle_row(h);
-    if (h->u && h->u->tui) tui_request_render(h->u->tui);
-}
-
-void ui_bg_compaction_start(ui_t *u, const char *label) {
-    bghud_t *h = (bghud_t *)u->bg_hud;
-    if (!h) return;
-    free(h->label);
-    h->label = xstrdup(label);
-    h->started = mono_ms();
-    if (!h->timer && u->tui) h->timer = tui_add_clock_timer(u->tui, NULL, bghud_tick, h);
-    bghud_idle_row(h);
-    tui_request_render(u->tui);
-}
-
-void ui_bg_compaction_stop(ui_t *u) {
-    bghud_t *h = (bghud_t *)u->bg_hud;
-    if (!h || !h->label) return;
-    free(h->label);
-    h->label = NULL;
-    if (h->timer && u->tui) tui_remove_timer(u->tui, h->timer);
-    h->timer = 0;
-    if (!u->worker_running && working_mode(u) == 3) ui_working_stop(u);
-    tui_request_render(u->tui);
 }
 
 /* ---------------------------------------------------------------------- */

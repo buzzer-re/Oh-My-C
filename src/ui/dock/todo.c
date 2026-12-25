@@ -1,14 +1,15 @@
-/* todohud.c - the todo HUD docked above the composer (port of omp ui/dock/todo.tsx, ui/styles/dock/todo.ts and the
+/* todo.c - the todo HUD docked above the composer (port of omp ui/dock/todo.tsx, ui/styles/dock/todo.ts and the
  * interactive-mode todo HUD state: #syncTodoHudState, setTodoExpanded, tools/todo.ts getTodoHudVisibility /
  * createTodoHudStateData).
  *
  * Collapsed it shows the active stage (its open tasks, at most five, the last closed one leading, a summary row for the
  * rest) and up to four following stage titles, then `… n more stages`; `/todo expand` shows every stage and task. The
  * window hangs off a spine (`├─` per stage, `│` between) closed by an elbow tail; overall progress paints spine and
- * tail accent in reading order. Under 18 terminal rows the HUD folds into the status row (`TODO 2/5 · ☐ next`). A
+ * tail accent in reading order. Under 18 terminal rows the HUD folds into the status row (`TODO 2/5 · ☐ next`). A Tern
+ * terminal shows the whole plan as a checklist pill in the status row instead (dock_todo_checklist). A
  * finished plan is dismissed after `tasks.todoClearDelay` seconds; the choice is persisted as a `todo_hud_state`
  * entry bound to the latest todo snapshot. */
-#include "ui/ui.h"
+#include "ui/dock/dock.h"
 
 #include "coding/agents.h"
 #include "config/settings.h"
@@ -621,6 +622,45 @@ char *ui_todo_compact_line(ui_t *u) {
     free(todo), free(cnt), free(dcnt), free(task), free(dot);
     free_window(&w);
     return r;
+}
+
+/* todoChecklistPhases and TodoChecklist */
+tui_node_t *dock_todo_checklist(void) {
+    window_t w;
+    if (!build_window(&w)) {
+        free_window(&w);
+        return NULL;
+    }
+    json_t *phases = json_arr();
+    for (size_t i = 0; i < w.phases.n; i++) {
+        const json_t *tasks = json_get_arr(w.phases.v[i], "tasks"), *t;
+        json_t *phase = json_obj(), *items = json_arr();
+        char *name = tc_clean_text(json_get_str(w.phases.v[i], "name")), *number = w.multi ? roman((int)i + 1) : NULL;
+        size_t closed = 0;
+        json_arr_foreach(tasks, k, t) {
+            const char *st = json_get_str(t, "status");
+            const json_t *notes = json_get_arr(t, "notes"), *note = json_len(notes) ? json_at(notes, json_len(notes) - 1) : NULL;
+            json_t *item = json_obj();
+            json_set(item, "id", json_str_own(xasprintf("%zu.%zu", i, k)));
+            json_set(item, "text", json_str_own(tc_clean_text(json_get_str(t, "content"))));
+            json_set_str(item, "status", str_eq(st, "completed") ? "done" : str_eq(st, "abandoned") ? "dropped" : active_task(&w, t) ? "active" : "pending");
+            if (json_is_str(note)) json_set(item, "note", json_str_own(tc_clean_text(json_sv(note))));
+            json_push(items, item);
+            closed += closed_status(st);
+        }
+        json_set(phase, "id", json_str_own(xasprintf("%zu", i)));
+        json_set(phase, "title", json_str_own(number ? xasprintf("%s. %s", number, name) : xstrdup(name)));
+        if (closed == json_len(tasks)) json_set_bool(phase, "collapsed", true);
+        json_set(phase, "items", items);
+        json_push(phases, phase);
+        free(number);
+        free(name);
+    }
+    free_window(&w);
+    tui_node_t *n = msg_node(NULL, "checklist", "todo", "omp.hud.todo");
+    tui_node_set(n, "phases", phases);
+    tui_node_set_str(n, "mode", "hud");
+    return n;
 }
 
 static void hud_render(tui_component_t *c, int width, strvec_t *out) {

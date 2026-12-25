@@ -1498,6 +1498,7 @@ json_t *jobs_lines(jobs_t *j) {
         json_set_str(row, "id", x->id);
         char *name = x->intent && *x->intent ? tool_intent_label(x->intent) : xstrdup(x->label ? x->label : x->id);
         json_set_str(row, "name", name);
+        json_set_str(row, "label", x->label ? x->label : x->id);
         free(name);
         char *tail = last_line(x->output.s ? x->output.s : "", x->output.len);
         json_set_str(row, "tail", tail);

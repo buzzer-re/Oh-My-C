@@ -223,9 +223,7 @@ static void render_screen(ui_t *u, tui_component_t *welcome, int width, strvec_t
         tui_component_render(welcome, width, out);
         strvec_push(out, "");
     }
-    tui_loader_t *loader = tui_loader_new(u->tui, "Working\xe2\x80\xa6");
-    loader->base.hidden = true;
-    tui_component_t *row = ui_status_row_new(u, &loader->base);
+    tui_component_t *row = ui_status_row_new(u);
     tui_component_t *gap = ui_editor_gap_new(u);
     tui_component_render(row, width, out);
     tui_component_render(gap, width, out);
