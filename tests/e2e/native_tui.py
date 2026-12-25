@@ -165,6 +165,26 @@ def ask():
 
 
 @case
+def jobs():
+    """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
+    r = Run("jobs")
+    r.ready()
+    tile = lambda title: next((n["id"] for n in r.t.live().doc.nodes.values() if n["p"].get("role") == "omp.job.tile" and '"t": "%s"' % title in
+                               json.dumps(r.t.live().doc.tree(n["id"]))), None)
+    # the command becomes a background job (a 2 s deadline leaves it a 1 s foreground) and ends the wait; the agent runs on
+    r.do({"paste": "calls:" + json.dumps([["bash", {"i": "Nightly build", "command": "sleep 1.7; echo built-$((40+2))", "timeout": 2}],
+                                          ["task", {"context": "c", "tasks": [{"name": "Anna", "task": "slow:5:child here"}]}], ["wait", {}]])},
+         {"sleep": 0.3}, {"key": "enter"}, {"wait": {"node": {"k": "tool", "name": "wait", "status": "done"}}})
+    r.expect(tile("Nightly build") and tile("Anna"), "no tiles: %s" % json.dumps(r.region("main"))[-900:])
+    foot = {"role": "omp.run.foot"}
+    r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"node": foot}})
+    r.expect("built-42" in json.dumps(r.t.find({"role": "omp.wait.output"})[1]["p"]), "not its output: %s" % (r.t.find({"role": "omp.wait.output"}),))
+    r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"no_node": foot}})
+    r.do({"event": {"ev": "action", "act": "fleet.open=Anna", "id": tile("Anna")}}, {"wait": {"text": "child here", "no_node": {"k": "tool", "name": "wait"}, "idle": 0.3}})
+    r.quit()
+
+
+@case
 def hidden_pane():
     """it does not get the working row's animation, but the session goes on in it"""
     r = Run("hidden_pane")
