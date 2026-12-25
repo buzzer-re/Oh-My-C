@@ -147,6 +147,22 @@ void tui_set_transcript(tui_t *t, tui_container_t *c, tui_lay_fn lay);
 /* Which of its blocks are one compact row: natively a run of two or more stands in one gapless `col`, role `omp.compact`
  * (what `lay` does with its separators in cells). */
 void tui_set_transcript_compact(tui_t *t, bool (*compact)(tui_component_t *c));
+/* Where a Tern terminal shows what stands after the transcript (omp ui/shell/dock.ts NATIVE_DOCK and NATIVE_TAIL) */
+typedef enum {
+    TUI_SLOT_NONE,     /* nowhere: something else shows it there */
+    TUI_SLOT_TAIL,     /* at the end of `main`, below the last block */
+    TUI_SLOT_DOCK,
+    TUI_SLOT_COMPOSER, /* in the dock's last node, `col {transition: "layout"}`; it stays while a dialog hides it in cells */
+} tui_slot_at_t;
+typedef struct {
+    tui_component_t *comp;
+    tui_slot_at_t at;
+} tui_slot_t;
+/* The native order of the root's children after the transcript (copied); in cells they stack as they were added. One that shows
+ * nothing has no node. Those no slot names are dialogs in the composer's place: natively they rise over it (`omp.dock.dialog`). */
+void tui_set_native_slots(tui_t *t, const tui_slot_t *slots, size_t n);
+/* what `describe` returns when nothing shows now: no rows, and no node in a native slot */
+tui_node_t *tui_describe_nothing(void);
 /* Lets a Tern terminal draw the UI (host.h); call before tui_start(). Without it no byte of the protocol is ever written.
  * While the UI is native nothing is painted: tui.screen's fullscreen mode, scrollback, tui_alt_screen()'s screen switch,
  * resize replays and the paint listener do nothing, and overlays and pages are nodes of the `layer` region. */
