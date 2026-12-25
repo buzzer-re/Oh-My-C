@@ -62,7 +62,8 @@ struct rpc {
     uint64_t host_seq;
     pthread_t th;
     bool running;
-    bool settling;   /* the run's agent loop ended (agent_end sent): its thread only finishes and reports the run */
+    bool settling;   /* no agent loop is there to take a prompt: a builtin runs, or the loop ended (agent_end sent) and the
+                      * thread only finishes and reports the run */
     bool stretch;    /* a stretch of activity is open: session_settled closes it (agent_start, a busy report) */
     bool compacting; /* a manual compaction is replacing history */
     char *prompt_id;
@@ -1821,7 +1822,8 @@ static void loop_send_failed(rpc_t *r, const char *reason);
 static void *prompt_thread(void *p) {
     rpc_t *r = p;
 again:;
-    set_settling(r, false);
+    /* a builtin has no agent loop to take a prompt sent meanwhile: that waits for its end, unless it starts one (agent_start) */
+    set_settling(r, r->slash);
     size_t before = json_len(r->a->agent->messages);
     bool refused = false, captured = false, was_paused = false;
     pthread_mutex_lock(&r->mu);
@@ -1892,6 +1894,7 @@ again:;
         if (!x) { /* consumed locally: prompt_result agentInvoked false (completeLocal) */
             json_free(r->images);
             r->images = NULL;
+            set_settling(r, true);
             json_t *res = json_obj();
             json_set_str(res, "type", "prompt_result");
             if (r->prompt_id) json_set_str(res, "id", r->prompt_id);
@@ -4362,7 +4365,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         slash_parsed_t sp = {0};
         const slash_cmd_t *sc = !skill_msg && slash_parse(r->text, &sp) ? slash_lookup(sp.name) : NULL;
         if (sp.name) slash_parsed_free(&sp);
-        r->slash = sc && sc->handle;
+        r->slash = r->settling = sc && sc->handle;
         r->slash_reply = r->slash && !strcmp(type, "prompt");
         pthread_mutex_unlock(&r->mu);
         if (r->slash_reply) {
