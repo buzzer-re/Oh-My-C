@@ -324,6 +324,15 @@ Its frame is drawn by a composer style, one of omp's 8
 shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, `rail`
 (`composer.shape`).
 
+**In a Tern terminal** the same editor describes itself as omp's composer (`ui/composer/`, `composer_attach()`): the session's
+facts (`composer_facts()`), the header of a viewed subagent, a card per attachment, the mode chip of a shell or side-question
+draft, the `editor` field, the bar with Send, Stop or Skip & send, and the open completion as a list or a `picker`. A click on
+a card opens a popover with the whole attachment, where a pasted text can be edited. Tern edits the field itself and sends
+`edit`, `undo` and `send` events; keys it leaves to the program go through the field's widget (`tui/term/w_editor.c`) and
+become the same events, so both end in `tui_editor_field_event()`. Selections, whole characters (an emoji, a letter with its
+marks) and the hidden sigil exist only there. An edit names the length of the text it was made on; one made on another text is
+dropped. Offsets are UTF-16 on the wire and bytes in the editor.
+
 ### Which renderer (`host.c`)
 
 `tui_set_host()` gives a `tui_t` a host (omp `host.ts`): a Tern terminal then draws the UI, any other one gets the cell

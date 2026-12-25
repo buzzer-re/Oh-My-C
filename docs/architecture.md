@@ -251,6 +251,9 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `tui/fuzzy.c`, `ansi.c` | `fuzzy.ts`, width/slice helpers in `utils.ts` |
 | `ui/chat.c` | `chat/*`, `chrome/{transcript-container,error-block,...}.ts` |
 | `ui/messages/*.c` | `ui/transcript/messages/*.tsx`, `ui/styles/messages/*.ts` |
+| `ui/composer/composer.c` | the view of `ui/composer/composer.tsx`; the draft itself is in `tui/editor.c` |
+| `ui/composer/chips.c` | `ui/composer/chips.tsx`, `ui/composer/atom-decor.ts` |
+| `ui/composer/popup.c` | `ui/composer/completion-popup.tsx`, the mention picker of `composer.tsx` |
 | `ui/toolcards.c`, `ui/tools/tc_*.c` | `chat/tool-execution.ts`, `chat/read-tool-group.ts`, `tui/src/tools/*`, `render/*` |
 | `ui/statusline.c` | `status-line/*`, `prompt/composer-hints.ts` |
 | `ui/welcome.c` | `prompt/welcome.ts` |
