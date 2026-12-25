@@ -4089,6 +4089,20 @@ static void history_append(const char *text, const char *cwd) {
 
 /* ---------- input ---------- */
 
+/* cycleThinkingFromComposer: off -> auto -> the model's explicit selectors -> off, for the viewed session */
+void ix_cycle_thinking(ui_t *u) {
+    /* Shift+Tab, Tab's way back: from the composer to the ask waiting above it */
+    if (ui_ask_focus(u)) return;
+    ui_hint_record("effort");
+    app_t *a = ui_view_app(u);
+    if (!a->model || !a->model->reasoning) {
+        add_notice(u, "info", "Current model does not support thinking");
+        return;
+    }
+    app_cycle_thinking(a);
+    tui_request_render(u->tui);
+}
+
 bool ix_handle_command(ui_t *u, const char *line) { return handle_command(u, line); }
 
 void ix_history_add(ui_t *u, const char *text) {
@@ -4871,17 +4885,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         return true;
     }
     if (tui_kb(k, "app.thinking.cycle") && !tui_editor_autocomplete_open(u->editor)) {
-        /* Shift+Tab, Tab's way back: from the composer to the ask waiting above it */
-        if (ui_ask_focus(u)) return true;
-        /* cycleThinkingLevel: off -> auto -> the model's explicit selectors -> off */
-        ui_hint_record("effort");
-        app_t *a = u->app;
-        if (!a->model || !a->model->reasoning) {
-            add_notice(u, "info", "Current model does not support thinking");
-            return true;
-        }
-        app_cycle_thinking(a);
-        tui_request_render(t);
+        ix_cycle_thinking(u);
         return true;
     }
     if (tui_kb(k, "app.interrupt") && !tui_editor_autocomplete_open(u->editor)) {
@@ -4966,6 +4970,7 @@ static void renderer_changed(void *ud) {
     if (native && u->welcome) ui_welcome_skip_intro(u->welcome);
     ui_apply_screen_mode(u);
     ui_signals_renderer_changed();
+    ui_chrome_renderer_changed(u);
     tui_component_invalidate(&tui_root(u->tui)->base);
     tui_request_render(u->tui);
 }

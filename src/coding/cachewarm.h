@@ -66,7 +66,7 @@ void cache_status_free(cache_status_t *st);
 bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now);
 bool cachewarm_persistent(const ai_model_t *m);
 
-/* /session's Prompt Cache rows: label, value, tone ("w": warning) triples (promptCacheDetails; src/ui/statusline.c) */
+/* /session's Prompt Cache rows: label, value, tone ("w": warning) triples (promptCacheDetails; src/ui/status/prompt_cache.c) */
 void ui_prompt_cache_details(const cache_status_t *st, int64_t now, strvec_t *out);
 
 /* formatCacheWarmingStatus of the current status (owned) */

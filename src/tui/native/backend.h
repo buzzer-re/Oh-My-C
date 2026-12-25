@@ -59,6 +59,7 @@ void tui_native_stylesheet(const char *name, const char *css);
 bool tui_native_rendering(void);
 bool tui_native_supports(const char *kind);
 bool tui_native_feature(const char *feature);
+bool tui_native_checkout_shown(void); /* the terminal shows the pane's checkout (branch, changes) in the composer's bar itself */
 int tui_native_hour12(void); /* the terminal's clock: 1, 0, or -1 when it has not said */
 
 #endif

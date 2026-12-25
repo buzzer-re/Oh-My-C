@@ -1,0 +1,79 @@
+== idle
+  meter omp.composer.context {"actions":{"click":"status.context"},"label":"<n>","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context <n> used\n<n> of 100K tokens\nAuto-compact at 84%","total":"100K","value":<n>}
+  hostChips ["git", "pull"]
+  row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+    text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+    icon {"name":"chev"}
+  row omp.composer.effort {"actions":{"click":"thinking.cycle"},"align":"center","gap":"xs","title":"Thinking effort: high  ⇧⇥"}
+    effort {"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"]}
+    text {"text":"high","wrap":"none"}
+  status omp.composer.extras {"grow":1,"transparent":true}
+    seg omp.composer.fact {"icon":"branch","priority":11,"spans":[{"s":"statusLineGitDirty","t":"main"},{"s":"statusLineDirty","t":" *1"},{"s":"statusLineStaged","t":" +1"},{"s":"statusLineUntracked","t":" ?1"}],"tone":"warning"}
+  text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+== after a turn
+  meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+  hostChips ["git", "pull"]
+  row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+    text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+    icon {"name":"chev"}
+  row omp.composer.effort {"actions":{"click":"thinking.cycle"},"align":"center","gap":"xs","title":"Thinking effort: high  ⇧⇥"}
+    effort {"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"]}
+    text {"text":"high","wrap":"none"}
+  status omp.composer.extras {"grow":1,"transparent":true}
+    seg omp.composer.fact {"icon":"tokens","priority":13,"spans":[{"s":"statusLineSpend","t":"240"}]}
+    seg omp.composer.fact {"icon":"branch","priority":11,"spans":[{"s":"statusLineGitDirty","t":"main"},{"s":"statusLineDirty","t":" *1"},{"s":"statusLineStaged","t":" +1"},{"s":"statusLineUntracked","t":" ?1"}],"tone":"warning"}
+    seg omp.composer.fact {"icon":"input","priority":5,"spans":[{"s":"statusLineSpend","t":"200"}]}
+    seg omp.composer.fact {"icon":"output","priority":4,"spans":[{"s":"statusLineOutput","t":"40"}]}
+  text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+== running
+  meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+  hostChips ["git", "pull"]
+  row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+    text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+    icon {"name":"chev"}
+  row omp.composer.effort {"actions":{"click":"thinking.cycle"},"align":"center","gap":"xs","title":"Thinking effort: high  ⇧⇥"}
+    effort {"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"]}
+    text {"text":"high","wrap":"none"}
+  status omp.composer.extras {"grow":1,"transparent":true}
+    seg omp.composer.fact {"icon":"tokens","priority":13,"spans":[{"s":"statusLineSpend","t":"360"}]}
+    seg omp.composer.fact {"icon":"branch","priority":11,"spans":[{"s":"statusLineGitDirty","t":"main"},{"s":"statusLineDirty","t":" *1"},{"s":"statusLineStaged","t":" +1"},{"s":"statusLineUntracked","t":" ?1"}],"tone":"warning"}
+    seg omp.composer.fact {"icon":"input","priority":5,"spans":[{"s":"statusLineSpend","t":"300"}]}
+    seg omp.composer.fact {"icon":"output","priority":4,"spans":[{"s":"statusLineOutput","t":"60"}]}
+    seg omp.composer.fact {"icon":"time","priority":3,"spans":[]}
+      elapsed {"age":"<n>","format":"short"}
+  text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+== after two
+  meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+  hostChips ["git", "pull"]
+  row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+    text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+    icon {"name":"chev"}
+  row omp.composer.effort {"actions":{"click":"thinking.cycle"},"align":"center","gap":"xs","title":"Thinking effort: high  ⇧⇥"}
+    effort {"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"]}
+    text {"text":"high","wrap":"none"}
+  status omp.composer.extras {"grow":1,"transparent":true}
+    seg omp.composer.fact {"icon":"tokens","priority":13,"spans":[{"s":"statusLineSpend","t":"600"}]}
+    seg omp.composer.fact {"icon":"branch","priority":11,"spans":[{"s":"statusLineGitDirty","t":"main"},{"s":"statusLineDirty","t":" *1"},{"s":"statusLineStaged","t":" +1"},{"s":"statusLineUntracked","t":" ?1"}],"tone":"warning"}
+    seg omp.composer.fact {"icon":"input","priority":5,"spans":[{"s":"statusLineSpend","t":"500"}]}
+    seg omp.composer.fact {"icon":"output","priority":4,"spans":[{"s":"statusLineOutput","t":"100"}]}
+    seg omp.composer.fact {"icon":"time","priority":3,"spans":[]}
+      elapsed {"age":"<n>","format":"short","stopped":"<n>"}
+  text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+== plan
+  meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+  hostChips ["git", "pull"]
+  row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+    text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+    icon {"name":"chev"}
+  row omp.composer.effort {"actions":{"click":"thinking.cycle"},"align":"center","gap":"xs","title":"Thinking effort: high  ⇧⇥"}
+    effort {"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"]}
+    text {"text":"high","wrap":"none"}
+  status omp.composer.extras {"grow":1,"transparent":true}
+    seg omp.composer.fact {"icon":"tokens","priority":13,"spans":[{"s":"statusLineSpend","t":"600"}]}
+    seg omp.composer.fact {"icon":"plan","priority":12,"spans":[{"s":"accent","t":"Plan"}]}
+    seg omp.composer.fact {"icon":"branch","priority":11,"spans":[{"s":"statusLineGitDirty","t":"main"},{"s":"statusLineDirty","t":" *1"},{"s":"statusLineStaged","t":" +1"},{"s":"statusLineUntracked","t":" ?1"}],"tone":"warning"}
+    seg omp.composer.fact {"icon":"input","priority":5,"spans":[{"s":"statusLineSpend","t":"500"}]}
+    seg omp.composer.fact {"icon":"output","priority":4,"spans":[{"s":"statusLineOutput","t":"100"}]}
+    seg omp.composer.fact {"icon":"time","priority":3,"spans":[]}
+      elapsed {"age":"<n>","format":"short","stopped":"<n>"}
+  text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
