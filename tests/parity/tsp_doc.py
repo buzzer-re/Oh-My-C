@@ -3,6 +3,7 @@
 as JSON), one section per snapshot, with what changes from run to run replaced by placeholders.
   tsp_doc.py <dump.json> [--strip DIR]...   DIR: a run's scratch directory, printed as <dir>
   tsp_doc.py <dump.json> --main [--strip DIR]...  the `main` region of each snapshot only
+  tsp_doc.py <dump.json> --dock [--strip DIR]...  the `dock` region only, without what is in the composer and the tray
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -43,6 +44,7 @@ def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
+    if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
         p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]
     row = "  " * depth + n["k"] + (" " + role if isinstance(role, str) else "")
@@ -69,6 +71,20 @@ def main_region(s, strip, out):
     for n in next((c for c in s["doc"].get("c") or [] if c["id"] == "main"), {}).get("c") or []:
         out.append("settled" if n["id"] in settled else "live")
         lines(n, {k: v for k, v in ids.items() if "/" in k}, strip, 1, out)
+
+
+def dock_region(s, strip, out):
+    """the live rows over the composer: where that is, not what is in it. Left out: a tray and omc's list of agents in its place,
+    and the progress of judgment batches and downloads, which omc does not run"""
+    ids = {}
+    names(s["doc"], ids)
+    ids = {k: v for k, v in ids.items() if "/" in k}
+    for n in next((c for c in s["doc"].get("c") or [] if c["id"] == "dock"), {}).get("c") or []:
+        p = n.get("p") or {}
+        if p.get("role") == "omp.tray" or n["k"] == "rows": continue
+        if not p: n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") not in ("omp.hud.judge", "omp.hud.downloads")])
+        if p.get("transition"): n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") == "omp.dock.dialog"])
+        lines(n, ids, strip, 1, out)
 
 
 def words(v):
@@ -109,18 +125,19 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
-    only_main = "--main" in args
-    if only_main: args.remove("--main")
+    only = {"--main": main_region, "--dock": dock_region}
+    region = next((only[a] for a in args if a in only), None)
+    args = [a for a in args if a not in only]
     while "--strip" in args:
         at = args.index("--strip")
         strip.append(args[at + 1])
         del args[at:at + 2]
     d = json.load(open(args[0], encoding="utf-8"))
-    if only_main:
+    if region:
         out = []
         for name, found in d["snapshots"].items():
             out.append("== " + name)
-            for s in found: main_region(s, strip, out)
+            for s in found: region(s, strip, out)
         return print("\n".join(out))
     out = ["hello " + json.dumps(normal(d["hello"] or {}, {}, strip), ensure_ascii=False)]
     sections = list(d["snapshots"].items()) + ([("exit", d["surfaces"] + d["removed"])] if d["exit"] is not None else [])

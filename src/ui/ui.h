@@ -109,7 +109,7 @@ typedef struct {
         int64_t reset;    /* ms from `started` the account's usage limit resets, 0: none; counted down after the reason */
     } retry;
     struct {
-        char *label;      /* NULL: no compaction runs in the background */
+        char *label, *native; /* in cells and in Tern; NULL: no compaction runs in the background */
         int64_t started;
     } background;
     bool retry_hint;      /* the idle `F5 to retry` row */
@@ -342,7 +342,7 @@ void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const cha
 /* `reason` and `method` make the label in Tern: `Idle: Snapcompacting…` (both may be NULL) */
 void ui_working_compaction(ui_t *u, const char *label, const char *reason, const char *method);
 /* background compaction (/handoff): its working row while idle, a progress row beside a running turn */
-void ui_bg_compaction_start(ui_t *u, const char *label);
+void ui_bg_compaction_start(ui_t *u, const char *label, const char *method);
 void ui_bg_compaction_stop(ui_t *u);
 /* interruptFromPointer (modes/interactive.c): what the interrupt key does, from a Stop button: an explicit stop, so it skips
  * input.confirmInterrupt. The key itself keeps asking. */

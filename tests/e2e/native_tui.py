@@ -87,6 +87,16 @@ class Run:
         s = next((s for s in self.t.surfaces if s.open and s.mode == "inline"), None)
         return [s.doc.nodes[i] for i in s.doc.nodes[name]["c"]] if s and name in s.doc.nodes else []
 
+    def inside(self, name):
+        """every node of a region, a parent before its children"""
+        s = next((s for s in self.t.surfaces if s.open and s.mode == "inline"), None)
+        walk = lambda i: [s.doc.nodes[i]] + [n for c in s.doc.nodes[i]["c"] for n in walk(c)]
+        return walk(name)[1:] if s and name in s.doc.nodes else []
+
+    def ops(self, frame):
+        """what the frames from `frame` on changed outside the composer"""
+        return [o for f in self.sent("f")[frame:] for o in f["ops"] if not str(o[1]).startswith("dock/composer")]
+
     def handed_back(self, modes_only=False):
         """the terminal modes omc set are off again"""
         on = [m for m in ("1000", "1002", "1003", "1004", "1006", "1049", "2004", "2026", "2048") if self.t.modes.get(m)]
@@ -136,11 +146,11 @@ def session():
     r.expect(blocks[3:] and all(blocks[3:]) and not any(blocks[:3]), "unsettled blocks: %s of %s" % (s.doc.settled, s.doc.nodes["main"]["c"]))
     image = next(n for n in s.doc.nodes.values() if n["k"] == "image" and "blob" in n["p"])  # not the welcome's logo
     r.expect(image["p"].get("w") and image["p"]["w"] == 2 * image["p"]["h"] and r.t.blobs[image["p"]["blob"]]["mime"].startswith("image/"), "image %s" % image)
-    r.expect(all(n["p"].get("cols") <= (120 if place == "dock" else 100) for place in ("main", "dock") for n in r.region(place) if n["k"] == "rows" and n["p"].get("lines")),
+    r.expect(all(n["p"].get("cols") <= (120 if place == "dock" else 100) for place in ("main", "dock") for n in r.inside(place) if n["k"] == "rows" and n["p"].get("lines")),
              "a canvas wider than its place")
     # the caret is a cell in reverse; what is typed shows up in the dock
     r.do({"keys": "draft"}, {"wait": {"text": "draft\x1b"}})
-    dock = json.dumps(r.region("dock"))
+    dock = json.dumps(r.inside("dock"))
     r.expect("\\u001b[7m" in dock and "_pi:c" not in dock, "no caret in the composer")
     r.do({"key": "ctrl+u"}, {"wait": {"no_text": "draft\x1b"}})
     # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
@@ -166,7 +176,7 @@ def act(what, where, n=0, **more):
     return {"event": dict({"ev": "action", "act": what}, **more), "node": where}
 
 
-def lines(r, place): return [l for n in r.region(place) for l in n["p"].get("lines", [])]
+def lines(r, place): return [l for n in r.inside(place) for l in n["p"].get("lines", [])]
 
 
 def plain(line): return re.sub(r"\x1b\[[0-9;]*m", "", line)
@@ -198,7 +208,7 @@ def replies():
     r.do({"wait": {"no_node": {"role": "omp.thinking"}}}, {"key": "ctrl+t"}, {"wait": {"node": {"role": "omp.thinking"}}})
     # a failed request: one card, no banner over the composer
     r.do({"paste": "fail:400:broken\nbroken in detail"}, {"key": "enter"}, {"wait": {"node": {"k": "card", "role": "omp.error"}, "idle": 0.7}})
-    r.expect("Dismissed when" not in json.dumps(r.region("dock")), "the error is pinned as well")
+    r.expect(not r.t.holds({"node": {"role": "omp.errorBanner"}}), "the error is pinned as well")
     r.do(act("copy-error", {"k": "row", "role": "omp.error.action", "title": "Copy the error message"}), {"sleep": 0.3})
     r.expect(copied("broken in detail (type=invalid_request_error)") or "YnJva2VuIGluIGRldGFpbA" in r.t.grid.decode("utf-8", "replace"), "the error was not copied")
     asked = r.requests()
@@ -218,7 +228,7 @@ def turns():
     r.expect(roles(r).count("omp.user") == 3, "blocks %s" % roles(r))
     last = [n for n in r.region("main") if n["p"].get("role") == "omp.user"][-1]["id"]
     r.do({"event": {"ev": "action", "act": "edit-turn", "id": last}}, {"wait": {"idle": 0.7}})
-    r.expect(roles(r).count("omp.user") == 2 and "say:answer 2 here" in json.dumps(r.region("dock")), "edit: %s" % roles(r))
+    r.expect(roles(r).count("omp.user") == 2 and "say:answer 2 here" in json.dumps(r.inside("dock")), "edit: %s" % roles(r))
     r.do({"event": {"ev": "action", "act": "retry-turn", "id": [n for n in r.region("main") if n["p"].get("role") == "omp.user"][-1]["id"]}}, {"wait": {"idle": 0.7}})
     r.expect(roles(r).count("omp.user") == 2 and r.t.holds({"node": {"k": "text", "text": "Send or clear the draft to retry this turn"}})
              or r.t.holds({"node": {"k": "toast", "text": "Send or clear the draft to retry this turn"}}), "a draft did not stop the retry")
@@ -411,6 +421,178 @@ def jobs():
     r.expect("built-42" in json.dumps(r.t.find(output)[1]["p"]), "not its output: %s" % (r.t.find(output),))
     r.do({"event": {"ev": "action", "act": "job.output=sleep-1", "id": tile("Nightly build")}}, {"wait": {"no_node": output}})
     r.do({"event": {"ev": "action", "act": "fleet.open=Anna", "id": tile("Anna")}}, {"wait": {"text": "child here", "no_node": {"k": "tool", "name": "wait"}, "idle": 0.3}})
+    r.quit()
+
+
+# ---------- the dock ----------
+
+def dock(r):
+    """the roles in the dock, what shows only; a node without one by its kind"""
+    return [n["p"].get("role") or n["k"] for n in r.region("dock") if not n["p"].get("hidden")]
+
+
+def role(of, **more): return {"node": dict({"role": of}, **more)}
+
+
+def prompt(text, *then): return ({"paste": text}, {"wait": {"text": text.split("\n")[0][:20]}}, {"key": "enter"}, *then)
+
+
+@case
+def dock_working():
+    """the working row of a turn: Tern animates it, nothing is sent meanwhile, and Stop stops without the question the key asks"""
+    r = Run("dock_working", config="setupVersion: 3\ninput:\n  confirmInterrupt: true\n")
+    r.ready()
+    idle = r.region("dock")
+    r.expect(dock(r) == ["col", "row", "col"] and not idle[2]["c"] and idle[3]["p"] == {"transition": "layout"}, "the idle dock: %s" % idle)
+    r.do(*prompt("bash:sleep 20; echo never"), {"wait": {"node": {"k": "tool", "status": "running"}}}, {"sleep": 0.8})
+    row = {n["k"]: n["p"] for n in r.inside("dock") if n["id"].startswith(idle[2]["id"])}
+    r.expect(row["spinner"] == {"style": "starburst", "tone": "accent"} and 0 <= row["elapsed"]["age"] < 3000, "the row %s" % row)
+    r.expect(row["shimmer"]["mode"] == "classic" and row["shimmer"]["spans"] == [{"t": "Working…", "s": "muted"}], "its label %s" % row["shimmer"])
+    frames = len(r.sent("f"))
+    r.do({"sleep": 2.5})
+    r.expect(not r.ops(frames), "sent while nothing happened: %s" % json.dumps(r.ops(frames))[:600])
+    r.do(act("interrupt", {"role": "omp.working.stop"}), {"wait": {"no_node": {"role": "omp.working"}}, "timeout": 5})
+    r.expect("Stop current turn?" not in json.dumps(r.inside("dock")), "Stop asked")
+    r.expect(r.region("dock")[2]["id"] == idle[2]["id"], "the status row is another node")
+    r.do({"wait": role("omp.hint.retry")})  # the turn died in a call
+    r.quit()
+
+
+@case
+def dock_queue():
+    """queued messages: a pill each, Edit takes the last one back"""
+    r = Run("dock_queue")
+    r.ready()
+    r.do(*prompt("slow:6:late", {"wait": role("omp.working")}, {"sleep": 0.3}))
+    composer = r.region("dock")[-1]
+    r.do(*prompt("steer 🚀 one\nand  two", {"wait": role("omp.queue")}))
+    r.do({"paste": "after that"}, {"wait": {"text": "after that"}}, {"key": "ctrl+q"}, {"wait": role("omp.queue.icon.follow-up", name="clock")})
+    pills = [n["p"]["text"] for n in r.inside("dock") if n["k"] == "text" and n["p"].get("truncate") == "end"]
+    r.expect(pills == ["steer 🚀 one ↵ and two", "after that"], "pills %s" % pills)
+    r.expect(sum(n["p"].get("role") == "omp.queue.edit" for n in r.inside("dock")) == 1, "more than one Edit")
+    r.expect(dock(r)[:3] == ["omp.queue", "col", "omp.hud.activity"], "order %s" % dock(r))
+    now = r.region("dock")[-1]
+    r.expect(now["id"] == composer["id"] and now["c"] == composer["c"], "the composer is another node: %s %s" % (composer, now))
+    r.do(act("queue.edit", {"role": "omp.queue.edit"}), {"wait": {"no_node": {"role": "omp.queue.item", "title": "Steering"}}})
+    r.expect("steer" in "".join(plain(l) for l in lines(r, "dock")) or r.t.holds({"node": {"k": "editor"}, "text": "steer"}), "not in the composer")
+    r.do(act("queue.edit", {"role": "omp.queue.edit"}), {"wait": {"no_node": {"role": "omp.queue"}}})
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.working"}}}, {"key": "ctrl+c"}, {"sleep": 0.7})
+    r.quit()
+
+
+@case
+def dock_retry():
+    """a retry waiting out its delay: a ring that empties every half second, and Cancel"""
+    r = Run("dock_retry", config="setupVersion: 3\nretry:\n  baseDelayMs: 8000\n")
+    r.ready()
+    r.do(*prompt("fail:503:busy", {"wait": role("omp.working.label", k="shimmer"), "timeout": 20}, {"wait": {"node": {"k": "meter", "style": "ring"}}, "timeout": 20}))
+    label = json.dumps(r.t.find({"role": "omp.working.label"})[1]["p"], ensure_ascii=False)
+    r.expect("Retrying · attempt 1 of 10 · 503 busy" in label, "label %s" % label)
+    frames = len(r.sent("f"))
+    r.do({"sleep": 2.2})
+    ops, values = r.ops(frames), [o[2]["value"] for o in r.ops(frames) if o[0] == "set" and "value" in o[2]]
+    r.expect(3 <= len(values) <= 5 and values == sorted(values, reverse=True) and len(ops) == len(values), "the countdown %s" % ops)
+    r.expect(r.t.holds({"node": {"k": "row", "role": "omp.working.stop", "title": "Cancel  esc"}}), "no Cancel")
+    asked = r.requests()
+    r.do(act("interrupt", {"role": "omp.working.stop"}), {"wait": {"no_node": {"role": "omp.working"}}, "timeout": 5}, {"sleep": 0.5})
+    r.expect(r.requests() == asked, "it was sent again")
+    r.do({"key": "ctrl+u"}, {"sleep": 0.6})
+    r.quit()
+
+
+@case
+def dock_compaction():
+    """a compaction holds the row while idle, and has a progress row beside a turn"""
+    r = Run("dock_compaction", config="setupVersion: 3\ncompaction:\n  keepRecentTokens: 1\n")
+    r.ready()
+    r.say("say:first SLOWSUMMARY", "first SLOWSUMMARY", node={"role": "omp.turn.usage"})
+    r.say("say:second", "second", no_node={"role": "omp.working"})
+    r.do(*prompt("/compact soft", {"wait": role("omp.working")}))
+    r.expect(r.t.holds({"text": "Soft compacting…", "node": {"k": "progress"}}), "no bar: %s" % r.inside("dock"))
+    frames = len(r.sent("f"))
+    r.do({"sleep": 1.2})
+    r.expect(not r.ops(frames), "sent while compacting: %s" % r.ops(frames))
+    r.do(act("interrupt", {"role": "omp.working.stop"}), {"wait": {"no_node": {"role": "omp.working"}}, "timeout": 5})
+    r.do(*prompt("bash:sleep 3; echo beside", {"wait": {"node": {"k": "tool", "status": "running"}}}))
+    r.do(*prompt("/handoff", {"wait": role("omp.hud.progress", k="row")}))
+    r.expect(r.t.holds({"text": "Handing off in the background (", "node": {"k": "progress", "max": {"w": "18ch"}}}), "no progress row: %s" % r.inside("dock"))
+    r.expect(r.t.holds({"node": {"role": "omp.working"}}), "the turn's row went")
+    r.do({"wait": {"no_node": {"role": "omp.working"}, "text": "beside"}, "timeout": 25}, {"wait": {"no_node": {"role": "omp.hud.progress"}}, "timeout": 10})
+    r.quit()
+
+
+@case
+def dock_jobs():
+    """background jobs: a line each, sent again only when its output or the lines change; cancelling one and opening the list"""
+    r = Run("dock_jobs")
+    r.ready()
+    # a message sent while a command runs moves it to the background
+    r.do(*prompt("batch:" + json.dumps([["bash", {"i": "Nightly build", "command": "echo one; sleep 5; echo two; sleep 40"}]]),
+                 {"wait": {"node": {"k": "tool", "status": "running"}}}, {"sleep": 0.5}))
+    r.do(*prompt("go on", {"wait": role("omp.hud.job")}, {"wait": {"text": "Waiting for background job"}}))
+    line = {n["p"].get("role"): n["p"] for n in r.inside("dock")}
+    r.expect(line["omp.hud.job"]["aria"] == "Nightly build, one" and line["omp.hud.job"]["ref"] == "echo-one" and "omp.hud.job.hook" in line, "the line %s" % line)
+    r.expect(dock(r)[-3:] == ["omp.hud.activity", "omp.hud.jobs", "col"], "order %s" % dock(r))
+    r.do({"sleep": 0.5})
+    frames = len(r.sent("f"))
+    r.do({"wait": {"node": {"role": "omp.hud.job", "aria": "Nightly build, two"}}, "timeout": 10}, {"sleep": 1.5})
+    sent = [f for f in r.sent("f")[frames:] if any(not str(o[1]).startswith("dock/composer") for o in f["ops"])]
+    r.expect(len(sent) == 1, "%d frames for one line of output: %s" % (len(sent), r.ops(frames)))
+    r.do(act("jobs.open=echo-one", {"role": "omp.hud.job"}), {"wait": {"text": "Background Jobs"}}, {"key": "escape"}, {"wait": {"no_text": "Background Jobs"}})
+    r.do(act("jobs.cancel=echo-one", {"role": "omp.hud.job"}), {"wait": {"no_node": {"role": "omp.hud.jobs"}}, "timeout": 10})
+    r.quit()
+
+
+@case
+def dock_order():
+    """what stands where: the plan beside the working row, an error over it, a shell run and an ask at the transcript's end"""
+    r = Run("dock_order")
+    r.ready()
+    composer = r.region("dock")[-1]["id"]
+    todo = ["todo", {"op": "init", "list": [{"phase": "Look", "items": ["Read it", "Fix it"]}, {"phase": "Then", "items": ["Test it"]}]}]
+    r.do(*prompt("seq:" + json.dumps([todo, ["bash", {"command": "sleep 4; echo planned"}]]), {"wait": {"node": {"k": "checklist", "role": "omp.hud.todo"}}}))
+    plan = r.t.find({"role": "omp.hud.todo"})[1]["p"]
+    r.expect(plan["mode"] == "hud" and [p["title"] for p in plan["phases"]] == ["I. Look", "II. Then"] and plan["phases"][0]["items"][0]["status"] == "active", "plan %s" % plan)
+    r.do({"wait": {"node": {"k": "tool", "name": "bash", "status": "running"}}}, {"keys": "!echo mine"}, {"key": "enter"}, {"wait": role("omp.pending-run")})
+    r.expect("omp.pending-run" in json.dumps(r.t.live().doc.tree(r.region("main")[-1]["id"])), "the shell run is not at the end: %s" % roles(r))
+    r.do({"wait": {"text": "Tool said:", "no_node": {"role": "omp.working"}}, "timeout": 20}, {"wait": role("omp.hud.todo")})
+    q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
+    r.do(*prompt("calls:" + json.dumps([["ask", q]]), {"wait": {"text": "Submit"}}))
+    last = r.region("main")[-1]
+    r.expect(last["k"] == "rows" and "Which one?" in "".join(plain(l) for l in last["p"]["lines"]), "the ask is not at the end: %s" % roles(r))
+    r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "no_node": {"role": "omp.working"}, "idle": 0.5}})
+    # a dialog in the composer's place rises over it, in its column; the column stays the same node
+    r.do(*prompt("/debug", {"wait": role("omp.dock.dialog", motionKey="dialog")}))
+    column = r.region("dock")[-1]
+    r.expect(column["id"] == composer and r.t.live().doc.nodes[column["c"][0]]["p"].get("role") == "omp.dock.dialog", "the dialog: %s" % column)
+    r.do({"key": "escape"}, {"wait": {"no_node": {"role": "omp.dock.dialog"}}})
+    r.expect(r.region("dock")[-1]["id"] == composer, "the composer's column is another node")
+    r.expect(not [n for n in r.region("dock") if n["k"] == "rows"], "an empty canvas in the dock")
+    r.quit()
+
+
+@case
+def dock_error():
+    """an error that no card shows is pinned over the row, with its details, until it is dismissed"""
+    r = Run("dock_error", config="setupVersion: 3\nretry:\n  enabled: false\n")
+    r.ready()
+    r.do(*prompt("dropcall:close:9:echo lost", {"wait": role("omp.errorBanner"), "timeout": 25}))
+    button = lambda label: act(label.lower() if label != "Less" else "details", {"k": "button", "role": "omp.btn", "text": label})
+    if r.t.holds({"node": {"k": "button", "text": "Details"}}):
+        r.do(button("Details"), {"wait": {"node": {"k": "button", "text": "Less"}}}, button("Less"), {"wait": {"node": {"k": "button", "text": "Details"}}})
+    r.do(button("Dismiss"), {"wait": {"no_node": {"role": "omp.errorBanner"}}})
+    r.quit()
+
+
+@case
+def dock_pills():
+    """a Tern without the tray and the job lines counts agents and jobs in a pill, which opens their lists"""
+    r = Run("dock_pills", features=[f for f in __import__("mock_tern").FEATURES if f not in ("tray", "jobs")])
+    r.ready()
+    r.do(*prompt("bash:sleep 40", {"wait": {"node": {"k": "tool", "status": "running"}}}, {"sleep": 0.5}))
+    r.do(*prompt("go on", {"wait": role("omp.hud.seg", aria="1 job running")}))
+    r.expect(not r.t.holds({"node": {"role": "omp.hud.jobs"}}) and dock(r)[0] == "omp.hud", "dock %s" % dock(r))
+    r.do(act("jobs.open", {"role": "omp.hud.seg", "aria": "1 job running"}), {"wait": {"text": "Background Jobs"}}, {"key": "escape"}, {"wait": {"no_text": "Background Jobs"}})
     r.quit()
 
 

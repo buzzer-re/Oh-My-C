@@ -70,18 +70,29 @@ void ui_working_set_message(ui_t *u, const char *message) {
     tui_request_render(u->tui);
 }
 
-void ui_working_compaction(ui_t *u, const char *label, const char *reason, const char *method) {
+/* compactionLabel(method, "running"): `<glyph> Server compacting` (owned) */
+static char *compaction_running(const char *method) {
     static const char *const RUNNING[][2] = {/* COMPACTION_LABELS (session/compaction/labels.ts) */
                                              {"remote", "Server compacting"},   {"snapcompact", "Snapcompacting"}, {"handoff", "Handing off"},
                                              {"soft", "Soft compacting"},       {"spotlight", "Spotlighting"},     {"shake", "Shaking"},
                                              {"smolscan", "Smolscanning"}};
-    const char *verb = "Compacting";
+    const char *name = "generic", *verb = "Compacting";
     for (size_t i = 0; i < ARRAY_LEN(RUNNING); i++)
-        if (str_eq(method, RUNNING[i][0])) verb = RUNNING[i][1];
+        if (str_eq(method, RUNNING[i][0])) name = method, verb = RUNNING[i][1];
+    char *key = xasprintf("icon.compact.%s", name);
+    const char *glyph = tui_sym(key);
+    char *r = xasprintf("%s%s%s", glyph, *glyph ? " " : "", verb);
+    free(key);
+    return r;
+}
+
+void ui_working_compaction(ui_t *u, const char *label, const char *reason, const char *method) {
+    char *running = compaction_running(method);
     free(u->dock.compaction);
     free(u->dock.compaction_native);
     u->dock.compaction = xstrdup(label);
-    u->dock.compaction_native = xasprintf("%s%s" PT_ELLIPSIS, reason ? reason : "", verb);
+    u->dock.compaction_native = xasprintf("%s%s" PT_ELLIPSIS, reason ? reason : "", running);
+    free(running);
     take_row(u, UI_ROW_COMPACTION, mono_ms());
 }
 
@@ -105,9 +116,13 @@ void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const cha
     take_row(u, UI_ROW_RETRY, mono_ms());
 }
 
-void ui_bg_compaction_start(ui_t *u, const char *label) {
+void ui_bg_compaction_start(ui_t *u, const char *label, const char *method) {
+    char *running = compaction_running(method);
     free(u->dock.background.label);
+    free(u->dock.background.native);
     u->dock.background.label = xstrdup(label);
+    u->dock.background.native = xasprintf("%s in the background", running);
+    free(running);
     u->dock.background.started = mono_ms();
     if (u->dock.row == UI_ROW_NONE) u->dock.retry_hint = false;
     tui_request_render(u->tui);
@@ -187,7 +202,7 @@ static tui_node_t *current_row(status_t *s, bool native) {
     if (w.kind != UI_ROW_TURN && tick != s->came) s->frame = tick;
     w.frame = s->frame;
     w.age = dock_age(&s->age, what, started);
-    if (background) w.label = label = xasprintf("%s" PT_ELLIPSIS, d->background.label);
+    if (background) w.label = label = xasprintf("%s" PT_ELLIPSIS, native ? d->background.native : d->background.label);
     else if (d->row == UI_ROW_COMPACTION) w.label = native ? d->compaction_native : d->compaction;
     else w.label = d->message ? d->message : "Working" PT_ELLIPSIS;
     if (w.kind != UI_ROW_TURN && u->focus_id) w.key = NULL; /* Esc returns to main instead */

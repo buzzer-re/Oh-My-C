@@ -47,7 +47,8 @@ static tui_node_t *progress_describe(tui_component_t *c) {
     if (!on && !tui_native_rendering()) return tui_describe_nothing();
     tui_node_t *n = msg_node(NULL, "col", NULL, NULL), *run = msg_node(n, "col", NULL, "omp.hud.compaction");
     if (!on) return n;
-    char *key = ui_editor_key("app.interrupt"), *label = xasprintf("%s (%s to cancel)", d->background.label, key);
+    char *key = ui_editor_key("app.interrupt");
+    char *label = xasprintf("%s (%s to cancel)", tui_native_rendering() ? d->background.native : d->background.label, key);
     run_row(run, label, d->background.started, age);
     free(label);
     free(key);

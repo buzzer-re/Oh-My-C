@@ -1,0 +1,14 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "fail:503:busy now"},
+ {"wait": {"idle": 0.4}},
+ {"key": "enter"},
+ {"wait": {"node": {"role": "omp.working.label"}, "text": "Retrying"}, "timeout": 40},
+ {"sleep": 1.1},
+ {"snapshot": "waiting"},
+ {"event": {"ev": "action", "act": "interrupt"}, "node": {"role": "omp.working.stop"}},
+ {"wait": {"no_node": {"role": "omp.working"}, "idle": 1.5}, "timeout": 30},
+ {"snapshot": "cancelled"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

@@ -184,7 +184,7 @@ void ui_dock_mount(ui_t *u) {
 void ui_dock_free(ui_t *u) {
     ui_dock_t *d = &u->dock;
     free(d->message), free(d->compaction), free(d->compaction_native);
-    free(d->retry.reason), free(d->background.label), free(d->error);
+    free(d->retry.reason), free(d->background.label), free(d->background.native), free(d->error);
     strvec_free(&d->track);
     *d = (ui_dock_t){0};
 }

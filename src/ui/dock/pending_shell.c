@@ -10,7 +10,7 @@ static tui_node_t *shell_describe(tui_component_t *c) {
     for (size_t i = 0; i < runs->children.n; i++) {
         tui_component_t *run = runs->children.v[i];
         tui_node_t *node = run->describe ? run->describe(run) : NULL;
-        if (node) tui_node_add(n, node);
+        if (node) tui_node_add(msg_node(n, "col", NULL, "omp.pending-run"), node);
     }
     return n;
 }

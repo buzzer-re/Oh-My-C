@@ -253,7 +253,7 @@ static void bg_start(ui_t *u, int kind, const char *instructions, bool resume) {
     b->resume = resume;
     b->instructions = instructions && *instructions ? xstrdup(instructions) : NULL;
     u->bg_kind = kind;
-    if (kind == BG_HANDOFF) ui_bg_compaction_start(u, "Compacting context in the background");
+    if (kind == BG_HANDOFF) ui_bg_compaction_start(u, "Compacting context in the background", "handoff");
     else {
         const char *mode = NULL;
         char *focus = NULL, *perr = NULL;
