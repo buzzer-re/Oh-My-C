@@ -1,4 +1,5 @@
 /* reconcile.c - see reconcile.h (omp packages/tui/src/native/reconcile.ts) */
+#define _GNU_SOURCE /* memmem: glibc before 2.38 declares it only with it */
 #include "tui/native/reconcile.h"
 
 #include "tui/mdstream.h"
