@@ -69,7 +69,7 @@ else
 LIBS    += $(SSL_LIBS) -lz -lpthread -lm
 endif
 
-SRC  := $(sort $(wildcard src/*.c src/*/*.c src/ui/messages/*.c src/ui/tools/*.c src/tui/term/*.c src/tui/native/*.c))
+SRC  := $(sort $(wildcard src/*.c src/*/*.c src/ui/messages/*.c src/ui/tools/*.c src/ui/composer/*.c src/ui/status/*.c src/ui/dock/*.c src/tui/term/*.c src/tui/native/*.c))
 ifeq ($(UNAME_S),Windows)
 SRC  += $(sort $(wildcard src/plat/win/*.c))
 endif

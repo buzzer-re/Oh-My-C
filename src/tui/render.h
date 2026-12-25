@@ -68,6 +68,9 @@ struct tui_component {
      * stands for the description, at any width) and folded into the node it has (tui_node_patch). NULL: not described now,
      * the rows of `render` stand. Handlers may use the component: its node goes with it. */
     tui_node_t *(*describe)(tui_component_t *c);
+    /* Optional: the node below its own that has the keys while the component does (a composer's `editor`), borrowed; NULL: its
+     * own. Asked again after every description. */
+    tui_node_t *(*focus_node)(tui_component_t *c);
 };
 
 void tui_component_init(tui_component_t *c, const tui_component_vt *vt);

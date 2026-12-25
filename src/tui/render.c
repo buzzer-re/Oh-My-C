@@ -566,6 +566,14 @@ static bool mount_describe(mount_t *m) {
 
 typedef VEC(tui_node_t *) nodes_t;
 
+/* the node that has the keys: the focused component's, or the one below it that the component names */
+static tui_node_t *focused_node(const tui_t *t) {
+    tui_component_t *c = t->focus;
+    if (!c || !c->node) return NULL;
+    tui_node_t *n = c->focus_node && mount_of(c->node)->described ? c->focus_node(c) : NULL;
+    return n ? n : c->node;
+}
+
 /* `region`'s nodes from `at` on are those of `comps` */
 static void mount_place(tui_node_t *region, size_t at, tui_component_t *const *comps, size_t n) {
     for (size_t i = 0; i < n; i++) {
@@ -676,7 +684,7 @@ static void mount_sync(tui_t *t) {
     }
     vec_free(&blocks);
     mount_place(tui_surface_region(t->surface, TUI_REGION_DOCK), 0, root + after, n - after);
-    tui_surface_focus(t->surface, t->focus ? t->focus->node : NULL);
+    tui_surface_focus(t->surface, focused_node(t));
 }
 
 /* The component's rows at `width` are on its node: rendered again unless its version says they hold, and the node touched
@@ -890,7 +898,7 @@ static void native_sync(tui_t *t) {
         bool page = json_get(tui_node_props(o->node), "page") != NULL;
         native_mount(t, o->comp, tui_host_cols(t->host, page ? TUI_PLACE_PAGE : TUI_PLACE_SHEET));
     }
-    tui_surface_focus(t->surface, t->focus ? t->focus->node : NULL); /* a node may have been replaced */
+    tui_surface_focus(t->surface, focused_node(t)); /* a node may have been replaced */
 }
 
 /* the other renderer takes over: nodes and what is kept of their rows start afresh */
