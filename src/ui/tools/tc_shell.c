@@ -460,7 +460,7 @@ static char *tool_command_label(const tc_call_t *c, const char *name) {
 }
 
 /* opIcon: the theme icon name of an op or a session tool called by name (eval-status.ts OP_ICONS) */
-static const char *op_icon(const char *op) {
+const char *tc_op_icon(const char *op) {
     static const char *const ICONS[][2] = {
         {"read", "icon.file"},        {"write", "tool.write"},      {"writefile", "tool.write"},  {"env", "cmd.gear"},
         {"grep", "icon.search"},      {"glob", "icon.search"},      {"find", "icon.search"},      {"ast_grep", "icon.search"},
@@ -482,7 +482,7 @@ static const char *op_icon(const char *op) {
 
 /* toolIcon: the preset's glyph of icon `name` (ThemeSymbols.icon: the key, `icon.<name>`, `cmd.<name>`), the extension
  * tool icon when it has none */
-static const char *tool_icon(const char *name) {
+const char *tc_tool_icon(const char *name) {
     char k1[64], k2[64];
     snprintf(k1, sizeof k1, "icon.%s", name);
     snprintf(k2, sizeof k2, "cmd.%s", name);
@@ -492,7 +492,7 @@ static const char *tool_icon(const char *name) {
 
 /* commandGlyph: the command's tool icon, muted as eval's call rows draw it, or the error glyph when it failed */
 static char *command_glyph(const char *tool, bool failed) {
-    return failed ? tc_status_icon(TC_ST_ERROR, -1) : tc_fg(TUI_TC_MUTED, tool_icon(op_icon(tool)));
+    return failed ? tc_status_icon(TC_ST_ERROR, -1) : tc_fg(TUI_TC_MUTED, tc_tool_icon(tc_op_icon(tool)));
 }
 
 /* renderToolCommandDispatch: an executed command draws through the wrapped tool's renderer (its parsed arguments as
@@ -529,7 +529,7 @@ static void tool_command_card(const tc_call_t *c, const json_t *dispatch, const 
                     .details = json_get(dispatch, "inner"), .has_result = true, .partial = running, .is_error = is_error,
                     .expanded = c->expanded, .spinner = running ? c->spinner : -1, .elapsed_ms = -1, .exec_started = true,
                     .cwd = c->cwd, .term_rows = c->term_rows, .now_ms = c->now_ms, .label_of = c->label_of,
-                    .args_complete = true, .nested_glyph = glyph,
+                    .args_complete = true, .nested = true, .exit_code = (int)json_get_int(dispatch, "exitCode", 0),
                     /* an unmounted MCP name has no presenter: the generic card draws it */
                     .unregistered = !args || (!strncmp(tool, "mcp__", 5) && !(c->label_of && c->label_of(tool)))};
     if (!args || !tc_propose_nested(&in, width, out)) tc_render(&in, width, out);

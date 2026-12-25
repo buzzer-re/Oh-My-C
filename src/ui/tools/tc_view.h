@@ -40,7 +40,7 @@ typedef struct {
 typedef struct {
     tui_painter_fn paint; /* the `tool` node at the context's width, without the transcript's margins */
     bool margin;          /* framed: a blank row above and below */
-    bool animated;        /* spins while the call runs; otherwise painted with motion off */
+    bool animated;        /* spins while the call does (tc_call_t.spinner); otherwise painted with motion off */
     bool clocked;         /* draws effects on the clock of its own */
     bool inset;           /* frameless, with the terminal inset of prose */
     bool boxed;           /* wrapped in the tinted custom-tool box */
@@ -49,24 +49,60 @@ typedef struct {
 /* static strings and structs; `default` is what other tools fall back to. `look`: a tool name or a view's `term.look`. */
 void tc_presenter_define(const char *tool, const tc_presenter_t *p);
 void tc_look_define(const char *look, const tc_look_t *l);
-const tc_presenter_t *tc_presenter_for(const char *tool); /* NULL: not converted yet, tc_render() draws it */
+const tc_presenter_t *tc_presenter_for(const char *tool); /* NULL: none of its own; `mcp__` stands for every MCP tool */
 const tc_look_t *tc_look_for(const tui_node_t *tool);
 
-/* The call as its `tool` node (toolNodeProps); NULL while the tool has no presenter. Handlers are the caller's. */
+/* The call as its `tool` node (toolNodeProps); NULL while the tool has no presenter. Handlers are the caller's. A call that
+ * shows nothing now is a hidden node. */
 tui_node_t *tc_describe(const tc_call_t *c);
+/* A tool command inside a shell run (`c->nested`; omp ToolCommandNode): a head line over the body, drawn by the tool's own
+ * look; NULL while the tool has no presenter. */
+#define TC_COMMAND_ROLE "omp.tool.bash.command-tool"
+tui_node_t *tc_describe_command(const tc_call_t *c);
+/* what tc_describe() takes for a call: an unknown tool's is the generic card's; NULL: not converted yet */
+const tc_presenter_t *tc_presenter_of(const tc_call_t *c);
 
 /* ---------- for presenters ---------- */
 
 void tc_view_add(tc_view_t *v, tui_node_t *n);
 json_t *tc_view_head(tc_view_t *v); /* created on first use */
 json_t *tc_view_term(tc_view_t *v);
-tui_node_t *tc_text_node(const char *kind, const char *text); /* a text kind with its `text` */
+tui_node_t *tc_text_node(const char *kind, const char *text); /* a text kind with its `text`, plain unless `ansi` */
+void tc_head_str(tc_view_t *v, const char *prop, const char *s); /* a head fact, as one plain line; NULL: none */
+void tc_head_meta(tc_view_t *v, const char *s);                  /* one more of `meta` */
+json_t *tc_span(const char *t, const char *style);               /* `{t, s}`, plain; style NULL: none */
+tui_node_t *tc_spans_node(json_t *spans, const char *wrap);      /* a `text` of spans */
+json_t *tc_preview_lines(int n);                                 /* `{lines: n}` */
+char *tc_plain_text(const json_t *text);                         /* a TspText without its styles (owned) */
+/* what the generic card shows, for a presenter that cannot make sense of its arguments */
+bool tc_default_present(const tc_call_t *c, tc_view_t *v);
 
 /* ---------- for looks ---------- */
 
+/* A look paints a `tool` node, or the `col` of a tool command inside a shell run (tc_describe_command), whose tool facts are in
+ * `term.tool`: read both through these. The body leaves out what the node adds around it (a command's head line). */
+const json_t *tc_look_prop(const tui_node_t *tool, const char *prop);
+const char *tc_look_str(const tui_node_t *tool, const char *prop); /* NULL unless a string */
+const json_t *tc_look_term(const tui_node_t *tool, const char *fact);
+size_t tc_look_count(const tui_node_t *tool);
+tui_node_t *tc_look_at(const tui_node_t *tool, size_t i);
+tui_node_t *tc_look_find(const tui_node_t *n, const char *key); /* by node key, depth first; NULL: none */
+bool tc_look_nested(const tui_node_t *tool);
 bool tc_look_expanded(const tui_node_t *tool); /* an explicit fold wins over the transcript's expand state */
+bool tc_look_active(const tui_node_t *tool);   /* pending or running */
+bool tc_look_failed(const tui_node_t *tool);   /* its last result, partial or not, reported an error */
+/* the spinner's frame for tc_status_icon() and tc_spinner_frame(); -1: the call does not spin */
+int tc_look_spinner(const tui_node_t *tool, tui_paint_t *cx);
+/* ms the call has been running at the paint clock, or ran; -1: unknown */
+int64_t tc_look_elapsed(const tui_node_t *tool, tui_paint_t *cx);
+/* the still head glyph: success, error, info for a skipped call; pending while it works */
+tc_status_t tc_look_status(const tui_node_t *tool);
+
+/* a result picture the block draws under the look (`term.role`, omp RESULT_IMAGE_ROLE) */
+#define TC_PICTURE_ROLE "omp.tool.image"
 
 /* registers every converted tool; called before the first lookup */
 void tc_tools_init(void);
+void tc_default_init(void);
 
 #endif

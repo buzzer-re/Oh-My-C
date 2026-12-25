@@ -50,6 +50,10 @@ bool tui_paint_focused(tui_paint_t *cx, const tui_node_t *n);
 bool tui_paint_hovered(tui_paint_t *cx, const tui_node_t *n, const char **item, const char **act);
 bool tui_paint_reduce_motion(tui_paint_t *cx);
 int tui_paint_spinner_interval(tui_paint_t *cx); /* ms per frame; 0: spinners stand still */
+/* Runs `fn` for `n` in this paint call, at another width and, when `still`, with motion off; children are painted under
+ * the terminal's own setting. */
+void tui_paint_with(tui_paint_t *cx, tui_painter_fn fn, tui_node_t *n, int width, bool still, tui_block_t *out);
+bool tui_paint_still(const tui_paint_t *cx); /* motion is off for this painter, whatever the terminal's setting */
 /* The child's block at a size (cached; valid until this painter returns). A hidden node has no rows. */
 const tui_block_t *tui_paint_child(tui_paint_t *cx, tui_node_t *child, int width, int height);
 /* appends a child's block below what `out` has, `col` columns in: rows, cursor, hits, stable, covering and heading */

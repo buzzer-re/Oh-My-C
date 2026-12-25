@@ -648,6 +648,8 @@ static bool described_rows(tui_component_t *c, int width, strvec_t *out) {
     } else {
         if (!(own = c->describe(c))) return false;
         if (!plain) plain = tui_paint_env_new();
+        tui_paint_env_set_now(plain, now_ms());
+        tui_paint_env_set_motion(plain, !tui_motion_effects_enabled(), tui_spinner_interval());
         b = tui_paint_node(plain, own, width, -1);
     }
     for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);

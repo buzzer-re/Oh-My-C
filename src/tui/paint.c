@@ -165,6 +165,8 @@ struct tui_paint_env {
 struct tui_paint {
     tui_paint_env_t *env;
     entry_t *entry;
+    int width;
+    bool still;       /* tui_paint_with() */
     strvec_t scratch; /* pt_keep(): strings of this call */
 };
 
@@ -284,7 +286,7 @@ static const entry_t *paint_entry(tui_paint_env_t *env, tui_node_t *n, int width
     e->hover = env->hover;
     e->motion = env->motion;
     e->now = env->now;
-    tui_paint_t cx = {.env = env, .entry = e};
+    tui_paint_t cx = {.env = env, .entry = e, .width = width};
     fn(n, &cx, &e->block);
     strvec_free(&cx.scratch);
     return e;
@@ -323,7 +325,7 @@ const char *pt_keep(tui_paint_t *cx, char *owned) {
     return owned;
 }
 
-int tui_paint_width(const tui_paint_t *cx) { return cx->entry->width; }
+int tui_paint_width(const tui_paint_t *cx) { return cx->width; }
 int tui_paint_height(const tui_paint_t *cx) { return cx->entry->height; }
 const tui_theme_t *tui_paint_theme(tui_paint_t *cx) { return tui_theme(); }
 
@@ -345,12 +347,22 @@ bool tui_paint_hovered(tui_paint_t *cx, const tui_node_t *n, const char **item, 
     return true;
 }
 
+void tui_paint_with(tui_paint_t *cx, tui_painter_fn fn, tui_node_t *n, int width, bool still, tui_block_t *out) {
+    tui_paint_t own = {.env = cx->env, .entry = cx->entry, .width = width, .still = still || cx->still};
+    fn(n, &own, out);
+    strvec_free(&own.scratch);
+}
+
+bool tui_paint_still(const tui_paint_t *cx) { return cx->still; }
+
 bool tui_paint_reduce_motion(tui_paint_t *cx) {
+    if (cx->still) return true;
     cx->entry->reads |= READ_MOTION;
     return cx->env->reduce_motion;
 }
 
 int tui_paint_spinner_interval(tui_paint_t *cx) {
+    if (cx->still) return 0;
     cx->entry->reads |= READ_MOTION;
     return cx->env->spinner_interval;
 }
