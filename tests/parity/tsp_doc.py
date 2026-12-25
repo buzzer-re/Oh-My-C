@@ -14,6 +14,7 @@ STRINGS = [
     (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP equivalent\))?"), "<version>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b(?: \d+s\b)?"), "<duration>"),
+    (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
     (re.compile(r"\b127\.0\.0\.1:\d+"), "127.0.0.1:<port>"),
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
@@ -42,6 +43,8 @@ def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
+    if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
+        p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]
     row = "  " * depth + n["k"] + (" " + role if isinstance(role, str) else "")
     if p: row += " " + json.dumps(normal(p, ids, strip), ensure_ascii=False, separators=(",", ":"))
     out.append(row)

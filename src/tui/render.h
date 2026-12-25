@@ -141,6 +141,9 @@ tui_surface_t *tui_surface(tui_t *t);
  * belong to them; `child` NULL starts a frame. */
 typedef void (*tui_lay_fn)(tui_container_t *c, tui_component_t *child, const strvec_t *rows, strvec_t *out);
 void tui_set_transcript(tui_t *t, tui_container_t *c, tui_lay_fn lay);
+/* Which of its blocks are one compact row: natively a run of two or more stands in one gapless `col`, role `omp.compact`
+ * (what `lay` does with its separators in cells). */
+void tui_set_transcript_compact(tui_t *t, bool (*compact)(tui_component_t *c));
 /* Lets a Tern terminal draw the UI (host.h); call before tui_start(). Without it no byte of the protocol is ever written.
  * While the UI is native nothing is painted: tui.screen's fullscreen mode, scrollback, tui_alt_screen()'s screen switch,
  * resize replays and the paint listener do nothing, and overlays and pages are nodes of the `layer` region. */

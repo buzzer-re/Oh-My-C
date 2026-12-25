@@ -159,6 +159,7 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
 void ui_transcript_mount(tui_t *t, tui_container_t *c) {
     tui_container_add(tui_root(t), &c->base);
     tui_set_transcript(t, c, transcript_lay);
+    tui_set_transcript_compact(t, mv_compact);
 }
 
 static void transcript_invalidate(tui_component_t *cp) {

@@ -106,6 +106,7 @@ void msg_hold_menu(tui_node_t *n, bool prompt);
 tui_node_t *msg_image(tui_node_t *parent, const char *key, const json_t *image, const char *alt, const char *title);
 bool msg_image_blob(const json_t *image, char id[65], int *w, int *h);
 char *msg_file_url(const char *path); /* owned */
+char *msg_resolve_links(char *text, const char *cwd); /* a reply's links to files that are there as file URLs; takes `text`, owned */
 /* a clock time as the terminal shows it (toLocaleTimeString / toLocaleString, en-US); owned */
 char *msg_time(int64_t at_ms, bool full);
 

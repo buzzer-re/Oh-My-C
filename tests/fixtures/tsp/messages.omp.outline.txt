@@ -1,0 +1,119 @@
+== start
+surface inline title=omp role=omp.session
+  dock: composer
+== thinking
+surface inline title=omp role=omp.session
+  main: settled block
+  main: live block
+  dock: composer
+== table row held
+surface inline title=omp role=omp.session
+  main: settled block
+  main: live block
+  dock: composer
+== math closed
+surface inline title=omp role=omp.session
+  main: settled block
+  main: live block
+  dock: composer
+== link closed
+surface inline title=omp role=omp.session
+  main: settled block
+  main: live block
+  dock: composer
+== reply
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  dock: composer
+== markdown
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== keyword
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== failed
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== hidden thinking
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
+== hidden reply
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== shown again
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== interrupted
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== compacted
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  dock: composer
+== expanded
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  dock: composer

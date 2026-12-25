@@ -1,0 +1,826 @@
+== start
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+== thinking
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+live
+  col omp.assistant {"at":"<n>"}
+    section omp.thinking.live {"collapsed":false,"collapsible":true}
+      row {"gap":"sm"}
+        spinner omp.thinking.spin {"style":"starburst"}
+        text {"spans":[{"s":"muted","t":"Thinking…"}]}
+        elapsed {"age":"<n>","format":"short"}
+      md {"stream":true,"text":"Weigh the **options**."}
+== table row held
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+live
+  col omp.assistant {"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"stream":true,"text":"| a | b |\n|---|---|\n| 1 | 2 |"}
+== math closed
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+live
+  col omp.assistant {"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"stream":true,"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x$"}
+== link closed
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+live
+  col omp.assistant {"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"stream":true,"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [li"}
+== reply
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+== markdown
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+== keyword
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"marks":[{"from":7,"fx":"shimmer","s":"accent","t":"ultrathink","to":17}],"text":"please ultrathink and leave `ultrathink` alone"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"plain answer"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+== failed
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"marks":[{"from":7,"fx":"shimmer","s":"accent","t":"ultrathink","to":17}],"text":"please ultrathink and leave `ultrathink` alone"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"plain answer"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"fail:400:broken request\nbroken request in full\nsecond line"}
+settled
+  col omp.assistant {"at":"<n>"}
+    card omp.error {"head":"@row","key":"error","tone":"error"}
+      row {"gap":"sm"}
+        text {"spans":[{"s":"error strong","t":"Request failed"}]}
+        badge omp.error.code {"text":"400","tone":"error"}
+      text omp.error.message {"key":"message","lines":8,"spans":[{"s":"mono","t":"broken request in full\nsecond line (type=invalid_request_error)\nraw-http-request=<dir>/.omp/logs/http-400-requests/<request>.json"}],"wrap":"word"}
+      row omp.error.actions {"gap":"sm"}
+        row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+          text {"text":"Retry"}
+          kbd {"keys":["F5"]}
+        row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+          text {"text":"Copy error"}
+        row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+          text {"text":"Switch model"}
+          kbd {"keys":["⌥P"]}
+== hidden thinking
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"marks":[{"from":7,"fx":"shimmer","s":"accent","t":"ultrathink","to":17}],"text":"please ultrathink and leave `ultrathink` alone"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"plain answer"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"fail:400:broken request\nbroken request in full\nsecond line"}
+settled
+  col omp.assistant {"at":"<n>"}
+    card omp.error {"head":"@row","key":"error","tone":"error"}
+      row {"gap":"sm"}
+        text {"spans":[{"s":"error strong","t":"Request failed"}]}
+        badge omp.error.code {"text":"400","tone":"error"}
+      text omp.error.message {"key":"message","lines":8,"spans":[{"s":"mono","t":"broken request in full\nsecond line (type=invalid_request_error)\nraw-http-request=<dir>/.omp/logs/http-400-requests/<request>.json"}],"wrap":"word"}
+      row omp.error.actions {"gap":"sm"}
+        row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+          text {"text":"Retry"}
+          kbd {"keys":["F5"]}
+        row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+          text {"text":"Copy error"}
+        row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+          text {"text":"Switch model"}
+          kbd {"keys":["⌥P"]}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Hidden thought.\"], 3, \"MARK-THREE\"]"}
+live
+  col omp.assistant {"at":"<n>"}
+    row omp.thinking.live {"gap":"sm"}
+      spinner omp.thinking.spin {"style":"starburst"}
+      text {"spans":[{"s":"muted","t":"Thinking…"}]}
+      elapsed {"age":"<n>","format":"short"}
+== hidden reply
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"marks":[{"from":7,"fx":"shimmer","s":"accent","t":"ultrathink","to":17}],"text":"please ultrathink and leave `ultrathink` alone"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"plain answer"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"fail:400:broken request\nbroken request in full\nsecond line"}
+settled
+  col omp.assistant {"at":"<n>"}
+    card omp.error {"head":"@row","key":"error","tone":"error"}
+      row {"gap":"sm"}
+        text {"spans":[{"s":"error strong","t":"Request failed"}]}
+        badge omp.error.code {"text":"400","tone":"error"}
+      text omp.error.message {"key":"message","lines":8,"spans":[{"s":"mono","t":"broken request in full\nsecond line (type=invalid_request_error)\nraw-http-request=<dir>/.omp/logs/http-400-requests/<request>.json"}],"wrap":"word"}
+      row omp.error.actions {"gap":"sm"}
+        row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+          text {"text":"Retry"}
+          kbd {"keys":["F5"]}
+        row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+          text {"text":"Copy error"}
+        row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+          text {"text":"Switch model"}
+          kbd {"keys":["⌥P"]}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Hidden thought.\"], 3, \"MARK-THREE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"MARK-THREE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+== shown again
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"marks":[{"from":7,"fx":"shimmer","s":"accent","t":"ultrathink","to":17}],"text":"please ultrathink and leave `ultrathink` alone"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"plain answer"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"fail:400:broken request\nbroken request in full\nsecond line"}
+settled
+  col omp.assistant {"at":"<n>"}
+    card omp.error {"head":"@row","key":"error","tone":"error"}
+      row {"gap":"sm"}
+        text {"spans":[{"s":"error strong","t":"Request failed"}]}
+        badge omp.error.code {"text":"400","tone":"error"}
+      text omp.error.message {"key":"message","lines":8,"spans":[{"s":"mono","t":"broken request in full\nsecond line (type=invalid_request_error)\nraw-http-request=<dir>/.omp/logs/http-400-requests/<request>.json"}],"wrap":"word"}
+      row omp.error.actions {"gap":"sm"}
+        row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+          text {"text":"Retry"}
+          kbd {"keys":["F5"]}
+        row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+          text {"text":"Copy error"}
+        row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+          text {"text":"Switch model"}
+          kbd {"keys":["⌥P"]}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Hidden thought.\"], 3, \"MARK-THREE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Hidden thought."}
+    md {"text":"MARK-THREE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+== interrupted
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Weigh the **options**.\"], 2.5, [\"r\", \" Then choose.\"], \"| a | b |\\n|---|---|\\n| 1 | 2 |\\n| 3 \", 2.5, \"| 4 |\\n\\nAnd $x\", 2.5, \"^2$ is a [li\", 2.5, \"nk](https://example.com). MARK-ONE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Weigh the **options**. Then choose."}
+    md {"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [link](https://example.com). MARK-ONE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"Math $a^2+b^2$ and $$\\\\int_0^1 x\\\\,dx$$\\n\\n```mermaid\\ngraph LR; a-->b\\n```\\n\\n> [!WARNING] Careful\\n> now\\n\\n:::note Mind\\nthe gap\\n:::\\n\\n| a | b |\\n|---|--:|\\n| 1 | 2 |\\n\\n[site](https://example.com) and `src/a.c:12`, a [file](notes.txt).\\n\\nMARK-TWO\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"Math $a^2+b^2$ and $$\\int_0^1 x\\,dx$$\n\n```mermaid\ngraph LR; a-->b\n```\n\n> [!WARNING] Careful\n> now\n\n:::note Mind\nthe gap\n:::\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n[site](https://example.com) and `src/a.c:12`, a [file](file://<dir>/notes.txt).\n\nMARK-TWO"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"marks":[{"from":7,"fx":"shimmer","s":"accent","t":"ultrathink","to":17}],"text":"please ultrathink and leave `ultrathink` alone"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"plain answer"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"fail:400:broken request\nbroken request in full\nsecond line"}
+settled
+  col omp.assistant {"at":"<n>"}
+    card omp.error {"head":"@row","key":"error","tone":"error"}
+      row {"gap":"sm"}
+        text {"spans":[{"s":"error strong","t":"Request failed"}]}
+        badge omp.error.code {"text":"400","tone":"error"}
+      text omp.error.message {"key":"message","lines":8,"spans":[{"s":"mono","t":"broken request in full\nsecond line (type=invalid_request_error)\nraw-http-request=<dir>/.omp/logs/http-400-requests/<request>.json"}],"wrap":"word"}
+      row omp.error.actions {"gap":"sm"}
+        row omp.error.action {"actions":{"click":"retry"},"gap":"xs","title":"Retry the failed turn"}
+          text {"text":"Retry"}
+          kbd {"keys":["F5"]}
+        row omp.error.action {"actions":{"click":"copy-error"},"gap":"xs","title":"Copy the error message"}
+          text {"text":"Copy error"}
+        row omp.error.action {"actions":{"click":"switch-model"},"gap":"xs","title":"Pick another model for this session"}
+          text {"text":"Switch model"}
+          kbd {"keys":["⌥P"]}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[[\"r\", \"Hidden thought.\"], 3, \"MARK-THREE\"]"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+      text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+      md {"text":"Hidden thought."}
+    md {"text":"MARK-THREE"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 120 tok this turn"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"chunks:[\"A partial answer\", 9, \"never sent\"]"}
+settled
+  col omp.assistant {"at":"<n>","interrupted":true}
+    md {"text":"A partial answer"}
+== compacted
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  col omp.assistant {"at":"<n>","interrupted":true}
+    md {"text":"A partial answer"}
+settled
+  section omp.compaction {"collapsed":true,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 120"},{"s":"dim","t":" → "},{"s":"muted mono","t":"<n> tokens"}]}
+    text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
+    md {"key":"summary","text":"plain answer\n\n---\n\n**Turn Context (split turn):**\n\nplain answer"}
+== expanded
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  col omp.assistant {"at":"<n>","interrupted":true}
+    md {"text":"A partial answer"}
+settled
+  section omp.compaction {"collapsed":false,"collapsible":true,"head":[{"s":"muted icon","t":"󰛓"},{"s":"muted","t":"Soft compacted"},{"s":"muted mono","t":" · 120"},{"s":"dim","t":" → "},{"s":"muted mono","t":"<n> tokens"}]}
+    text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
+    md {"key":"summary","text":"plain answer\n\n---\n\n**Turn Context (split turn):**\n\nplain answer"}

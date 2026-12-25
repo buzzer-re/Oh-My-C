@@ -10,7 +10,8 @@
  * - Then the images its grouped reads showed, the turn-ending error (or the abort label, or the note of a recovered retry),
  *   the connection line, the markers and the turn's usage line.
  *
- * Not in omc, so not here: reactions, charts of tables, html embeds, extension renderers, served-model markers. */
+ * Not in omc, so not here: reactions, charts of tables, html embeds, extension renderers, served-model markers, names in
+ * place of masked secrets and `$$IMG1$$` references (provider-text.ts). */
 #include "ui/messages/messages.h"
 
 #include "coding/reqtrace.h"
@@ -164,6 +165,7 @@ static void add_text(tui_node_t *col, const json_t *b, size_t index, bool stream
         set_streaming(md, json_get_str(b, "text"));
     } else {
         if (stream) tui_md_hold_pending_bullet(text); /* omp d9382eb30a */
+        else if (tui_native_rendering()) text = msg_resolve_links(text, g_ui && g_ui->app ? ui_view_app(g_ui)->cwd : NULL);
         tui_node_set(md, "text", msg_str(text));
     }
     if (stream) tui_node_set_bool(md, "stream", true);
@@ -221,7 +223,7 @@ static void end_run(tui_node_t *col, msgview_t *v, thinking_run_t *run, int live
         tui_node_set_bool(section, "collapsible", true);
         tui_node_set_bool(section, "collapsed", folded);
         if (now) {
-            live_head(section, "head", v, run->start);
+            live_head(section, NULL, v, run->start);
         } else {
             char *label = NULL;
             if (run->took >= 0) {

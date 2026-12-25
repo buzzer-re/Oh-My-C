@@ -172,6 +172,7 @@ struct tui {
     tui_paint_env_t *paint;
     tui_container_t *flow;   /* the transcript (tui_set_transcript), NULL without one */
     tui_lay_fn lay;
+    bool (*compact)(tui_component_t *c); /* tui_set_transcript_compact */
     size_t base;             /* tui_frame_base */
     struct mount *mounting;  /* the component being drawn: a hold keeps its node unsettled */
     unsigned mount_pass;
@@ -469,6 +470,7 @@ typedef struct mount {
     bool moving;      /* its node is being replaced */
     bool described;   /* the node is the component's own description */
     int stable;       /* rows of its block that can no longer change, as last drawn */
+    tui_node_t *run;  /* natively: the column of the compact run this block heads (a reference), NULL: none */
 } mount_t;
 
 static const char MOUNT_SLOT;
@@ -479,6 +481,7 @@ static void mount_free(void *ud) {
     mount_t *m = ud;
     if (m->moving) return;
     m->comp->node = NULL;
+    if (m->run) tui_node_unref(m->run);
     strvec_free(&m->rows);
     free(m);
 }
@@ -561,6 +564,8 @@ static bool mount_describe(mount_t *m) {
     return true;
 }
 
+typedef VEC(tui_node_t *) nodes_t;
+
 /* `region`'s nodes from `at` on are those of `comps` */
 static void mount_place(tui_node_t *region, size_t at, tui_component_t *const *comps, size_t n) {
     for (size_t i = 0; i < n; i++) {
@@ -582,6 +587,57 @@ static void mount_stamp(tui_t *t, tui_component_t *const *comps, size_t n, bool 
     }
 }
 
+static bool in_run(const tui_t *t, size_t i) {
+    const tui_container_t *f = t->flow;
+    return t->native && t->compact && t->compact(f->children.v[i]) &&
+           ((i > 0 && t->compact(f->children.v[i - 1])) || (i + 1 < f->children.n && t->compact(f->children.v[i + 1])));
+}
+
+/* The nodes that stand for the transcript in the main region: its blocks', a run of compact ones in the column its first
+ * block keeps. A settled column whose run grew is replaced: the terminal then follows the new member instead of getting
+ * the whole run again on each of its changes. */
+static void mount_runs(tui_t *t, nodes_t *out) {
+    const tui_container_t *f = t->flow;
+    for (size_t i = 0; i < f->children.n;) {
+        mount_t *m = mount_of(f->children.v[i]->node);
+        size_t n = 0;
+        while (i + n < f->children.n && in_run(t, i + n)) n++;
+        if (m->run && (!n || (tui_node_settled(m->run) && tui_node_count(m->run) != n))) {
+            tui_node_unref(m->run);
+            m->run = NULL;
+        }
+        if (!n) {
+            tui_node_t *node = f->children.v[i++]->node, *parent = tui_node_parent(node);
+            if (parent && parent != tui_surface_region(t->surface, TUI_REGION_MAIN)) { /* its run is over */
+                tui_node_ref(node);
+                tui_node_remove(parent, node);
+            }
+            vec_push(out, node);
+            continue;
+        }
+        if (!m->run) {
+            m->run = tui_node_new("col");
+            tui_node_set_str(m->run, "role", "omp.compact");
+            tui_node_set_str(m->run, "gap", "none");
+        }
+        mount_place(m->run, 0, f->children.v + i, n);
+        while (tui_node_count(m->run) > n) tui_node_remove(m->run, tui_node_at(m->run, n));
+        vec_push(out, m->run);
+        i += n;
+    }
+}
+
+/* a run is final once all of its blocks are */
+static void settle_runs(tui_t *t) {
+    for (size_t i = 0; t->flow && i < t->flow->children.n; i++) {
+        const mount_t *m = mount_of(t->flow->children.v[i]->node);
+        if (!m->run || tui_node_settled(m->run)) continue;
+        bool final = true;
+        for (size_t k = 0; k < tui_node_count(m->run) && final; k++) final = tui_node_settled(tui_node_at(m->run, k));
+        if (final) tui_node_settle(m->run);
+    }
+}
+
 /* The main and dock regions follow the component tree: the root's children up to the transcript, whose own children
  * stand for it, then the dock. Without a transcript everything is main. */
 static void mount_sync(tui_t *t) {
@@ -594,14 +650,31 @@ static void mount_sync(tui_t *t) {
     mount_stamp(t, root, at, false);
     if (flow) mount_stamp(t, flow->children.v, flow->children.n, true);
     mount_stamp(t, root + after, n - after, false);
+    nodes_t blocks = {0};
+    if (flow) mount_runs(t, &blocks);
     for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
         tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
-        for (size_t i = tui_node_count(region); i-- > 0;)
-            if (mount_of(tui_node_at(region, i))->pass != t->mount_pass) tui_node_remove(region, tui_node_at(region, i));
+        for (size_t i = tui_node_count(region); i-- > 0;) {
+            tui_node_t *node = tui_node_at(region, i);
+            const mount_t *m = mount_of(node);
+            /* a run's column has no mount: its first block's says whether it still stands */
+            if (!m && tui_node_count(node)) m = mount_of(tui_node_at(node, 0));
+            if (!m || m->pass != t->mount_pass || (mount_of(node) != m && m->run != node)) tui_node_remove(region, node);
+        }
     }
     tui_node_t *main_ = tui_surface_region(t->surface, TUI_REGION_MAIN);
     mount_place(main_, 0, root, at);
-    if (flow) mount_place(main_, at, flow->children.v, flow->children.n);
+    for (size_t i = 0; i < blocks.n; i++) {
+        tui_node_t *node = blocks.v[i];
+        if (tui_node_at(main_, at + i) != node) {
+            if (!mount_of(node) || tui_node_parent(node)) tui_node_ref(node); /* it moves, or its first block keeps the column too */
+            tui_node_insert(main_, at + i, node);
+        }
+        const mount_t *m = mount_of(node);
+        bool hidden = m && (m->comp->hidden || m->blank);
+        if (m && tui_node_hidden(node) != hidden) tui_node_set(node, "hidden", hidden ? json_bool(true) : NULL);
+    }
+    vec_free(&blocks);
     mount_place(tui_surface_region(t->surface, TUI_REGION_DOCK), 0, root + after, n - after);
     tui_surface_focus(t->surface, t->focus ? t->focus->node : NULL);
 }
@@ -802,9 +875,14 @@ static void native_sync(tui_t *t) {
     for (int r = TUI_REGION_MAIN; r <= TUI_REGION_DOCK; r++) {
         const tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
         int width = tui_host_cols(t->host, r == TUI_REGION_MAIN ? TUI_PLACE_MAIN : TUI_PLACE_DOCK);
-        for (size_t i = 0; i < tui_node_count(region); i++)
-            native_mount(t, mount_of(tui_node_at(region, i))->comp, width);
+        for (size_t i = 0; i < tui_node_count(region); i++) {
+            const mount_t *m = mount_of(tui_node_at(region, i));
+            if (m && !m->flow) native_mount(t, m->comp, width);
+        }
+        for (size_t i = 0; r == TUI_REGION_MAIN && t->flow && i < t->flow->children.n; i++)
+            if (t->flow->children.v[i]->node) native_mount(t, t->flow->children.v[i], width);
     }
+    settle_runs(t);
     for (size_t i = 0; i < t->overlays.n; i++) {
         const overlay_t *o = &t->overlays.v[i];
         bool page = json_get(tui_node_props(o->node), "page") != NULL;
@@ -815,6 +893,12 @@ static void native_sync(tui_t *t) {
 
 /* the other renderer takes over: nodes and what is kept of their rows start afresh */
 static void surface_remount(tui_t *t) {
+    for (size_t i = 0; t->flow && i < t->flow->children.n; i++) {
+        const tui_component_t *c = t->flow->children.v[i];
+        mount_t *m = c->node ? mount_of(c->node) : NULL;
+        tui_node_t *run = m ? m->run : NULL;
+        if (run) m->run = NULL, tui_node_unref(run); /* with it go the nodes of its blocks once the region lets go */
+    }
     tui_node_clear(tui_surface_region(t->surface, TUI_REGION_MAIN));
     tui_node_clear(tui_surface_region(t->surface, TUI_REGION_DOCK));
     for (size_t i = 0; i < t->overlays.n; i++) {
@@ -830,6 +914,8 @@ void tui_set_transcript(tui_t *t, tui_container_t *c, tui_lay_fn lay) {
     t->flow = c;
     t->lay = lay;
 }
+
+void tui_set_transcript_compact(tui_t *t, bool (*compact)(tui_component_t *c)) { t->compact = compact; }
 
 /* ---------- overlays ---------- */
 
