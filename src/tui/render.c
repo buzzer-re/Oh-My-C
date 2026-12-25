@@ -26,9 +26,15 @@ void tui_component_init(tui_component_t *c, const tui_component_vt *vt) {
     c->vt = vt;
 }
 
+static void component_rows(tui_component_t *c, int width, strvec_t *out) {
+    if (c && !c->hidden && c->vt && c->vt->render) c->vt->render(c, width < 1 ? 1 : width, out);
+}
+
+static bool described_rows(tui_component_t *c, int width, strvec_t *out);
+
 void tui_component_render(tui_component_t *c, int width, strvec_t *out) {
-    if (!c || c->hidden || !c->vt || !c->vt->render) return;
-    c->vt->render(c, width < 1 ? 1 : width, out);
+    if (c && c->describe && !c->hidden && described_rows(c, MAX(1, width), out)) return;
+    component_rows(c, width, out);
 }
 
 bool tui_component_handle_key(tui_component_t *c, const tui_key_t *k) {
@@ -172,6 +178,7 @@ struct tui {
     tui_host_t *host;        /* tui_set_host, NULL: always cells */
     bool native;             /* a Tern terminal draws the surface; nothing below about cells applies */
     int64_t host_due;        /* mono ms the host is needed again; 0: when something changes */
+    int tick_timer;          /* the next frame an animated painter asked for; 0: none */
     int reflow_timer;        /* the width changed and settled blocks wait for it to stay; 0: none */
     bool handed_page;        /* tui_handoff() closed a page's alternate screen */
     bool stopped_self;       /* tui_suspend()'s own SIGCONT is still to be read */
@@ -460,6 +467,7 @@ typedef struct mount {
     bool blank;       /* natively: nothing shows in its rows, the node is hidden */
     bool kept;        /* natively: `rows` are those of `width` */
     bool moving;      /* its node is being replaced */
+    bool described;   /* the node is the component's own description */
 } mount_t;
 
 static const char MOUNT_SLOT;
@@ -499,7 +507,7 @@ static void mount_paint(tui_node_t *n, int width, strvec_t *out, void *ud) {
         for (size_t i = 0; i < m->rows.n; i++) strvec_push(out, m->rows.v[i]);
         return;
     }
-    tui_component_render(m->comp, width, out);
+    component_rows(m->comp, width, out);
     if (m->comp->version && m->width == width) m->version = m->comp->version(m->comp, width);
 }
 
@@ -513,6 +521,43 @@ static tui_node_t *mount_node(tui_t *t, tui_component_t *c) {
         tui_node_set_slot(c->node, &MOUNT_SLOT, m, mount_free);
     }
     return c->node;
+}
+
+/* `node` takes the place of the component's node */
+static void mount_replace(mount_t *m, tui_node_t *node) {
+    tui_node_t *old = m->comp->node, *parent = tui_node_parent(old);
+    m->moving = true;
+    tui_node_set_slot(node, &MOUNT_SLOT, m, mount_free);
+    m->comp->node = node;
+    if (parent) {
+        size_t at = 0;
+        while (tui_node_at(parent, at) != old) at++;
+        tui_node_insert(parent, at, node);
+        tui_node_remove(parent, old);
+    } else {
+        tui_node_unref(old);
+    }
+    m->moving = false;
+}
+
+/* the component's own description is on its node; false: it has none now, and its node takes rows */
+static bool mount_describe(mount_t *m) {
+    tui_component_t *c = m->comp;
+    tui_node_t *fresh = c->describe ? c->describe(c) : NULL;
+    if (!fresh) {
+        if (m->described) {
+            mount_replace(m, tui_node_canvas(&(tui_canvas_t){.paint = mount_paint, .ud = m}));
+            m->described = m->blank = m->kept = false;
+            m->width = -1;
+            m->version = 0;
+        }
+        return false;
+    }
+    m->blank = tui_node_hidden(fresh);
+    if (m->described && strcmp(tui_node_kind(c->node), tui_node_kind(fresh)) == 0) tui_node_patch(c->node, fresh);
+    else mount_replace(m, fresh);
+    m->described = true;
+    return true;
 }
 
 /* `region`'s nodes from `at` on are those of `comps` */
@@ -566,15 +611,19 @@ static void mount_refresh(tui_component_t *c, int width) {
     mount_t *m = mount_of(c->node);
     if (c->hidden) return;
     width = MAX(1, width);
+    uint64_t v = c->version ? c->version(c, width) : 0;
+    if (v && v == m->version && (m->described || m->width == width)) return;
+    if (mount_describe(m)) {
+        m->version = c->version ? c->version(c, width) : 0;
+        return;
+    }
     if (c->version) {
-        uint64_t v = c->version(c, width);
-        if (v && v == m->version && m->width == width) return;
         m->width = width;
         tui_node_touch(c->node);
         return;
     }
     strvec_t rows = {0};
-    tui_component_render(c, width, &rows);
+    component_rows(c, width, &rows);
     bool same = m->width == width && m->rows.n == rows.n;
     for (size_t i = 0; same && i < rows.n; i++) same = strcmp(m->rows.v[i], rows.v[i]) == 0;
     m->width = width;
@@ -584,6 +633,26 @@ static void mount_refresh(tui_component_t *c, int width) {
         tui_node_touch(c->node);
     }
     strvec_free(&old);
+}
+
+/* the rows of a component that is drawn inside another one from its description; false when it has none */
+static bool described_rows(tui_component_t *c, int width, strvec_t *out) {
+    static tui_paint_env_t *plain; /* for components without a TUI */
+    const tui_block_t *b;
+    tui_node_t *own = NULL;
+    if (c->tui) {
+        mount_node(c->tui, c);
+        mount_refresh(c, width);
+        if (!mount_of(c->node)->described) return false;
+        b = tui_paint_node(c->tui->paint, c->node, width, -1);
+    } else {
+        if (!(own = c->describe(c))) return false;
+        if (!plain) plain = tui_paint_env_new();
+        b = tui_paint_node(plain, own, width, -1);
+    }
+    for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);
+    if (own) tui_node_unref(own);
+    return true;
 }
 
 /* the rows of a mounted component; they start at frame row `base` */
@@ -597,6 +666,18 @@ static const strvec_t *mount_rows(tui_t *t, tui_component_t *c, int width, size_
     t->base = 0;
     t->mounting = NULL;
     return &b->rows;
+}
+
+static void tick_render(void *ud) {
+    tui_t *t = ud;
+    t->tick_timer = 0;
+    tui_request_render(t);
+}
+
+/* painters of the frame just drawn read the clock: it is drawn again on the next tick */
+static void tick_schedule(tui_t *t) {
+    int tick = tui_paint_env_tick(t->paint);
+    if (tick && !t->tick_timer) t->tick_timer = tui_add_timer(t, tui_spinner_tick_delay(tick), false, tick_render, t);
 }
 
 /* appends every row of the main and dock regions */
@@ -617,7 +698,7 @@ static void draw_regions(tui_t *t, int width, strvec_t *out) {
             const strvec_t *rows = mount_rows(t, m->comp, width, out->n);
             for (size_t r = 0; r < rows->n; r++) strvec_push(out, rows->v[r]);
         }
-        if (!m->held && out->n > from) tui_node_settle(node);
+        if (!m->held && out->n > from) tui_node_settle(m->comp->node); /* a description may have replaced `node` */
     }
     if (t->flow) tui_mark_dock(t, out->n);
     for (size_t i = 0; i < tui_node_count(dock); i++) {
@@ -634,7 +715,7 @@ static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out) {
     strvec_t drawn = {0};
     m->held = false;
     t->mounting = m;
-    tui_component_render(m->comp, width, &drawn);
+    component_rows(m->comp, width, &drawn);
     if (m->flow) {
         t->lay(t->flow, NULL, NULL, out);
         t->lay(t->flow, m->comp, &drawn, out);
@@ -646,17 +727,26 @@ static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out) {
     return tsp_rows_clean(out, width);
 }
 
-/* the component's node becomes the `col` that takes image nodes */
-static void mount_to_col(mount_t *m) {
-    tui_node_t *old = m->comp->node, *parent = tui_node_parent(old), *col = tui_node_new("col");
-    size_t at = 0;
-    while (tui_node_at(parent, at) != old) at++;
-    m->moving = true;
-    tui_node_set_slot(col, &MOUNT_SLOT, m, mount_free);
-    m->comp->node = col;
-    tui_node_insert(parent, at, col);
-    tui_node_remove(parent, old);
-    m->moving = false;
+/* the same for a component that describes itself; false: it does not now */
+static bool native_describe(tui_t *t, tui_component_t *c, int width) {
+    static const strvec_t NO_ROWS;
+    mount_t *m = mount_of(c->node);
+    uint64_t v = c->version ? c->version(c, width) : 0;
+    if (!m->described || !v || v != m->version) {
+        if (!mount_describe(m)) return false;
+        m->version = c->version ? c->version(c, width) : 0;
+    }
+    if (m->flow && !tui_node_settled(c->node)) { /* `lay` tells whether it may still change */
+        strvec_t none = {0};
+        m->held = false;
+        t->mounting = m;
+        t->lay(t->flow, NULL, NULL, &none);
+        t->lay(t->flow, c, &NO_ROWS, &none);
+        t->mounting = NULL;
+        strvec_free(&none);
+        if (!m->held) tui_node_settle(c->node);
+    }
+    return true;
 }
 
 /* brings a mounted component's node up to date at `width`. A transcript block settles once it is final; what stands above
@@ -665,7 +755,9 @@ static void native_mount(tui_t *t, tui_component_t *c, int width) {
     mount_t *m = mount_of(c->node);
     bool transcript = m->flow, settled = tui_node_settled(c->node), stale = m->width != width;
     uint64_t v = !c->hidden && c->version ? c->version(c, width) : 0;
-    if (c->hidden || (settled && stale && t->reflow_timer)) {
+    if (!c->hidden && c->describe && native_describe(t, c, width)) {
+        /* it is what the terminal gets */
+    } else if (c->hidden || (settled && stale && t->reflow_timer)) {
         /* nothing to describe, or not at this width yet */
     } else if (!v || v != m->version || stale || (transcript && !settled)) {
         strvec_t rows = {0};
@@ -682,7 +774,7 @@ static void native_mount(tui_t *t, tui_component_t *c, int width) {
             m->kept = true;
             m->width = width;
             if (!tui_node_canvas_of(c->node) || tsp_rows_have_images(&rows)) {
-                if (tui_node_canvas_of(c->node)) mount_to_col(m);
+                if (tui_node_canvas_of(c->node)) mount_replace(m, tui_node_new("col"));
                 tsp_rows_describe(c->node, &m->rows, width);
             } else {
                 tui_node_set_int(c->node, "cols", width);
@@ -1758,6 +1850,7 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     t->fs.shown.n = 0;
     for (size_t i = 0; i < t->fs.prompts.n; i++) vec_push(&t->fs.shown, t->fs.prompts.v[i]);
     if (t->overlays.n) composite_overlays(t, &screen, width, height);
+    tick_schedule(t);
     cursor_pos_t cp = extract_cursor(&screen, height);
     normalize_lines(&screen, width);
     /* the logical frame, kept for the exit transcript (markers stripped) */
@@ -2022,12 +2115,14 @@ static void do_render(tui_t *t) {
     tui_paint_env_set_now(t->paint, now_ms());
     tui_paint_env_set_motion(t->paint, !tui_motion_effects_enabled(), tui_spinner_interval());
     mount_sync(t);
+    tui_paint_env_set_focus(t->paint, tui_surface_focused(t->surface));
     if (!t->root->base.hidden) draw_regions(t, width, &lines);
     if (t->fs.on && !t->alt) {
         fs_paint(t, &lines, width, height);
         return;
     }
     if (t->overlays.n) composite_overlays(t, &lines, width, height);
+    tick_schedule(t);
     bool borrowed = t->resize_alt && !t->alt;
     if ((t->alt || borrowed) && (int)lines.n > height) { /* the alternate screen shows the frame's last screenful */
         size_t drop = lines.n - (size_t)height;

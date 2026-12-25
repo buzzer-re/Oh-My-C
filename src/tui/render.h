@@ -63,6 +63,11 @@ struct tui_component {
     /* Optional: a number for the rows it keeps for `width`, 0 when it has to render them again. A mounted component is
      * not rendered while the number stays the same; one without it is rendered every frame. */
     uint64_t (*version)(tui_component_t *c, int width);
+    /* Optional: the component as a node (an owned reference) instead of rows. Both renderers draw it: the terminal with the
+     * painter of its role or kind (paint.h), Tern itself. Called again whenever `version` does not hold (the number then
+     * stands for the description, at any width) and folded into the node it has (tui_node_patch). NULL: not described now,
+     * the rows of `render` stand. Handlers may use the component: its node goes with it. */
+    tui_node_t *(*describe)(tui_component_t *c);
 };
 
 void tui_component_init(tui_component_t *c, const tui_component_vt *vt);

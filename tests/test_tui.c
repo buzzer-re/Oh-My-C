@@ -1718,6 +1718,85 @@ static void test_renderer_ledger(void) {
     close(pfd[1]);
 }
 
+/* a component that describes itself is drawn by its painter, keeps its node while the kind stays, and may go back to rows */
+typedef struct {
+    tui_component_t base;
+    const char *text, *kind; /* text NULL: rows */
+    uint64_t seq;
+    int calls;
+} selfdesc_t;
+
+static void selfdesc_render(tui_component_t *c, int width, strvec_t *out) { strvec_push(out, "as rows"); }
+static uint64_t selfdesc_version(tui_component_t *c, int width) { return ((selfdesc_t *)c)->seq; }
+static tui_node_t *selfdesc_describe(tui_component_t *c) {
+    selfdesc_t *s = (selfdesc_t *)c;
+    s->calls++;
+    if (!s->text) return NULL;
+    tui_node_t *n = tui_node_new(s->kind);
+    if (strcmp(s->kind, "col") == 0) {
+        tui_node_t *line = tui_node_new("text");
+        tui_node_set_str(line, "text", s->text);
+        tui_node_add(n, line);
+    } else {
+        tui_node_set_str(n, "text", s->text);
+    }
+    return n;
+}
+
+static bool drew(tui_t *t, const char *want) {
+    tui_render_now(t);
+    const strvec_t *l = tui_prev_lines(t);
+    for (size_t i = 0; i < l->n; i++)
+        if (strstr(l->v[i], want)) return true;
+    return false;
+}
+
+static void test_describe(void) {
+    static const tui_component_vt VT = {"selfdesc", selfdesc_render, NULL, NULL, NULL};
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    vt_t v;
+    tui_t *t = ledger_tui(pfd[1], &v);
+    selfdesc_t *s = xcalloc(1, sizeof *s);
+    tui_component_init(&s->base, &VT);
+    s->base.version = selfdesc_version;
+    s->base.describe = selfdesc_describe;
+    s->text = "first";
+    s->kind = "text";
+    s->seq = 1;
+    tui_container_add(tui_root(t), &s->base);
+    CHECK(drew(t, "first"));
+    const tui_node_t *node = s->base.node;
+    int calls = s->calls;
+    CHECK(drew(t, "first") && s->calls == calls); /* its number holds */
+    s->text = "second", s->seq = 2;
+    CHECK(drew(t, "second") && s->base.node == node);
+    s->kind = "col", s->seq = 3;
+    CHECK(drew(t, "second") && s->base.node != node && strcmp(tui_node_kind(s->base.node), "col") == 0);
+    s->text = NULL, s->seq = 4;
+    CHECK(drew(t, "as rows") && tui_node_canvas_of(s->base.node));
+    s->text = "third", s->seq = 5;
+    CHECK(drew(t, "third"));
+    s->base.hidden = true;
+    CHECK(!drew(t, "third"));
+    s->base.hidden = false;
+    CHECK(drew(t, "third"));
+    /* inside a component that draws it as part of its own rows, and without a TUI at all */
+    strvec_t rows = {0};
+    tui_component_render(&s->base, 20, &rows);
+    s->base.tui = NULL;
+    tui_component_render(&s->base, 20, &rows);
+    s->base.tui = t;
+    CHECK(rows.n == 2 && strstr(rows.v[0], "third") && strcmp(rows.v[0], rows.v[1]) == 0);
+    strvec_free(&rows);
+    tui_free(t);
+    strvec_free(&v.scrollback);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    close(pfd[1]);
+}
+
 /* A seeded model session (streaming replies whose held rows re-lay out and settle, settled blocks above changing
  * height or rows, the dock growing and shrinking and held or not): whatever changes, every row of the last frame that
  * scrollback did not already hold in an older form reaches the terminal exactly once. */
@@ -3519,6 +3598,7 @@ int main(void) {
     test_renderer_viewport();
     test_renderer_keep_dock();
     test_renderer_ledger();
+    test_describe();
     test_renderer_ledger_model();
     test_renderer_release_dock();
     test_renderer_hold_dock();

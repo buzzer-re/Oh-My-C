@@ -49,6 +49,13 @@ is a port of omp's `packages/tui/src/node.ts` and `term/`.
   a painter for the kind `picker:<look>`. Nothing mounts these kinds yet: components move from canvas to them one by one.
   `math`, `media`, `attachment`, `effort`, `shell` and `el` have no terminal painter, in omp neither; painting one aborts.
 
+A component may describe itself as a node instead of drawing rows (`tui_component_t.describe`). Both renderers use the same
+description: a Tern terminal gets the node as it is, any other terminal draws it with the painter of its role or kind
+(`paint.h`). `version` then numbers the description. A component that returns no node keeps its `render` rows, so blocks are
+converted one by one; a converted component has no second implementation in `render`. Painters that read the clock are drawn
+again on the next tick by the renderer; such components need no timer. Tool cards split into presenters and looks
+(`ui/tools/tc_view.h`), like omp's `ui/tools` and `ui/styles/tools`.
+
 ### Differential renderer
 
 `tui_run()` owns the loop. Each frame:
