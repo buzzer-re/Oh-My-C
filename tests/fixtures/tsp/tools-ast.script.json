@@ -1,0 +1,194 @@
+[
+{
+"wait": {
+"any": [
+{
+"node": {
+"k": "editor"
+}
+},
+{
+"text": "\u2570\u2500"
+}
+],
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"keys": "seq:[[\"bash\",{\"command\":\"mkdir -p src/deep; printf 'function foo(a) {\\\\n  return foo(a + 1);\\\\n}\\\\nfoo(2);\\\\n' > src/deep/b.js; printf 'foo(9);\\\\n' > src/c.js; printf 'foo(1);\\\\n' > one.js\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "setup"
+},
+{
+"keys": "seq:[[\"ast_grep\",{\"pat\":\"foo($A)\",\"path\":\"src\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "ast-grep"
+},
+{
+"keys": "seq:[[\"ast_grep\",{\"pat\":\"foo($A)\",\"path\":\"one.js\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "ast-grep-one"
+},
+{
+"keys": "seq:[[\"ast_grep\",{\"pat\":\"nope($A)\",\"path\":\"src\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "ast-grep-none"
+},
+{
+"keys": "seq:[[\"ast_edit\",{\"ops\":[{\"pat\":\"nope($A)\",\"out\":\"bar($A)\"}],\"paths\":[\"src\"]}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "ast-edit-none"
+},
+{
+"keys": "seq:[[\"ast_edit\",{\"ops\":[{\"pat\":\"foo($A)\",\"out\":\"bar($A)\"}],\"paths\":[\"missing-dir\"]}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "ast-edit-fail"
+},
+{
+"keys": "seq:[[\"ast_edit\",{\"ops\":[{\"pat\":\"foo($A)\",\"out\":\"bar($A)\"}],\"paths\":[\"src\"]}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"snapshot": "ast-edit"
+},
+{
+"key": "ctrl+c"
+},
+{
+"sleep": 0.3
+},
+{
+"key": "ctrl+c"
+},
+{
+"wait": {
+"exit": true
+},
+"timeout": 20
+}
+]

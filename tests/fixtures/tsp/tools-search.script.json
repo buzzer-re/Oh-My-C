@@ -1,0 +1,309 @@
+[
+{
+"wait": {
+"any": [
+{
+"node": {
+"k": "editor"
+}
+},
+{
+"text": "\u2570\u2500"
+}
+],
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"keys": "seq:[[\"bash\",{\"command\":\"mkdir -p src/deep many; printf 'int alpha(void) {\\\\n\\\\treturn 1;\\\\n}\\\\nint beta;\\\\n// x\\\\n// y\\\\n// z\\\\nint alpha2 = 3;\\\\n' > src/a.c; printf 'function foo(a) {\\\\n  return foo(a + 1);\\\\n}\\\\nfoo(2);\\\\n' > src/deep/b.js; printf 'foo(9);\\\\n' > src/c.js; for i in 1 2 3 4 5 6 7 8; do echo \\\"let v$i = $i;\\\" > many/f$i.ts; done\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "setup"
+},
+{
+"keys": "seq:[[\"grep\",{\"pattern\":\"alpha\\\\d*|foo\\\\(\",\"path\":\"src\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "grep"
+},
+{
+"keys": "seq:[[\"grep\",{\"pattern\":\"alpha\",\"path\":\"src/a.c\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "grep-one"
+},
+{
+"keys": "seq:[[\"grep\",{\"pattern\":\"let v[0-9]\",\"path\":\"many\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "grep-many"
+},
+{
+"keys": "seq:[[\"grep\",{\"pattern\":\"zzz_nothing\",\"path\":\"src\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "grep-none"
+},
+{
+"keys": "seq:[[\"grep\",{\"pattern\":\"x\",\"path\":\"missing-dir\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "grep-fail"
+},
+{
+"keys": "seq:[[\"grep\",{\"pattern\":\"ALPHA\",\"path\":\"src/a.c;src/c.js\",\"case\":false}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "grep-args"
+},
+{
+"keys": "seq:[[\"glob\",{\"path\":\"src/**/*.{c,js}\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "glob"
+},
+{
+"keys": "seq:[[\"glob\",{\"path\":\"many/*.ts\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "glob-many"
+},
+{
+"keys": "seq:[[\"glob\",{\"path\":\"src/*.[zq]\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "glob-none"
+},
+{
+"keys": "seq:[[\"glob\",{\"path\":\"many/*.ts\",\"limit\":3}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "glob-limit"
+},
+{
+"keys": "seq:[[\"glob\",{\"path\":\"missing-dir/*.c\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "glob-fail"
+},
+{
+"key": "ctrl+c"
+},
+{
+"sleep": 0.3
+},
+{
+"key": "ctrl+c"
+},
+{
+"wait": {
+"exit": true
+},
+"timeout": 20
+}
+]

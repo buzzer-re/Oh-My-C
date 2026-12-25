@@ -356,7 +356,7 @@ static tui_node_t *change_diff(const change_t *f, bool growing) {
     tui_node_t *n = tui_node_new("diff");
     tui_node_set(n, "text", json_str_own(pt_sanitize(f->diff.s)));
     tui_node_set(n, "path", json_str_own(pt_sanitize(f->path)));
-    if (growing) tui_node_set_bool(n, "stream", true);
+    tui_node_set_bool(n, "stream", growing);
     return n;
 }
 
