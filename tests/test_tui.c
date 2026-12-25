@@ -1241,6 +1241,177 @@ static void test_editor(void) {
 
 /* ---------- select list ---------- */
 
+/* ---------- the prompt as a Tern terminal's field ---------- */
+
+static bool field_on_event(tui_node_t *n, const tui_event_t *ev, void *ud) { return tui_editor_field_event(ud, ev); }
+
+/* what ui/composer describes, reduced to the field */
+static tui_node_t *field_describe(tui_component_t *c) {
+    tui_editor_t *ed = (tui_editor_t *)c;
+    tui_node_t *col = tui_node_new("col"), *field = tui_node_new("editor");
+    char *text = tui_editor_get_text(ed);
+    tui_node_set_key(field, "input");
+    tui_node_set_str(field, "text", text);
+    int64_t caret = 0;
+    size_t at = tui_editor_caret(ed);
+    for (size_t i = 0; i < at; i++) caret += ((unsigned char)text[i] & 0xC0) != 0x80 ? (unsigned char)text[i] >= 0xF0 ? 2 : 1 : 0;
+    tui_node_set_int(field, "cursor", caret);
+    free(text);
+    tui_node_add(col, field);
+    tui_node_set_handlers(col, &(tui_handlers_t){.on_event = field_on_event, .ud = ed});
+    return col;
+}
+static tui_node_t *field_node(tui_component_t *c) { return tui_node_count(c->node) ? tui_node_at(c->node, 0) : NULL; }
+
+static tui_editor_t *field_new(void) {
+    tui_editor_t *ed = tui_editor_new();
+    ed->base.describe = field_describe;
+    ed->base.focus_node = field_node;
+    ed->base.node = field_describe(&ed->base);
+    return ed;
+}
+static void field_free(tui_editor_t *ed) {
+    tui_node_unref(ed->base.node);
+    ed->base.node = NULL;
+    tui_component_destroy(&ed->base);
+}
+
+static int64_t units(const char *s) {
+    int64_t n = 0;
+    for (; *s; s++)
+        if (((unsigned char)*s & 0xC0) != 0x80) n += (unsigned char)*s >= 0xF0 ? 2 : 1;
+    return n;
+}
+/* an edit as Tern sends it: UTF-16 offsets into the text it shows; `cursor` -1: behind the insertion */
+static bool tern_edit(tui_editor_t *ed, int64_t from, int64_t to, const char *text, int64_t cursor) {
+    char *now = tui_editor_get_text(ed);
+    tui_event_t ev = {.type = TUI_EV_EDIT, .from = from, .to = to, .text = text, .text_len = strlen(text),
+                      .cursor = cursor < 0 ? from + units(text) : cursor, .len = units(now)};
+    free(now);
+    return tui_editor_field_event(ed, &ev);
+}
+#define FIELD_IS(ed, want, at)                                                      \
+    do {                                                                            \
+        char *text_ = tui_editor_get_text(ed);                                      \
+        CHECK_STR(text_, want);                                                     \
+        CHECK(tui_editor_caret(ed) == (size_t)(at));                                \
+        CHECK(json_get_int(tui_node_props(field_node(&(ed)->base)), "cursor", -1) >= 0); \
+        free(text_);                                                                \
+    } while (0)
+
+static size_t field_hidden(void *ud, const char *text) { return *text == '!' ? 1 : 0; }
+static char *g_field_sent;
+static void field_submit(tui_editor_t *ed, const char *text, void *ud) {
+    free(g_field_sent);
+    g_field_sent = xstrdup(text);
+}
+
+static void test_editor_field(void) {
+    tui_editor_t *ed = field_new();
+    /* offsets are UTF-16: an emoji is two units, a combining mark one of its own */
+    CHECK(tern_edit(ed, 0, 0, "a\xf0\x9f\x98\x80" "e\xcc\x81z", -1));
+    FIELD_IS(ed, "a\xf0\x9f\x98\x80" "e\xcc\x81z", 9);
+    CHECK(tern_edit(ed, 5, 6, "Z", -1));
+    FIELD_IS(ed, "a\xf0\x9f\x98\x80" "e\xcc\x81Z", 9);
+    CHECK(tern_edit(ed, 2, 2, "", 2)); /* half a surrogate pair rounds down */
+    FIELD_IS(ed, "a\xf0\x9f\x98\x80" "e\xcc\x81Z", 1);
+    CHECK(tern_edit(ed, 1, 5, "", -1));
+    FIELD_IS(ed, "aZ", 1);
+    /* an edit made on another text is refused, whatever it says */
+    CHECK(!tui_editor_field_event(ed, &(tui_event_t){.type = TUI_EV_EDIT, .from = 0, .to = 1, .text = "", .len = 7}));
+    FIELD_IS(ed, "aZ", 1);
+    /* line breaks arrive as one, control characters not at all, the caret behind what is left */
+    CHECK(tern_edit(ed, 1, 1, "1\r\n2\r3\x07\n", -1));
+    FIELD_IS(ed, "a1\n2\n3\nZ", 7);
+    CHECK(tern_edit(ed, 0, 8, "x\ny", 1)); /* a caret inside the insertion */
+    FIELD_IS(ed, "x\ny", 1);
+    tui_editor_field_event(ed, &(tui_event_t){.type = TUI_EV_UNDO});
+    FIELD_IS(ed, "a1\n2\n3\nZ", 7);
+
+    /* raw keys take whole characters, and select: what follows takes the selection's place */
+    tui_editor_clear(ed);
+    feed(ed, "say e\xcc\x81\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x9a\x80");
+    feed(ed, "\x7f");
+    FIELD_IS(ed, "say e\xcc\x81", 7);
+    feed(ed, "\x7f");
+    FIELD_IS(ed, "say ", 4);
+    feed(ed, "it\x1b[1;2D\x1b[1;2D"); /* shift+left twice */
+    FIELD_IS(ed, "say it", 4);
+    feed(ed, "x");
+    FIELD_IS(ed, "say x", 5);
+    feed(ed, "\x1b[1;2H"); /* shift+home */
+    feed(ed, "\x17");      /* a kill takes the selection, too */
+    FIELD_IS(ed, "", 0);
+    feed(ed, "\x19\x19");
+    FIELD_IS(ed, "say xsay x", 10);
+    feed(ed, "\x1b[1;2H\t"); /* Tab leaves a selection alone */
+    FIELD_IS(ed, "say xsay x", 0);
+    tui_editor_insert_atom(ed, "@1", "one", NULL);
+    FIELD_IS(ed, "@1 ", 3);
+
+    /* an atom moves, goes and comes back as one */
+    CHECK(tern_edit(ed, 3, 3, "ab", -1));
+    CHECK(tern_edit(ed, 5, 5, "", 1));
+    FIELD_IS(ed, "@1 ab", 0); /* from the right: to its left edge */
+    CHECK(tern_edit(ed, 0, 0, "", 1));
+    FIELD_IS(ed, "@1 ab", 2);
+    CHECK(tern_edit(ed, 1, 1, "z", -1)); /* nothing is typed into it */
+    FIELD_IS(ed, "@1z ab", 3);
+    CHECK(tern_edit(ed, 1, 4, "", -1)); /* deleting into it deletes all of it */
+    FIELD_IS(ed, "ab", 0);
+    tui_editor_field_event(ed, &(tui_event_t){.type = TUI_EV_UNDO});
+    char *sent = tui_editor_get_expanded_text(ed);
+    CHECK_STR(sent, "onez ab");
+    free(sent);
+    tui_editor_clear(ed);
+    tui_editor_insert_atom(ed, "#1", "first", NULL);
+    tui_editor_insert_atom(ed, "#12", "twelfth", NULL);
+    tui_editor_atoms_t atoms = {0};
+    char *text = tui_editor_get_text(ed);
+    tui_editor_atoms(ed, text, &atoms);
+    CHECK(atoms.n == 2 && atoms.v[0].to == 2 && atoms.v[1].from == 3 && atoms.v[1].to == 6 && !strcmp(atoms.v[1].atom->content, "twelfth"));
+    vec_free(&atoms);
+    free(text);
+
+    /* a hidden sigil: the caret stays behind it, deleting into it takes all of it, replacing everything replaces it */
+    tui_editor_clear(ed);
+    ed->hidden_fn = field_hidden;
+    feed(ed, "!ls\x1b[H");
+    FIELD_IS(ed, "!ls", 1);
+    CHECK(tern_edit(ed, 0, 0, "", 0));
+    FIELD_IS(ed, "!ls", 1);
+    feed(ed, "\x7f");
+    FIELD_IS(ed, "ls", 0);
+    ed->hidden_fn = NULL;
+
+    /* a word typed is one step to undo, a caret move ends it */
+    tui_editor_clear(ed);
+    feed(ed, "on");
+    CHECK(tern_edit(ed, 2, 2, "", 0));
+    feed(ed, "ab");
+    FIELD_IS(ed, "abon", 2);
+    feed(ed, "\x1f");
+    FIELD_IS(ed, "on", 0);
+    feed(ed, "\x1f");
+    FIELD_IS(ed, "", 0);
+
+    /* a send carries its own text; the draft it overtook can be recalled, and the same text keeps its atoms */
+    tui_editor_set_on_submit(ed, field_submit, NULL);
+    feed(ed, "half");
+    tui_editor_field_event(ed, &(tui_event_t){.type = TUI_EV_SEND, .text = "half done", .text_len = 9});
+    CHECK_STR(g_field_sent, "half done");
+    FIELD_IS(ed, "", 0);
+    feed(ed, "\x1b[A\x1b[A");
+    FIELD_IS(ed, "half", 4);
+    tui_editor_clear(ed);
+    tui_editor_insert_atom(ed, "@1", "one", NULL);
+    tui_editor_field_event(ed, &(tui_event_t){.type = TUI_EV_SEND, .text = "@1 ", .text_len = 3});
+    CHECK_STR(g_field_sent, "one");
+    free(g_field_sent);
+    g_field_sent = NULL;
+    field_free(ed);
+}
+
 static void test_select(void) {
     tui_select_list_t *l = tui_select_list_new(3);
     tui_select_list_add(l, "apple", NULL, "fruit");
@@ -3592,6 +3763,7 @@ int main(void) {
     test_golden();
     test_editor();
     test_editor_chip_label_completion();
+    test_editor_field();
     test_select();
     test_fuzzy_select();
     test_renderer();
