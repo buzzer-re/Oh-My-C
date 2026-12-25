@@ -1977,7 +1977,7 @@ fi
 # the fake Tern (mock_tern.py) rejects what Tern rejects and holds the document Tern would hold
 check "mock tern" "mock tern ok"  timeout 60 python3 -I "$ROOT/tests/e2e/mock_tern_check.py"
 # omc drawn natively in it (native_tui.py: one process per case)
-CHECK_TIMEOUT=280 check "native tern" "native ok"  python3 -I "$ROOT/tests/e2e/native_tui.py" "$B" "$T/agent/models.yml" "$T/native"
+CHECK_TIMEOUT=280 check "native tern" "native ok"  env MOCK_LOG="$T/req.jsonl" python3 -I "$ROOT/tests/e2e/native_tui.py" "$B" "$T/agent/models.yml" "$T/native"
 # and beside omp: the same surface, regions, order of blocks and settling (tests/fixtures/tsp/session.omp.outline.txt)
 CHECK_TIMEOUT=280 check "native outline" "outlines: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" TSPD_DIR="$T/tspd" \
     bash "$ROOT/tests/parity/tsp_diff.sh" outline
