@@ -7,7 +7,7 @@
  * new session. A count/duration budget bounds it, and `--while` / `--until` commands (run in the session cwd
  * with `loop.conditionTimeoutMs`) gate each iteration by exit status. Esc pauses the loop (aborting a running
  * turn); the next prompt resumes it; `/loop` again disables it. The mode segment of the status line shows
- * the state (statusline.c). */
+ * the state (ui/status/segments.c). */
 #include "modes/interactive.h"
 
 #include "config/settings.h"
@@ -60,7 +60,7 @@ static void abort_condition(void) {
 }
 
 /* #syncLoopModeStatus (a duration budget's "left" is recomputed whenever the status line renders; while a duration
- * budget runs the bar's clock repaints it each second, also idle: statusline.c sync_clock, omp eaa8c7a7ef) */
+ * budget runs the bar's clock repaints it each second, also idle: status_clock_sync, omp eaa8c7a7ef) */
 static void sync_status(ui_t *u) {
     u->loop = g.st.enabled ? &g.st : NULL;
     tui_request_render(u->tui);

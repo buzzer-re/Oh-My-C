@@ -1,0 +1,12 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 2}, "timeout": 60},
+ {"keys": "/rename Fix the parser"},
+ {"wait": {"idle": 0.4}},
+ {"key": "enter"},
+ {"wait": {"idle": 3}, "timeout": 40},
+ {"snapshot": "named"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

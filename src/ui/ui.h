@@ -491,12 +491,12 @@ void ui_unfocus(ui_t *u, const char *status);              /* back to main; `sta
 void ui_left_tap(ui_t *u);                                 /* ← on an empty composer (double tap gesture) */
 void ui_agents_init(ui_t *u);                              /* registry listener: badge / HUD / hub / focus refresh */
 void ui_agents_shutdown(ui_t *u);
-size_t ui_background_job_count(ui_t *u);                   /* statusline.c: running jobs outside the subagent badge */
+size_t ui_background_job_count(ui_t *u);                   /* ui/status/facts.c: running jobs outside the subagent badge */
 
 /* pause.c - `/pause` (overlays/pause-screen.ts runPauseScreen): engage the agent pause gate and hold the
  * fullscreen pause screen until a resume key; then "Resumed after <d> — agents are running again." */
 void ui_pause_run(ui_t *u);
-/* statusline.c: the `stream` segment's `● REC` badge while /record runs */
+/* ui/status/facts.c: the `stream` segment's `● REC` badge while /record runs */
 void ui_status_set_recording(bool on);
 void ui_status_set_awaiting_answer(ui_t *u, bool awaiting); /* the `pi` segment's spinner becomes a question mark */
 bool ui_pause_active(void);

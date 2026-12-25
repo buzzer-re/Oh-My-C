@@ -28,14 +28,21 @@ static int turn_period(void) {
 
 static void render_cb(void *ud) { tui_request_render(((ui_t *)ud)->tui); }
 
+static void turn_tick(void *ud);
+
 /* The brand's spinner and timer in cells move only when they are drawn again; a Tern terminal runs its own clocks. */
 static void turn_timer_sync(ui_t *u) {
     bool needs = g_turn.started && !tui_native_rendering();
-    if (needs && !g_turn.timer) g_turn.timer = tui_add_clock_timer(u->tui, turn_period, render_cb, u);
+    if (needs && !g_turn.timer) g_turn.timer = tui_add_clock_timer(u->tui, turn_period, turn_tick, u);
     else if (!needs && g_turn.timer) {
         tui_remove_timer(u->tui, g_turn.timer);
         g_turn.timer = 0;
     }
+}
+
+static void turn_tick(void *ud) {
+    turn_timer_sync(ud); /* started while another program had the terminal, it ends once Tern draws again */
+    render_cb(ud);
 }
 
 void ui_chrome_turn(ui_t *u, bool active) {
@@ -151,8 +158,9 @@ static bool tree_position(const session_t *s, session_tree_pos_t *out) {
     return memo.ok;
 }
 
-/* the session's token counts, summed again only when its messages changed */
-static void token_usage(app_t *a, status_facts_t *f) {
+/* The session's token counts as the terminal's bar has always shown them: of the messages the agent holds. Summed again only when
+ * those changed. */
+static void message_tokens(app_t *a, status_facts_t *f) {
     static struct {
         const agent_t *agent;
         size_t n;
@@ -172,6 +180,49 @@ static void token_usage(app_t *a, status_facts_t *f) {
     }
     f->usage.input = memo.input, f->usage.output = memo.output;
     f->usage.cache_read = memo.cache_read, f->usage.cache_write = memo.cache_write;
+}
+
+/* The same as omp counts them (SessionManager.getUsageStatistics): of everything the session recorded, requests beside the
+ * conversation and finished `task` calls included. Entries are only ever added, so each is read once. */
+static void session_tokens(const session_t *s, status_facts_t *f) {
+    static struct {
+        const session_t *s;
+        char *id;
+        size_t n;
+        double input, output, cache_read, cache_write;
+    } memo;
+    if (!s) return;
+    session_lock(s);
+    size_t n = json_len(s->entries);
+    if (memo.s != s || memo.n > n || !str_eq(memo.id, session_id(s))) {
+        free(memo.id);
+        memset(&memo, 0, sizeof memo);
+        memo.s = s;
+        memo.id = xstrdup(session_id(s));
+    }
+    for (; memo.n < n; memo.n++) {
+        const json_t *e = json_at(s->entries, memo.n), *m = json_get_obj(e, "message"), *u = NULL;
+        const char *type = json_get_str(e, "type"), *role = json_get_str(m, "role");
+        if (str_eq(type, "model_usage")) u = json_get_obj(e, "usage");
+        else if (str_eq(type, "message") && str_eq(role, "assistant")) u = json_get_obj(m, "usage");
+        else if (str_eq(type, "message") && str_eq(role, "toolResult") && str_eq(json_get_str(m, "toolName"), "task"))
+            u = json_get_obj(json_get_obj(m, "details"), "usage");
+        memo.input += json_get_num(u, "input", 0), memo.output += json_get_num(u, "output", 0);
+        memo.cache_read += json_get_num(u, "cacheRead", 0), memo.cache_write += json_get_num(u, "cacheWrite", 0);
+    }
+    session_unlock(s);
+    f->usage.input = memo.input, f->usage.output = memo.output;
+    f->usage.cache_read = memo.cache_read, f->usage.cache_write = memo.cache_write;
+}
+
+/* what requests beside the conversation (a prediction, a title) cost that the next turn will charge to the session */
+static double uncharged_cost(app_t *a) {
+    double sum = 0;
+    json_t *e;
+    pthread_mutex_lock(&a->mu);
+    json_arr_foreach(a->side_usage, i, e) sum += json_get_num(e, "cost", 0);
+    pthread_mutex_unlock(&a->mu);
+    return sum;
 }
 
 /* isUsingSubscription: the provider's stored credential is a plan's login */
@@ -205,6 +256,7 @@ static void checkout_facts(const app_t *a, const status_settings_t *s, status_fa
 
 void status_facts(ui_t *u, const status_settings_t *s, status_facts_t *f) {
     app_t *a = ui_view_app(u);
+    bool native = tui_native_rendering();
     *f = (status_facts_t){
         .model = a->model,
         .effort = a->thinking,
@@ -212,7 +264,7 @@ void status_facts(ui_t *u, const status_settings_t *s, status_facts_t *f) {
         .auto_resolved = a->auto_resolved,
         .advisor = !a->advisor_enabled ? STATUS_ADVISOR_NONE : a->advisor ? STATUS_ADVISOR_RUNNING : STATUS_ADVISOR_IDLE,
         .focused_agent = u->focus_id,
-        .usage.cost = a->total_cost,
+        .usage.cost = a->total_cost + (native ? uncharged_cost(a) : 0), /* the terminal's bar follows the charges */
         .usage.subagent_cost = a->subagent_cost,
         .subscription = uses_subscription(a->model),
         .speculation = cmp_speculation(a),
@@ -254,7 +306,8 @@ void status_facts(ui_t *u, const status_settings_t *s, status_facts_t *f) {
     static const char *const COUNTED[] = {"token_in", "token_out", "token_total", "cache_read", "cache_write"};
     for (size_t i = 0; i < ARRAY_LEN(COUNTED); i++)
         if (status_shows(s, COUNTED[i])) {
-            token_usage(a, f);
+            if (native) session_tokens(a->session, f);
+            else message_tokens(a, f);
             break;
         }
     if (status_shows(s, "cache_hit") && a->session) {

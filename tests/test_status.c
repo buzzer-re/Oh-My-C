@@ -7,7 +7,7 @@
 #include "core/proc.h"
 #include "session/session.h"
 #include "tui/symbols.h"
-#include "ui/ui.h"
+#include "ui/status/status.h"
 
 #include <unistd.h>
 
@@ -34,7 +34,7 @@ static ui_t *make_ui(const char *cwd) {
     a->agent = agent_new();
     a->session = session_in_memory(cwd);
     a->cwd = xstrdup(cwd);
-    a->auto_resolved = -1;
+    a->auto_resolved = a->effort_ceiling = -1;
     a->env = xcalloc(1, sizeof *a->env);
     pthread_mutex_init(&a->tier_mu, NULL);
     g_model = (ai_model_t){.provider = "mock", .id = "mock-1", .name = "Mock One", .context_window = 100000, .reasoning = true};
@@ -313,6 +313,303 @@ static void test_terminal(const char *repo, bool record) {
     free(want);
 }
 
+/* ---------- what a Tern terminal gets ---------- */
+
+static void describe(const tui_node_t *n, int depth, sb_t *b) {
+    char *props = json_dump(tui_node_props(n), 0);
+    sb_appendf(b, "%*s%s:%s %s\n", depth * 2, "", tui_node_kind(n), tui_node_key(n) ? tui_node_key(n) : "", props);
+    free(props);
+    for (size_t i = 0; i < tui_node_count(n); i++) describe(tui_node_at(n, i), depth + 1, b);
+}
+
+/* takes `n` */
+static void node_is(const char *what, tui_node_t *n, const char *want) {
+    sb_t b = SB_INIT;
+    if (n) describe(n, 0, &b);
+    CHECK(!strcmp(sb_cstr(&b), want), "%s\n  want %s  got  %s", what, want, sb_cstr(&b));
+    sb_free(&b);
+    if (n) tui_node_unref(n);
+}
+
+static void prop_is(const char *what, const tui_node_t *n, const char *prop, const char *want) {
+    const json_t *v = n ? json_get(tui_node_props(n), prop) : NULL;
+    char *got = v ? json_dump(v, 0) : xstrdup("(none)");
+    CHECK(!strcmp(got, want), "%s: %s is %s, not %s", what, prop, got, want);
+    free(got);
+}
+
+static status_facts_t some_facts(void) {
+    static const strvec_t none;
+    return (status_facts_t){.model = &g_model, .effort = EFFORT_HIGH, .auto_resolved = -1, .cwd = "/w", .now = 1766690000000, .hooks = &none,
+                            .context = {.tokens = 25000, .window = 100000, .percent = 25}, .auto_compact = true, .threshold = 80,
+                            .speculate_at = 70};
+}
+
+static void test_meter(void) {
+    status_facts_t f = some_facts();
+    node_is("a meter", composer_context_meter(&f),
+            "meter:context {\"role\":\"omp.composer.context\",\"style\":\"bar\",\"actions\":{\"click\":\"status.context\"},"
+            "\"title\":\"Context 25% used\\n25K of 100K tokens\\nAuto-compact at 80%\",\"thresholds\":{\"warn\":0.5,\"bad\":0.9},\"value\":0.25,"
+            "\"label\":\"25%\",\"total\":\"100K\",\"marks\":[{\"at\":0.7,\"icon\":\"context.speculation\",\"title\":\"Compaction summary starts at "
+            "70%\"},{\"at\":0.8,\"icon\":\"context.compaction\",\"title\":\"Auto-compact at 80%\"}]}\n");
+
+    /* a large window reaches a level by tokens before it does by percent */
+    f.context.window = 1000000, f.context.compactions = 2, f.context.percent = 2.5;
+    tui_node_t *n = composer_context_meter(&f);
+    prop_is("a large window", n, "thresholds", "{\"warn\":0.15,\"bad\":0.5}");
+    prop_is("compacted twice", n, "total", "[{\"t\":\"1M\"},{\"t\":\" \xc3\x97" "2\",\"s\":\"dim\"}]");
+    prop_is("compacted twice", n, "title", "\"Context 3% used\\n25K of 1M tokens\\nCompacted 2 times\\nAuto-compact at 80%\"");
+    tui_node_unref(n);
+
+    f = some_facts();
+    f.context.percent = 75, f.speculation = STATUS_SPECULATION_RUNNING;
+    n = composer_context_meter(&f);
+    prop_is("past the summary's start", n, "parts", "[{\"value\":0.7},{\"value\":0.050000000000000044,\"token\":\"accent\"}]");
+    prop_is("a summary being written", n, "title",
+            "\"Context 75% used\\n25K of 100K tokens\\nAuto-compact at 80%\\nCompaction summary in progress\"");
+    CHECK(str_eq(json_get_str(json_at(json_get(tui_node_props(n), "marks"), 0), "tone"), "accent"), "its mark is lit");
+    tui_node_unref(n);
+
+    /* a compaction queued for the next send: marked at its target, what it cuts hatched, also past the summary's start */
+    status_pending_t pending = {"handoff", "model-switch", 20000};
+    f.pending = &pending;
+    n = composer_context_meter(&f);
+    prop_is("a queued compaction", n, "parts", "[{\"value\":0.2},{\"value\":0.55,\"hatch\":true}]");
+    char *mark = json_dump(json_at(json_get(tui_node_props(n), "marks"), 2), 0);
+    CHECK(str_eq(mark, "{\"at\":0.2,\"icon\":\"context.shrink\",\"title\":\"Handoff to <20k tokens on send (model switch)\",\"tone\":\"accent\"}"),
+          "its mark: %s", mark);
+    free(mark);
+    tui_node_unref(n);
+    pending = (status_pending_t){NULL, "cold-resume", -1};
+    n = composer_context_meter(&f);
+    mark = json_dump(json_at(json_get(tui_node_props(n), "marks"), 2), 0);
+    CHECK(str_eq(mark, "{\"at\":0.75,\"icon\":\"context.shrink\",\"title\":\"Compaction on send (cold resume)\",\"tone\":\"accent\"}"),
+          "without a target it ends the fill: %s", mark);
+    free(mark);
+    tui_node_unref(n);
+
+    f = some_facts();
+    f.auto_compact = false, f.context.percent = 140;
+    n = composer_context_meter(&f);
+    prop_is("over the window", n, "value", "1");
+    prop_is("over the window", n, "label", "\"140%\"");
+    prop_is("no auto-compaction", n, "marks", "(none)");
+    tui_node_unref(n);
+
+    f.context.window = 0, f.context.percent = -1, f.threshold = f.speculate_at = -1, f.auto_compact = true;
+    node_is("no window known", composer_context_meter(&f),
+            "meter:context {\"role\":\"omp.composer.context\",\"style\":\"bar\",\"actions\":{\"click\":\"status.context\"},"
+            "\"title\":\"Context usage unknown\\nNo context window\",\"thresholds\":{\"warn\":0.5,\"bad\":0.9}}\n");
+}
+
+static composer_slots_t slots(const status_facts_t *f, double rate) {
+    status_settings_t set;
+    status_settings(&set);
+    strvec_t levels = {0};
+    strvec_push(&levels, "off"), strvec_push(&levels, "high");
+    composer_slots_t s = {0};
+    composer_facts_describe(f, &set, &levels, rate, &s);
+    strvec_free(&levels);
+    status_settings_free(&set);
+    return s;
+}
+
+static void slots_free(composer_slots_t *s) {
+    tui_node_t *all[] = {s->context, s->model, s->effort, s->rate, s->extras, s->usage};
+    for (size_t i = 0; i < ARRAY_LEN(all); i++)
+        if (all[i]) tui_node_unref(all[i]);
+    json_free(s->host_chips);
+    *s = (composer_slots_t){0};
+}
+
+static tui_node_t *take(tui_node_t **slot) {
+    tui_node_t *n = *slot;
+    *slot = NULL;
+    return n;
+}
+
+#define EFFORT_NODE "\"level\":\"high\",\"levels\":[\"off\",\"high\"]"
+
+static void test_chips(void) {
+    status_facts_t f = some_facts();
+    set("statusLine.preset", NULL);
+    composer_slots_t s = slots(&f, -1);
+    node_is("the model chip", take(&s.model),
+            "row:model {\"role\":\"omp.composer.model\",\"align\":\"center\",\"gap\":\"xs\",\"title\":\"Switch model  Alt+P\",\"actions\":{\"click\":\"status.model\"}}\n"
+            "  effort:effort {\"role\":\"omp.composer.model.effort\"," EFFORT_NODE ",\"title\":\"Thinking effort: high  \xe2\x87\xa7\xe2\x87\xa5\","
+            "\"actions\":{\"click\":\"thinking.cycle\"}}\n"
+            "  text:name {\"spans\":[{\"t\":\"Mock One\",\"s\":\"statusLineModel\"}],\"wrap\":\"none\"}\n"
+            "  icon:chev {\"name\":\"chev\"}\n");
+    CHECK(!s.effort && !s.rate, "the level is in the model's chip, and no rate was asked for");
+    node_is("no cost yet", take(&s.usage),
+            "text:usage {\"role\":\"omp.composer.usage\",\"text\":\"\",\"wrap\":\"none\",\"actions\":{\"click\":\"status.cost\"}}\n");
+    node_is("nothing to tell", take(&s.extras), "status:extras {\"role\":\"omp.composer.extras\",\"transparent\":true,\"grow\":1}\n");
+    char *chips = json_dump(s.host_chips, 0);
+    CHECK(str_eq(chips, "[\"place\",\"git\",\"pull\"]"), "host chips %s", chips);
+    free(chips);
+    slots_free(&s);
+
+    /* the level in a chip of its own; what else the model's name says; faint while a subagent is viewed */
+    set("statusLine.compactThinkingLevel", "false");
+    f.auto_thinking = true, f.focused_agent = "Scout", f.session_name = "Fix", f.fast_tier = "ultrafast", f.advisor = STATUS_ADVISOR_IDLE;
+    f.slow_label = "low priority";
+    s = slots(&f, 41.26);
+    prop_is("a slowed model", s.model, "tone", "\"warning\"");
+    CHECK(tui_node_count(s.model) == 3 && str_eq(tui_node_key(tui_node_at(s.model, 0)), "icon"), "the model's own icon");
+    sb_t spans = SB_INIT;
+    sb_appendf(&spans, "[{\"t\":\"Mock One\",\"s\":\"accent dim\"},{\"t\":\" %s\",\"s\":\"dim dim\"},{\"t\":\" %s\",\"s\":\"accent dim\"},"
+               "{\"t\":\"%slow priority\",\"s\":\"warning dim\"}]", tui_sym("icon.advisorClosed"), tui_sym("cmd.rocket"), tui_sym("sep.dot"));
+    prop_is("the name", tui_node_at(s.model, 1), "spans", sb_cstr(&spans));
+    sb_free(&spans);
+    node_is("the effort chip", take(&s.effort),
+            "row:effort {\"role\":\"omp.composer.effort\",\"align\":\"center\",\"gap\":\"xs\",\"title\":\"Thinking effort: auto  \xe2\x87\xa7\xe2\x87\xa5\","
+            "\"actions\":{\"click\":\"thinking.cycle\"}}\n"
+            "  effort:glyph {\"level\":\"auto\",\"levels\":[\"off\",\"high\"]}\n"
+            "  text:level {\"text\":\"auto\",\"wrap\":\"none\"}\n");
+    node_is("the rate", take(&s.rate),
+            "rate:rate {\"role\":\"omp.composer.rate\",\"value\":41.3,\"unit\":\"tok/s\",\"title\":\"Generation rate\"}\n");
+    slots_free(&s);
+    f = some_facts();
+    f.effort = EFFORT_PERSISTENT;
+    s = slots(&f, -1);
+    CHECK(s.effort && tui_node_count(s.effort) == 1, "the persistent level is its glyph alone");
+    slots_free(&s);
+    set("statusLine.compactThinkingLevel", NULL);
+
+    /* a model without thinking, and the provider's logo */
+    ai_model_t plain = g_model;
+    plain.reasoning = false, plain.provider = "llama.cpp";
+    f.model = &plain;
+    s = slots(&f, -1);
+    CHECK(!s.effort && str_eq(json_get_str(tui_node_props(tui_node_at(s.model, 0)), "name"), "model"), "no level to show");
+    slots_free(&s);
+    set("composer.providerIcon", "true");
+    s = slots(&f, -1);
+    CHECK(tui_node_count(s.model) == 3 && str_eq(tui_node_key(tui_node_at(s.model, 0)), "provider") &&
+              str_eq(json_get_str(tui_node_props(tui_node_at(s.model, 0)), "name"), "provider:llama-cpp"), "the provider's logo");
+    slots_free(&s);
+    plain.provider = "mock";
+    s = slots(&f, -1);
+    CHECK(tui_node_count(s.model) == 2, "a provider without a logo: neither icon");
+    slots_free(&s);
+    set("composer.providerIcon", NULL);
+}
+
+static void test_cost(void) {
+    status_facts_t f = some_facts();
+    f.usage.cost = 1.5, f.usage.subagent_cost = 0.25;
+    composer_slots_t s = slots(&f, -1);
+    prop_is("own and subagents", s.usage, "text", "\"$1.25 (+0.25)\"");
+    prop_is("own and subagents", s.usage, "spend", "{\"paid\":1.5,\"subscription\":0}");
+    prop_is("own and subagents", s.usage, "title", "\"Session cost $1.25 (+0.25)\"");
+    slots_free(&s);
+    f.subscription = true, f.forked = true, f.fork_own = 1, f.fork_subagents = 0.25;
+    s = slots(&f, -1);
+    prop_is("a fork on a plan", s.usage, "text", "\"S0.25 [S1.25]\"");
+    prop_is("a fork on a plan", s.usage, "spend", "{\"paid\":0,\"subscription\":0.25}");
+    slots_free(&s);
+    f.forked = false, f.usage.cost = f.usage.subagent_cost = 0;
+    s = slots(&f, -1);
+    char *want = xasprintf("\"%s\"", tui_sym("icon.subscription"));
+    prop_is("a plan, nothing spent", s.usage, "text", want);
+    free(want);
+    slots_free(&s);
+    set("composer.bar", "[\"path\"]");
+    f.usage.cost = 1;
+    s = slots(&f, -1);
+    prop_is("a bar without the cost", s.usage, "text", "\"\"");
+    char *chips = json_dump(s.host_chips, 0);
+    CHECK(str_eq(chips, "[\"place\"]"), "host chips %s", chips);
+    free(chips);
+    slots_free(&s);
+    set("composer.bar", NULL);
+}
+
+static void test_bar(void) {
+    status_facts_t f = some_facts();
+    strvec_t hooks = {0};
+    strvec_push(&hooks, " two\n words "), strvec_push(&hooks, "\x1b[31m\x1b[0m"), strvec_push(&hooks, "more");
+    f.hooks = &hooks;
+    f.git.branch = xstrdup("main"), f.git.known = true, f.git.unstaged = 1, f.git.untracked = 3;
+    f.plan = true, f.recording = true;
+    composer_slots_t s = slots(&f, -1);
+    /* the mode outlasts the rest as the bar narrows; omc has no git screen, so the branch is no control */
+    node_is("the default bar", take(&s.extras),
+            "status:extras {\"role\":\"omp.composer.extras\",\"transparent\":true,\"grow\":1}\n"
+            "  seg:mode {\"role\":\"omp.composer.fact\",\"priority\":7,\"icon\":\"plan\",\"spans\":[{\"t\":\"Plan\",\"s\":\"accent\"}]}\n"
+            "  seg:git {\"role\":\"omp.composer.fact\",\"priority\":5,\"icon\":\"branch\",\"tone\":\"warning\",\"spans\":[{\"t\":\"main\",\"s\":\"statusLineGitDirty\"},"
+            "{\"t\":\" *1\",\"s\":\"statusLineDirty\"},{\"t\":\" ?3\",\"s\":\"statusLineUntracked\"}]}\n"
+            "  seg:stream {\"role\":\"omp.composer.fact\",\"priority\":2,\"icon\":\"live\",\"tone\":\"error\",\"spans\":[{\"t\":\"REC\",\"s\":\"thinkingHigh\"}]}\n"
+            "  seg:hook-0 {\"role\":\"omp.composer.fact\",\"priority\":0,\"spans\":[{\"t\":\"two words\"}]}\n"
+            "  seg:hook-2 {\"role\":\"omp.composer.fact\",\"priority\":0,\"spans\":[{\"t\":\"more\"}]}\n");
+    slots_free(&s);
+
+    /* the setting's order; a running clock is Tern's own: it is described the same as it goes on */
+    set("composer.bar", "[\"time_spent\",\"status\",\"tree\",\"cache\",\"nonsense\",7]");
+    setenv("TZ", "UTC", 1), tzset();
+    f.has_tree = true, f.tree = (session_tree_pos_t){2, 3, 1};
+    f.has_cache = true;
+    f.cache = (cache_status_t){.expires_at = f.now + 600000, .ttl_ms = 3600000, .cached_tokens = 9000, .next_tokens = 12000};
+    f.turn_started = 77, f.active_ms = 5000;
+    s = slots(&f, -1);
+    f.active_ms = 9000;
+    composer_slots_t later = slots(&f, -1);
+    sb_t a = SB_INIT, b = SB_INIT;
+    describe(s.extras, 0, &a), describe(later.extras, 0, &b);
+    CHECK(!strcmp(a.s, b.s), "a running clock is described anew:\n%s%s", a.s, b.s);
+    sb_free(&a), sb_free(&b);
+    slots_free(&later);
+    char *want = xasprintf(
+        "status:extras {\"role\":\"omp.composer.extras\",\"transparent\":true,\"grow\":1}\n"
+        "  seg:time_spent {\"role\":\"omp.composer.fact\",\"priority\":6,\"icon\":\"time\",\"spans\":[]}\n"
+        "    elapsed:timer {\"age\":5000,\"format\":\"short\"}\n"
+        "  seg:status {\"role\":\"omp.composer.fact\",\"priority\":5,\"spans\":[{\"t\":\"two words\",\"s\":\"accent\"},{\"t\":\"%s\",\"s\":\"dim\"},"
+        "{\"t\":\"more\",\"s\":\"accent\"}]}\n"
+        "  seg:tree {\"role\":\"omp.composer.fact\",\"title\":\"Session tree: branch 2 of 3, 1 turn ahead\\nOpen /tree to move between branches\","
+        "\"actions\":{\"click\":\"status.tree\"},\"priority\":4,\"icon\":\"tree\",\"spans\":[{\"t\":\"2/3 \xc2\xb7 1 ahead\",\"s\":\"accent\"}]}\n"
+        "  seg:cache {\"role\":\"omp.composer.cache\",\"side\":\"right\",\"aria\":\"Cached until 7:23 PM\","
+        "\"title\":\"Cached until 7:23 PM\\nNext message reads ~9K from cache\",\"hovercard\":{\"k\":\"col\",\"p\":{\"role\":\"omp.composer.cache.card\"},"
+        "\"c\":[{\"k\":\"text\",\"p\":{\"text\":\"Cached until 7:23 PM\"}},{\"k\":\"text\",\"p\":{\"spans\":[{\"t\":\"Next message reads ~9K from cache\","
+        "\"s\":\"muted\"}]}}]},\"actions\":{\"click\":\"status.cache\"},\"priority\":3,\"spans\":[{\"t\":\"%s\"}]}\n",
+        tui_sym("sep.dot"), tui_sym("icon.cacheWarm"));
+    node_is("a bar of one's own", take(&s.extras), want);
+    free(want);
+    slots_free(&s);
+    f.turn_started = 0, f.cache.cold = true, f.cache.reason = "expired", f.cache.reason_at = f.now - 60000;
+    s = slots(&f, -1);
+    prop_is("a stopped clock", tui_node_at(tui_node_at(s.extras, 0), 0), "stopped", "9000");
+    tui_node_t *cache = tui_node_at(s.extras, 3);
+    prop_is("a cold cache", cache, "title", "\"Not cached \xe2\x80\x94 expired\\nNext message re-sends ~12K\"");
+    prop_is("a cold cache", cache, "tone", "\"warning\"");
+    slots_free(&s);
+    set("composer.bar", NULL);
+    free(f.git.branch);
+    strvec_free(&hooks);
+}
+
+/* the slots of a session, and what their clicks do */
+static void test_session(void) {
+    app_t *a = g_u->app;
+    set("statusLine.preset", NULL);
+    composer_slots_t s = {0};
+    composer_facts(g_u, &s);
+    CHECK(s.context && s.model && s.extras && s.usage && s.host_chips, "every slot that always shows");
+    slots_free(&s);
+
+    a->auto_thinking = false, a->thinking = EFFORT_HIGH;
+    CHECK(composer_bar_action(g_u, "thinking.set", "low"), "thinking.set");
+    tui_run_once(g_u->tui, 0);
+    CHECK(a->thinking == EFFORT_LOW, "the picked level: %d", (int)a->thinking);
+    composer_bar_action(g_u, "thinking.set", "enormous");
+    tui_run_once(g_u->tui, 0);
+    CHECK(a->thinking == EFFORT_LOW, "a level the model lacks changes nothing");
+    CHECK(composer_bar_action(g_u, "thinking.cycle", NULL), "thinking.cycle");
+    tui_run_once(g_u->tui, 0);
+    CHECK(a->thinking == EFFORT_MEDIUM, "the next level: %d", (int)a->thinking);
+    CHECK(!composer_bar_action(g_u, "status.git", NULL) && !composer_bar_action(g_u, "dictation.toggle", NULL) &&
+              !composer_bar_action(g_u, "submit", NULL) && !composer_bar_action(g_u, NULL, NULL), "acts of others");
+}
+
 int main(int argc, char **argv) {
     char *dir = fs_mktempdir("omc-status");
     char *home = path_join(dir, "home"), *tmp = path_join(dir, "tmp"), *repo = path_join(tmp, "some/quite/long/way/down/to/the/repo");
@@ -335,6 +632,11 @@ int main(int argc, char **argv) {
                   "$g add b && echo e >new && echo done"))
         test_terminal(repo, argc > 1 && !strcmp(argv[1], "record"));
     else printf("the terminal's rows are not compared (no git)\n");
+    test_meter();
+    test_chips();
+    test_cost();
+    test_bar();
+    test_session();
     fs_rm_rf(dir);
     free(dir), free(home), free(tmp), free(repo);
     sb_free(&g_rows);
