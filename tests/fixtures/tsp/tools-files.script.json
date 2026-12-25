@@ -1,0 +1,240 @@
+[
+{
+"wait": {
+"any": [
+{
+"node": {
+"k": "editor"
+}
+},
+{
+"text": "╰─"
+}
+],
+"idle": 1.5
+},
+"timeout": 60
+},
+{
+"keys": "seq:[[\"read\",{\"path\":\"notes.txt\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "read-one"
+},
+{
+"keys": "seq:[[\"bash\",{\"command\":\"echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== | base64 -d > dot.png; mkdir -p sub; printf 'a\\\\nb\\\\n' > sub/a.txt\"}],[\"read\",{\"path\":\"notes.txt:1-1\"}],[\"read\",{\"path\":\"notes.txt:3-3\"}],[\"read\",{\"path\":\"sub/a.txt\"}],[\"read\",{\"path\":\"nope.txt\"}],[\"read\",{\"path\":\"dot.png\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "read-group"
+},
+{
+"keys": "seq:[[\"read\",{\"path\":\"nope.txt\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "read-fail"
+},
+{
+"keys": "seq:[[\"write\",{\"path\":\"new.py\",\"content\":\"def f():\\n\\treturn 1\\n\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "write"
+},
+{
+"keys": "seq:[[\"write\",{\"path\":\"run.sh\",\"content\":\"#!/bin/sh\\necho hi\\n\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "write-exec"
+},
+{
+"keys": "seq:[[\"write\",{\"path\":\"sub\",\"content\":\"x\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "write-fail"
+},
+{
+"keys": "seq:[[\"edit\",{\"input\":\"\\u0040\\u0040:open notes.txt\\n\\u0040\\u0040:find\\ntwo\\n\\u0040\\u0040:rep\\nTWO\\n\\u0040\\u0040:open sub/a.txt\\n\\u0040\\u0040:find\\nb\\n\\u0040\\u0040:rep\\nB\\nC\\n\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "edit-two"
+},
+{
+"keys": "seq:[[\"edit\",{\"input\":\"\\u0040\\u0040:open notes.txt\\n\\u0040\\u0040:find\\nzzz\\n\\u0040\\u0040:rep\\nTWO\\n\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "edit-fail"
+},
+{
+"keys": "seq:[[\"edit\",{\"input\":\"\\u0040\\u0040:open notes.txt\\n\\u0040\\u0040:find\\none\\n\\u0040\\u0040:rep\\nONE\\n\"}]]"
+},
+{
+"wait": {
+"idle": 0.4
+}
+},
+{
+"key": "enter"
+},
+{
+"wait": {
+"no_node": {
+"status": "running"
+},
+"idle": 2.5
+},
+"timeout": 60
+},
+{
+"snapshot": "edit-one"
+},
+{
+"key": "ctrl+c"
+},
+{
+"sleep": 0.3
+},
+{
+"key": "ctrl+c"
+},
+{
+"wait": {
+"exit": true
+},
+"timeout": 20
+}
+]

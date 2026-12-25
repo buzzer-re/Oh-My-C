@@ -16,7 +16,8 @@
 
 /* What a presenter fills in; everything is optional and owned by the view. */
 typedef struct {
-    json_t *head;        /* ToolHead, as wire props: title, target, targetKind, lang, command, href, meta, badges, note, exit */
+    json_t *head;        /* ToolHead, as wire props: title, target, targetKind, lang, command, href, meta, badges, note, exit;
+                          * and `intent`, for a call whose arguments give none */
     json_t *label;       /* header text without a structured head */
     VEC(tui_node_t *) body;
     const char *tone;    /* static; NULL: from the status */
@@ -66,7 +67,7 @@ tui_node_t *tc_describe_bang(const tc_bang_t *b);
 /* A run of consecutive reads as one block (ReadGroupBlock). Calls with a `concise` summary are activity rows of their own,
  * keyed `c<id>`, the others one group keyed `full`. */
 tui_node_t *tc_describe_reads(const tc_call_t *calls, size_t n);
-json_t *tc_read_peek(const json_t *content); /* the picture a read returned, as a hover card; NULL when it returned none */
+json_t *tc_read_peek(const json_t *content, const json_t *details); /* the picture a read returned, as a hover card; NULL: none */
 /* the node's rows outside a TUI, at the paint clock `now` in a terminal of `term_rows` (0: unknown); consumes `n` */
 void tc_node_rows(tui_node_t *n, int64_t now, int term_rows, int width, strvec_t *out);
 /* what tc_describe() takes for a call: an unknown tool's is the generic card's; NULL: not converted yet */

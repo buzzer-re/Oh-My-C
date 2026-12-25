@@ -2147,6 +2147,17 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
     return 0;
 }
 
+/* the file behind a shown image: its card links to it and previews it */
+static json_t *image_details(const char *abs) {
+    json_t *d = json_obj(), *meta = json_obj(), *src = json_obj();
+    json_set_str(src, "type", "path");
+    json_set_str(src, "value", abs);
+    json_set(meta, "source", src);
+    json_set(d, "meta", meta);
+    json_set_str(d, "mediaPath", abs);
+    return d;
+}
+
 /* Images are recognized by their magic bytes, never the extension (omp parseImageMetadata), and enter the
  * model context through the shared pipeline: size cap, full decode check, resize/re-encode for the model
  * (images.noAutoResize off), "Read image file [mime] (displayed as ...)" note. Text-only models get metadata.
@@ -2174,6 +2185,7 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
                           hint);
         free(hint);
         free(fb), free(dims), free(ch);
+        out->details = image_details(abs);
         return true;
     }
     if (size > (int64_t)IMG_MAX_INPUT_BYTES) {
@@ -2216,6 +2228,7 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
     } else {
         tool_result_text(out, l.text_note);
         tool_result_image(out, l.data, l.mime);
+        out->details = image_details(abs);
         img_loaded_free(&l);
     }
     free(selected);

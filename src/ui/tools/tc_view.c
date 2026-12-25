@@ -214,7 +214,9 @@ static json_t *tool_props(tc_view_t *v, const tc_call_t *c, const tc_presenter_t
     if (v->expired) json_set_bool(props, "expired", true);
     if (v->tools) json_set(props, "tools", v->tools), v->tools = NULL;
     char *intent = call_intent(c->args);
-    if (intent) json_set(props, "intent", json_str_own(intent));
+    json_t *derived = json_take(v->head, "intent"); /* what the tool says a call without one is about */
+    if (intent) json_set(props, "intent", json_str_own(intent)), json_free(derived);
+    else if (derived) json_set(props, "intent", derived);
     if (v->access) json_set(props, "access", v->access), v->access = NULL;
     json_set(props, "term", term_of(v, c));
     return props;

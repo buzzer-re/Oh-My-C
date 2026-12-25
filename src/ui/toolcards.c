@@ -689,7 +689,7 @@ static tui_node_t *describe_reads(msgview_t *v, const json_t *reads) {
         }
         if (native && result) { /* made once: a result does not change */
             if (!json_get(e, "peek")) {
-                json_t *peek = tc_read_peek(c->content);
+                json_t *peek = tc_read_peek(c->content, c->details);
                 json_set(e, "peek", peek ? peek : json_null());
             }
             c->peek = json_get_obj(e, "peek");

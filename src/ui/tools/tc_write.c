@@ -869,7 +869,7 @@ static void paint_write(tui_node_t *n, tui_paint_t *cx, tui_block_t *block) {
     } else {
         char *suffix = count_suffix(count_lines(content));
         char *exec = !c->partial && json_get_bool(c->details, "madeExecutable", false)
-                         ? xasprintf("%s%s", tc_fg(TUI_TC_DIM, " \xc2\xb7 "), tc_fg(TUI_TC_SUCCESS, "made executable!"))
+                         ? xasprintf("%s%s", pt_fg(cx, TUI_TC_DIM, " \xc2\xb7 "), pt_fg(cx, TUI_TC_SUCCESS, "made executable!"))
                          : xstrdup("");
         char *desc = xasprintf("%s %s%s%s", icon, path, suffix, exec);
         char *ov = c->partial ? NULL : tc_styled_sym("tool.write", TUI_TC_ACCENT);

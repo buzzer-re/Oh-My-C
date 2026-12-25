@@ -21,9 +21,8 @@ typedef struct {
 } entry_t;
 typedef VEC(entry_t) entries_t;
 
-static void entry_add(entries_t *out, const char *s, size_t n, const char *op) {
-    char *raw = xstrndup(s, n), *path = str_trim(raw);
-    free(raw);
+static void entry_add(entries_t *out, const char *raw, const char *op) {
+    char *path = str_trim(raw);
     if (*path) vec_push(out, ((entry_t){.path = path, .op = op}));
     else free(path);
 }
@@ -46,18 +45,24 @@ static void hashline_header(entries_t *out, const char *line, size_t n) {
         if (*p == '#') hash = p;
     if (hash && end - hash <= 5) end = hash;
     if (end - line > 2 && (line[1] == '"' || line[1] == '\'') && end[-1] == line[1]) line++, end--;
-    entry_add(out, line + 1, (size_t)(end - line - 1), NULL);
+    char *path = xstrndup(line + 1, (size_t)(end - line - 1));
+    entry_add(out, path, NULL);
+    free(path);
 }
 
 /* the files an `input` payload names, whichever grammar it is in: sloppy, apply_patch, magic (`# path`, then the changes in
- * words) or hashline. *magic: it is the third. */
-static void payload_entries(const char *input, entries_t *out, bool *magic) {
+ * words) or hashline */
+typedef enum { PAYLOAD_NONE, PAYLOAD_HASHLINE, PAYLOAD_SLOPPY, PAYLOAD_PATCH, PAYLOAD_MAGIC } payload_t;
+static payload_t payload_entries(const char *input, entries_t *out) {
     static const struct {
         const char *head, *op;
     } PATCH[] = {{"*** Update File: ", NULL}, {"*** Add File: ", "create"}, {"*** Delete File: ", "delete"}};
     const char *first = input + strspn(input, " \t\r\n");
-    bool patch = str_starts(first, "*** Begin Patch"), sloppy = str_starts(first, "@@:open "), fenced = false;
-    *magic = !patch && !sloppy && str_starts(first, "# ");
+    payload_t kind = str_starts(first, "*** Begin Patch") ? PAYLOAD_PATCH
+                     : str_starts(first, "@@:open ")     ? PAYLOAD_SLOPPY
+                     : str_starts(first, "# ")           ? PAYLOAD_MAGIC
+                                                         : PAYLOAD_HASHLINE;
+    bool fenced = false;
     strvec_t lines = {0};
     tc_split_lines(input, &lines);
     for (size_t i = 0; i < lines.n; i++) {
@@ -65,15 +70,15 @@ static void payload_entries(const char *input, entries_t *out, bool *magic) {
         size_t n = strlen(l);
         while (n && isspace((unsigned char)l[n - 1])) n--;
         entry_t *cur = out->n ? &vec_last(out) : NULL;
-        if (sloppy) {
-            if (str_starts(l, "@@:open ")) entry_add(out, l + 8, n - 8, NULL);
-        } else if (patch) {
+        if (kind == PAYLOAD_SLOPPY) {
+            if (str_starts(l, "@@:open ")) entry_add(out, l + 8, NULL);
+        } else if (kind == PAYLOAD_PATCH) {
             for (size_t k = 0; k < ARRAY_LEN(PATCH); k++)
-                if (str_starts(l, PATCH[k].head)) entry_add(out, l + strlen(PATCH[k].head), n - strlen(PATCH[k].head), PATCH[k].op);
+                if (str_starts(l, PATCH[k].head)) entry_add(out, l + strlen(PATCH[k].head), PATCH[k].op);
             if (cur && !cur->rename && str_starts(l, "*** Move to: ")) cur->rename = str_trim(l + 13);
-        } else if (*magic) {
+        } else if (kind == PAYLOAD_MAGIC) {
             if (!fenced && str_starts(l, "# ") && n > 2) {
-                entry_add(out, l + 2, n - 2, NULL);
+                entry_add(out, l + 2, NULL);
                 continue;
             }
             if (str_starts(t, "```")) fenced = !fenced;
@@ -87,6 +92,7 @@ static void payload_entries(const char *input, entries_t *out, bool *magic) {
         }
     }
     strvec_free(&lines);
+    return kind;
 }
 
 static const char *title_of(const char *op) { return str_eq(op, "create") ? "Create" : str_eq(op, "delete") ? "Delete" : "Edit"; }
@@ -320,8 +326,7 @@ static bool edit_present(const tc_call_t *c, tc_view_t *v) {
     const char *input = first_of(c->args, "input", c->args, "_input");
     const json_t *first = json_is_arr(edits) ? json_at(edits, 0) : NULL;
     entries_t entries = {0};
-    bool magic = false;
-    if (input) payload_entries(input, &entries, &magic);
+    payload_t kind = input ? payload_entries(input, &entries) : PAYLOAD_NONE;
     const entry_t *head = entries.n ? &entries.v[0] : NULL;
     char *card = card_path(c, json_get_str(c->args, "input"));
     const char *op = first_of(c->args, "op", d, "op"), *rename = first_of(c->args, "rename", d, "move");
@@ -339,7 +344,8 @@ static bool edit_present(const tc_call_t *c, tc_view_t *v) {
     const char *path = json_get_str(d, "sourcePath");
     if (!path) path = tc_path_arg(c->args);
     if (!path) path = first_of(first, "path", d, "path");
-    if (!path) path = head ? head->path : "";
+    if (!path && head && (!c->has_result || kind == PAYLOAD_HASHLINE)) path = head->path; /* a result reads that grammar only */
+    if (!path) path = "";
     head_t h = {.op = op ? op : json_get_str(first, "op"), .path = path, .rename = rename};
     if (!h.rename) h.rename = first_of(first, "rename", first, "move");
     if (!c->has_result && head) {
@@ -363,7 +369,7 @@ static bool edit_present(const tc_call_t *c, tc_view_t *v) {
             strvec_push(&paths, json_get_str(e, "path"));
         for (size_t i = 0; !json_is_arr(edits) && i < entries.n; i++)
             if (!strvec_contains(&paths, entries.v[i].path)) strvec_push(&paths, entries.v[i].path);
-        present_args(c, v, path, json_get_str(c->args, "op"), &entries, magic, &h);
+        present_args(c, v, path, json_get_str(c->args, "op"), &entries, kind == PAYLOAD_MAGIC, &h);
         h.files = &paths;
         edit_head(c, v, &h);
         strvec_free(&paths);

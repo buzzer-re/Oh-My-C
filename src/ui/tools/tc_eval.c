@@ -127,6 +127,9 @@ static void present_cells(const tc_call_t *c, tc_view_t *v, const json_t *cells)
 static bool eval_present(const tc_call_t *c, tc_view_t *v) {
     const json_t *d = c->details, *results = json_get_arr(d, "cells"), **cells;
     json_t *term = tc_view_term(v);
+    /* tools/eval.ts `intent`: the title, else the language */
+    const char *title = json_get_str(c->args, "title");
+    tc_head_str(v, "intent", title && *title ? title : str_eq(lang_of(c->args), "js") ? "running javascript" : "running python");
     if (c->has_result) {
         const json_t *job = json_get_obj(d, "async");
         if (json_get_str(d, "notice")) json_set_str(term, "notice", json_get_str(d, "notice"));

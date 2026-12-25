@@ -19,6 +19,7 @@
 
 #define CARD_ROWS 12       /* rows of a collapsed content cell */
 #define ERROR_GIST_CHARS 120 /* of an error's first line, in the head */
+#define PEEK_FILE_LIMIT (16 * 1024 * 1024) /* larger files are not loaded for a preview */
 
 /* ---------- targets ---------- */
 
@@ -733,35 +734,63 @@ tui_node_t *tc_describe_reads(const tc_call_t *calls, size_t n) {
     return col;
 }
 
-/* readPeek: the picture a read returned as a hover card, its name under it; NULL when it returned none */
-json_t *tc_read_peek(const json_t *content) {
-    const json_t *image = NULL, *blk;
-    json_arr_foreach(content, i, blk) if (!image && str_eq(json_get_str(blk, "type"), "image") && json_get_str(blk, "data") &&
-                                          json_get_str(blk, "mimeType")) image = blk;
-    size_t n = 0;
-    uint8_t *bytes = image ? base64_decode(json_get_str(image, "data"), strlen(json_get_str(image, "data")), &n) : NULL;
-    if (!bytes) return NULL;
-    char id[65];
-    img_meta_t m;
-    tsp_blob_register(bytes, n, json_get_str(image, "mimeType"), id);
-    bool sized = img_sniff(bytes, n, &m) && m.w > 0 && m.h > 0;
+/* fileLook: the bytes of an image file; NULL for other files, missing or oversized ones */
+static uint8_t *image_file(const char *file, size_t *n, img_meta_t *m) {
+    static const char *const TYPES[] = {".png", ".jpg", ".jpeg", ".gif", ".webp"};
+    const char *dot = file ? strrchr(file, '.') : NULL;
+    bool known = false;
+    for (size_t i = 0; dot && i < ARRAY_LEN(TYPES); i++) known |= !strcasecmp(dot, TYPES[i]);
+    uint8_t *bytes = known && fs_size(file) <= PEEK_FILE_LIMIT ? (uint8_t *)fs_read(file, n) : NULL;
+    if (bytes && img_sniff(bytes, *n, m)) return bytes;
     free(bytes);
-    json_t *card = json_obj(), *props = json_obj(), *kids = json_arr(), *pic = json_obj(), *pp = json_obj(), *name = json_obj(), *np = json_obj();
-    json_set_str(card, "k", "col");
-    json_set_str(props, "role", "omp.reads.peek");
-    json_set(card, "p", props);
-    json_set_str(pic, "k", "image");
-    json_set_str(pp, "blob", id);
-    if (sized) json_set_int(pp, "w", m.w), json_set_int(pp, "h", m.h);
-    json_set_str(pp, "alt", "Image");
-    json_set(pic, "p", pp);
-    json_set_str(name, "k", "text");
-    json_set_str(np, "text", "Image");
-    json_set_str(np, "truncate", "middle");
-    json_set(name, "p", np);
-    json_push(kids, pic);
-    json_push(kids, name);
+    return NULL;
+}
+
+/* `{k, p, c}` */
+static json_t *prop_node(const char *kind, json_t *props) {
+    json_t *n = json_obj();
+    json_set_str(n, "k", kind);
+    json_set(n, "p", props);
+    return n;
+}
+
+/* readPeek: the picture a read returned, from the file it read, else its pixels, its path under it */
+json_t *tc_read_peek(const json_t *content, const json_t *details) {
+    const char *file = json_get_str(details, "mediaPath"), *mime = NULL;
+    const json_t *image = NULL, *blk;
+    size_t n = 0;
+    img_meta_t m = {0};
+    uint8_t *bytes = image_file(file, &n, &m);
+    if (bytes) {
+        mime = img_fmt_mime(m.fmt);
+    } else {
+        json_arr_foreach(content, i, blk) if (!image && str_eq(json_get_str(blk, "type"), "image") && json_get_str(blk, "data") &&
+                                              json_get_str(blk, "mimeType")) image = blk;
+        if (!image) return NULL;
+        mime = json_get_str(image, "mimeType");
+        bytes = base64_decode(json_get_str(image, "data"), strlen(json_get_str(image, "data")), &n);
+        if (!bytes) return NULL;
+        if (!img_sniff(bytes, n, &m)) m = (img_meta_t){0};
+    }
+    const char *name = file ? path_basename(file) : "Image";
+    char id[65], *path = file ? tc_shorten_path(file) : xstrdup(name);
+    tsp_blob_register(bytes, n, mime, id);
+    free(bytes);
+    json_t *role = json_obj(), *pic = json_obj(), *text = json_obj(), *kids = json_arr();
+    json_set_str(role, "role", "omp.reads.peek");
+    json_set_str(pic, "blob", id);
+    if (m.w > 0 && m.h > 0) {
+        json_set_int(pic, "w", m.w);
+        json_set_int(pic, "h", m.h);
+    }
+    json_set(pic, "alt", json_str_own(pt_sanitize(name)));
+    json_set(text, "text", json_str_own(pt_sanitize(path)));
+    json_set_str(text, "truncate", "middle");
+    json_push(kids, prop_node("image", pic));
+    json_push(kids, prop_node("text", text));
+    json_t *card = prop_node("col", role);
     json_set(card, "c", kids);
+    free(path);
     return card;
 }
 

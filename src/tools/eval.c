@@ -989,6 +989,7 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_set_str(cj, "language", "python");
     json_set_str(cj, "output", combined);
     json_set_str(cj, "status", out->is_error ? "error" : "complete");
+    if (result && !timed_out && !aborted) json_set_int(cj, "exitCode", failed ? 1 : 0);
     json_set_int(cj, "durationMs", mono_ms() - t0);
     json_push(cells, cj);
     json_set(out->details, "cells", cells);
