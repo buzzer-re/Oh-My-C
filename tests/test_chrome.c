@@ -14,6 +14,7 @@
 #include "tui/color.h"
 #include "tui/symbols.h"
 #include "tui/termcaps.h"
+#include "ui/messages/messages.h"
 #include "ui/ui.h"
 
 #include <unistd.h>
@@ -607,6 +608,36 @@ static void test_user_images(void) {
 #undef PNG
 }
 
+static bool links_to(const char *dir, const char *text, const char *want) {
+    char *got = msg_resolve_links(xstrdup(text), dir), *expect = str_replace(want, "$", dir);
+    bool same = str_eq(got, expect);
+    if (!same) fprintf(stderr, "  links: %s\n  want:  %s\n", got, expect);
+    free(got), free(expect);
+    return same;
+}
+
+/* what a Tern terminal gets of a message's text: links to files that are there, styles without colors, statuses by kind */
+static void test_native_text(const char *dir) {
+    char *file = path_join(dir, "a b.c");
+    fs_write(file, "x", 1);
+    CHECK(links_to(dir, "[a](a%20b.c) and [b](<a b.c>)", "[a](file://$/a%20b.c) and [b](<file://$/a%20b.c>)"), "a file");
+    CHECK(links_to(dir, "[a](a%20b.c:12:3) [q](a%20b.c#L4)", "[a](file://$/a%20b.c) [q](file://$/a%20b.c#L4)"), "a position goes, a fragment stays");
+    const char *kept = "[a](gone.c) ![i](a%20b.c) [u](https://x.y/a) \\[e\\](#x) `[c](a%20b.c)`\n\n```\n[f](a%20b.c)\n```\n[open](a%20";
+    CHECK(links_to(dir, kept, kept), "changed what it should not");
+    CHECK(links_to(dir, "~~~\n[f](a%20b.c)\n~~~\n[t](a%20b.c)", "~~~\n[f](a%20b.c)\n~~~\n[t](file://$/a%20b.c)"), "after a fence");
+    free(file);
+
+    json_t *spans = msg_ansi_spans("a \x1b[1;38;2;1;2;4mbo\x1b[39mld\x1b[22m \x1b]8;;http://x\x07" "c\x1b[0m\x1b[3m\x1b[4md");
+    CHECK(json_len(spans) >= 3 && str_eq(json_get_str(json_at(spans, 1), "t"), "bold") && str_eq(json_get_str(json_at(spans, 1), "s"), "strong"),
+          "the 4 of a color is no underline, and a color ends no span");
+    CHECK(str_eq(json_get_str(json_at(spans, json_len(spans) - 1), "s"), "em underline"), "the last span");
+    json_free(spans);
+
+    CHECK(ui_status_delivery("state", "a\nb") == UI_DELIVER_TERMINAL && ui_status_delivery("receipt", "Copied") == UI_DELIVER_SUCCESS &&
+          ui_status_delivery("hint", "x") == UI_DELIVER_INFO && ui_status_delivery("hint", "a\nb") == UI_DELIVER_INLINE &&
+          ui_status_delivery("info", "x") == UI_DELIVER_INLINE, "deliveries");
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -635,6 +666,7 @@ int main(void) {
     test_fence_settles(u);
     test_connection_line_holds(u);
     test_user_images();
+    test_native_text(dir);
     fs_rm_rf(dir);
     free(dir);
     if (failures) {
