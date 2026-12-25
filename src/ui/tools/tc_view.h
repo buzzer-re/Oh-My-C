@@ -55,10 +55,14 @@ const tc_look_t *tc_look_for(const tui_node_t *tool);
 /* The call as its `tool` node (toolNodeProps); NULL while the tool has no presenter. Handlers are the caller's. A call that
  * shows nothing now is a hidden node. */
 tui_node_t *tc_describe(const tc_call_t *c);
-/* A tool command inside a shell run (`c->nested`; omp ToolCommandNode): a head line over the body, drawn by the tool's own
- * look; NULL while the tool has no presenter. */
+/* A tool command inside a shell run (omp ToolCommandNode): a head line over the body, drawn by the tool's own look. `c` is
+ * `nested`; NULL without a presenter. */
 #define TC_COMMAND_ROLE "omp.tool.bash.command-tool"
-tui_node_t *tc_describe_command(const tc_call_t *c);
+tui_node_t *tc_command_node(const tc_call_t *c, const tc_presenter_t *p);
+/* the node of one of `run`'s recorded dispatches; `output`: what it printed, when it stands for the run's whole output */
+tui_node_t *tc_dispatch_node(const tc_call_t *run, const json_t *dispatch, const char *output, bool running, size_t index);
+/* a run the user typed (tc_bang_t) */
+tui_node_t *tc_describe_bang(const tc_bang_t *b);
 /* what tc_describe() takes for a call: an unknown tool's is the generic card's; NULL: not converted yet */
 const tc_presenter_t *tc_presenter_of(const tc_call_t *c);
 
@@ -67,7 +71,9 @@ const tc_presenter_t *tc_presenter_of(const tc_call_t *c);
 void tc_view_add(tc_view_t *v, tui_node_t *n);
 json_t *tc_view_head(tc_view_t *v); /* created on first use */
 json_t *tc_view_term(tc_view_t *v);
-tui_node_t *tc_text_node(const char *kind, const char *text); /* a text kind with its `text`, plain unless `ansi` */
+/* A text kind with its `text`: valid and, unless `ansi`, plain. What had to go stays for the look (tc_look_text). */
+tui_node_t *tc_text_node(const char *kind, const char *text);
+void tc_text_source(tui_node_t *n, const char *source); /* the look's text, when it is another than the wire's */
 void tc_head_str(tc_view_t *v, const char *prop, const char *s); /* a head fact, as one plain line; NULL: none */
 void tc_head_meta(tc_view_t *v, const char *s);                  /* one more of `meta` */
 json_t *tc_span(const char *t, const char *style);               /* `{t, s}`, plain; style NULL: none */
@@ -79,7 +85,7 @@ bool tc_default_present(const tc_call_t *c, tc_view_t *v);
 
 /* ---------- for looks ---------- */
 
-/* A look paints a `tool` node, or the `col` of a tool command inside a shell run (tc_describe_command), whose tool facts are in
+/* A look paints a `tool` node, or the `col` of a tool command inside a shell run (tc_command_node), whose tool facts are in
  * `term.tool`: read both through these. The body leaves out what the node adds around it (a command's head line). */
 const json_t *tc_look_prop(const tui_node_t *tool, const char *prop);
 const char *tc_look_str(const tui_node_t *tool, const char *prop); /* NULL unless a string */
@@ -87,6 +93,7 @@ const json_t *tc_look_term(const tui_node_t *tool, const char *fact);
 size_t tc_look_count(const tui_node_t *tool);
 tui_node_t *tc_look_at(const tui_node_t *tool, size_t i);
 tui_node_t *tc_look_find(const tui_node_t *n, const char *key); /* by node key, depth first; NULL: none */
+const char *tc_look_text(const tui_node_t *n);                  /* a text kind's text as the tool gave it */
 bool tc_look_nested(const tui_node_t *tool);
 bool tc_look_expanded(const tui_node_t *tool); /* an explicit fold wins over the transcript's expand state */
 bool tc_look_active(const tui_node_t *tool);   /* pending or running */
@@ -104,5 +111,7 @@ tc_status_t tc_look_status(const tui_node_t *tool);
 /* registers every converted tool; called before the first lookup */
 void tc_tools_init(void);
 void tc_default_init(void);
+void tc_toolcmd_init(void);
+void tc_shell_init(void);
 
 #endif

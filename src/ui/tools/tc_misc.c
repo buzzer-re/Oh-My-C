@@ -466,7 +466,7 @@ bool tc_wants_tick(const char *name) {
 }
 
 bool tc_unconverted(const tc_call_t *c) {
-    static const char *const NAMES[] = {"think", "bash", "powershell", "read", "write", "edit", "grep", "glob", "find", "ast_grep",
+    static const char *const NAMES[] = {"think", "read", "write", "edit", "grep", "glob", "find", "ast_grep",
                                         "ast_edit", "todo", "web_search", "ask", "goal", "debug", "task", "eval", "wait", "lsp",
                                         "propose", "report_issue", "resolve", "reject"};
     const char *n = c->name ? c->name : "";
@@ -492,10 +492,6 @@ void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
             mo.italic = true;
             tui_md_render(t, width, &mo, out);
         }
-        return;
-    }
-    if (!strcmp(n, "bash") || !strcmp(n, "powershell")) { /* the Windows powershell tool draws as a command card */
-        tc_bash(c, width, out);
         return;
     }
     if (!strcmp(n, "read")) tc_read(c, width, out);

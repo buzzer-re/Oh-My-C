@@ -655,9 +655,24 @@ static void card_call(msgview_t *v, tc_call_t *c) {
     if (stream_spinning(v)) c->spinner = spinner_now();
 }
 
+static tui_node_t *describe_bang(msgview_t *v) {
+    const json_t *a = v->args;
+    int64_t start = json_get_int(a, "startMs", 0), end = json_get_int(a, "endMs", 0);
+    int fold = card_fold(v);
+    tc_bang_t b = {.command = json_get_str(a, "command"), .output = v->output, .running = !v->done,
+                   .exclude = json_get_bool(a, "exclude", false), .cancelled = json_get_bool(a, "cancelled", false),
+                   .python = json_get_bool(a, "python", false), .exit_code = (int)json_get_int(a, "exitCode", v->is_error ? 1 : 0),
+                   .expanded = fold ? fold < 0 : g_ui && g_ui->expand_tools};
+    if (start) b.elapsed_ms = !v->done ? mono_ms() - start : end ? MAX(1, end - start) : 0;
+    tui_node_t *n = tc_describe_bang(&b);
+    tui_node_set_handlers(n, &(tui_handlers_t){.on_event = on_card_event, .ud = v});
+    return n;
+}
+
 tui_node_t *toolcard_describe(msgview_t *v) {
     json_t *st = state_of(v);
-    if (v->kind != MV_TOOL || json_get_arr(st, "group")) return NULL;
+    if (json_get_arr(st, "group")) return NULL;
+    if (v->kind == MV_BASH) return describe_bang(v);
     tc_call_t c;
     card_call(v, &c);
     char *summary = NULL;
@@ -696,17 +711,6 @@ void render_tool(msgview_t *v, int width, strvec_t *out) {
         }
         tc_render_read_group(calls, n, width, out);
         free(calls);
-        return;
-    }
-    if (v->kind == MV_BASH) {
-        tc_bang_t b = {.command = json_get_str(v->args, "command"), .output = v->output, .running = !v->done,
-                       .exclude = json_get_bool(v->args, "exclude", false), .exit_code = v->is_error ? 1 : 0,
-                       .expanded = g_ui && g_ui->expand_tools, .spinner = spinner_now(), .term_rows = term_rows()};
-        if (json_get(v->args, "exitCode")) b.exit_code = (int)json_get_int(v->args, "exitCode", 0);
-        b.cancelled = json_get_bool(v->args, "cancelled", false);
-        b.python = json_get_bool(v->args, "python", false);
-        if (b.python) b.command = json_get_str(v->args, "code") ? json_get_str(v->args, "code") : b.command;
-        tc_render_bang(&b, width, out);
         return;
     }
     tc_call_t c;

@@ -68,15 +68,18 @@ void tc_view_add(tc_view_t *v, tui_node_t *n) {
 json_t *tc_view_head(tc_view_t *v) { return v->head ? v->head : (v->head = json_obj()); }
 json_t *tc_view_term(tc_view_t *v) { return v->term ? v->term : (v->term = json_obj()); }
 
+void tc_text_source(tui_node_t *n, const char *source) {
+    const char *text = pt_str(n, "text");
+    if (strcmp(text ? text : "", source) == 0) return;
+    json_t *term = json_obj();
+    json_set_str(term, "source", source);
+    tui_node_set(n, "term", term);
+}
+
 tui_node_t *tc_text_node(const char *kind, const char *text) {
     tui_node_t *n = tui_node_new(kind);
-    if (strcmp(kind, "ansi") == 0) {
-        size_t len = strlen(text);
-        char *valid = utf8_sanitize(text, len);
-        tui_node_set(n, "text", json_str_own(valid));
-    } else {
-        tui_node_set(n, "text", json_str_own(pt_sanitize(text)));
-    }
+    tui_node_set(n, "text", json_str_own(strcmp(kind, "ansi") == 0 ? utf8_sanitize(text, strlen(text)) : pt_sanitize(text)));
+    tc_text_source(n, text);
     return n;
 }
 
@@ -353,11 +356,10 @@ static json_t *command_head(const json_t *props, int exit_code) {
     return spans;
 }
 
-tui_node_t *tc_describe_command(const tc_call_t *c) {
-    const tc_presenter_t *p = tc_presenter_of(c);
+tui_node_t *tc_command_node(const tc_call_t *c, const tc_presenter_t *p) {
     if (!p) return NULL;
     tc_view_t v = {.inline_ = -1};
-    p->present(c, &v);
+    bool shown = p->present(c, &v);
     tui_node_t *col = tui_node_new("col");
     json_t *props = tool_props(&v, c, p), *term = json_obj();
     tui_node_t *head = tc_spans_node(command_head(props, c->exit_code), "none");
@@ -368,6 +370,7 @@ tui_node_t *tc_describe_command(const tc_call_t *c) {
     tui_node_set_str(col, "role", TC_COMMAND_ROLE);
     tui_node_set_str(col, "gap", "sm");
     tui_node_set(col, "term", term);
+    if (!shown) tui_node_set_bool(col, "hidden", true);
     tui_node_add(col, head);
     for (size_t i = 0; i < v.body.n; i++) tui_node_add(col, v.body.v[i]);
     v.body.n = 0;
@@ -389,6 +392,11 @@ const json_t *tc_look_term(const tui_node_t *tool, const char *fact) { return js
 static size_t head_rows(const tui_node_t *tool) { return tc_look_nested(tool) ? 1 : 0; }
 size_t tc_look_count(const tui_node_t *tool) { return tui_node_count(tool) - MIN(tui_node_count(tool), head_rows(tool)); }
 tui_node_t *tc_look_at(const tui_node_t *tool, size_t i) { return tui_node_at(tool, i + head_rows(tool)); }
+
+const char *tc_look_text(const tui_node_t *n) {
+    const char *source = json_sv(pt_term(n, "source")), *text = source ? source : pt_str(n, "text");
+    return text ? text : "";
+}
 
 tui_node_t *tc_look_find(const tui_node_t *n, const char *key) {
     for (size_t i = 0; i < tui_node_count(n); i++) {
@@ -515,7 +523,7 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     tc_call_t own = *c;
     int64_t now = c->spinner > 0 ? (int64_t)c->spinner * TUI_DEFAULT_SPINNER_INTERVAL_MS : 0;
     own.started_at = now - MAX(0, c->elapsed_ms);
-    tui_node_t *n = c->nested ? tc_describe_command(&own) : tc_describe(&own);
+    tui_node_t *n = tc_describe(&own);
     if (!n) {
         tc_render_unconverted(c, width, out);
         return;
@@ -528,4 +536,8 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     tui_node_unref(n);
 }
 
-void tc_tools_init(void) { tc_default_init(); }
+void tc_tools_init(void) {
+    tc_default_init();
+    tc_toolcmd_init();
+    tc_shell_init();
+}

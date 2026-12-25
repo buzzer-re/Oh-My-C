@@ -67,6 +67,7 @@ typedef struct {
     bool running, cancelled, exclude; /* exclude: `!!` (not sent to the model) */
     bool python;                      /* `$ code` (omp EvalExecutionComponent): `>>>` + highlighted code */
     int exit_code;
+    int64_t elapsed_ms;               /* so far, or in total; 0 unknown once it ended */
     bool expanded;
     int spinner;
     int term_rows;
@@ -197,7 +198,6 @@ extern const char *const tc_meta_keys[]; /* argument keys that are not the call'
 void tc_push_wrapped(strvec_t *out, const char *s, int width);
 
 /* per-tool renderers (internal) */
-void tc_bash(const tc_call_t *c, int width, strvec_t *out);
 /* bash.ts isSoleInvocation: `command` is one simple invocation of `tool` (no pipes, lists, redirections, substitutions) */
 bool tc_bash_sole_invocation(const char *command, const char *tool);
 /* a file write's framed card; a write to agent:// (peer message), proc:// (process input) or cfg:// (setting) draws

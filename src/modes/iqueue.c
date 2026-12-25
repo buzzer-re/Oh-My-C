@@ -390,7 +390,7 @@ static void bash_output(void *ud, int stream, const char *data, size_t len) {
     pthread_mutex_unlock(&b->mu);
 }
 
-/* Loader cadence (80 ms): advance the spinner and pick up streamed output */
+/* Loader cadence (80 ms): pick up streamed output (the block's painter advances the spinner) */
 static void bash_tick(void *ud) {
     struct ui_bash *b = ud;
     pthread_mutex_lock(&b->mu);
@@ -398,9 +398,9 @@ static void bash_tick(void *ud) {
         free(b->view->output);
         b->view->output = xstrdup(sb_cstr(&b->live));
         b->live_dirty = false;
+        b->view->dirty = true;
     }
     pthread_mutex_unlock(&b->mu);
-    b->view->dirty = true;
     tui_request_render(b->u->tui);
 }
 
@@ -435,6 +435,7 @@ static void bash_done(void *p) {
     }
     v->done = true;
     v->dirty = true;
+    json_set_int(v->args, "endMs", mono_ms());
     ui_statusline_refresh_vcs(u); /* a user `!` / `$` command may have changed the checkout */
     json_free(m);
     pthread_mutex_destroy(&b->mu);
