@@ -466,7 +466,7 @@ bool tc_wants_tick(const char *name) {
 }
 
 bool tc_unconverted(const tc_call_t *c) {
-    static const char *const NAMES[] = {"think", "grep", "glob", "find", "ast_grep",
+    static const char *const NAMES[] = {"think", "find", "ast_grep",
                                         "ast_edit", "todo", "web_search", "ask", "goal", "debug", "task", "wait", "lsp",
                                         "propose", "report_issue", "resolve", "reject"};
     const char *n = c->name ? c->name : "";
@@ -491,15 +491,13 @@ void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
         }
         return;
     }
-    if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
+    if (!strcmp(n, "find") || !strcmp(n, "ast_grep")) {
         /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
          * dd7aaca546: tui.tight drops it) */
         int pad = tui_padding_x(1);
         strvec_t rows = {0};
         int w = MAX(1, width - pad);
-        if (!strcmp(n, "grep")) tc_grep(c, w, &rows);
-        else if (!strcmp(n, "glob")) tc_glob(c, w, &rows);
-        else if (!strcmp(n, "find")) tc_find(c, w, &rows);
+        if (!strcmp(n, "find")) tc_find(c, w, &rows);
         else tc_ast_grep(c, w, &rows);
         for (size_t i = 0; i < rows.n; i++) strvec_push_own(out, *rows.v[i] ? xasprintf("%*s%s", pad, "", rows.v[i]) : xstrdup(""));
         strvec_free(&rows);

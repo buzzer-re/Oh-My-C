@@ -557,4 +557,5 @@ void tc_tools_init(void) {
     tc_read_init();
     tc_write_init();
     tc_edit_init();
+    tc_search_init();
 }

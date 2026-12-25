@@ -30,6 +30,19 @@ tui_node_t *tc_notes_foot(strvec_t *notes, const json_t *meta);
 void tc_inline_error(tc_view_t *v, const char *message);
 char *tc_count_text(int64_t n, const char *noun);          /* `1 match`, `2 matches` */
 
+void tc_path_list(const json_t *v, strvec_t *out);         /* toPathList: a path, a list, or a JSON-encoded list */
+
+/* ---------- output grouped by file (tc_grouped.c) ---------- */
+
+/* groupedOutputNodes: per file its path row and its rows as numbered code with the matches marked. `max_files` > 0 keeps the
+ * first ones; `owner` (or NULL) is the file of rows without a header. */
+void tc_grouped_nodes(tc_view_t *v, const char *text, int max_files, const char *owner);
+/* keptGroupedLines: without the groups that start with `a` or `b`; `separate` keeps a blank row between the others */
+char *tc_grouped_kept(const char *text, const char *a, const char *b, bool separate);
+#define TC_PARSE_ERRORS_MAX 20
+char *tc_parse_issues_label(const json_t *details);        /* `3 parse issues`, `20 / 31 parse issues` */
+void tc_parse_issues(tc_view_t *v, const json_t *details); /* ParseIssues: a folded section; nothing without `parseErrors` */
+
 /* ---------- from presenter to look ---------- */
 
 /* What a look that draws the raw facts of a call needs: the named args and details (NULL-terminated) in `term.args` and

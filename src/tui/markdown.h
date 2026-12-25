@@ -65,6 +65,8 @@ char *tui_md_inline(const char *text, const tui_md_opts_t *opts);
  * Language names: c, cpp, js, ts, jsx, tsx, python/py, rust/rs, go, java, kotlin, sh/bash/zsh/shell, json,
  * yaml/yml, toml/ini, sql, ruby/rb, lua, diff, html/xml, css, re / "Regular Expression" ... */
 void tui_highlight_code(const char *code, const char *lang, const tui_theme_t *th, strvec_t *out);
+/* the same as `{t, s}` spans over all lines, `s` a theme slot's name (omp highlightSpans); tabs become spaces */
+json_t *tui_highlight_spans(const char *code, const char *lang);
 bool tui_highlight_supported(const char *lang);
 
 /* Component wrapper with padding and a (text, width) render cache. */

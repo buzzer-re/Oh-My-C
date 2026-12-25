@@ -1,10 +1,10 @@
-/* tc_search.c - grep and glob cards (port of omp tools/grep.ts, tools/glob.ts, render/file-list.ts,
- * tools/grouped-file-output.ts). */
-#include "ui/tools/tc.h"
+/* tc_search.c - grep and glob (port of omp ui/tools/{grep,glob}.tsx and ui/styles/tools/{grep,glob}.ts). */
+#include "ui/tools/tc_files.h"
 
 #include <ctype.h>
 #include <unistd.h>
 
+#include "core/fs.h"
 #include "tools/tools.h"
 #include "tui/ansi.h"
 #include "tui/markdown.h"
@@ -56,313 +56,9 @@ char *tc_file_hyperlink(const char *path, const char *text) {
     return r;
 }
 
-/* ---------- grouped output (tools/grouped-file-output.ts) ---------- */
-
-bool tc_is_url_like(const char *path) {
-    /* URL_LIKE_PATH_RE: /^[a-z][a-z0-9+.-]*:\/\//i */
-    const char *p = path ? path : "";
-    if (!isalpha((unsigned char)*p)) return false;
-    p++;
-    while (isalnum((unsigned char)*p) || *p == '+' || *p == '.' || *p == '-') p++;
-    return str_starts(p, "://");
-}
-
-bool tc_grouped_is_match(const char *l) {
-    const char *p = l;
-    while (isspace((unsigned char)*p)) p++;
-    if (*p != '*') return false;
-    p++;
-    if (!isdigit((unsigned char)*p)) return false;
-    while (isdigit((unsigned char)*p)) p++;
-    return str_starts(p, "\xe2\x94\x82") || *p == ':' || *p == '|';
-}
-
-/* GROUPED_NUMBERED_LINE_RE: `*12│src`, ` 3:src`. Returns the gutter length (0: not a frame), `num` the line number. */
-static size_t frame_gutter(const char *l, long *num) {
-    const char *p = l;
-    while (isspace((unsigned char)*p)) p++;
-    if (*p == '*') p++;
-    if (!isdigit((unsigned char)*p)) return 0;
-    long n = strtol(p, NULL, 10);
-    while (isdigit((unsigned char)*p)) p++;
-    size_t g = 0;
-    if (str_starts(p, "\xe2\x94\x82")) g = (size_t)(p - l) + 3;
-    else if (*p == ':' || *p == '|') g = (size_t)(p - l) + 1;
-    if (g && num) *num = n;
-    return g;
-}
-
-/* HEADER_SUFFIX_RE: the start of a trailing `  (note)`, NULL when none */
-static const char *header_suffix(const char *rest) {
-    size_t n = strlen(rest);
-    while (n && isspace((unsigned char)rest[n - 1])) n--;
-    if (!n || rest[n - 1] != ')') return NULL;
-    size_t open = n - 1;
-    while (open && rest[open - 1] != '(' && rest[open - 1] != ')') open--;
-    if (!open || rest[open - 1] != '(') return NULL;
-    open--;
-    if (!open || !isspace((unsigned char)rest[open - 1])) return NULL;
-    while (open && isspace((unsigned char)rest[open - 1])) open--;
-    return rest + open;
-}
-
-/* HASHLINE_TAG_SUFFIX_RE: a trailing `#TAG` exactly as the hashline store writes it (4 uppercase hex) */
-static void strip_hashline_tag(char *name) {
-    size_t n = strlen(name);
-    if (n < 5 || name[n - 5] != '#') return;
-    for (size_t i = n - 4; i < n; i++)
-        if (!(isdigit((unsigned char)name[i]) || (name[i] >= 'A' && name[i] <= 'F'))) return;
-    name[n - 5] = 0;
-}
-
-static bool blank_line(const char *s) {
-    for (; *s; s++)
-        if (!isspace((unsigned char)*s)) return false;
-    return true;
-}
-
-/* classifyGroupedLines: a directory stack keyed by header depth, so a file header knows its full display path */
-static void classify_rows(tc_grouped_t *g, const char *scope) {
-    strvec_t dirs = {0}; /* per depth: the directory's display name with its trailing `/` */
-    const char *header_lang = scope && !tc_is_url_like(scope) ? tui_lang_from_path(scope) : NULL;
-    for (size_t i = 0; i < g->lines.n; i++) {
-        const char *line = g->lines.v[i];
-        tc_grow_t *r = &g->rows[i];
-        size_t depth = strspn(line, "#");
-        if (!depth || !isspace((unsigned char)line[depth])) {
-            r->kind = TC_GROW_CONTENT;
-            r->lang = g->lang ? g->lang : header_lang;
-            continue;
-        }
-        const char *s = line + depth;
-        while (isspace((unsigned char)*s)) s++;
-        char *rest = tc_trim_end(s);
-        bool url = tc_is_url_like(rest);
-        while (dirs.n > depth - 1) free(dirs.v[--dirs.n]);
-        while (dirs.n < depth - 1) strvec_push(&dirs, ""); /* a skipped level */
-        size_t rl = strlen(rest);
-        if (!url && rl && rest[rl - 1] == '/') {
-            /* directory headers are always `name/`: a trailing `(…)` is part of the name, not a suffix */
-            r->kind = TC_GROW_DIR;
-            strvec_push(&dirs, rest);
-            header_lang = NULL;
-            free(rest);
-            continue;
-        }
-        const char *suf = header_suffix(rest);
-        char *target = suf ? xstrndup(rest, (size_t)(suf - rest)) : xstrdup(rest);
-        char *name = xstrdup(target);
-        strip_hashline_tag(name);
-        r->kind = TC_GROW_FILE;
-        r->url = url;
-        if (suf) r->suffix = str_trim(suf);
-        if (url) r->display_path = xstrdup(name);
-        else {
-            char *chain = strvec_join(&dirs, "");
-            r->display_path = xasprintf("%s%s", chain, name);
-            free(chain);
-        }
-        header_lang = tui_lang_from_path(r->display_path);
-        free(name);
-        free(target);
-        free(rest);
-    }
-    strvec_free(&dirs);
-}
-
-/* groupLineIndicesByBlank + groupsByFile: `# dir/` rows dropped, every file row starts a group of its own;
- * rows before a group's first file row (notes, a single-file scope's matches) keep their group */
-static void group_rows(tc_grouped_t *g) {
-    bool has_sep = false;
-    for (size_t i = 0; i < g->lines.n; i++) has_sep |= blank_line(g->lines.v[i]);
-    VEC(tc_ggroup_t) out = {0};
-    VEC(size_t) cur = {0};
-#define FLUSH_GROUP()                                                                  \
-    do {                                                                               \
-        if (cur.n) {                                                                   \
-            tc_ggroup_t ng = {xmalloc(cur.n * sizeof(size_t)), cur.n};                 \
-            memcpy(ng.v, cur.v, cur.n * sizeof(size_t));                               \
-            vec_push(&out, ng);                                                        \
-            cur.n = 0;                                                                 \
-        }                                                                              \
-    } while (0)
-    for (size_t i = 0; i < g->lines.n; i++) {
-        if (blank_line(g->lines.v[i])) {
-            if (has_sep) FLUSH_GROUP();
-            continue;
-        }
-        if (g->rows[i].kind == TC_GROW_DIR) continue;
-        if (g->rows[i].kind == TC_GROW_FILE) FLUSH_GROUP();
-        vec_push(&cur, i);
-    }
-    FLUSH_GROUP();
-#undef FLUSH_GROUP
-    vec_free(&cur);
-    g->groups = out.v;
-    g->ngroups = out.n;
-}
-
-void tc_grouped_parse(tc_grouped_t *g, const char *text, const char *scope, const char *lang) {
-    memset(g, 0, sizeof *g);
-    g->lines = str_split(text ? text : "", "\n");
-    g->rows = xcalloc(g->lines.n + 1, sizeof *g->rows);
-    g->frames = xcalloc(g->lines.n + 1, sizeof *g->frames);
-    /* the override only counts when the highlighter knows it */
-    g->lang = lang && tui_highlight_supported(lang) ? lang : NULL;
-    classify_rows(g, scope);
-    group_rows(g);
-}
-
-void tc_grouped_free(tc_grouped_t *g) {
-    for (size_t i = 0; i < g->lines.n; i++) {
-        free(g->rows[i].display_path);
-        free(g->rows[i].suffix);
-        free(g->frames[i]);
-    }
-    for (size_t i = 0; i < g->ngroups; i++) free(g->groups[i].v);
-    free(g->groups);
-    free(g->rows);
-    free(g->frames);
-    strvec_free(&g->lines);
-}
-
-/* Source rows highlighted together: a longer run highlights chunk by chunk as rows are requested */
-#define CODE_FRAME_CHUNK_ROWS 64
-
-static bool frame_continues(const tc_grouped_t *g, size_t i) {
-    if (!i || g->rows[i].kind != TC_GROW_CONTENT || g->rows[i - 1].kind != TC_GROW_CONTENT) return false;
-    const char *a = g->rows[i].lang, *b = g->rows[i - 1].lang;
-    if (a != b && !(a && b && !strcmp(a, b))) return false;
-    long n = 0, m = 0;
-    if (!frame_gutter(g->lines.v[i], &n) || !frame_gutter(g->lines.v[i - 1], &m)) return false;
-    return n == m + 1;
-}
-
-char *tc_grouped_code_frame(tc_grouped_t *g, size_t index) {
-    if (g->rows[index].kind != TC_GROW_CONTENT || !frame_gutter(g->lines.v[index], NULL)) return NULL;
-    if (g->frames[index]) return xstrdup(g->frames[index]);
-    size_t run = index;
-    while (frame_continues(g, run)) run--;
-    size_t start = run + (index - run) / CODE_FRAME_CHUNK_ROWS * CODE_FRAME_CHUNK_ROWS;
-    size_t end = index + 1;
-    while (end < start + CODE_FRAME_CHUNK_ROWS && end < g->lines.n && frame_continues(g, end)) end++;
-    /* each gutter in toolOutput, the sources highlighted as one run: a multi-line string or comment keeps its colors */
-    const char *lang = g->rows[index].lang;
-    /* the native highlighter knows Markdown: its plain rows stay uncolored rather than taking the frame's color */
-    bool plain = lang && !strcmp(lang, "markdown");
-    bool known = lang && tui_highlight_supported(lang);
-    strvec_t src = {0}, hl = {0};
-    for (size_t r = start; r < end; r++) {
-        char *t = tc_replace_tabs(g->lines.v[r] + frame_gutter(g->lines.v[r], NULL));
-        strvec_push_own(&src, t);
-    }
-    if (known) {
-        char *joined = strvec_join(&src, "\n");
-        tui_highlight_code(joined, lang, NULL, &hl);
-        free(joined);
-    }
-    for (size_t r = start; r < end; r++) {
-        size_t k = r - start;
-        char *gut = xstrndup(g->lines.v[r], frame_gutter(g->lines.v[r], NULL));
-        char *gs = tc_fg(TUI_TC_TOOL_OUTPUT, gut);
-        char *ss = plain ? xstrdup(src.v[k]) : known && k < hl.n ? xstrdup(hl.v[k]) : tc_fg(TUI_TC_TOOL_OUTPUT, src.v[k]);
-        free(g->frames[r]);
-        g->frames[r] = xasprintf("%s%s", gs, ss);
-        free(ss);
-        free(gs);
-        free(gut);
-    }
-    strvec_free(&hl);
-    strvec_free(&src);
-    return xstrdup(g->frames[index]);
-}
-
-char *tc_grouped_file_row(const tc_grow_t *row) {
-    char *name = tc_replace_tabs(row->display_path ? row->display_path : "");
-    char *label = row->url ? tc_fg(TC_FILE_NAME_COLOR, name) : tc_styled_path(name);
-    char *r;
-    if (row->suffix) {
-        char *st = tc_replace_tabs(row->suffix);
-        char *sd = tc_fg(TUI_TC_DIM, st);
-        r = xasprintf("%s %s", label, sd);
-        free(sd);
-        free(st);
-    } else r = xstrdup(label);
-    free(label);
-    free(name);
-    return r;
-}
-
-void tc_grouped_fit(const tc_grouped_t *g, const tc_ggroup_t *groups, size_t ngroups, int budget, tc_gunit_fn is_unit, void *ud,
-                    const char *unit, int64_t total, int gap, tc_ggroup_t **shown, size_t *nshown, char **summary) {
-    tc_ggroup_t *sv = xcalloc(ngroups + 1, sizeof *sv);
-    *shown = sv;
-    *nshown = 0;
-    *summary = NULL;
-    int64_t total_lines = (int64_t)(ngroups > 1 ? ngroups - 1 : 0) * gap;
-    for (size_t i = 0; i < ngroups; i++) total_lines += (int64_t)groups[i].n;
-    if (budget < 0 || total_lines <= budget) {
-        for (size_t i = 0; i < ngroups; i++) sv[i] = groups[i];
-        *nshown = ngroups;
-        return;
-    }
-    if (budget == 0) return;
-    int64_t room = budget - 1, used = 0, shown_units = 0;
-    for (size_t i = 0; i < ngroups; i++) {
-        int64_t lead = *nshown > 0 ? gap : 0;
-        int64_t take = MIN((int64_t)groups[i].n, room - used - lead);
-        if (take <= 0 || (take < MIN((int64_t)groups[i].n, 2) && *nshown > 0)) break;
-        sv[*nshown].v = groups[i].v;
-        sv[*nshown].n = (size_t)take;
-        (*nshown)++;
-        used += lead + take;
-        for (int64_t k = 0; k < take; k++)
-            if (is_unit(g, groups[i].v[k], ud)) shown_units++;
-        if (take != (int64_t)groups[i].n) break;
-    }
-    int64_t all_units = total;
-    if (!all_units)
-        for (size_t i = 0; i < ngroups; i++)
-            for (size_t k = 0; k < groups[i].n; k++)
-                if (is_unit(g, groups[i].v[k], ud)) all_units++;
-    int64_t hidden_units = all_units - shown_units;
-    if (hidden_units > 0) {
-        *summary = tc_more_items(hidden_units, unit);
-        return;
-    }
-    int64_t hidden_lines = total_lines - used;
-    if (hidden_lines > 0) *summary = tc_more_items(hidden_lines, "line");
-}
-
-void tc_grouped_tree(tc_grouped_t *g, const tc_ggroup_t *shown, size_t nshown, const char *summary, tc_gstyle_fn style, void *ud, strvec_t *out) {
-    for (size_t i = 0; i < nshown; i++) {
-        bool last = !summary && i + 1 == nshown;
-        char *conn = tc_fg(TUI_TC_DIM, tc_sym(last ? "tree.last" : "tree.branch"));
-        /* TreeView treeRowPrefix: the last row continues with bare spaces, others with a dim vertical + spaces */
-        char *cp = tc_fg(TUI_TC_DIM, tc_sym("tree.vertical"));
-        char *cont = last ? xstrdup("   ") : xasprintf("%s  ", cp);
-        for (size_t k = 0; k < shown[i].n; k++) {
-            char *st = style(g, shown[i].v[k], ud);
-            char *rt = tc_replace_tabs(st);
-            if (k == 0) strvec_push_own(out, xasprintf("%s %s", conn, rt));
-            else strvec_push_own(out, xasprintf("%s%s", cont, rt));
-            free(rt);
-            free(st);
-        }
-        free(cont);
-        free(cp);
-        free(conn);
-    }
-    if (summary) {
-        char *conn = tc_fg(TUI_TC_DIM, tc_sym("tree.last"));
-        char *m = tc_fg(TUI_TC_MUTED, summary);
-        strvec_push_own(out, xasprintf("%s %s", conn, m));
-        free(m);
-        free(conn);
-    }
-}
-
 /* ---------- grep ---------- */
+
+#define GREP_COLLAPSED_FILES 2
 
 typedef struct {
     bool marked;
@@ -489,8 +185,164 @@ static char *grep_subject(const char *pattern, const json_t *args, const json_t 
     return r;
 }
 
-void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
+/* toPathList: one path, a list, or a list a model sent JSON-encoded */
+void tc_path_list(const json_t *v, strvec_t *out) {
+    json_t *enc = NULL;
+    const json_t *e;
+    if (json_is_str(v)) {
+        char *t = str_trim(json_sv(v));
+        size_t n = strlen(t);
+        enc = *t == '[' && t[n - 1] == ']' ? json_parse_str(t) : NULL;
+        free(t);
+        bool all = json_is_arr(enc);
+        json_arr_foreach(enc, i, e) all = all && json_is_str(e);
+        if (!all) {
+            strvec_push(out, json_sv(v));
+            json_free(enc);
+            return;
+        }
+        v = enc;
+    }
+    json_arr_foreach(json_is_arr(v) ? v : NULL, i, e) if (json_is_str(e)) strvec_push(out, json_sv(e));
+    json_free(enc);
+}
+
+/* a head's `target` from spans: plain text when nothing is styled, "" becoming `none`; frees `spans` */
+static void head_target(tc_view_t *v, json_t *spans, const char *none) {
+    const json_t *only = json_len(spans) == 1 && !json_get(json_at(spans, 0), "s") ? json_at(spans, 0) : NULL;
+    if (!json_len(spans)) tc_head_str(v, "target", none);
+    else if (only) json_set_str(tc_view_head(v), "target", json_get_str(only, "t"));
+    else json_set(tc_view_head(v), "target", spans), spans = NULL;
+    json_free(spans);
+    tc_head_str(v, "targetKind", "pattern");
+}
+
+static void head_badge(tc_view_t *v, const char *text) {
+    json_t *b = json_obj(), *badges = json_arr();
+    json_set_str(b, "text", text);
+    json_set_str(b, "tone", "warning");
+    json_push(badges, b);
+    json_set(tc_view_head(v), "badges", badges);
+}
+
+static void missing_note(const json_t *d, strvec_t *notes) {
+    strvec_t missing = {0};
+    const json_t *e;
+    json_arr_foreach(json_get_arr(d, "missingPaths"), i, e) if (json_is_str(e)) strvec_push(&missing, json_sv(e));
+    if (missing.n) {
+        char *j = strvec_join(&missing, ", ");
+        strvec_push_own(notes, xasprintf("skipped missing: %s", j));
+        free(j);
+    }
+    strvec_free(&missing);
+}
+
+/* skipped paths, and files skipped as binary although their content matches */
+static void grep_notes(const json_t *d, strvec_t *notes) {
+    missing_note(d, notes);
+    size_t binary = json_len(json_get_arr(d, "binaryMatches"));
+    if (binary) {
+        char *n = tc_count_text((int64_t)binary, "file");
+        strvec_push_own(notes, xasprintf("binary matches: %s", n));
+        free(n);
+    }
+}
+
+static bool grep_truncated(const json_t *d) {
+    const json_t *mt = json_get_obj(d, "meta");
+    return json_get_bool(d, "truncated", false) || json_get_obj(d, "truncation") || json_get_obj(mt, "truncation") ||
+           json_get_bool(json_get_obj(mt, "limits"), "columnTruncated", false);
+}
+
+static bool grep_detailed(const json_t *d) { return json_get(d, "matchCount") || json_get(d, "fileCount"); }
+
+static bool grep_present(const tc_call_t *c, tc_view_t *v) {
+    static const char *const ARGS[] = {"pattern", "path", "paths", NULL};
+    static const char *const DETAILS[] = {"error", "matchCount", "fileCount", "missingPaths", "binaryMatches", "truncated",
+                                          "truncation", "meta", "scopePath", "searchPath", NULL};
+    const json_t *d = c->has_result ? c->details : NULL, *a = c->args;
+    const char *pattern = json_get_str(a, "pattern"), *failed = json_get_str(d, "error");
+    tc_term_call(v, c, ARGS, DETAILS);
+    tc_head_str(v, "title", "Grep");
+    head_target(v, pattern && *pattern ? tui_highlight_spans(pattern, "Regular Expression") : NULL, "?");
+    if (failed && !*failed) failed = NULL;
+    if (!c->has_result || c->is_error || failed) {
+        strvec_t paths = {0};
+        tc_path_list(json_get(a, "paths") ? json_get(a, "paths") : json_get(a, "path"), &paths);
+        for (size_t i = paths.n; i-- > 0;)
+            if (!*paths.v[i]) {
+                free(paths.v[i]);
+                memmove(paths.v + i, paths.v + i + 1, (--paths.n - i) * sizeof *paths.v);
+            }
+        if (paths.n) {
+            char *j = strvec_join(&paths, ", "), *in = xasprintf("in %s", j);
+            tc_head_meta(v, in);
+            free(in);
+            free(j);
+        }
+        strvec_free(&paths);
+        if (!json_get_bool(a, "case", true)) tc_head_meta(v, "case:insensitive");
+        if (!json_get_bool(a, "gitignore", true)) tc_head_meta(v, "gitignore:false");
+        if (json_get_num(a, "skip", 0) > 0) {
+            char *skip = xasprintf("skip:%lld", (long long)json_get_int(a, "skip", 0));
+            tc_head_meta(v, skip);
+            free(skip);
+        }
+        if (!c->has_result) return true;
+        char *text = failed ? xstrdup(failed) : tc_text_of(c->content);
+        json_set_str(tc_view_term(v), "text", text);
+        tc_inline_error(v, *text ? text : "Unknown error");
+        free(text);
+        return true;
+    }
+    const char *shown = json_get_str(d, "displayContent"), *scope = json_get_str(d, "scopePath");
+    char *text = shown ? xstrdup(shown) : tc_text_of(c->content);
+    bool detailed = grep_detailed(d);
+    int64_t matches = json_get_int(d, "matchCount", 0), files = json_get_int(d, "fileCount", 0);
+    strvec_t notes = {0};
+    json_set_str(tc_view_term(v), "text", text);
+    if (scope && *scope) {
+        char *in = xasprintf("in %s", scope);
+        tc_head_meta(v, in);
+        free(in);
+    }
+    if (detailed ? !matches : !*text || !strcmp(text, "No matches found")) {
+        tc_head_meta(v, "0 matches");
+        v->tone = "warning";
+        grep_notes(d, &notes);
+        tc_view_add(v, tc_notes_foot(&notes, NULL));
+        free(text);
+        return true;
+    }
+    const json_t *listed = json_get_arr(d, "files");
+    /* a scoped search of one reported file prints no `#` headers */
+    const char *owner = json_len(listed) == 1 && !grouped_has_header(text) ? json_sv(json_at(listed, 0)) : NULL;
+    if (owner) json_set_bool(tc_view_term(v), "headerless", true);
+    if (detailed) {
+        char *m = tc_count_text(matches, "match"), *f = tc_count_text(files, "file");
+        char *counts = scope && *scope && owner ? xstrdup(m) : xasprintf("%s \xc2\xb7 %s", m, f);
+        tc_head_meta(v, counts);
+        free(counts);
+        free(f);
+        free(m);
+    }
+    if (grep_truncated(d)) head_badge(v, "truncated");
+    v->preview = tc_preview_lines(12);
+    tc_grouped_nodes(v, text, c->expanded ? 0 : GREP_COLLAPSED_FILES, owner);
+    if (!c->expanded && files > GREP_COLLAPSED_FILES)
+        strvec_push_own(&notes, xasprintf("%lld more file%s", (long long)files - GREP_COLLAPSED_FILES, files == GREP_COLLAPSED_FILES + 1 ? "" : "s"));
+    grep_notes(d, &notes);
+    tc_view_add(v, tc_notes_foot(&notes, json_get_obj(d, "meta")));
+    free(text);
+    return true;
+}
+
+static void paint_grep(tui_node_t *n, tui_paint_t *cx, tui_block_t *block) {
+    tc_call_t call = tc_look_call(n, cx), *c = &call;
+    int width = tui_paint_width(cx);
+    strvec_t *out = &block->rows;
     const json_t *d = c->details;
+    const char *text = c->text ? c->text : "";
     const char *pattern = json_get_str(c->args, "pattern");
     if (!c->has_result || c->partial) {
         strvec_t meta = {0};
@@ -511,43 +363,24 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
     char *subject = grep_subject(hp, c->args, d);
     free(hp);
     if (c->is_error || json_get_str(d, "error")) {
-        char *t = json_get_str(d, "error") ? xstrdup(json_get_str(d, "error")) : tc_text_of(c->content);
         tc_status_line_t sl = {.icon = TC_ST_ERROR, .spinner = -1, .title = "Grep", .title_slot = TUI_TC_TOOL_TITLE, .description = subject};
         char *h = tc_status_line(&sl);
         tc_push_wrapped(out, h, width);
-        char *e = tc_error_detail(*t ? t : "Unknown error");
+        char *e = tc_error_detail(*text ? text : "Unknown error");
         tc_wrap_prefixed("  ", "  ", e + 2, width, out); /* the error hangs under its text (omp fa91f73125) */
         free(e);
         free(h);
-        free(t);
         free(subject);
         return;
     }
-    bool detailed = json_get(d, "matchCount") || json_get(d, "fileCount");
-    const char *dc = json_get_str(d, "displayContent");
-    char *text = dc ? xstrdup(dc) : tc_text_of(c->content);
+    bool detailed = grep_detailed(d);
     int64_t matches = json_get_int(d, "matchCount", 0), files = json_get_int(d, "fileCount", 0);
-    strvec_t missing = {0};
-    {
-        json_t *e;
-        json_arr_foreach(json_get_arr(d, "missingPaths"), i, e) if (json_is_str(e)) strvec_push(&missing, json_sv(e));
-    }
-    char *missing_note = NULL;
-    if (missing.n) {
-        char *j = strvec_join(&missing, ", ");
-        char *t = xasprintf("skipped missing: %s", j);
-        missing_note = tc_fg(TUI_TC_WARNING, t);
-        free(t);
-        free(j);
-    }
-    /* files skipped as binary although their content matches */
-    char *binary_note = NULL;
-    if (json_len(json_get_arr(d, "binaryMatches"))) {
-        char *cnt = tc_format_count("file", (int64_t)json_len(json_get_arr(d, "binaryMatches")));
-        char *t = xasprintf("binary matches: %s", cnt);
-        binary_note = tc_fg(TUI_TC_WARNING, t);
-        free(t);
-        free(cnt);
+    strvec_t notes = {0};
+    grep_notes(d, &notes);
+    for (size_t i = 0; i < notes.n; i++) {
+        char *t = tc_fg(TUI_TC_WARNING, notes.v[i]);
+        free(notes.v[i]);
+        notes.v[i] = t;
     }
     if (!detailed) {
         if (!*text || !strcmp(text, "No matches found")) {
@@ -575,10 +408,7 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
             strvec_free(&items);
             strvec_free(&all);
         }
-        free(missing_note);
-        free(binary_note);
-        strvec_free(&missing);
-        free(text);
+        strvec_free(&notes);
         free(subject);
         return;
     }
@@ -589,25 +419,19 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
                                .description = subject, .meta = (const char *const *)meta.v, .nmeta = meta.n};
         char *h = tc_status_line(&sl);
         tc_push_wrapped(out, h, width);
-        if (missing_note) tc_push_wrapped(out, missing_note, width);
-        if (binary_note) tc_push_wrapped(out, binary_note, width);
+        for (size_t i = 0; i < notes.n; i++) tc_push_wrapped(out, notes.v[i], width);
         free(h);
         strvec_free(&meta);
-        free(missing_note);
-        free(binary_note);
-        strvec_free(&missing);
-        free(text);
+        strvec_free(&notes);
         free(subject);
         return;
     }
-    const json_t *mt = json_get_obj(d, "meta");
-    bool truncated = json_get_bool(d, "truncated", false) || json_get_obj(d, "truncation") || json_get_obj(mt, "truncation") ||
-                     json_get_bool(json_get_obj(mt, "limits"), "columnTruncated", false);
+    bool truncated = grep_truncated(d);
     strvec_t meta = {0};
     meta_push(&meta, tc_format_count("match", matches));
     /* a scoped search of one reported file prints no `#` headers (headerlessFile): no `1 file` (omp 0875b32c33) */
     const char *scope_path = json_get_str(d, "scopePath");
-    bool headerless = json_len(json_get_arr(d, "files")) == 1 && !grouped_has_header(text);
+    bool headerless = tc_look_term(n, "headerless") != NULL;
     if (!(scope_path && *scope_path && headerless)) meta_push(&meta, tc_format_count("file", files));
     if (truncated) meta_push(&meta, tc_fg(TUI_TC_WARNING, "truncated"));
     char *ic = truncated ? NULL : search_icon();
@@ -622,15 +446,13 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
     tc_grouped_parse(&g, text, json_get_str(d, "searchPath"), NULL);
     grep_ctx_t x = {false};
     for (size_t i = 0; i < g.lines.n; i++) x.marked |= tc_grouped_is_match(g.lines.v[i]);
-    int extra = (missing_note ? 1 : 0) + (binary_note ? 1 : 0);
     tc_ggroup_t *shown;
     size_t nshown;
     char *summary;
-    grep_fit(&g, &x, c->expanded, MAX((c->expanded ? 24 : 6) - extra, 0), matches, &shown, &nshown, &summary);
+    grep_fit(&g, &x, c->expanded, MAX((c->expanded ? 24 : 6) - (int)notes.n, 0), matches, &shown, &nshown, &summary);
     strvec_t rows = {0};
     tc_grouped_tree(&g, shown, nshown, summary, grep_style, NULL, &rows);
-    if (missing_note) strvec_push(&rows, missing_note);
-    if (binary_note) strvec_push(&rows, binary_note);
+    for (size_t i = 0; i < notes.n; i++) strvec_push(&rows, notes.v[i]);
     tc_fit_headered(header, &rows, width, out);
     strvec_free(&rows);
     free(summary);
@@ -640,10 +462,7 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
     free(header);
     free(ic);
     strvec_free(&meta);
-    free(binary_note);
-    free(missing_note);
-    strvec_free(&missing);
-    free(text);
+    strvec_free(&notes);
     free(subject);
 }
 
@@ -658,26 +477,26 @@ static bool glob_url_led(const char *s) {
 }
 
 /* globSpans: wildcards (`*`, `?`), class brackets with their negation, and `{a,b}` braces and commas as operators in
- * the regex grammar's operator style (syntaxKeyword), the rest muted; a `\` is plain (glob reads it as a separator)
- * and a URL stays plain */
-static void glob_spans(sb_t *b, const char *g) {
+ * the regex grammar's operator style, the rest plain; a `\` is plain (glob reads it as a separator) and a URL stays
+ * plain */
+static void glob_spans(json_t *out, const char *g) {
     if (glob_url_led(g)) {
-        tc_fg_sb(b, TUI_TC_MUTED, g);
+        json_push(out, tc_span(g, NULL));
         return;
     }
     size_t n = strlen(g), plain = 0;
     int depth = 0;
     bool classes_close = true; /* once a `[` finds no `]` after it, no later `[` can */
+#define GLOB_SPAN(from, to, style)                                                                                     \
+    do {                                                                                                               \
+        char *t_ = xstrndup(g + (from), (to) - (from));                                                                \
+        json_push(out, tc_span(t_, style));                                                                            \
+        free(t_);                                                                                                      \
+    } while (0)
 #define GLOB_OP(from, to)                                                                                              \
     do {                                                                                                               \
-        if (plain < (from)) {                                                                                          \
-            char *t_ = xstrndup(g + plain, (from) - plain);                                                            \
-            tc_fg_sb(b, TUI_TC_MUTED, t_);                                                                             \
-            free(t_);                                                                                                  \
-        }                                                                                                              \
-        char *o_ = xstrndup(g + (from), (to) - (from));                                                                \
-        tc_fg_sb(b, TUI_TC_SYNTAX_KEYWORD, o_);                                                                        \
-        free(o_);                                                                                                      \
+        if (plain < (from)) GLOB_SPAN(plain, from, NULL);                                                              \
+        GLOB_SPAN(from, to, "syntaxKeyword");                                                                          \
         plain = (to);                                                                                                  \
     } while (0)
     for (size_t i = 0; i < n; i++) {
@@ -705,7 +524,8 @@ static void glob_spans(sb_t *b, const char *g) {
         }
     }
 #undef GLOB_OP
-    if (plain < n) tc_fg_sb(b, TUI_TC_MUTED, g + plain);
+    if (plain < n) GLOB_SPAN(plain, n, NULL);
+#undef GLOB_SPAN
 }
 
 /* splitTopLevelDelimitedPath(…, "semicolon"): `;` outside braces, a `\` escaping the next character */
@@ -731,7 +551,7 @@ static void split_top_semicolons(const char *e, strvec_t *out) {
 /* scopeText: the globs a call searches (its path with a separate `pattern` scoped under it), listed and split as the
  * tool does (a `;` list led by a URL splits only when every part is one), home shortened to `~`, highlighted; NULL
  * when the call names none (omp 8d4714b148, 9707fcf467) */
-static char *glob_scope_text(const json_t *args) {
+static json_t *glob_scope_text(const json_t *args) {
     const json_t *raw = json_get(args, "path");
     if (!raw) raw = json_get(args, "paths");
     json_t *a = json_obj();
@@ -753,17 +573,10 @@ static char *glob_scope_text(const json_t *args) {
         free(searched);
         return NULL;
     }
-    /* toPathList: a JSON-encoded string array stands for its entries */
+    json_t *one = json_str_own(searched);
     strvec_t list = {0};
-    char *tr = str_trim(searched);
-    json_t *enc = tr[0] == '[' && str_ends(tr, "]") ? json_parse_str(tr) : NULL;
-    bool all_str = json_is_arr(enc);
-    const json_t *e;
-    if (all_str) json_arr_foreach(enc, i, e) if (!json_is_str(e)) all_str = false;
-    if (all_str) json_arr_foreach(enc, i, e) strvec_push(&list, json_sv(e));
-    else strvec_push(&list, searched);
-    json_free(enc);
-    free(tr);
+    tc_path_list(one, &list);
+    json_free(one);
     strvec_t entries = {0};
     for (size_t i = 0; i < list.n; i++) {
         strvec_t parts = {0};
@@ -781,24 +594,158 @@ static char *glob_scope_text(const json_t *args) {
         free(lt);
         strvec_free(&parts);
     }
-    sb_t b = SB_INIT;
+    json_t *spans = json_arr();
     for (size_t i = 0; i < entries.n; i++) {
-        if (i) tc_fg_sb(&b, TUI_TC_MUTED, ";");
+        if (i) json_push(spans, tc_span(";", NULL));
         char *sp = tc_shorten_path(entries.v[i]);
         char *t = tc_replace_tabs(sp);
-        glob_spans(&b, t);
+        glob_spans(spans, t);
         free(t);
         free(sp);
     }
     strvec_free(&entries);
     strvec_free(&list);
-    free(searched);
-    return sb_detach(&b);
+    return spans;
 }
 
-void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
-    const json_t *d = c->details;
-    char *desc = glob_scope_text(c->args);
+/* spansText: neighbours of one style merged; frees `spans` */
+static json_t *merged_spans(json_t *spans) {
+    json_t *out = json_arr();
+    const json_t *span, *last = NULL;
+    json_arr_foreach(spans, i, span) {
+        if (last && str_eq(json_get_str(last, "s"), json_get_str(span, "s"))) {
+            char *t = xasprintf("%s%s", json_get_str(last, "t"), json_get_str(span, "t"));
+            json_set((json_t *)last, "t", json_str_own(t));
+            continue;
+        }
+        json_push(out, json_clone(span));
+        last = json_at(out, json_len(out) - 1);
+    }
+    json_free(spans);
+    return out;
+}
+
+/* truncationNote, then the skipped missing paths */
+static void glob_notes(const json_t *d, strvec_t *notes) {
+    const json_t *trn = json_get_obj(d, "truncation");
+    int64_t lim = json_get_int(d, "resultLimitReached", 0);
+    const char *by = json_get_str(trn, "truncatedBy"), *art = json_get_str(trn, "artifactId");
+    strvec_t parts = {0};
+    if (lim > 0) strvec_push_own(&parts, xasprintf("limit %lld results", (long long)lim));
+    if (by && !strcmp(by, "lines")) strvec_push(&parts, "line limit");
+    else if (by && *by) strvec_push_own(&parts, xasprintf("%s limit", by));
+    if (art) strvec_push_own(&parts, xasprintf("Read local://%s.log for full output", art));
+    if (parts.n) {
+        char *j = strvec_join(&parts, ", ");
+        strvec_push_own(notes, xasprintf("truncated: %s", j));
+        free(j);
+    }
+    strvec_free(&parts);
+    missing_note(d, notes);
+}
+
+static bool glob_truncated(const json_t *d) {
+    return json_get_int(d, "resultLimitReached", 0) > 0 || json_get_bool(d, "resultLimitReached", false) || json_get_obj(d, "truncation");
+}
+
+#define GLOB_LIST_MAX 6
+
+/* a few files as rows, more as wrapped chips */
+static tui_node_t *file_list(const strvec_t *files, const char *cwd) {
+    bool rows = files->n <= GLOB_LIST_MAX;
+    tui_node_t *list = tc_keyed(tui_node_new(rows ? "col" : "row"), NULL, "omp.tool.files");
+    tui_node_set_str(list, "gap", rows ? "none" : "xs");
+    if (!rows) tui_node_set_bool(list, "wrap", true);
+    for (size_t i = 0; i < files->n; i++) {
+        const char *f = files->v[i];
+        if (!rows) {
+            tui_node_add(list, tc_path_chip(f, NULL));
+            continue;
+        }
+        char *abs = cwd && !str_ends(f, "/") ? path_is_absolute(f) ? xstrdup(f) : path_join(cwd, f) : NULL;
+        char *href = tc_file_href(abs);
+        tui_node_add(list, tc_path_row(f, f, href, NULL, NULL));
+        free(href);
+        free(abs);
+    }
+    return list;
+}
+
+static bool glob_present(const tc_call_t *c, tc_view_t *v) {
+    static const char *const ARGS[] = {"pattern", "path", "paths", "limit", NULL};
+    static const char *const DETAILS[] = {"error", "fileCount", "files", "resultLimitReached", "timedOut", "truncation",
+                                          "missingPaths", "scopePath", NULL};
+    const json_t *d = c->has_result ? c->details : NULL;
+    const char *failed = json_get_str(d, "error");
+    tc_term_call(v, c, ARGS, DETAILS);
+    tc_head_str(v, "title", "Glob");
+    head_target(v, merged_spans(glob_scope_text(c->args)), "*");
+    if (failed && !*failed) failed = NULL;
+    if (!c->has_result || c->is_error || failed) {
+        if (json_get(c->args, "limit")) {
+            char *limit = xasprintf("limit:%lld", (long long)json_get_int(c->args, "limit", 0));
+            tc_head_meta(v, limit);
+            free(limit);
+        }
+        if (!c->has_result) return true;
+        char *text = failed ? xstrdup(failed) : tc_text_of(c->content);
+        json_set_str(tc_view_term(v), "text", text);
+        tc_inline_error(v, *text ? text : "Unknown error");
+        free(text);
+        return true;
+    }
+    strvec_t files = {0}, notes = {0};
+    const json_t *e, *listed = json_get_arr(d, "files");
+    const char *scope = json_get_str(d, "scopePath");
+    bool counted = json_get(d, "fileCount") != NULL;
+    if (counted) {
+        json_arr_foreach(listed, i, e) if (json_is_str(e)) strvec_push(&files, json_sv(e));
+        glob_notes(d, &notes);
+    } else {
+        char *text = tc_text_of(c->content);
+        json_set_str(tc_view_term(v), "text", text);
+        if (strcmp(text, "No files found")) tc_split_lines(text, &files);
+        size_t kept = 0;
+        for (size_t i = 0; i < files.n; i++) {
+            if (files.v[i][strspn(files.v[i], " \t\r")]) files.v[kept++] = files.v[i];
+            else free(files.v[i]);
+        }
+        files.n = kept;
+        free(text);
+    }
+    int64_t count = counted ? json_get_int(d, "fileCount", 0) : (int64_t)files.n;
+    char *num = tc_count_text(count, "file");
+    tc_head_meta(v, num);
+    free(num);
+    if (counted && scope && *scope) {
+        char *in = xasprintf("in %s", scope);
+        tc_head_meta(v, in);
+        free(in);
+    }
+    if (counted && json_get_bool(d, "timedOut", false)) tc_head_str(v, "note", "timed out");
+    if (counted && glob_truncated(d)) head_badge(v, "truncated");
+    if (count) {
+        v->preview = tc_preview_lines(8);
+        tc_view_add(v, file_list(&files, json_get_str(d, "cwd")));
+    } else {
+        v->tone = "warning";
+    }
+    tc_view_add(v, tc_notes_foot(&notes, NULL));
+    strvec_free(&files);
+    return true;
+}
+
+static void paint_glob(tui_node_t *n, tui_paint_t *cx, tui_block_t *block) {
+    tc_call_t call = tc_look_call(n, cx), *c = &call;
+    int width = tui_paint_width(cx);
+    strvec_t *out = &block->rows;
+    const json_t *d = c->details, *span;
+    const char *text = c->text ? c->text : "";
+    json_t *spans = glob_scope_text(c->args);
+    sb_t scope = SB_INIT;
+    json_arr_foreach(spans, i, span) tc_fg_sb(&scope, json_get(span, "s") ? TUI_TC_SYNTAX_KEYWORD : TUI_TC_MUTED, json_get_str(span, "t"));
+    json_free(spans);
+    char *desc = scope.len ? sb_detach(&scope) : NULL;
     if (!c->has_result || c->partial) {
         strvec_t meta = {0};
         if (json_get(c->args, "limit")) meta_push(&meta, xasprintf("limit:%lld", (long long)json_get_int(c->args, "limit", 0)));
@@ -812,15 +759,12 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
         return;
     }
     if (c->is_error || json_get_str(d, "error")) {
-        char *t = json_get_str(d, "error") ? xstrdup(json_get_str(d, "error")) : tc_text_of(c->content);
-        char *e = tc_error_message(*t ? t : "Unknown error");
+        char *e = tc_error_message(*text ? text : "Unknown error");
         tc_push_wrapped(out, e, width);
         free(e);
-        free(t);
         free(desc);
         return;
     }
-    char *text = tc_text_of(c->content);
     if (!json_get(d, "fileCount")) {
         char *tr = str_trim(text);
         if (!*tr || strstr(text, "No files matching") || strstr(text, "No files found")) {
@@ -849,42 +793,18 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
             strvec_free(&all);
         }
         free(tr);
-        free(text);
         free(desc);
         return;
     }
     int64_t count = json_get_int(d, "fileCount", 0);
-    const json_t *trn = json_get_obj(d, "truncation");
-    int64_t lim = json_get_int(d, "resultLimitReached", 0);
-    bool truncated = lim > 0 || json_get_bool(d, "resultLimitReached", false) || trn;
+    bool truncated = glob_truncated(d);
     bool timed_out = json_get_bool(d, "timedOut", false);
-    /* notes: truncationNote, then the skipped missing paths, each a warning row */
     strvec_t notes = {0};
-    {
-        strvec_t parts = {0};
-        if (lim > 0) strvec_push_own(&parts, xasprintf("limit %lld results", (long long)lim));
-        const char *by = json_get_str(trn, "truncatedBy");
-        if (by && !strcmp(by, "lines")) strvec_push(&parts, "line limit");
-        else if (by && *by) strvec_push_own(&parts, xasprintf("%s limit", by));
-        const char *art = json_get_str(trn, "artifactId");
-        if (art) strvec_push_own(&parts, xasprintf("Read local://%s.log for full output", art));
-        if (parts.n) {
-            char *j = strvec_join(&parts, ", "), *t = xasprintf("truncated: %s", j);
-            strvec_push_own(&notes, tc_fg(TUI_TC_WARNING, t));
-            free(t);
-            free(j);
-        }
-        strvec_free(&parts);
-        strvec_t missing = {0};
-        json_t *e;
-        json_arr_foreach(json_get_arr(d, "missingPaths"), i, e) if (json_is_str(e)) strvec_push(&missing, json_sv(e));
-        if (missing.n) {
-            char *j = strvec_join(&missing, ", "), *t = xasprintf("skipped missing: %s", j);
-            strvec_push_own(&notes, tc_fg(TUI_TC_WARNING, t));
-            free(t);
-            free(j);
-        }
-        strvec_free(&missing);
+    glob_notes(d, &notes);
+    for (size_t i = 0; i < notes.n; i++) {
+        char *t = tc_fg(TUI_TC_WARNING, notes.v[i]);
+        free(notes.v[i]);
+        notes.v[i] = t;
     }
     /* the head: `N files · in <scope>`, the `timed out` note and the truncated badge in the warning color; the target
      * only when the call names paths */
@@ -930,6 +850,14 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
     free(ic);
     strvec_free(&meta);
     strvec_free(&notes);
-    free(text);
     free(desc);
+}
+
+void tc_search_init(void) {
+    static const tc_presenter_t GREP = {.present = grep_present, .inline_ = true}, GLOB = {.present = glob_present, .inline_ = true};
+    static const tc_look_t GREP_LOOK = {.paint = paint_grep, .inset = true}, GLOB_LOOK = {.paint = paint_glob, .inset = true};
+    tc_presenter_define("grep", &GREP);
+    tc_presenter_define("glob", &GLOB);
+    tc_look_define("grep", &GREP_LOOK);
+    tc_look_define("glob", &GLOB_LOOK);
 }

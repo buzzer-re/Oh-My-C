@@ -126,5 +126,8 @@ void tc_eval_init(void);
 void tc_read_init(void);
 void tc_write_init(void);
 void tc_edit_init(void);
+void tc_search_init(void);
+void tc_find_init(void);
+void tc_ast_init(void);
 
 #endif

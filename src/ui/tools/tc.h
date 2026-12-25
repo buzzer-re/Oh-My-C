@@ -204,8 +204,6 @@ void tc_push_wrapped(strvec_t *out, const char *s, int width);
 /* per-tool renderers (internal) */
 /* bash.ts isSoleInvocation: `command` is one simple invocation of `tool` (no pipes, lists, redirections, substitutions) */
 bool tc_bash_sole_invocation(const char *command, const char *tool);
-void tc_grep(const tc_call_t *c, int width, strvec_t *out);
-void tc_glob(const tc_call_t *c, int width, strvec_t *out);
 void tc_todo(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
 void tc_mcp(const tc_call_t *c, int width, strvec_t *out);
@@ -225,7 +223,7 @@ bool tc_resolve_tools(const tc_call_t *c, int width, strvec_t *out);
 /* propose / report_issue run as a tool command inside bash (their look painting the nested column); false for others */
 bool tc_propose_nested(const tc_call_t *c, int width, strvec_t *out);
 
-/* grouped-file-output helpers (tc_search.c) */
+/* helpers of the search looks (tc_search.c, tc_grouped.c) */
 char *tc_scoped_subject(const char *subject, const char *scope); /* formatScopedSubject; NULL when both are absent */
 char *tc_file_hyperlink(const char *path, const char *text);  /* fileHyperlink */
 char *tc_paths_of(const json_t *args);                       /* path/paths arg joined ", " (NULL none) */

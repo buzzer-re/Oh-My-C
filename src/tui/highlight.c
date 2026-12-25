@@ -201,11 +201,27 @@ typedef struct {
     sb_t *b;
     const tui_theme_t *th;
     int cur;
+    json_t *spans; /* collects `{t, s}` spans instead of colouring `b`, which holds the open one */
 } em_t;
+
+static void em_span(em_t *e) {
+    if (!e->b->len) return;
+    json_t *span = json_obj();
+    json_set_str(span, "t", sb_cstr(e->b));
+    if (e->cur >= 0) json_set_str(span, "s", tui_theme_slot_name(HSLOT[e->cur]));
+    json_push(e->spans, span);
+    e->b->len = 0;
+}
 
 static void em(em_t *e, int cat, const char *s, size_t n) {
     if (!n) return;
     if (cat != e->cur) {
+        if (e->spans) {
+            em_span(e);
+            e->cur = cat;
+            sb_appendn(e->b, s, n);
+            return;
+        }
         if (e->cur >= 0) sb_append(e->b, "\x1b[39m");
         if (cat >= 0) sb_append(e->b, tui_fg_seq(e->th, HSLOT[cat]));
         e->cur = cat;
@@ -214,7 +230,8 @@ static void em(em_t *e, int cat, const char *s, size_t n) {
 }
 
 static void em_end(em_t *e) {
-    if (e->cur >= 0) sb_append(e->b, "\x1b[39m");
+    if (e->cur >= 0 && e->spans) em_span(e);
+    else if (e->cur >= 0) sb_append(e->b, "\x1b[39m");
     e->cur = H_NONE;
 }
 
@@ -1115,7 +1132,7 @@ static size_t rx_escape(em_t *e, const char *s, size_t n, size_t i, bool in_set)
 /* an escape's length inside a set, without emitting it */
 static size_t rx_escape_len(em_t *e, const char *s, size_t n, size_t i) {
     sb_t tmp = SB_INIT;
-    em_t t = {&tmp, e->th, H_NONE};
+    em_t t = {&tmp, e->th, H_NONE, NULL};
     size_t l = rx_escape(&t, s, n, i, true);
     sb_free(&tmp);
     return l;
@@ -1674,22 +1691,23 @@ static void lex_css(em_t *e, hs_t *st, const char *s, size_t n) {
     }
 }
 
-void tui_highlight_code(const char *code, const char *lang, const tui_theme_t *th, strvec_t *out) {
-    if (!th) th = tui_theme();
+/* a line of its own in `out` per source line, or all of it in `spans` */
+static void highlight(const char *code, const char *lang, const tui_theme_t *th, strvec_t *out, json_t *spans) {
     char *clean = tui_replace_tabs(code ? code : "");
     strvec_t lines = str_split_lines(clean, strlen(clean));
     if (!lines.n) strvec_push(&lines, "");
     const lang_t *L = find_lang(lang);
     hs_t st;
     memset(&st, 0, sizeof st);
+    sb_t b = SB_INIT;
+    em_t e = {&b, th, H_NONE, spans};
     for (size_t i = 0; i < lines.n; i++) {
+        if (spans && i) sb_putc(&b, '\n');
         /* control characters would break the layout */
         for (char *p = lines.v[i]; *p; p++)
             if ((unsigned char)*p < 0x20) *p = ' ';
         const char *s = lines.v[i];
         size_t n = strlen(s);
-        sb_t b = SB_INIT;
-        em_t e = {&b, th, H_NONE};
         if (!L) sb_append(&b, s);
         else {
             switch (L->fam) {
@@ -1711,8 +1729,20 @@ void tui_highlight_code(const char *code, const char *lang, const tui_theme_t *t
                 /* python statements end at the line end: an open call frame continues only inside brackets */
             }
         }
-        strvec_push_own(out, sb_detach(&b));
+        if (out) strvec_push_own(out, sb_detach(&b));
     }
+    if (spans) em_span(&e);
+    sb_free(&b);
     strvec_free(&lines);
     free(clean);
+}
+
+void tui_highlight_code(const char *code, const char *lang, const tui_theme_t *th, strvec_t *out) {
+    highlight(code, lang, th ? th : tui_theme(), out, NULL);
+}
+
+json_t *tui_highlight_spans(const char *code, const char *lang) {
+    json_t *spans = json_arr();
+    highlight(code, lang, NULL, NULL, spans);
+    return spans;
 }
