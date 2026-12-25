@@ -210,7 +210,6 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out);
 void tc_tinted_box(const strvec_t *body, int width, tui_tc_t bg_slot, strvec_t *out);
 void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out);
-void tc_task(const tc_call_t *c, int width, strvec_t *out);
 void tc_eval(const tc_call_t *c, int width, strvec_t *out);
 void tc_wait(const tc_call_t *c, int width, strvec_t *out);
 /* a parent-agent IRC steer as an incoming IRC card (buildParentIrcMessageCard) */

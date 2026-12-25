@@ -1,13 +1,16 @@
-/* tc_task.c - task (subagent) card (port of omp tools/task.ts renderCall/renderResult and
- * tools/agent-tree.ts): streaming call preview, live progress rows (async spawns update the card after
- * the call returns), finalized result rows with the run summary footer. Review/yield structured
- * output and nested task trees are not ported (omc subagents do not produce them). */
-#include "ui/tools/tc.h"
+/* tc_task.c - task, subagent spawns (port of omp ui/tools/task.tsx, ui/tools/task/{model,rows}.ts and ui/styles/tools/task.ts):
+ * the batch's shared context, then one `agent` node per subagent: pending while the call streams, live from progress
+ * snapshots, settled from results. A Tern terminal animates and counts them itself; the look draws the classic card from the
+ * call's raw facts (`term.task`). Review and yield output and nested task trees are not ported (omc's subagents do not produce
+ * them), nor the thread an agent unfolds in Tern's tray. */
 #include "tools/jobtext.h"
 #include "tui/agentcolor.h"
-
 #include "tui/ansi.h"
 #include "tui/markdown.h"
+#include "ui/tools/tc_common.h"
+
+#include <ctype.h>
+#include <strings.h>
 
 static char *flatten(const char *s) {
     sb_t b = SB_INIT;
@@ -36,6 +39,21 @@ static char *first_line(const char *s) {
     char *nl = strchr(t, '\n');
     if (nl) *nl = 0;
     return t;
+}
+
+#define MISSING_YIELD "SYSTEM WARNING: Subagent exited without calling yield tool"
+
+/* the warning of a run that ended without yielding heads its output (owned), and where the output starts */
+static char *missing_yield(const char *output, const char **rest) {
+    char *first = first_line(output);
+    *rest = output;
+    if (!str_starts(first, MISSING_YIELD)) {
+        free(first);
+        return NULL;
+    }
+    const char *nl = strchr(output, '\n');
+    *rest = nl ? nl + 1 + strspn(nl + 1, "\n \t") : "";
+    return first;
 }
 
 /* formatTaskId: "Anna.Bob" -> "Anna>Bob" */
@@ -141,7 +159,7 @@ static void description_lines(const char *desc, const char *prefix, int width, s
 }
 
 /* renderAgentTreeRow (presentation "task") */
-static char *agent_row(const json_t *p, int width, int spinner, bool frozen, bool *desc_shown) {
+static char *agent_row(const json_t *p, int width, bool frozen, bool *desc_shown) {
     const char *status = json_get_str(p, "status") ? json_get_str(p, "status") : "pending";
     bool live = str_eq(status, "pending") || str_eq(status, "running");
     bool failed = str_eq(status, "failed") || str_eq(status, "aborted");
@@ -157,7 +175,6 @@ static char *agent_row(const json_t *p, int width, int spinner, bool frozen, boo
                               : str_eq(status, "running")   ? TC_ST_RUNNING
                                                             : TC_ST_PENDING,
                               -1);
-    UNUSED(spinner);
     char *lead = xasprintf("%s ", icon);
     char *sbadge = NULL;
     if (json_get(p, "retryState") && str_eq(status, "running") && !(live && frozen)) {
@@ -285,10 +302,10 @@ static void task_section(const char *task, const char *cont, bool expanded, strv
     free(t);
 }
 
-static void agent_progress(const json_t *p, bool expanded, int width, int spinner, bool frozen, int64_t now_ms, strvec_t *out) {
+static void agent_progress(const json_t *p, bool expanded, int width, bool frozen, int64_t now_ms, strvec_t *out) {
     const char *cont = "  ";
     bool shown;
-    strvec_push_own(out, agent_row(p, width, spinner, frozen, &shown));
+    strvec_push_own(out, agent_row(p, width, frozen, &shown));
     const char *status = json_get_str(p, "status");
     if (json_get_str(p, "description") && !shown) {
         char *t = tc_replace_tabs(json_get_str(p, "description"));
@@ -413,18 +430,8 @@ static bool result_problem(const json_t *r) {
 static void agent_result(const json_t *r, bool expanded, int width, strvec_t *out) {
     const char *cont = "  ";
     const char *output = json_get_str(r, "output") ? json_get_str(r, "output") : "";
-    const char *warn_prefix = "SYSTEM WARNING: Subagent exited without calling yield tool";
-    char *warning = NULL;
-    const char *rest = output;
-    {
-        char *fl = first_line(output);
-        if (str_starts(fl, warn_prefix)) {
-            warning = fl;
-            const char *nl = strchr(output, '\n');
-            rest = nl ? nl + 1 : "";
-            while (*rest == '\n' || *rest == ' ' || *rest == '\t') rest++;
-        } else free(fl);
-    }
+    const char *rest;
+    char *warning = missing_yield(output, &rest);
     bool aborted = json_get_bool(r, "aborted", false);
     int64_t exit = json_get_int(r, "exitCode", 0);
     const char *err = json_get_str(r, "error");
@@ -588,6 +595,401 @@ static char *hidden_progress_line(const json_t **v, size_t n) {
     return r;
 }
 
+typedef struct {
+    int64_t aborted, failed, merge_failed, ok, requests;
+} tally_t;
+
+static tally_t run_tally(const json_t *results) {
+    tally_t t = {0};
+    const json_t *r;
+    json_arr_foreach(results, i, r) {
+        t.requests += json_get_int(r, "requests", 0);
+        if (json_get_bool(r, "aborted", false)) t.aborted++;
+        else if (json_get_int(r, "exitCode", 0) != 0) t.failed++;
+        else if (json_get_str(r, "error")) t.merge_failed++;
+        else t.ok++;
+    }
+    return t;
+}
+
+/* ---------- the presenter ---------- */
+
+/* taskSummary: a brief on one line, without the subagent prompt's fixed preamble (owned) */
+static char *task_summary(const char *text) {
+    static const char LEAD[] = "Complete assignment thoroughly:";
+    if (!text) return xstrdup("");
+    const char *p = text, *s = p + strspn(p, " \t\r\n");
+    if (!strncasecmp(s, LEAD, strlen(LEAD))) {
+        s += strlen(LEAD);
+        p = s + strspn(s, " \t\r\n");
+    }
+    char *t = tc_clean_text(p);
+    size_t n = 0;
+    for (const char *q = t; *q; q++) {
+        bool brk = *q == '\n' || *q == '\r';
+        if (brk && n && t[n - 1] == ' ' && (q[-1] == '\n' || q[-1] == '\r')) continue;
+        t[n++] = brk ? ' ' : *q;
+    }
+    t[n] = 0;
+    return t;
+}
+
+/* a brief as Markdown: an agent's first child, and its row's hover card */
+static void add_assignment(tui_node_t *agent, const char *raw, bool child) {
+    char *plain = pt_sanitize(raw ? raw : ""), *text = str_trim(plain);
+    if (*text) {
+        json_t *card = json_obj(), *props = json_obj();
+        json_set_str(props, "role", "omp.task.assignment");
+        json_set_str(props, "text", text);
+        json_set_str(card, "k", "md");
+        json_set(card, "p", props);
+        tui_node_set(agent, "hovercard", card);
+        if (child) {
+            tui_node_t *md = tc_text_node("md", text);
+            tui_node_set_str(md, "role", "omp.task.assignment");
+            tui_node_add(agent, md);
+        }
+    }
+    free(text), free(plain);
+}
+
+/* the batch context as one quiet line above the agents */
+static void add_context(tc_view_t *v, const json_t *args) {
+    char *plain = pt_sanitize(json_get_str(args, "context") ? json_get_str(args, "context") : ""), *line = flatten(plain);
+    if (*line) {
+        tui_node_t *n = tc_spans_role("omp.tool.context", tc_spans(line, "muted"), "word");
+        tui_node_set_int(n, "lines", 2);
+        tc_view_add(v, n);
+    }
+    free(line), free(plain);
+}
+
+static void add_badge(json_t **badges, const char *text, const char *tone) {
+    json_t *b = json_obj();
+    json_set_str(b, "text", text);
+    if (tone) json_set_str(b, "tone", tone);
+    if (!*badges) *badges = json_arr();
+    json_push(*badges, b);
+}
+
+/* a positive count of a snapshot as a stat */
+static void add_stat(json_t *stats, const char *name, const json_t *v) {
+    if (json_is_num(v) && v->u.num.d > 0) json_set(stats, name, json_clone(v));
+}
+
+/* the context's fill and its `19K / 200K` label */
+static void add_context_stats(json_t *stats, const json_t *a) {
+    double tokens = json_get_num(a, "contextTokens", 0), window = json_get_num(a, "contextWindow", 0);
+    if (tokens <= 0) return;
+    char *t = fmt_number(tokens, -1);
+    if (window > 0) {
+        char *w = fmt_number(window, -1);
+        json_set_num(stats, "context", MIN(1, tokens / window));
+        json_set(stats, "contextLabel", json_str_own(xasprintf("%s / %s", t, w)));
+        free(w);
+    } else json_set_str(stats, "contextLabel", t);
+    free(t);
+}
+
+/* what a spawn and its result have in common: name, type, model, brief */
+static tui_node_t *agent_node(const json_t *a, const char *status, const char *stage, bool expanded) {
+    tui_node_t *n = tui_node_new("agent");
+    const char *id = json_get_str(a, "id"), *type = json_get_str(a, "agent"), *desc = json_get_str(a, "description"),
+               *assignment = json_get_str(a, "assignment"), *task = json_get_str(a, "task");
+    const char *model = json_get_str(a, "resolvedModelIdentity") ? json_get_str(a, "resolvedModelIdentity") : json_get_str(a, "resolvedModel");
+    const char *route = json_get_str(a, "resolvedModelRoute"), *level = json_get_str(a, "resolvedThinkingLevel");
+    char *name = task_id(id), *summary = task_summary(desc && *desc ? desc : assignment && *assignment ? assignment : task);
+    tui_node_set_key(n, id);
+    tui_node_set_str(n, "name", name);
+    if (type && *type) tui_node_set_str(n, "agent", type);
+    if (stage && *stage && *summary) {
+        char *tail = xasprintf(" \xc2\xb7 %s", stage);
+        json_t *spans = tc_spans(summary, NULL);
+        json_push(spans, tc_span(tail, "muted"));
+        tui_node_set(n, "task", spans);
+        free(tail);
+    } else if (*summary || (stage && *stage)) {
+        tui_node_set(n, "task", json_str_own(pt_sanitize(*summary ? summary : stage)));
+    }
+    tui_node_set_str(n, "status", status);
+    if (model) tui_node_set_str(n, "model", model);
+    if (level && *level && !str_eq(level, "off") && !str_eq(level, "auto") && !str_eq(level, "inherit")) {
+        char *token = xasprintf("thinking%c%s", toupper((unsigned char)*level), level + 1);
+        tui_node_set_str(n, "thinking", token);
+        free(token);
+    }
+    tui_node_set_bool(n, "collapsible", true);
+    tui_node_set_bool(n, "collapsed", !expanded);
+    add_assignment(n, assignment ? assignment : task, true);
+    if (route && *route) tui_node_add(n, tc_note(route, "dim"));
+    free(summary), free(name);
+    return n;
+}
+
+static void add_error(tui_node_t *agent, char *owned, const char *tone) {
+    tui_node_add(agent, tc_spans_role("omp.tool.error", tc_spans(owned, tone), "word"));
+    free(owned);
+}
+
+/* the tool a running agent works with: its name, what it is for and how long it has run */
+static json_t *current_tool(const json_t *p, int64_t now) {
+    const char *name = json_get_str(p, "currentTool"), *intent = json_get_str(p, "currentToolIntent"), *args = json_get_str(p, "currentToolArgs");
+    if (!name || !*name) return NULL;
+    json_t *t = json_obj();
+    char *what = intent && *intent ? tool_intent_label(intent) : xstrdup(args ? args : ""), *plain = pt_sanitize(what), *shown = tc_shorten_embedded_paths(plain);
+    int64_t start = json_get_int(p, "currentToolStartMs", 0);
+    json_set_str(t, "name", name);
+    if (*shown) json_set_str(t, "intent", shown);
+    if (start) json_set_int(t, "age", MAX(0, now - start));
+    free(shown), free(plain), free(what);
+    return t;
+}
+
+static tui_node_t *progress_node(const tc_call_t *c, const json_t *p, bool background, int64_t now) {
+    const char *status = json_get_str(p, "status") ? json_get_str(p, "status") : "pending";
+    bool live = str_eq(status, "running") || str_eq(status, "pending"), running = str_eq(status, "running") && !c->frozen;
+    const json_t *retry = json_get_obj(p, "retryState"), *failure = json_get_obj(p, "retryFailure");
+    tui_node_t *n = agent_node(p, str_eq(status, "completed") ? "done" : live && c->frozen && c->sealed ? "aborted" : status,
+                               running ? json_get_str(p, "stage") : NULL, c->expanded);
+    json_t *stats = json_obj(), *tool = running ? current_tool(p, now) : NULL, *badges = NULL;
+    if (tool) tui_node_set(n, "tool", tool);
+    add_stat(stats, "tools", json_get(p, "toolCount"));
+    add_stat(stats, "requests", json_get(p, "requests"));
+    add_stat(stats, "tokens", json_get(p, "tokens"));
+    add_context_stats(stats, p);
+    if (running && json_get(p, "completionPercent")) json_set_num(stats, "done", json_get_num(p, "completionPercent", 0) / 100);
+    add_stat(stats, "cost", json_get(p, "cost"));
+    json_set_int(stats, running ? "age" : "took", MAX(0, json_get_int(p, "durationMs", 0)));
+    tui_node_set(n, "stats", stats);
+    if (running && retry) {
+        json_t *r = json_obj();
+        json_set_int(r, "attempt", json_get_int(retry, "attempt", 0));
+        json_set_int(r, "max", json_get_int(retry, "maxAttempts", 0));
+        json_set_int(r, "age", MAX(0, now - json_get_int(retry, "startedAtMs", 0)));
+        json_set_int(r, "delay", json_get_int(retry, "delayMs", 0));
+        json_set(r, "error", json_str_own(pt_sanitize(json_get_str(retry, "errorMessage") ? json_get_str(retry, "errorMessage") : "")));
+        tui_node_set(n, "retry", r);
+    }
+    if (background && !c->frozen) add_badge(&badges, "background", NULL);
+    if (badges) tui_node_set(n, "badges", badges);
+    if (!running && failure) {
+        int64_t at = json_get_int(failure, "attempt", 0);
+        const char *why = json_get_str(failure, "errorMessage");
+        add_error(n, xasprintf("auto-retry gave up after %lld attempt%s: %s", (long long)at, at == 1 ? "" : "s", why ? why : ""), "error");
+    }
+    return n;
+}
+
+static tui_node_t *result_node(const tc_call_t *c, const json_t *r, bool background) {
+    const char *output = json_get_str(r, "output") ? json_get_str(r, "output") : "", *error = json_get_str(r, "error"),
+               *reason = json_get_str(r, "abortReason"), *branch = json_get_str(r, "branchName"), *patch = json_get_str(r, "patchPath"),
+               *errout = json_get_str(r, "stderr"), *rest;
+    const json_t *failure = json_get_obj(r, "retryFailure");
+    bool aborted = json_get_bool(r, "aborted", false), clean = !aborted && json_get_int(r, "exitCode", 0) == 0;
+    bool success = clean && !(error && *error), merge_failed = clean && !success;
+    char *warning = missing_yield(output, &rest);
+    tui_node_t *n = agent_node(r, aborted ? "aborted" : clean ? "done" : "failed", NULL, c->expanded);
+    json_t *stats = json_obj(), *badges = NULL, *artifacts = json_arr();
+    if (background) add_badge(&badges, "background", NULL);
+    if (json_get_bool(r, "isolated", false)) add_badge(&badges, "isolated", NULL);
+    if (merge_failed) add_badge(&badges, "merge failed", "warning");
+    else if (warning && success) add_badge(&badges, "warning", "warning");
+    if (json_get_bool(r, "truncated", false)) add_badge(&badges, "truncated", "warning");
+    if (badges) tui_node_set(n, "badges", badges);
+    add_stat(stats, "requests", json_get(r, "requests"));
+    add_stat(stats, "tokens", json_get(r, "tokens"));
+    add_context_stats(stats, r);
+    add_stat(stats, "cost", json_get(json_get_obj(json_get_obj(r, "usage"), "cost"), "total"));
+    json_set_int(stats, "took", json_get_int(r, "durationMs", 0));
+    tui_node_set(n, "stats", stats);
+    if (aborted && reason && *reason) add_error(n, xstrdup(reason), "error");
+    if (warning) add_error(n, xstrdup(warning), "warning");
+    if (error && *error) add_error(n, xstrdup(error), "error");
+    if (failure) add_error(n, xasprintf("auto-retry gave up: %s", json_get_str(failure, "errorMessage") ? json_get_str(failure, "errorMessage") : ""), "error");
+    const json_t *data = json_get(json_get_obj(r, "structuredOutput"), "data");
+    char *plain = pt_sanitize(rest), *shown = str_trim(plain);
+    if (data) {
+        tui_node_t *j = tui_node_new("json");
+        tui_node_set(j, "value", json_clone(data));
+        tui_node_set_int(j, "open", 1);
+        tui_node_add(n, j);
+    } else if (*shown) {
+        tui_node_t *md = tc_text_node("md", shown);
+        tui_node_set_str(md, "role", "omp.task.output");
+        tui_node_add(n, md);
+    }
+    if (errout && errout[strspn(errout, " \t\r\n")] && !success) {
+        tui_node_t *a = tc_text_node("ansi", errout);
+        tui_node_set(a, "preview", tc_preview_lines(6));
+        tui_node_add(n, a);
+    }
+    char *path = patch && json_get_bool(r, "hasRootChanges", true) ? tc_shorten_path(patch) : NULL;
+    const char *const FACTS[][2] = {{"Patch", path}, {"Branch", branch}};
+    for (size_t i = 0; success && i < ARRAY_LEN(FACTS); i++) {
+        if (!FACTS[i][1] || !*FACTS[i][1]) continue;
+        json_t *it = json_obj();
+        json_set(it, "k", tc_spans(FACTS[i][0], "muted"));
+        json_set(it, "v", json_str_own(pt_sanitize(FACTS[i][1])));
+        json_push(artifacts, it);
+    }
+    if (json_len(artifacts)) {
+        tui_node_t *kv = tui_node_new("kv");
+        tui_node_set(kv, "items", artifacts);
+        tui_node_add(n, kv);
+    } else json_free(artifacts);
+    free(path), free(shown), free(plain), free(warning);
+    return n;
+}
+
+/* a spawn the call's args ask for (they stream in, so every field is checked); `index` 0: the flat call */
+static tui_node_t *spawn_node(const json_t *a, size_t index) {
+    const json_t *steps = json_get_arr(a, "steps");
+    const char *task = json_get_str(a, "task") ? json_get_str(a, "task") : json_sv(json_at(steps, 0)), *type = json_get_str(a, "agent");
+    char *id = str_trim(json_get_str(a, "name") ? json_get_str(a, "name") : ""), *brief = first_line(task), *name = task_id(id), *summary = task_summary(task);
+    tui_node_t *n = NULL;
+    if (index || *id || *brief) {
+        char *key = *id ? xstrdup(id) : index ? xasprintf("#%zu", index) : xstrdup("agent"), *agent = str_trim(type ? type : "");
+        json_t *badges = NULL;
+        n = tui_node_new("agent");
+        tui_node_set_key(n, key);
+        tui_node_set_str(n, "name", *id ? name : key);
+        if (*agent) tui_node_set_str(n, "agent", agent);
+        if (*summary) tui_node_set_str(n, "task", summary);
+        tui_node_set_str(n, "status", "pending");
+        if (json_get_bool(a, "isolated", false)) add_badge(&badges, "isolated", NULL);
+        if (badges) tui_node_set(n, "badges", badges);
+        add_assignment(n, task, false);
+        free(agent), free(key);
+    }
+    free(summary), free(name), free(brief), free(id);
+    return n;
+}
+
+static void agents_target(tc_view_t *v, size_t agents, const json_t *args) {
+    const char *type = json_get_str(args, "agent");
+    char *label = agents ? tc_format_count("agent", (int64_t)agents) : str_trim(type ? type : "");
+    if (*label) {
+        tc_head_str(v, "target", label);
+        tc_head_str(v, "targetKind", "text");
+    }
+    free(label);
+}
+
+static void call_view(const json_t *args, tc_view_t *v) {
+    const json_t *tasks = json_get_arr(args, "tasks"), *t;
+    add_context(v, args);
+    size_t before = v->body.n;
+    tc_view_add(v, args ? spawn_node(args, 0) : NULL);
+    json_arr_foreach(tasks, i, t) tc_view_add(v, spawn_node(t, i + 1));
+    size_t n = v->body.n - before;
+    agents_target(v, n > 1 ? n : 0, args);
+}
+
+/* the trailing notices of a run's text (patch application, system notifications), blank lines left out */
+static void notice_lines(const char *text, strvec_t *out) {
+    strvec_t all = {0};
+    tc_split_lines(text, &all);
+    size_t at = 0;
+    while (at < all.n && !strstr(all.v[at], "<system-notification>") && !str_starts(all.v[at], "Applied patches:") &&
+           !str_starts(all.v[at], "No changes to apply."))
+        at++;
+    for (; at < all.n; at++)
+        if (all.v[at][strspn(all.v[at], " \t")]) strvec_push(out, all.v[at]);
+    strvec_free(&all);
+}
+
+/* a result without agents: an aborted or synthetic one persists details without `results`, and draws as its text */
+static void plain_view(const tc_call_t *c, const char *text, tc_view_t *v) {
+    char *t = str_trim(text);
+    agents_target(v, 0, c->args);
+    add_context(v, c->args);
+    if (c->is_error) {
+        v->tone = "error";
+        tc_view_add(v, tc_error(*t ? t : "Task failed"));
+    } else if (*t) tc_view_add(v, tc_note(t, "dim"));
+    free(t);
+}
+
+static char *run_summary(const tally_t *t, int64_t duration) {
+    strvec_t parts = {0};
+    if (t->ok) strvec_push_own(&parts, xasprintf("%lld succeeded", (long long)t->ok));
+    if (t->failed) strvec_push_own(&parts, xasprintf("%lld failed", (long long)t->failed));
+    if (t->aborted) strvec_push_own(&parts, xasprintf("%lld aborted", (long long)t->aborted));
+    if (t->requests) {
+        char *n = fmt_number((double)t->requests, -1);
+        strvec_push_own(&parts, xasprintf("%s req", n));
+        free(n);
+    }
+    strvec_push_own(&parts, fmt_duration(duration));
+    char *r = strvec_join(&parts, " \xc2\xb7 ");
+    strvec_free(&parts);
+    return r;
+}
+
+static void result_view(const tc_call_t *c, const char *text, int64_t now, tc_view_t *v) {
+    const json_t *results = json_get_arr(c->details, "results"), *progress = json_get_arr(c->details, "progress"), *r;
+    size_t nres = json_len(results), nprog = json_len(progress), agents = 0;
+    bool background = json_get(c->details, "async") != NULL;
+    const json_t **ord = xcalloc(MAX(nprog, nres) + 1, sizeof *ord);
+    tally_t t = run_tally(results);
+    add_context(v, c->args);
+    for (size_t i = 0; i < nres; i++) ord[i] = json_at(results, i);
+    xqsort(ord, nres, sizeof *ord, cmp_dur);
+    for (size_t i = 0; i < nres; i++, agents++) tc_view_add(v, result_node(c, ord[i], background));
+    nprog = order_progress(progress, ord);
+    for (size_t i = 0; i < nprog; i++) {
+        bool settled = false;
+        json_arr_foreach(results, k, r) settled |= str_eq(json_get_str(r, "id"), json_get_str(ord[i], "id"));
+        if (settled) continue;
+        tc_view_add(v, progress_node(c, ord[i], background, now));
+        agents++;
+    }
+    free(ord);
+    agents_target(v, agents, c->args);
+    if (nres) {
+        char *summary = run_summary(&t, json_get_int(c->details, "totalDurationMs", 0));
+        tc_head_meta(v, summary);
+        free(summary);
+    }
+    json_t *badges = NULL;
+    if (background && !c->frozen) add_badge(&badges, "background", NULL);
+    if (badges) json_set(tc_view_head(v), "badges", badges);
+    if (t.aborted + t.failed) v->tone = "error";
+    v->preview = json_str("none");
+    char *plain = str_trim(text);
+    if (!agents) tc_view_add(v, tc_note(*plain ? plain : "No results", "dim"));
+    free(plain);
+    strvec_t notices = {0};
+    notice_lines(text, &notices);
+    if (notices.n) {
+        char *trailer = strvec_join(&notices, "\n");
+        tc_view_add(v, tc_spans_role("omp.tool.stats", tc_spans(trailer, "muted"), "word"));
+        free(trailer);
+    }
+    strvec_free(&notices);
+}
+
+static bool task_present(const tc_call_t *c, tc_view_t *v) {
+    json_t *facts = json_obj();
+    tc_head_str(v, "title", "Task");
+    tc_set_copy(facts, "args", c->args);
+    if (c->has_result) {
+        int64_t now = c->now_ms > 0 ? c->now_ms : now_ms();
+        char *text = tc_text_of(c->content);
+        if (json_is_arr(json_get(c->details, "results"))) result_view(c, text, now, v);
+        else plain_view(c, text, v);
+        json_set_str(facts, "text", text);
+        tc_set_copy(facts, "details", c->details);
+        json_set_int(facts, "nowMs", now);
+        json_set_bool(facts, "frozen", c->frozen);
+        free(text);
+    } else call_view(c->args, v);
+    json_set(tc_view_term(v), "task", facts);
+    return true;
+}
+
+/* ---------- the look ---------- */
+
 /* Identity slots go to agents in the order the expanded card lists them, hidden rows included: omp paints the
  * card's agents before the collapsed cut, so an agent folded into `… N more agents` still takes its slot first */
 static void claim_colors(const json_t **v, size_t n) {
@@ -595,8 +997,7 @@ static void claim_colors(const json_t **v, size_t n) {
         if (json_get_str(v[i], "id")) (void)tui_agent_color(tui_theme(), json_get_str(v[i], "id"));
 }
 
-static void task_call(const tc_call_t *c, int width, strvec_t *out) {
-    const json_t *a = c->args;
+static void call_paint(const json_t *a, int width, strvec_t *out) {
     char *ov = tc_styled_sym("tool.task", TUI_TC_ACCENT);
     char *agent = json_get_str(a, "agent") ? str_trim(json_get_str(a, "agent")) : NULL;
     tc_status_line_t sl = {.icon_override = ov, .spinner = -1, .title = "Task", .title_slot = -1,
@@ -690,19 +1091,23 @@ static void task_call(const tc_call_t *c, int width, strvec_t *out) {
     free(ov);
 }
 
-void tc_task(const tc_call_t *c, int width, strvec_t *out) {
-    if (!c->has_result) {
-        task_call(c, width, out);
+static void task_paint(tui_node_t *node, tui_paint_t *cx, tui_block_t *block) {
+    tc_facts_t look = tc_facts(node, cx);
+    const json_t *facts = tc_look_term(node, "task"), *a = json_get(facts, "args"), *d = json_get(facts, "details");
+    strvec_t *out = &block->rows;
+    int width = look.width;
+    if (!json_get_str(facts, "text")) {
+        call_paint(a, width, out);
         return;
     }
-    const json_t *d = c->details, *a = c->args;
     int cw = tc_block_content_width(width, -1, -1);
     char *agent = json_get_str(a, "agent") ? str_trim(json_get_str(a, "agent")) : NULL;
     if (agent && !*agent) {
         free(agent);
         agent = NULL;
     }
-    char *text = tc_text_of(c->content);
+    char *text = xstrdup(json_get_str(facts, "text"));
+    bool frozen = json_get_bool(facts, "frozen", false);
     tc_section_t secs[3] = {0};
     size_t ns = 0;
     md_section(json_get_str(a, "context"), width, &secs[ns]);
@@ -713,7 +1118,7 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
      * the plain result, its text cleaned (control characters out, tabs as spaces) and home shortened (omp 6c24e5233d,
      * 07d3024a73, 82cb9baeb5) */
     if (!d || !json_is_arr(json_get(d, "results"))) {
-        tc_status_line_t sl = {.icon = c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS, .spinner = -1, .title = "Task", .title_slot = -1,
+        tc_status_line_t sl = {.icon = look.failed ? TC_ST_ERROR : TC_ST_SUCCESS, .spinner = -1, .title = "Task", .title_slot = -1,
                                .description = agent};
         char *h = tc_status_line(&sl);
         char *ct = tc_clean_text(text);
@@ -726,9 +1131,9 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
             free(t);
             secs[ns++].separator = true;
         }
-        tc_block_t blk = {.header = h, .state = c->is_error ? TC_STATE_ERROR : TC_STATE_SUCCESS, .sections = secs, .nsections = ns,
+        tc_block_t blk = {.header = h, .state = look.failed ? TC_STATE_ERROR : TC_STATE_SUCCESS, .sections = secs, .nsections = ns,
                           .width = width, .pad_left = -1, .pad_right = -1,
-                          .border_slot = c->is_error ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED};
+                          .border_slot = look.failed ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED};
         tc_output_block(&blk, out);
         for (size_t i = 0; i < 3; i++) strvec_free(&secs[i].lines);
         free(h);
@@ -738,20 +1143,14 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
     }
     const json_t *results = json_get_arr(d, "results"), *progress = json_get_arr(d, "progress");
     size_t nres = json_len(results), nprog = json_len(progress);
-    int64_t aborted = 0, fail = 0, merge = 0, ok = 0, req = 0;
-    json_t *r;
-    json_arr_foreach(results, i, r) {
-        req += json_get_int(r, "requests", 0);
-        if (json_get_bool(r, "aborted", false)) aborted++;
-        else if (json_get_int(r, "exitCode", 0) != 0) fail++;
-        else if (json_get_str(r, "error")) merge++;
-        else ok++;
-    }
+    const json_t *r;
+    tally_t tally = run_tally(results);
+    int64_t aborted = tally.aborted, fail = tally.failed, merge = tally.merge_failed, ok = tally.ok, req = tally.requests;
     bool is_error = aborted || fail;
     size_t count = nres ? nres : nprog;
     char *cnt = count ? xasprintf("%zu %s", count, count == 1 ? "agent" : "agents") : NULL;
     const char *meta_label = cnt ? cnt : agent;
-    tc_status_t st = c->partial ? TC_ST_RUNNING : is_error ? TC_ST_ERROR : merge ? TC_ST_WARNING : TC_ST_SUCCESS;
+    tc_status_t st = look.active ? TC_ST_RUNNING : is_error ? TC_ST_ERROR : merge ? TC_ST_WARNING : TC_ST_SUCCESS;
     /* while agents are in flight the header shows the dispatch glyph, not a spinner */
     char *ov = st == TC_ST_RUNNING ? tc_styled_sym("tool.task", TUI_TC_ACCENT) : NULL;
     const char *m[] = {meta_label};
@@ -759,21 +1158,21 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
                            .meta = m, .nmeta = meta_label ? 1 : 0};
     char *header = tc_status_line(&sl);
     strvec_t lines = {0};
-    int64_t now = c->now_ms > 0 ? c->now_ms : now_ms();
+    int64_t now = json_get_int(facts, "nowMs", 0);
     const json_t **ord = xcalloc(MAX(nprog, nres) + 1, sizeof *ord);
     if (nprog && !nres) {
         size_t n = order_progress(progress, ord);
         claim_colors(ord, n);
-        size_t start = c->expanded || n <= 4 ? 0 : n - 4;
+        size_t start = look.expanded || n <= 4 ? 0 : n - 4;
         if (start) strvec_push_own(&lines, hidden_progress_line(ord, start));
-        for (size_t i = start; i < n; i++) agent_progress(ord[i], c->expanded, cw, c->spinner, c->frozen, now, &lines);
+        for (size_t i = start; i < n; i++) agent_progress(ord[i], look.expanded, cw, frozen, now, &lines);
     } else if (nres) {
         for (size_t i = 0; i < nres; i++) ord[i] = json_at(results, i);
         xqsort(ord, nres, sizeof *ord, cmp_dur);
         claim_colors(ord, nres);
         bool *pick = xcalloc(nres, sizeof(bool));
         size_t picked = 0;
-        if (c->expanded || nres <= 4) {
+        if (look.expanded || nres <= 4) {
             for (size_t i = 0; i < nres; i++) pick[i] = true;
             picked = nres;
         } else {
@@ -783,7 +1182,7 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
                 if (!pick[i]) pick[i] = true, picked++;
         }
         for (size_t i = 0; i < nres; i++)
-            if (pick[i]) agent_result(ord[i], c->expanded, cw, &lines);
+            if (pick[i]) agent_result(ord[i], look.expanded, cw, &lines);
         if (picked < nres) {
             char *mi = tc_more_items((int64_t)(nres - picked), "agent");
             char *md = tc_fg(TUI_TC_DIM, mi);
@@ -803,7 +1202,7 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
             if (!in) live[kept++] = live[i];
         }
         claim_colors(live, kept);
-        for (size_t i = 0; i < kept; i++) agent_progress(live[i], c->expanded, cw, c->spinner, c->frozen, now, &lines);
+        for (size_t i = 0; i < kept; i++) agent_progress(live[i], look.expanded, cw, frozen, now, &lines);
         free(live);
         strvec_t parts = {0};
         char buf[64];
@@ -832,7 +1231,7 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
         strvec_free(&parts);
     }
     free(ord);
-    tc_state_t state = c->partial ? TC_STATE_PENDING : is_error ? TC_STATE_ERROR : merge ? TC_STATE_WARNING : TC_STATE_SUCCESS;
+    tc_state_t state = look.active ? TC_STATE_PENDING : is_error ? TC_STATE_ERROR : merge ? TC_STATE_WARNING : TC_STATE_SUCCESS;
     int border = is_error ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED;
     if (!lines.n) {
         const char *t = strspn(text, " \t\r\n") != strlen(text) ? text : "No results";
@@ -842,16 +1241,10 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
         secs[ns++].separator = true;
     } else {
         /* trailing notices of the fallback text (patches, system notifications) */
-        strvec_t tl = {0};
-        tc_split_lines(text, &tl);
-        size_t mark = tl.n;
-        for (size_t i = 0; i < tl.n && mark == tl.n; i++)
-            if (strstr(tl.v[i], "<system-notification>") || str_starts(tl.v[i], "Applied patches:") ||
-                str_starts(tl.v[i], "No changes to apply."))
-                mark = i;
-        for (size_t i = mark; i < tl.n; i++)
-            if (strspn(tl.v[i], " \t") != strlen(tl.v[i])) strvec_push_own(&lines, tc_fg(TUI_TC_DIM, tl.v[i]));
-        strvec_free(&tl);
+        strvec_t notices = {0};
+        notice_lines(text, &notices);
+        for (size_t i = 0; i < notices.n; i++) strvec_push_own(&lines, tc_fg(TUI_TC_DIM, notices.v[i]));
+        strvec_free(&notices);
         size_t skip = 0;
         while (skip < lines.n) {
             char *p = tui_strip_ansi(lines.v[skip]);
@@ -873,4 +1266,11 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
     free(cnt);
     free(text);
     free(agent);
+}
+
+void tc_task_init(void) {
+    static const tc_presenter_t TASK = {.present = task_present};
+    static const tc_look_t LOOK = {.paint = task_paint, .margin = true};
+    tc_presenter_define("task", &TASK);
+    tc_look_define("task", &LOOK);
 }
