@@ -7,7 +7,6 @@
 #include "ui/composer/view.h"
 
 #include "coding/agents.h"
-#include "config/settings.h"
 #include "tui/keyhint.h"
 #include "ui/overlays.h"
 
