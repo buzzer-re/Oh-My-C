@@ -62,7 +62,8 @@ typedef struct {
     /* cache */
     int cache_w;
     strvec_t cache;
-    uint64_t cache_seq; /* names the cached rows: another number after each render (tui_component_t.version) */
+    uint64_t cache_seq; /* names the cached rows or the description: another number after each (tui_component_t.version) */
+    bool described;     /* the block is the node of its last mv_describe(); no rows are kept */
     bool dirty;
 } msgview_t;
 
@@ -320,6 +321,8 @@ msgview_t *toolcard_group_swap(msgview_t *group);
 
 /* toolcards.c - tool cards (MV_TOOL views keep their card state in `msg`) */
 void render_tool(msgview_t *v, int width, strvec_t *out);
+/* the card as its `tool` node (an owned reference); NULL while it is not converted: render_tool() draws it */
+tui_node_t *toolcard_describe(msgview_t *v);
 bool toolcard_concise(const msgview_t *v);
 void toolcard_set_replay_ts(int64_t ts); /* the replayed message's timestamp (concise rows' clock) */ /* drawn as its concise row (display.toolActivity: concise) */
 char *args_summary(const char *tool, const json_t *args);

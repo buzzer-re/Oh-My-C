@@ -1692,7 +1692,10 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
     return v;
 }
 
+static uint64_t g_view_seq = 1;
+
 static bool mv_cache_holds(const msgview_t *v, int width) {
+    if (v->described) return !v->dirty;
     bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking;
     return !v->dirty && v->cache_w == width && !animated;
 }
@@ -1719,8 +1722,7 @@ static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     case MV_SKILL: render_skill(v, width, o); break;
     case MV_IRC: render_irc(v, width, o); break;
     }
-    static uint64_t seq = 1;
-    v->cache_seq = ++seq;
+    v->cache_seq = ++g_view_seq;
     v->cache_w = width;
     v->dirty = false;
     for (size_t i = 0; i < v->cache.n; i++) strvec_push(out, v->cache.v[i]);
@@ -1731,6 +1733,28 @@ static uint64_t mv_version(tui_component_t *c, int width) {
     const msgview_t *v = (const msgview_t *)c;
     if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return 1;
     return mv_cache_holds(v, width) ? v->cache_seq : 0;
+}
+
+/* the block as a node, NULL while its kind is drawn as rows (tui_component_t.describe) */
+static tui_node_t *mv_describe(tui_component_t *c) {
+    msgview_t *v = (msgview_t *)c;
+    tui_node_t *n = NULL;
+    switch (v->kind) {
+    case MV_TOOL:
+    case MV_BASH: n = toolcard_describe(v); break;
+    default: break;
+    }
+    if (!n) {
+        if (v->described) v->dirty = true; /* rows again */
+        v->described = false;
+        return NULL;
+    }
+    if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) tui_node_set_bool(n, "hidden", true);
+    strvec_free(&v->cache);
+    v->described = true;
+    v->dirty = false;
+    v->cache_seq = ++g_view_seq;
+    return n;
 }
 
 static void mv_invalidate(tui_component_t *c) { ((msgview_t *)c)->dirty = true; }
@@ -1793,6 +1817,7 @@ msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));
     tui_component_init(&v->base, &MV_VT);
     v->base.version = mv_version;
+    v->base.describe = mv_describe;
     v->kind = k;
     v->dirty = true;
     v->activity = k == MV_TOOL || k == MV_TTSR || k == MV_TODO;
