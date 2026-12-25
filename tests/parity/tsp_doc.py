@@ -6,6 +6,7 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
   tsp_doc.py <dump.json> --composer [--strip DIR]...  the composer and what hangs over it only, without the session's facts in it
   tsp_doc.py <dump.json> --facts [--strip DIR]...  the composer's facts only: the meter, the chips, the bar's items, the cost;
                                             without what omc leaves out on purpose
+  tsp_doc.py <dump.json> --dock [--strip DIR]...  the `dock` region only, without what is in the composer and the tray
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -46,6 +47,7 @@ def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
+    if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
         p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]
     row = "  " * depth + n["k"] + (" " + role if isinstance(role, str) else "")
@@ -125,6 +127,20 @@ def facts(n, ids, strip, out):
     for c in n.get("c") or []: facts(c, ids, strip, out)
 
 
+def dock_region(s, strip, out):
+    """the live rows over the composer: where that is, not what is in it. Left out: a tray and omc's list of agents in its place,
+    and the progress of judgment batches and downloads, which omc does not run"""
+    ids = {}
+    names(s["doc"], ids)
+    ids = {k: v for k, v in ids.items() if "/" in k}
+    for n in next((c for c in s["doc"].get("c") or [] if c["id"] == "dock"), {}).get("c") or []:
+        p = n.get("p") or {}
+        if p.get("role") == "omp.tray" or n["k"] == "rows": continue
+        if not p: n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") not in ("omp.hud.judge", "omp.hud.downloads")])
+        if p.get("transition"): n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") == "omp.dock.dialog"])
+        lines(n, ids, strip, 1, out)
+
+
 def words(v):
     """every letter and digit a node or prop shows"""
     if isinstance(v, str): return re.sub(r"\W|_", "", re.sub(r"\x1b\[[0-9;:]*m", "", v))
@@ -163,34 +179,19 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
-    only_facts = "--facts" in args
-    if only_facts: args.remove("--facts")
-    only_main = "--main" in args
-    if only_main: args.remove("--main")
-    only_composer = "--composer" in args
-    if only_composer: args.remove("--composer")
+    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
+    region = next((only[a] for a in args if a in only), None)
+    args = [a for a in args if a not in only]
     while "--strip" in args:
         at = args.index("--strip")
         strip.append(args[at + 1])
         del args[at:at + 2]
     d = json.load(open(args[0], encoding="utf-8"))
-    if only_composer:
+    if region:
         out = []
         for name, found in d["snapshots"].items():
             out.append("== " + name)
-            for s in found: composer(s, strip, out)
-        return print("\n".join(out))
-    if only_facts:
-        out = []
-        for name, found in d["snapshots"].items():
-            out.append("== " + name)
-            for s in found: facts(s["doc"], {}, strip, out)
-        return print("\n".join(out))
-    if only_main:
-        out = []
-        for name, found in d["snapshots"].items():
-            out.append("== " + name)
-            for s in found: main_region(s, strip, out)
+            for s in found: region(s, strip, out)
         return print("\n".join(out))
     out = ["hello " + json.dumps(normal(d["hello"] or {}, {}, strip), ensure_ascii=False)]
     sections = list(d["snapshots"].items()) + ([("exit", d["surfaces"] + d["removed"])] if d["exit"] is not None else [])

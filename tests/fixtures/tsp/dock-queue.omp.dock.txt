@@ -1,0 +1,78 @@
+== queued
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.queue {"gap":"xs"}
+    row omp.queue.item {"align":"center","gap":"sm","title":"Steering"}
+      icon omp.queue.icon.steering {"name":"send"}
+      text {"grow":1,"text":"steer one ↵ with two lines","truncate":"end","wrap":"none"}
+      row omp.queue.edit {"actions":{"click":"queue.edit"},"align":"center","gap":"xs","title":"Edit  Alt+↑"}
+        kbd {"keys":["alt","up"]}
+        text {"text":"Edit"}
+    row omp.queue.item {"align":"center","gap":"sm","title":"After yield"}
+      icon omp.queue.icon.follow-up {"name":"clock"}
+      text {"grow":1,"text":"follow 🚀 later","truncate":"end","wrap":"none"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+== one back
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.queue {"gap":"xs"}
+    row omp.queue.item {"align":"center","gap":"sm","title":"After yield"}
+      icon omp.queue.icon.follow-up {"name":"clock"}
+      text {"grow":1,"text":"follow 🚀 later","truncate":"end","wrap":"none"}
+      row omp.queue.edit {"actions":{"click":"queue.edit"},"align":"center","gap":"xs","title":"Edit  Alt+↑"}
+        kbd {"keys":["alt","up"]}
+        text {"text":"Edit"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+== a shell run waits
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.queue {"gap":"xs"}
+    row omp.queue.item {"align":"center","gap":"sm","title":"After yield"}
+      icon omp.queue.icon.follow-up {"name":"clock"}
+      text {"grow":1,"text":"follow 🚀 later","truncate":"end","wrap":"none"}
+      row omp.queue.edit {"actions":{"click":"queue.edit"},"align":"center","gap":"xs","title":"Edit  Alt+↑"}
+        kbd {"keys":["alt","up"]}
+        text {"text":"Edit"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+== stopped
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}

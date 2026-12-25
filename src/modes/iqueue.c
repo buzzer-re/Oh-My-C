@@ -253,8 +253,15 @@ static void bg_start(ui_t *u, int kind, const char *instructions, bool resume) {
     b->resume = resume;
     b->instructions = instructions && *instructions ? xstrdup(instructions) : NULL;
     u->bg_kind = kind;
-    if (kind == BG_HANDOFF) ui_bg_compaction_start(u, "Compacting context in the background");
-    else ui_working_compaction(u, "Compacting context...");
+    if (kind == BG_HANDOFF) ui_bg_compaction_start(u, "Compacting context in the background", "handoff");
+    else {
+        const char *mode = NULL;
+        char *focus = NULL, *perr = NULL;
+        slash_parse_compact_args(b->instructions, &mode, &focus, &perr); /* the slash handler refused a bad one */
+        ui_working_compaction(u, "Compacting context...", NULL, mode);
+        free(focus);
+        free(perr);
+    }
     if (pthread_create(&u->bg_thread, NULL, bg_main, b) != 0) {
         u->bg_kind = 0;
         if (kind == BG_HANDOFF) ui_bg_compaction_stop(u);

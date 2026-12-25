@@ -4,6 +4,7 @@
 
 #include "tui/native/backend.h"
 #include "ui/composer/composer.h"
+#include "ui/dock/dock.h"
 #include "ui/messages/messages.h"
 
 /* chips.c (chips.tsx, atom-decor.ts): `text` is the draft, `atoms` what stands for something in it */
@@ -20,7 +21,5 @@ tui_node_t *composer_popup(ui_t *u);
 void ui_keywords_decor(const char *text, json_t *decor);
 /* attach.c (#syncEditorMaxHeight): rows the draft may take in a pane of `rows` */
 int ui_editor_max_lines(int rows, int band_rows);
-
-json_t *composer_kbd(const char *key); /* the keycaps of a key id: `ctrl+x` -> ["ctrl","x"] */
 
 #endif

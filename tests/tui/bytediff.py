@@ -124,6 +124,18 @@ SCENARIOS = {
     # what a reply shows while it waits, thinks unseen, fails and is tried again
     "waiting": {"motion": True, "config": "display:\n  requestStatusDelaySeconds: 0\nhideThinkingBlock: true\n", "steps": [
         ("say", "slow:3:" + words(12, "s")), ("say", STREAM), ("key", "\x0f"), ("say", "slow:2:x"), ("say", "failfor:1:503:busy|say:recovered"), ("wait", 9000)]},
+    # the live rows over the composer: a titled session's working row, compactions, the plan folded into the row
+    "dock": {"motion": True, "config": STEADY + "compaction:\n  keepRecentTokens: 1\n", "steps": [
+        ("say", "say:first SLOWSUMMARY"), ("say", "/rename Park tests"), ("say", "slow:2:titled"), ("start", "/compact soft"), ("wait", 900), ("key", ESC),
+        ("wait", 600), ("start", "slow:3:beside"), ("start", "/handoff"), ("wait", 9000),
+        ("say", "seq:" + json.dumps([["todo", {"op": "init", "list": [{"phase": "Look", "items": ["Read it", "Fix it"]}, {"phase": "Then", "items": ["Test it"]}]}]])),
+        ("size", (100, 16)), ("start", "slow:2:folded"), ("wait", 3500), ("start", "/compact soft"), ("wait", 900), ("key", ESC), ("wait", 600)]},
+    # background jobs, which a message sent while their command runs makes of them; without motion, or a step would last as long as they
+    "jobs": {"steps": [
+        ("start", "batch:" + json.dumps([["bash", {"i": "Nightly build", "command": "echo one; sleep 4; echo two; sleep 40"}]])), ("start", "go on"), ("wait", 700),
+        ("start", "batch:" + json.dumps([["bash", {"command": "sleep 41"}]])), ("start", "go on"), ("wait", 700),
+        ("start", "batch:" + json.dumps([["bash", {"i": "Third", "command": "echo three; sleep 42"}]])), ("start", "go on"), ("wait", 3000), ("key", ESC),
+        ("wait", 1500), ("say", "/jobs kill all"), ("wait", 700), ("start", "bash:sleep 30"), ("key", ESC), ("wait", 700)]},
     "queue": {"steps": [("start", "slow:2:" + words(20, "s")), ("say", "say:steered"), ("say", "fail:400:broken request"), ("say", "say:after")]},
 }
 

@@ -259,7 +259,9 @@ static json_t *level_bar(const mention_item_t *it, const char *effort) {
     }
     json_set(level, "steps", steps);
     json_set_str(level, "value", effort ? effort : it->effort_selected ? it->effort_selected : "auto");
-    json_set(level, "keys", composer_kbd("shift+left+right"));
+    json_t *keys = json_arr();
+    json_push_str(keys, "shift"), json_push_str(keys, "left"), json_push_str(keys, "right");
+    json_set(level, "keys", keys);
     return level;
 }
 

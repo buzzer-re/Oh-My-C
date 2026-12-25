@@ -7,7 +7,6 @@
 #include "ui/composer/view.h"
 
 #include "coding/agents.h"
-#include "tui/keyhint.h"
 #include "ui/overlays.h"
 
 #define NATIVE_PLACEHOLDER "What are we cooking?"
@@ -18,35 +17,6 @@
 #define FIELD_ROLE "omp.composer.input"
 
 static const char *const SHELL_KIND[] = {NULL, "bash", "python", "btw"};
-
-/* ---------- keys ---------- */
-
-json_t *composer_kbd(const char *key) {
-    static const char *const NAMES[][2] = {{"escape", "esc"}, {"return", "enter"}, {"pageUp", "pageup"}, {"pageDown", "pagedown"}, {"super", "cmd"}};
-    json_t *keys = json_arr();
-    for (const char *p = key; *p;) {
-        size_t n = strcspn(p + 1, "+") + 1; /* a `+` may be the key itself */
-        char *part = xstrndup(p, n);
-        const char *name = part;
-        for (size_t i = 0; i < ARRAY_LEN(NAMES); i++)
-            if (!strcmp(part, NAMES[i][0])) name = NAMES[i][1];
-        json_push(keys, json_str(name));
-        free(part);
-        p += n;
-        if (*p == '+') p++;
-    }
-    return keys;
-}
-
-static const char *interrupt_key(void) {
-    const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.interrupt");
-    return keys && keys->n ? keys->v[0] : "escape";
-}
-
-/* formatTooltipKey */
-static char *tooltip_key(const char *key) {
-    return strcmp(key, "escape") ? tui_key_hint_in(key, "unicode", ui_terminal_is_mac()) : xstrdup("esc");
-}
 
 /* ---------- the draft ---------- */
 
@@ -134,28 +104,29 @@ static void viewing_header(tui_node_t *col, ui_t *u) {
             break;
         }
     }
-    char *back = tooltip_key(interrupt_key()), *title = xasprintf("Viewing subagent %s: what you send goes to it", u->focus_id);
+    const char *key = dock_key("app.interrupt", "escape");
+    char *title = xasprintf("Viewing subagent %s: what you send goes to it", u->focus_id);
     tui_node_t *row = msg_node(col, "row", "focus", "omp.composer.focus");
     centered(row, title);
     msg_icon(row, "icon", NULL, "eye");
     tui_node_set_str(msg_text(row, "label", NULL, "Viewing"), "wrap", "none");
     for (size_t i = line.n; i-- > 1;) {
-        char *key = xasprintf("crumb:%s", line.v[i]), *view = xasprintf("View %s", line.v[i]), *act = xasprintf(FOCUS_ACTION "%s", line.v[i]);
-        tui_node_t *crumb = msg_text(row, key, "omp.composer.crumb", line.v[i]);
+        char *id = xasprintf("crumb:%s", line.v[i]), *view = xasprintf("View %s", line.v[i]), *act = xasprintf(FOCUS_ACTION "%s", line.v[i]);
+        tui_node_t *crumb = msg_text(row, id, "omp.composer.crumb", line.v[i]);
         tui_node_set_str(crumb, "wrap", "none");
         tui_node_set_str(crumb, "title", view);
         msg_click(crumb, act);
-        free(key), free(view), free(act);
+        free(id), free(view), free(act);
     }
     tui_node_set_str(msg_text(row, "agent", "omp.composer.agent", u->focus_id), "wrap", "none");
     tui_node_t *exit_ = msg_node(row, "row", "exit", "omp.composer.exit");
     free(title);
-    title = xasprintf("Back to the main session  %s", back);
+    title = dock_tooltip("Back to the main session", key);
     centered(exit_, title);
     msg_click(exit_, FOCUS_ACTION MAIN_AGENT_ID);
-    tui_node_set(msg_node(exit_, "kbd", "key", NULL), "keys", composer_kbd(interrupt_key()));
+    dock_kbd(exit_, "key", key);
     tui_node_set_str(msg_text(exit_, "label", NULL, "main"), "wrap", "none");
-    free(title), free(back);
+    free(title);
     strvec_free(&line);
 }
 
@@ -171,9 +142,9 @@ static void submit_control(tui_node_t *bar, ui_t *u, bool running) {
         tui_node_set_str(stop, "title", "Stop  esc");
         tui_node_set_str(stop, "tone", "error");
     } else {
-        tui_node_t *send = msg_node(bar, "kbd", "send", "omp.composer.send");
+        tui_node_t *send = dock_kbd(bar, "send", "enter");
+        tui_node_set_str(send, "role", "omp.composer.send");
         msg_click(send, "submit");
-        tui_node_set(send, "keys", composer_kbd("enter"));
         tui_node_set_str(send, "title", "Send  \xe2\x8f\x8e");
     }
 }
@@ -193,8 +164,8 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     case TUI_EV_EDIT:
     case TUI_EV_UNDO:
     case TUI_EV_SEND: tui_editor_field_event(u->editor, ev); return true;
-    case TUI_EV_FOCUS: /* a click on the composer while an ask has the keys */
-        if (!tui_overlay_visible(u->tui)) tui_set_focus(u->tui, &u->editor->base);
+    case TUI_EV_FOCUS: /* a click on the composer while an ask has the keys; a dialog over it keeps them: it could not get them back */
+        if (!tui_overlay_visible(u->tui) && !ui_selector_open(u)) tui_set_focus(u->tui, &u->editor->base);
         break;
     case TUI_EV_ACTION:
         if (str_eq(ev->act, "submit")) tui_editor_submit(u->editor);
@@ -232,7 +203,7 @@ static tui_node_t *describe(tui_component_t *c) {
     char *text = tui_editor_get_text(ed);
     tui_editor_atoms_t atoms = {0};
     tui_editor_atoms(ed, text, &atoms);
-    bool excluded, running = u->worker_running || (u->loader && !u->loader->base.hidden) || ui_working_busy(u);
+    bool excluded, running = u->worker_running || u->dock.row != UI_ROW_NONE || ui_working_busy(u);
     int mode = ui_draft_mode(text, &excluded, NULL, NULL);
     composer_slots_t slots = {0};
     composer_facts(u, &slots);

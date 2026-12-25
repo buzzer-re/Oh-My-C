@@ -1,66 +1,10 @@
-/* queue.c - messages queued while the agent works: the band above the working row (port of omp
- * prompt/queued-messages.ts QueuedMessagesBand + ui-helpers updatePendingMessagesDisplay) and the
- * `->` / `=>` / `/queue` list splitting (prompt/queue-input.ts). */
+/* queue.c - messages queued while the agent works: what the dock's band shows (port of omp ui-helpers
+ * updatePendingMessagesDisplay; the band is ui/dock/queue.c) and the `->` / `=>` / `/queue` list splitting
+ * (prompt/queue-input.ts). */
 #include "ui/ui.h"
 #include "tui/native/backend.h"
 
 #include <ctype.h>
-
-/* ---------- band ---------- */
-
-static void trunc_row(strvec_t *out, const char *styled, int width) {
-    tui_trunc_text_t *t = tui_trunc_text_new(styled, 1);
-    tui_component_render(&t->base, width, out);
-    tui_component_destroy(&t->base);
-}
-
-static void band_group(strvec_t *out, const char *label, const strvec_t *msgs, int width) {
-    if (!msgs->n) return;
-    char *head = xasprintf("%s%s%zu", label, tui_sym("sep.dot"), msgs->n);
-    char *h = fg(TUI_TC_MUTED, head);
-    trunc_row(out, h, width);
-    free(h);
-    free(head);
-    for (size_t i = 0; i < msgs->n; i++) {
-        char *tabs = tui_replace_tabs(msgs->v[i]);
-        sb_t b = SB_INIT;
-        sb_appendf(&b, "  %zu. ", i + 1);
-        for (const char *p = tabs; *p; p++) {
-            if (*p == '\r' && p[1] == '\n') continue;
-            if (*p == '\n') sb_append(&b, " \xe2\x86\xb5 ");
-            else sb_putc(&b, *p);
-        }
-        char *row = fg(TUI_TC_DIM, sb_cstr(&b));
-        trunc_row(out, row, width);
-        free(row);
-        sb_free(&b);
-        free(tabs);
-    }
-}
-
-static void band_render(tui_component_t *c, int width, strvec_t *out) {
-    ui_t *u = c->user;
-    if (!u->q_steer.n && !u->q_follow.n) return;
-    strvec_push(out, "");
-    band_group(out, "Steering", &u->q_steer, width);
-    band_group(out, "After yield", &u->q_follow, width);
-    char *key = ui_editor_key("app.message.dequeue");
-    char *hint = xasprintf("  %s %s to edit", tui_sym("tree.hook"), key);
-    char *h = fg(TUI_TC_DIM, hint);
-    trunc_row(out, h, width);
-    free(h);
-    free(hint);
-    free(key);
-}
-
-static const tui_component_vt BAND_VT = {"queued-messages", band_render, NULL, NULL, NULL};
-
-tui_component_t *ui_queue_band_new(ui_t *u) {
-    tui_component_t *c = xcalloc(1, sizeof *c);
-    tui_component_init(c, &BAND_VT);
-    c->user = u;
-    return c;
-}
 
 void ui_queue_refresh(ui_t *u) {
     strvec_free(&u->q_steer);

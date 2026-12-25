@@ -640,26 +640,6 @@ void ix_view_subscribe(ui_t *u, app_t *a, bool on) {
     }
 }
 
-/* interactive-mode.ts showModelCycleTrack: spacer + the cycleOrder segment track, cleared after 4 s */
-static void model_cycle_clear(void *ud) {
-    ui_t *u = ud;
-    u->model_cycle_timer = 0;
-    tui_container_clear(u->model_cycle);
-    tui_request_render(u->tui);
-}
-
-void ui_show_model_cycle_track(ui_t *u, int active) {
-    strvec_t order = app_cycle_order();
-    tui_container_clear(u->model_cycle);
-    tui_container_add(u->model_cycle, &tui_spacer_new(1)->base);
-    char *track = ui_segment_track((const char *const *)order.v, order.n, active);
-    tui_container_add(u->model_cycle, &tui_text_new(track, 1, 0)->base);
-    free(track);
-    strvec_free(&order);
-    if (u->model_cycle_timer) tui_remove_timer(u->tui, u->model_cycle_timer);
-    u->model_cycle_timer = tui_add_timer(u->tui, 4000, false, model_cycle_clear, u);
-}
-
 static void ui_notice(void *ud, const char *level, const char *text) {
     ui_t *u = ud;
     if (str_starts(level, "cache_warming_")) return; /* event-controller.ts: cache_warming_start/end draw nothing */
@@ -870,7 +850,7 @@ static void async_wait_tick(void *ud) {
         async_wait_end(u);
         return;
     }
-    if (u->loader && u->loader->base.hidden && !ui_working_busy(u)) ui_working_start(u); /* restoreAsyncWait */
+    if (!ui_working_shown(u) && !ui_working_busy(u)) ui_working_start(u); /* restoreAsyncWait */
     char *l = async_wait_label(u->app);
     ui_working_set_message(u, l);
     free(l);
@@ -4988,7 +4968,7 @@ static bool editor_up_from_top(void *ud) { return ui_ask_focus(ud); } /* ↑ on 
 /* omp dock.held: the dock keeps its rows only while a working row shows; idle, it rises under the transcript */
 static bool dock_held(void *ud) {
     ui_t *u = ud;
-    return !u->loader->base.hidden || ui_working_busy(u);
+    return ui_working_shown(u) || ui_working_busy(u);
 }
 
 /* launch startup inputs (run_interactive_mode_ex) */
@@ -5178,37 +5158,13 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     u.chat = ui_transcript_new(false); /* the welcome banner brings its own trailing spacer */
     ui_transcript_mount(u.tui, u.chat);
-    u.pending_shell = tui_container_new();
-    tui_container_add(root, &u.pending_shell->base);
-    tui_container_add(root, ui_todo_hud_new(&u)); /* omp dock slot "todo": the plan above the subagents */
-    tui_container_add(root, ui_subagent_hud_new(&u)); /* omp subagentContainer: pinned running-agent list */
-    tui_container_add(root, ui_btw_container_new(&u)); /* omp btwContainer: right below the transcript */
-    tui_container_add(root, ui_report_slot_new(&u));    /* omp reportContainer: short command reports dock here */
-    u.queue_band = ui_queue_band_new(&u);
-    tui_container_add(root, u.queue_band);
-    u.banner = tui_container_new();
-    tui_container_add(root, &u.banner->base);
-    u.model_cycle = tui_container_new();
-    tui_container_add(root, &u.model_cycle->base);
-    tui_container_add(root, ui_bg_compaction_hud_new(&u)); /* omp progressHudContainer: above the working row */
-    /* the ask waiting for answers, over the working row and the composer, a blank row under it */
-    tui_container_add(root, ui_ask_slot_new(&u));
-    size_t band_at = tui_container_count(root); /* the attachment band goes here once the editor exists */
-    u.working = ui_working_new(&u);
-    tui_container_add(root, u.working);
-    u.loader = tui_loader_new(u.tui, "Working…");
-    u.loader->base.hidden = true;
     tui_set_dock_hold(u.tui, dock_held, &u);
-    tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
-    tui_container_add(root, ui_job_lines_new(&u)); /* omp dock slot "jobs": one line per background job */
     u.editor = tui_editor_new();
     u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */
     u.editor->up_from_top = editor_up_from_top;
     u.editor->ask_hook_ud = &u;
-    /* attachment chips above the status row, so the working row stays put as cards come and go (omp d9940e8351) */
-    tui_container_insert(root, band_at, ui_attach_band_new(&u));
-    tui_container_add(root, ui_editor_gap_new(&u));
+    ui_dock_mount(&u);
     tui_editor_set_on_submit(u.editor, on_submit, &u);
     ui_chrome_setup(&u);
     composer_attach(&u);
@@ -5228,9 +5184,6 @@ int run_interactive_mode(app_t *a, const char *initial) {
     ui_queue_shorthand_attach(&u);
     tc_expand_key_fn = expand_key_label;
     toolcards_init();
-    tui_container_add(root, &u.editor->base);
-    u.status = ui_status_new(&u);
-    tui_container_add(root, u.status);
     tui_set_focus(u.tui, &u.editor->base);
     tui_set_key_hook(u.tui, key_hook, &u);
     /* replay resumed history */
@@ -5371,6 +5324,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (u.picker && tui_overlay_visible(u.tui)) tui_overlay_hide(u.tui, &u.picker->base);
     ui_mentions_free(mentions);
     tui_free(u.tui);
+    ui_dock_free(&u);
     tui_ac_default_free(ac);
     hmap_free(&u.tools, NULL);
     json_free(u.pending_partial);

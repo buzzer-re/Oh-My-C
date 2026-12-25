@@ -1,0 +1,101 @@
+== one job
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Waiting for background job echo-step"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col omp.hud.jobs
+    row omp.hud.job {"actions":{"click":"jobs.open=echo-step","menu":[{"id":"jobs.open=echo-step","label":"Show job details"},{"danger":true,"id":"jobs.cancel=echo-step","label":"Cancel job"}]},"align":"center","aria":"Nightly build, step one","gap":"xs","ref":"echo-step","status":"running"}
+      text omp.hud.job.hook {"spans":[]}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"Nightly build","title":"echo step one; sleep 40","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[{"s":"dim","t":"step one"}],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+  col {"transition":"layout"}
+== three jobs
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Waiting for 3 background jobs: echo-step, sleep-1, echo-three"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col omp.hud.jobs
+    row omp.hud.job {"actions":{"click":"jobs.open=sleep-1","menu":[{"id":"jobs.open=sleep-1","label":"Show job details"},{"danger":true,"id":"jobs.cancel=sleep-1","label":"Cancel job"}]},"align":"center","aria":"sleep 41","gap":"xs","ref":"sleep-1","status":"running"}
+      text omp.hud.job.hook {"spans":[]}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"sleep 41","title":"sleep 41","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+    row omp.hud.job {"actions":{"click":"jobs.open=echo-three","menu":[{"id":"jobs.open=echo-three","label":"Show job details"},{"danger":true,"id":"jobs.cancel=echo-three","label":"Cancel job"}]},"align":"center","aria":"Third, three","gap":"xs","ref":"echo-three","status":"running"}
+      text omp.hud.job.hook {"spans":[]}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"Third","title":"echo three; sleep 42","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[{"s":"dim","t":"three"}],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+    row omp.hud.job.more {"actions":{"click":"jobs.open"},"align":"center","gap":"xs"}
+      text omp.hud.job.hook {"spans":[]}
+      text {"spans":[{"s":"dim","t":"+1 more"}],"wrap":"none"}
+  col {"transition":"layout"}
+== one cancelled
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Waiting for 2 background jobs: echo-step, echo-three"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col omp.hud.jobs
+    row omp.hud.job {"actions":{"click":"jobs.open=echo-step","menu":[{"id":"jobs.open=echo-step","label":"Show job details"},{"danger":true,"id":"jobs.cancel=echo-step","label":"Cancel job"}]},"align":"center","aria":"Nightly build, step one","gap":"xs","ref":"echo-step","status":"running"}
+      text omp.hud.job.hook {"spans":[]}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"Nightly build","title":"echo step one; sleep 40","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[{"s":"dim","t":"step one"}],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+    row omp.hud.job {"actions":{"click":"jobs.open=echo-three","menu":[{"id":"jobs.open=echo-three","label":"Show job details"},{"danger":true,"id":"jobs.cancel=echo-three","label":"Cancel job"}]},"align":"center","aria":"Third, three","gap":"xs","ref":"echo-three","status":"running"}
+      text omp.hud.job.hook {"spans":[]}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"Third","title":"echo three; sleep 42","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[{"s":"dim","t":"three"}],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+  col {"transition":"layout"}
+== no longer waited for
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col omp.hud.jobs
+    row omp.hud.job {"actions":{"click":"jobs.open=echo-step","menu":[{"id":"jobs.open=echo-step","label":"Show job details"},{"danger":true,"id":"jobs.cancel=echo-step","label":"Cancel job"}]},"align":"center","aria":"Nightly build, step one","gap":"xs","ref":"echo-step","status":"running"}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"Nightly build","title":"echo step one; sleep 40","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[{"s":"dim","t":"step one"}],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+    row omp.hud.job {"actions":{"click":"jobs.open=echo-three","menu":[{"id":"jobs.open=echo-three","label":"Show job details"},{"danger":true,"id":"jobs.cancel=echo-three","label":"Cancel job"}]},"align":"center","aria":"Third, three","gap":"xs","ref":"echo-three","status":"running"}
+      text omp.hud.job.dot {"spans":[]}
+      text omp.hud.job.name {"shrink":1,"text":"Third","title":"echo three; sleep 42","truncate":"end","wrap":"none"}
+      text omp.hud.job.tail {"grow":1,"shrink":1,"spans":[{"s":"dim","t":"three"}],"truncate":"end","wrap":"none"}
+      elapsed omp.hud.job.time {"age":"<n>","format":"short"}
+  col {"transition":"layout"}
