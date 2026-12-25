@@ -14,7 +14,7 @@
 #include "tui/symbols.h"
 #include "tui/theme.h"
 #include "tui/diff.h"
-#include "ui/tools/tc.h"
+#include "ui/tools/tc_view.h"
 #include "tools/readsel.h"
 
 #include <limits.h>
@@ -324,6 +324,108 @@ static void run(const char *fixture, const char *anchor, const char *name, const
     strvec_free(&out);
     json_free(a);
     json_free(r);
+}
+
+/* ---------- the nodes of a call ---------- */
+
+/* `n` for the terminal: `kind#key{props}[children]`, without `term` */
+static void wire(const tui_node_t *n, sb_t *b) {
+    json_t *props = json_clone(tui_node_props(n));
+    json_free(json_take(props, "term"));
+    char *p = json_dump(props, 0);
+    sb_appendf(b, "%s#%s%s", tui_node_kind(n), tui_node_key(n) ? tui_node_key(n) : "", p);
+    free(p);
+    json_free(props);
+    if (!tui_node_count(n)) return;
+    sb_putc(b, '[');
+    for (size_t i = 0; i < tui_node_count(n); i++) wire(tui_node_at(n, i), b);
+    sb_putc(b, ']');
+}
+
+static char *described(tc_call_t c) {
+    tui_node_t *n = tc_describe(&c);
+    sb_t b = SB_INIT;
+    if (n) wire(n, &b);
+    tui_node_unref(n);
+    return sb_detach(&b);
+}
+
+static bool shows(const char *wire, const char *part) {
+    if (strstr(wire, part)) return true;
+    fprintf(stderr, "no %s in %s\n", part, wire);
+    return false;
+}
+
+static void test_nodes(void) {
+    json_t *args = J("{\"command\":\"ls\"}"), *res = J("{\"content\":[{\"type\":\"text\",\"text\":\"a\"}],\"details\":{}}");
+    tc_call_t c = call("bash", args, NULL, false);
+    char *w;
+#define NODE(what, ...)                                                                                    \
+    do {                                                                                                   \
+        const char *const parts[] = {__VA_ARGS__};                                                         \
+        w = described(c);                                                                                  \
+        for (size_t i_ = 0; i_ < ARRAY_LEN(parts); i_++) CHECK(shows(w, parts[i_]), "node: %s", what);     \
+        free(w);                                                                                           \
+    } while (0)
+    /* a call's life */
+    NODE("pending", "\"status\":\"pending\"");
+    c.exec_started = true, c.elapsed_ms = 1500;
+    NODE("running", "\"status\":\"running\"", "\"age\":1500");
+    c.sealed = true;
+    NODE("aborted", "\"status\":\"cancelled\"", "\"note\":\"cancelled\"");
+    c = call("bash", args, res, false);
+    NODE("done", "\"status\":\"done\"", "\"collapsed\":true", "\"text\":\"a\"");
+    c.fold = -1, c.expanded = true;
+    NODE("unfolded", "\"collapsed\":false");
+    c = call("bash", args, res, true);
+    NODE("failed", "\"status\":\"error\"");
+    json_free(args);
+    json_free(res);
+
+    /* matches by file: the first two while folded, all of them unfolded */
+    args = J("{\"pattern\":\"x+\",\"path\":\"src\"}");
+    res = J("{\"content\":[],\"details\":{\"matchCount\":3,\"fileCount\":3,\"scopePath\":\"src\","
+            "\"displayContent\":\"# src/\\n## a.c\\n*3│x\\n 4│\\u001b[31my\\n*9│x\\n## b.c\\n*1│x\\n\\n# c.c\\n*1│x\"}}");
+    c = call("grep", args, res, false);
+    NODE("grep", "\"meta\":[\"in src\",\"3 matches · 3 files\"]", "{\"t\":\"+\",\"s\":\"syntaxKeyword\"}", "col#f:src/a.c{",
+         "\"nums\":[3,4,9]", "\"marks\":[{\"line\":3,\"tone\":\"accent\"},{\"line\":9,\"tone\":\"accent\"}]", "2 matches", "f:src/b.c",
+         "1 more file");
+    w = described(c);
+    CHECK(!strstr(w, "f:c.c"), "a folded grep has a third file");
+    CHECK(!strstr(w, "u001b") && !strchr(w, 0x1b), "an escape on the wire");
+    free(w);
+    c.expanded = true;
+    NODE("grep unfolded", "col#f:c.c{");
+    json_free(args);
+    json_free(res);
+
+    args = J("{\"path\":\"src/*.{c,h}\"}");
+    res = J("{\"content\":[],\"details\":{\"fileCount\":2,\"files\":[\"src/a b.c\",\"src/d/\"],\"cwd\":\"/work\"}}");
+    c = call("glob", args, res, false);
+    NODE("glob", "[{\"t\":\"src/\"},{\"t\":\"*\",\"s\":\"syntaxKeyword\"}", "\"href\":\"file:///work/src/a%20b.c\"", "\"name\":\"folder\"");
+    json_free(args);
+    json_free(res);
+
+    args = J("{\"query\":\"retry\"}");
+    res = J("{\"content\":[],\"details\":{\"query\":\"retry\",\"cwd\":\"/work\",\"stats\":{\"requests\":4,\"failed\":1,\"filesRead\":2},"
+            "\"hits\":[{\"rel\":\"a.c\",\"contentScore\":0.81,\"linesSeen\":40,\"ranges\":[{\"start\":7,\"end\":8,\"p\":0.8,"
+            "\"snippet\":\"int a;\\nint b;\"},{\"start\":1,\"end\":1,\"p\":0.5,\"snippet\":\"second\"}]}]}}");
+    c = call("find", args, res, false);
+    NODE("find", "\"1 hit · 2 files\"", "1/4 requests failed", "\"value\":0.81", "0.81", "\"start\":7", "\"text\":\"int a;\\nint b;\"");
+    w = described(c);
+    CHECK(!strstr(w, "second"), "a folded find has a hit's second passage");
+    free(w);
+    json_free(args);
+    json_free(res);
+
+    args = J("{\"ops\":[{\"pat\":\"f( $A )\",\"out\":\"g($A)\"}],\"paths\":[\"src\"]}");
+    res = J("{\"content\":[],\"details\":{\"totalReplacements\":2,\"filesTouched\":1,\"displayContent\":"
+            "\"# a.c (2 replacements)\\n-3│f(1)\\n+3│g(1)\\n-9│f(2)\\n+9│g(2)\"}}");
+    c = call("ast_edit", args, res, false);
+    NODE("ast_edit", "\"target\":\"a.c\"", "\"proposed\"", "@@ -3 +3 @@\\n-f(1)\\n+g(1)\\n@@ -9 +9 @@\\n-f(2)\\n+g(2)");
+    json_free(args);
+    json_free(res);
+#undef NODE
 }
 
 int main(void) {
@@ -1237,6 +1339,7 @@ int main(void) {
             free(sl);
         }
     }
+    test_nodes();
     if (failures) fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;
 }
