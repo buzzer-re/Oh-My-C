@@ -1,20 +1,16 @@
-/* tc_ask.c - ask card (port of omp coding-agent src/ui/styles/tools/ask.ts: the form as it streams in, in a pending
- * frame; answered questions in an outcome-tinted frame, or the fallback text; nothing while the call waits, as the ask
- * panel holds the form). */
-#include "ui/tools/tc.h"
-
+/* tc_ask.c - ask (port of omp ui/tools/ask.tsx and ui/styles/tools/ask.ts): the form as it streams in, unanswerable, in a
+ * pending frame; nothing in a terminal while the call waits, as the ask panel holds the form; then each question over its
+ * answer (passwords masked) with the notes on its options in an outcome-tinted frame, or the fallback text. */
 #include "text/htmlform.h"
 #include "tools/outsink.h"
 #include "tui/ansi.h"
+#include "ui/tools/tc_common.h"
 
 #include <ctype.h>
 #include <math.h>
 
 #define TIMED_OUT_NOTE "auto-selected after timeout \xe2\x80\x94 not a user choice"
 #define NO_ANSWER "(no answer)"
-#define COLLAPSED_ITEMS 8
-#define COLLAPSED_LINES 3
-#define EXPANDED_LINES 12
 #define OUTPUT_COLLAPSED 3
 #define OUTPUT_EXPANDED 10
 #define PREVIEW_WINDOW_ROWS 20 /* frame.ts: a collapsed draft's tail */
@@ -246,19 +242,11 @@ static char *streamed_html(const char *html) {
     return xstrndup(html, n);
 }
 
-/* the form in untrusted (streamed or model-mangled) call args; NULL until markup arrives */
-static hf_form_t *args_form(const json_t *args, bool streaming) {
+/* the html of untrusted (streamed or model-mangled) call args as far as it can be parsed (owned); NULL until markup arrives */
+static char *args_html(const json_t *args, bool streaming) {
     const char *html = json_get_str(args, "html");
-    if (!html) return NULL;
-    char *t = str_trim(html);
-    bool blank = !*t;
-    free(t);
-    if (blank) return NULL;
-    if (!streaming) return hf_parse(html);
-    char *cut = streamed_html(html);
-    hf_form_t *f = hf_parse(cut);
-    free(cut);
-    return f;
+    if (!html || !html[strspn(html, " \t\r\n\v\f")]) return NULL;
+    return streaming ? streamed_html(html) : xstrdup(html);
 }
 
 /* styled: spans over the `base` color (code keeps the markdown code color); `flat` puts hard breaks on one line */
@@ -425,21 +413,18 @@ static void draft_rows(const hf_form_t *form, int width, strvec_t *lines) {
 }
 
 /* the draft form in a pending frame while the arguments stream, its last rows unless expanded */
-static void ask_draft(const tc_call_t *c, int width, strvec_t *out) {
-    hf_form_t *form = args_form(c->args, !c->args_complete);
-    if (!form) return;
-    if (form->sections.n) {
-        tc_section_t sec = {0};
-        draft_rows(form, tc_block_content_width(width, -1, -1), &sec.lines);
-        tc_cap_preview(&sec.lines, c->expanded, PREVIEW_WINDOW_ROWS);
-        tc_status_line_t sl = {.icon = TC_ST_RUNNING, .spinner = MAX(0, c->spinner), .title = "Ask", .title_slot = -1};
-        char *h = tc_status_line(&sl);
-        tc_block_t blk = {.header = h, .state = TC_STATE_PENDING, .sections = &sec, .nsections = 1, .width = width,
-                          .pad_left = -1, .pad_right = -1, .border_slot = TUI_TC_BORDER_MUTED};
-        tc_output_block(&blk, out);
-        strvec_free(&sec.lines);
-        free(h);
-    }
+static void draft_paint(const tc_facts_t *p, const char *html, strvec_t *out) {
+    hf_form_t *form = hf_parse(html);
+    tc_section_t sec = {0};
+    draft_rows(form, tc_block_content_width(p->width, -1, -1), &sec.lines);
+    tc_cap_preview(&sec.lines, p->expanded, PREVIEW_WINDOW_ROWS);
+    tc_status_line_t sl = {.icon = TC_ST_RUNNING, .spinner = MAX(0, p->spinner), .title = "Ask", .title_slot = -1};
+    char *h = tc_status_line(&sl);
+    tc_block_t blk = {.header = h, .state = TC_STATE_PENDING, .sections = &sec, .nsections = 1, .width = p->width,
+                      .pad_left = -1, .pad_right = -1, .border_slot = TUI_TC_BORDER_MUTED};
+    tc_output_block(&blk, out);
+    strvec_free(&sec.lines);
+    free(h);
     hf_form_free(form);
 }
 
@@ -480,67 +465,379 @@ static bool is_password(const hf_form_t *form, const char *name) {
     return false;
 }
 
-static void ask_result(const tc_call_t *c, int width, strvec_t *out) {
-    const json_t *answers = json_get_arr(c->details, "answers");
-    if (!answers) {
-        char *t0 = tc_text_of(c->content), *t = clean(t0);
-        tc_status_line_t sl = {.icon = TC_ST_WARNING, .spinner = -1, .title = "Ask", .title_slot = -1};
-        char *h = tc_status_line(&sl);
-        char *td = *t ? tc_fg(TUI_TC_DIM, t) : NULL;
-        char *all = td ? xasprintf("%s\n%s", h, td) : xstrdup(h);
-        tc_push_wrapped(out, all, width);
-        free(all), free(td), free(h), free(t), free(t0);
-        return;
+/* ---------- the presenter ---------- */
+
+static void ask_head(tc_view_t *v, const char *question, size_t n, const char *noun) {
+    char *q = question ? one_line(question) : NULL;
+    tc_head_str(v, "title", "Ask");
+    if (q && *q) tc_head_str(v, "target", q);
+    tc_head_str(v, "targetKind", "text");
+    if (n > 1) {
+        char *t = tc_format_count(noun, (int64_t)n);
+        tc_head_meta(v, t);
+        free(t);
     }
-    int cw = tc_block_content_width(width, -1, -1);
-    bool timed_out = json_get_bool(c->details, "timedOut", false);
-    hf_form_t *form = args_form(c->args, false);
-    char *ov = timed_out ? NULL : tc_styled_sym("tool.ask", TUI_TC_ACCENT);
-    tc_status_line_t sl = {.icon = TC_ST_WARNING, .icon_override = ov, .spinner = -1, .title = "Ask", .title_slot = -1};
-    char *h = tc_status_line(&sl);
-    tc_section_t sec = {0};
-    const json_t *a;
-    json_arr_foreach(answers, i, a) {
-        const char *q = json_get_str(a, "question"), *ans = json_get_str(a, "answer");
-        if (!q || !ans) continue;
-        const char *name = json_get_str(a, "name");
-        char *ql = one_line(q), *qt = tc_fg(TUI_TC_TEXT, ql);
-        tc_wrap_prefixed(" ", " ", qt, cw, &sec.lines);
-        char *shown = is_password(form, name ? name : "") ? bullets(ans, 12) : clean(ans);
-        answer_lines(shown, cw, c->expanded, &sec.lines);
-        free(ql), free(qt), free(shown);
-        /* notes on the selected options of this answer (detailsNotes / notesForAnswer) */
-        strvec_t note_lines = {0};
-        const json_t *nt;
-        json_arr_foreach(json_get_arr(c->details, "notes"), j, nt) {
-            const char *nn = json_get_str(nt, "name"), *nq = json_get_str(nt, "question"),
-                       *no = json_get_str(nt, "option"), *nx = json_get_str(nt, "text");
-            if (!nn || !nq || !no || !nx || !json_is_str(json_get(nt, "value"))) continue;
-            if (!str_eq(nn, name ? name : "") || !str_eq(nq, q)) continue;
-            char *ol = one_line(no), *xl = one_line(nx), *label = xasprintf("\xe2\x9c\x8e %s: %s", ol, xl);
-            char *m = tc_fg(TUI_TC_MUTED, label), *it = tc_italic(m);
-            tc_wrap_prefixed("   ", "   ", it, cw, &note_lines);
-            free(ol), free(xl), free(label), free(m), free(it);
-        }
-        cap_lines(&note_lines, c->expanded ? OUTPUT_EXPANDED : OUTPUT_COLLAPSED, "   ");
-        for (size_t k = 0; k < note_lines.n; k++) strvec_push(&sec.lines, note_lines.v[k]);
-        strvec_free(&note_lines);
-    }
-    if (timed_out) {
-        char *d = tc_fg(TUI_TC_DIM, TIMED_OUT_NOTE);
-        tc_wrap_prefixed(" ", " ", d, cw, &sec.lines);
-        free(d);
-    }
-    tc_block_t blk = {.header = h, .state = timed_out ? TC_STATE_WARNING : TC_STATE_SUCCESS, .sections = &sec,
-                      .nsections = sec.lines.n ? 1 : 0, .width = width, .pad_left = -1, .pad_right = -1,
-                      .border_slot = TUI_TC_BORDER_MUTED};
-    tc_output_block(&blk, out);
-    strvec_free(&sec.lines);
-    free(h), free(ov);
-    hf_form_free(form);
+    free(q);
 }
 
-void tc_ask(const tc_call_t *c, int width, strvec_t *out) {
-    if (c->has_result) ask_result(c, width, out);
-    else if (!c->exec_started) ask_draft(c, width, out);
+/* the question of the first named field; `n` counts them */
+static const char *first_question(const hf_form_t *form, size_t *n) {
+    const char *first = NULL;
+    *n = 0;
+    for (size_t i = 0; form && i < form->fields.n; i++) {
+        const hf_field_t *f = form->fields.v[i];
+        if (!*f->name) continue;
+        if (!(*n)++) first = f->question;
+    }
+    return first;
+}
+
+static json_t *form_spans(const hf_spans_t *spans) {
+    static const char *const STYLE[] = {[HF_PLAIN] = NULL, [HF_CODE] = "code", [HF_STRONG] = "strong", [HF_EM] = "em", [HF_MARK] = "mark"};
+    json_t *out = json_arr();
+    for (size_t i = 0; i < spans->n; i++) json_push(out, tc_span(spans->v[i].text, STYLE[spans->v[i].style]));
+    return out;
+}
+
+static tui_node_t *keyed(tui_node_t *n, const char *key) {
+    tui_node_set_key(n, key);
+    return n;
+}
+
+static tui_node_t *stack(const char *key, const char *role, const char *gap) {
+    tui_node_t *n = keyed(tui_node_new("col"), key);
+    if (role) tui_node_set_str(n, "role", role);
+    tui_node_set_str(n, "gap", gap);
+    return n;
+}
+
+/* a draft field: its label over its options (preselected ones marked), or its answer well */
+static tui_node_t *draft_field(const hf_field_t *f) {
+    char *key = xasprintf("q%zu", f->index);
+    tui_node_t *col = stack(key, "omp.ask.field", "xs");
+    free(key);
+    if (f->label.n) {
+        json_t *label = form_spans(&f->label);
+        if (f->required) json_push(label, tc_span(" *", "error"));
+        tui_node_add(col, keyed(tc_spans_role("omp.ask.label", label, "word"), "label"));
+    }
+    if (f->kind == HF_TEXT) {
+        size_t chars = 0;
+        for (const char *p = f->value ? f->value : ""; *p; p++) chars += ((unsigned char)*p & 0xC0) != 0x80;
+        char *value = str_eq(f->type, "password") ? bullets(f->value ? f->value : "", chars) : hf_one_line(f->value);
+        const char *hint = f->placeholder && *f->placeholder ? f->placeholder : "type your answer";
+        tui_node_t *well = tc_spans_role("omp.ask.fold.well", *value ? tc_spans(value, "muted") : tc_spans(hint, "dim"), NULL);
+        tui_node_set_int(well, "lines", 1);
+        tui_node_set_str(well, "truncate", "end");
+        tui_node_add(col, keyed(well, "well"));
+        free(value);
+        return col;
+    }
+    const char *role = f->multi ? "omp.ask.check" : "omp.ask.option";
+    tui_node_t *list = keyed(tui_node_new("list"), "options");
+    tui_node_set_str(list, "role", "omp.ask.options");
+    for (size_t i = 0; i < f->opts.n; i++) {
+        const hf_option_t *o = &f->opts.v[i];
+        char *id = xasprintf("o%zu", i);
+        tui_node_t *item = keyed(tui_node_new("item"), id);
+        tui_node_set_str(item, "role", role);
+        tui_node_set(item, "label", form_spans(&o->label));
+        if (o->disabled) tui_node_set_bool(item, "disabled", true);
+        if (o->checked && f->multi) tui_node_set_str(item, "icon", "check");
+        if (o->checked) tui_node_set_str(item, "tone", "accent");
+        tui_node_add(list, item);
+        free(id);
+    }
+    if (f->other) {
+        tui_node_t *item = keyed(tui_node_new("item"), "other");
+        tui_node_set_str(item, "role", role);
+        tui_node_set(item, "label", tc_spans("Other\xe2\x80\xa6", NULL));
+        tui_node_add(list, item);
+    }
+    tui_node_add(col, list);
+    return col;
+}
+
+static tui_node_t *form_table(const hf_block_t *b) {
+    size_t width = 0;
+    json_t *cols = json_arr(), *rows = json_arr();
+    for (size_t r = 0; r < b->rows.n; r++) width = MAX(width, b->rows.v[r].n);
+    for (size_t c = 0; c < width; c++) {
+        json_t *col = json_obj();
+        json_set(col, "id", json_str_own(xasprintf("c%zu", c)));
+        json_set(col, "head", b->header_rows && c < b->rows.v[0].n ? form_spans(&b->rows.v[0].v[c]) : json_arr());
+        json_push(cols, col);
+    }
+    for (size_t r = b->header_rows; r < b->rows.n; r++) {
+        json_t *row = json_obj(), *cells = json_obj();
+        for (size_t c = 0; c < b->rows.v[r].n; c++) {
+            char *id = xasprintf("c%zu", c);
+            json_set(cells, id, form_spans(&b->rows.v[r].v[c]));
+            free(id);
+        }
+        json_set(row, "id", json_str_own(xasprintf("r%zu", r - b->header_rows)));
+        json_set(row, "cells", cells);
+        json_push(rows, row);
+    }
+    tui_node_t *n = tui_node_new("table");
+    tui_node_set(n, "cols", cols);
+    tui_node_set(n, "rows", rows);
+    return n;
+}
+
+/* An `<svg>` as a fence Tern draws as it grows: `open`, the one the streaming args may still be writing, is an open fence
+ * short of its end tags, so each update extends the last. */
+static tui_node_t *draft_svg(const hf_block_t *b, bool open) {
+    size_t n = strlen(b->markup);
+    while (open && n) {
+        size_t e = n;
+        while (e && isspace((unsigned char)b->markup[e - 1])) e--;
+        size_t at = e;
+        while (at && b->markup[at - 1] != '<' && (at == e || b->markup[at - 1] != '>')) at--;
+        if (!e || b->markup[e - 1] != '>' || at < 1 || b->markup[at - 1] != '<' || b->markup[at] != '/') break;
+        n = at - 1;
+    }
+    while (open && n && isspace((unsigned char)b->markup[n - 1])) n--;
+    char *text = xasprintf(open ? "```svg\n%.*s" : "```svg\n%.*s\n```", (int)n, b->markup);
+    tui_node_t *md = tc_text_node("md", text);
+    tui_node_set_bool(md, "stream", open);
+    free(text);
+    return md;
+}
+
+/* a draft content block; a picture is its stand-in */
+static tui_node_t *draft_block(const hf_block_t *b, bool open) {
+    tui_node_t *n;
+    const char *role = "omp.ask.text";
+    switch (b->kind) {
+    case HF_B_LIST:
+        n = tui_node_new("col");
+        role = "omp.ask.bullets";
+        tui_node_set_str(n, "gap", "xs");
+        for (size_t i = 0; i < b->items.n; i++) {
+            char *mark = b->ordered ? xasprintf("%zu.", i + 1) : xstrdup("\xe2\x80\xa2");
+            json_t *spans = tc_spans(mark, "muted"), *item = form_spans(&b->items.v[i]);
+            json_push(spans, tc_span(" ", NULL));
+            while (json_len(item)) json_push(spans, json_arr_remove(item, 0));
+            tui_node_add(n, tc_spans_role("omp.ask.text", spans, "word"));
+            json_free(item);
+            free(mark);
+        }
+        break;
+    case HF_B_PRE: {
+        char *t = tc_replace_tabs(b->text);
+        n = tc_text_node("code", t);
+        role = "omp.ask.pre";
+        tui_node_set_bool(n, "wrap", true);
+        free(t);
+        break;
+    }
+    case HF_B_TABLE:
+        n = form_table(b);
+        role = "omp.ask.table";
+        break;
+    case HF_B_SVG:
+        n = draft_svg(b, open);
+        role = "omp.ask.figure";
+        break;
+    case HF_B_IMAGE: {
+        char *label = xasprintf("\xe2\x96\xa3 %s \xe2\x80\x94 loading\xe2\x80\xa6", b->alt ? b->alt : "");
+        n = tc_spans_node(tc_spans(label, "muted"), NULL);
+        tui_node_set_str(n, "truncate", "end");
+        free(label);
+        break;
+    }
+    default:
+        n = tc_spans_node(form_spans(&b->spans), "word");
+        if (b->heading) role = "omp.ask.heading";
+        break;
+    }
+    tui_node_set_str(n, "role", role);
+    return n;
+}
+
+/* the form as it streams in: its sections in order (legends, content, fields); nothing is answerable */
+static tui_node_t *draft_form(const hf_form_t *form, bool streaming) {
+    tui_node_t *root = stack(NULL, NULL, "md");
+    const hf_block_t *last_svg = NULL;
+    for (size_t s = 0; s < form->sections.n; s++)
+        for (size_t b = 0; b < form->sections.v[s].blocks.n; b++)
+            if (form->sections.v[s].blocks.v[b].kind == HF_B_SVG) last_svg = &form->sections.v[s].blocks.v[b];
+    for (size_t s = 0; s < form->sections.n; s++) {
+        const hf_section_t *sec = &form->sections.v[s];
+        char *key = xasprintf("s%zu", s);
+        tui_node_t *col = stack(key, NULL, "sm");
+        free(key);
+        if (sec->title.n) tui_node_add(col, keyed(tc_spans_role("omp.ask.legend", form_spans(&sec->title), "word"), "legend"));
+        for (size_t b = 0; b < sec->blocks.n; b++) {
+            const hf_block_t *blk = &sec->blocks.v[b];
+            if (blk->kind == HF_B_FIELD) {
+                tui_node_add(col, draft_field(blk->field));
+                continue;
+            }
+            char *id = xasprintf("c%zu.%zu", s, b);
+            tui_node_t *n = keyed(draft_block(blk, streaming && blk == last_svg), id);
+            if (blk->kind != HF_B_SVG) tui_node_set_str(n, "motionKey", id);
+            tui_node_add(col, n);
+            free(id);
+        }
+        tui_node_add(root, col);
+    }
+    return root;
+}
+
+static void call_view(const tc_call_t *c, tc_view_t *v) {
+    char *html = args_html(c->args, !c->args_complete);
+    hf_form_t *form = html ? hf_parse(html) : NULL;
+    size_t n;
+    const char *question = first_question(form, &n);
+    ask_head(v, question, n, "field");
+    v->inline_ = 1;
+    if (c->exec_started) tc_view_add(v, tc_spans_node(tc_spans("Waiting for your answer\xe2\x80\xa6", "muted"), NULL));
+    else if (form && form->sections.n) {
+        tc_view_add(v, draft_form(form, !c->args_complete && !c->sealed));
+        json_set_str(tc_view_term(v), "draft", html);
+    }
+    hf_form_free(form);
+    free(html);
+}
+
+static tui_node_t *answer_section(size_t index, const char *question, const char *shown, const json_t *notes) {
+    char *key = xasprintf("%zu", index);
+    tui_node_t *sec = keyed(tui_node_new("section"), key);
+    const json_t *x;
+    free(key);
+    tui_node_add(sec, tc_spans_node(tc_spans(question, NULL), "word"));
+    if (*shown) {
+        tui_node_t *row = tui_node_new("row"), *icon = tui_node_new("icon");
+        tui_node_set_str(row, "gap", "sm");
+        tui_node_set_str(row, "align", "baseline");
+        tui_node_set_str(row, "role", "omp.tool.answer");
+        tui_node_set_str(icon, "name", "check");
+        tui_node_set_str(icon, "tone", "success");
+        tui_node_add(row, icon);
+        tui_node_add(row, tc_spans_node(tc_spans(shown, "toolOutput"), "word"));
+        tui_node_add(sec, row);
+    } else tui_node_add(sec, tc_spans_role("omp.tool.answer.off", tc_spans(NO_ANSWER, "dim"), NULL));
+    json_arr_foreach(notes, i, x) {
+        json_t *spans = tc_spans("\xe2\x9c\x8e ", "dim");
+        json_push(spans, tc_span(json_sv(x), "em"));
+        tui_node_add(sec, tc_spans_role("omp.tool.answer.note", spans, "word"));
+    }
+    return sec;
+}
+
+/* `option: note` of the notes on the options of answer `name` to `question` (detailsNotes, notesForAnswer) */
+static json_t *answer_notes(const json_t *notes, const char *name, const char *question) {
+    json_t *out = json_arr();
+    const json_t *n;
+    json_arr_foreach(notes, i, n) {
+        const char *nn = json_get_str(n, "name"), *nq = json_get_str(n, "question"), *option = json_get_str(n, "option"), *text = json_get_str(n, "text");
+        if (!nn || !nq || !option || !text || !json_is_str(json_get(n, "value")) || !str_eq(nn, name) || !str_eq(nq, question)) continue;
+        char *o = one_line(option), *t = one_line(text);
+        json_push(out, json_str_own(xasprintf("%s: %s", o, t)));
+        free(t), free(o);
+    }
+    return out;
+}
+
+static void result_view(const tc_call_t *c, tc_view_t *v) {
+    char *html = args_html(c->args, false);
+    hf_form_t *form = html ? hf_parse(html) : NULL;
+    const json_t *answers = json_get_arr(c->details, "answers"), *a;
+    json_t *term = tc_view_term(v);
+    if (!answers) {
+        char *all = tc_result_text(c->content), *clean_all = clean(all), *first = tc_text_of(c->content), *fallback = clean(first);
+        size_t n;
+        ask_head(v, first_question(form, &n), 0, NULL);
+        v->tone = "warning";
+        if (*clean_all) tc_view_add(v, tc_spans_node(tc_spans(clean_all, "muted"), "word"));
+        json_set_str(term, "fallback", fallback);
+        free(fallback), free(first), free(clean_all), free(all);
+    } else {
+        json_t *shown_answers = json_arr();
+        const char *first = NULL;
+        json_arr_foreach(answers, i, a) {
+            const char *question = json_get_str(a, "question"), *answer = json_get_str(a, "answer"), *name = json_get_str(a, "name");
+            if (!question || !answer) continue;
+            if (!first) first = question;
+            char *q = one_line(question), *shown = is_password(form, name ? name : "") ? bullets(answer, 12) : clean(answer);
+            json_t *o = json_obj(), *notes = answer_notes(json_get_arr(c->details, "notes"), name ? name : "", question);
+            tc_view_add(v, answer_section(json_len(shown_answers), q, shown, notes));
+            json_set_str(o, "question", q);
+            json_set_str(o, "shown", shown);
+            json_set(o, "notes", notes);
+            json_push(shown_answers, o);
+            free(shown), free(q);
+        }
+        ask_head(v, first, json_len(shown_answers), "question");
+        json_set(term, "answers", shown_answers);
+        if (json_get_bool(c->details, "timedOut", false)) {
+            v->tone = "warning";
+            json_set_bool(term, "timedOut", true);
+            tc_view_add(v, tc_spans_role("omp.tool.notice", tc_spans(TIMED_OUT_NOTE, "muted"), "word"));
+        }
+    }
+    hf_form_free(form);
+    free(html);
+}
+
+static bool ask_present(const tc_call_t *c, tc_view_t *v) {
+    json_set_str(tc_view_term(v), "look", "ask");
+    if (c->has_result) result_view(c, v);
+    else call_view(c, v);
+    return true;
+}
+
+/* ---------- the look ---------- */
+
+static void answers_paint(const tc_facts_t *p, const json_t *answers, strvec_t *out) {
+    tui_paint_t *cx = p->cx;
+    int cw = tc_block_content_width(p->width, -1, -1);
+    bool timed_out = tc_term_flag(p, "timedOut");
+    tc_status_line_t sl = {.icon = TC_ST_WARNING, .icon_override = timed_out ? NULL : pt_fg(cx, TUI_TC_ACCENT, tc_sym("tool.ask")), .spinner = -1,
+                           .title = "Ask", .title_slot = -1};
+    char *h = tc_status_line(&sl);
+    tc_section_t sec = {0};
+    const json_t *a, *note;
+    json_arr_foreach(answers, i, a) {
+        strvec_t notes = {0};
+        tc_wrap_prefixed(" ", " ", pt_fg(cx, TUI_TC_TEXT, json_get_str(a, "question")), cw, &sec.lines);
+        answer_lines(json_get_str(a, "shown"), cw, p->expanded, &sec.lines);
+        json_arr_foreach(json_get(a, "notes"), k, note) {
+            const char *row = pt_fg(cx, TUI_TC_MUTED, pt_fmt(cx, "\xe2\x9c\x8e %s", json_sv(note)));
+            tc_wrap_prefixed("   ", "   ", pt_keep(cx, tc_italic(row)), cw, &notes);
+        }
+        cap_lines(&notes, p->expanded ? OUTPUT_EXPANDED : OUTPUT_COLLAPSED, "   ");
+        for (size_t k = 0; k < notes.n; k++) strvec_push(&sec.lines, notes.v[k]);
+        strvec_free(&notes);
+    }
+    if (timed_out) tc_wrap_prefixed(" ", " ", pt_fg(cx, TUI_TC_DIM, TIMED_OUT_NOTE), cw, &sec.lines);
+    tc_block_t blk = {.header = h, .state = timed_out ? TC_STATE_WARNING : TC_STATE_SUCCESS, .sections = &sec, .nsections = sec.lines.n ? 1 : 0,
+                      .width = p->width, .pad_left = -1, .pad_right = -1, .border_slot = TUI_TC_BORDER_MUTED};
+    tc_output_block(&blk, out);
+    strvec_free(&sec.lines);
+    free(h);
+}
+
+/* nothing while the call waits: the ask panel holds the form */
+static void ask_paint(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
+    tc_facts_t p = tc_facts(n, cx);
+    const char *draft = tc_term_str(&p, "draft"), *fallback = tc_term_str(&p, "fallback");
+    const json_t *answers = tc_look_term(n, "answers");
+    if (draft) draft_paint(&p, draft, &out->rows);
+    else if (answers) answers_paint(&p, answers, &out->rows);
+    else if (fallback) {
+        tc_status_line_t sl = {.icon = TC_ST_WARNING, .spinner = -1, .title = "Ask", .title_slot = -1};
+        char *h = tc_status_line(&sl);
+        tc_push_wrapped(&out->rows, *fallback ? pt_fmt(cx, "%s\n%s", h, pt_fg(cx, TUI_TC_DIM, fallback)) : h, p.width);
+        free(h);
+    }
+}
+
+void tc_ask_init(void) {
+    static const tc_presenter_t ASK = {.present = ask_present, .streams_body = true};
+    static const tc_look_t LOOK = {.paint = ask_paint, .margin = true, .animated = true};
+    tc_presenter_define("ask", &ASK);
+    tc_look_define("ask", &LOOK);
 }

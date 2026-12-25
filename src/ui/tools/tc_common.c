@@ -157,5 +157,6 @@ void tc_agent_tools_init(void) {
     tc_forge_init();
     tc_task_init();
     tc_wait_init();
+    tc_ask_init();
     tc_irc_init();
 }
