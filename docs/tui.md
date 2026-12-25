@@ -37,8 +37,8 @@ is a port of omp's `packages/tui/src/node.ts` and `term/`.
 
 - `node.c`: omp's nodes are reactive; here a component describes itself again and `tui_node_patch()` folds that into the
   retained tree, so nodes keep their identity and only what differs gets a new revision.
-- **`canvas` is the bridge.** Every component of the interactive UI is mounted as a canvas node that calls its render
-  function (`render.c`, "the surface"): the root's children before the transcript and the transcript's own children in
+- **`canvas` is the bridge.** A component of the interactive UI that does not describe itself (below) is mounted as a canvas
+  node that calls its render function (`render.c`, "the surface"): the root's children before the transcript and the transcript's own children in
   `main`, the rest in `dock`, each overlay in `layer`. The renderer draws the frame from those nodes. A component with a
   `version` callback is not rendered again while its number stays the same. A transcript block is settled once final.
 - `paint.c`: a painter turns a node into a block of rows with cursor, mouse targets and stable leading rows. Blocks are cached
@@ -46,7 +46,7 @@ is a port of omp's `packages/tui/src/node.ts` and `term/`.
   changed. A painter is registered for a kind or for a role of it (`tui_painter_define_role`), like a CSS class.
 - `term/`: the painters and the input ("widgets") of the built-in kinds, one file per omp file. A widget changes nothing itself:
   it sends the events a Tern terminal would send. A picker with a look of its own names it in `term.look` and registers
-  a painter for the kind `picker:<look>`. Nothing mounts these kinds yet: components move from canvas to them one by one.
+  a painter for the kind `picker:<look>`. Components move from canvas to these kinds one by one.
   `math`, `media`, `attachment`, `effort`, `shell` and `el` have no terminal painter, in omp neither; painting one aborts.
 
 A component may describe itself as a node instead of drawing rows (`tui_component_t.describe`). Both renderers use the same
@@ -55,6 +55,16 @@ description: a Tern terminal gets the node as it is, any other terminal draws it
 converted one by one; a converted component has no second implementation in `render`. Painters that read the clock are drawn
 again on the next tick by the renderer; such components need no timer. Tool cards split into presenters and looks
 (`ui/tools/tc_view.h`), like omp's `ui/tools` and `ui/styles/tools`.
+
+**Messages** (`ui/messages/`, omp's `ui/transcript/messages` and `ui/styles/messages`): `msg_*()` in `messages.h` describes one
+transcript message as omp's nodes (kinds, roles, props, keys), and the look of its role in the same file draws that node in any
+other terminal. What a look needs beyond omp's props is in the node's `term` prop, which is never sent; parts only Tern shows
+(hover tools, menus, thumbnails) are described only while `tui_native_rendering()`. Text in nodes is plain: `msg_str()` drops
+escapes, and `msg_ansi_spans()` keeps a styled text's attributes but not its colors. A look reports the rows that can no longer
+change (`tui_component_stable()`), which is how a streaming reply reaches the scrollback early. An event a node names is handled
+by the node's `on_event`; a turn's Edit, Retry, Rewind and Fork go to `ui_transcript_action()`. The welcome (`welcome.c`), the
+release notes and `/debug` output describe themselves the same way. Still canvases: tool cards without a presenter, and the
+output of `/mcp` and `/ssh`, which omp also sends as drawn rows.
 
 ### Differential renderer
 
@@ -323,8 +333,9 @@ not pace streamed text, names the tab after the session and skips the setup scen
 `event-controller.ts`, `title-generator.ts`, `modes/setup.ts`).
 
 While the UI is native no cell is written. Every loop round the mounted components bring their nodes up to date
-(`native_sync` in `render.c`) and `tui_host_tick()` sends what changed. The root's children up to the transcript are canvases in
-`main`, one per transcript block, settled once it is final; the chrome is in `dock`; an overlay is an `overlay` node in `layer`,
+(`native_sync` in `render.c`) and `tui_host_tick()` sends what changed. The root's children up to the transcript are nodes in
+`main`, one per transcript block, settled once it is final; compact blocks in a row (`display.toolActivity: concise`,
+`tui_set_transcript_compact()`) stand in one `omp.compact` column, which settles with the last of them; the chrome is in `dock`; an overlay is an `overlay` node in `layer`,
 a page (`tui_alt_screen()`) one with a `page` prop, which gets a screen surface. What belongs to cells is off: `tui.screen:
 fullscreen`, scrollback and its replays, the dock hold, mouse positions, `/record`'s paint listener. `native/rows.c` turns drawn
 rows into what a `rows` node may hold: cut to its width, styles closed per row, blank canvases hidden, images split off as
@@ -332,6 +343,10 @@ rows into what a `rows` node may hold: cut to its width, styles closed per row, 
 only in a focused `editor` or `input`. Tern's chat column and sheets are narrower than the pane and cut wider rows, so
 `tui_host_cols()` gives each place its width. After a width change live canvases follow at once and settled ones when the size
 has been quiet for 120 ms.
+
+A status line is delivered by what it says (`ui_status_delivery()`, the levels of `add_notice()`): a receipt ("Copied to
+clipboard") or a hint is a toast, a state that shows elsewhere ("Goal paused.") is not sent, anything else is a row. In cells
+all are rows.
 
 `tui_handoff()` / `tui_take_back()` close the surface around an external editor and Ctrl+Z and open it again. When a signal or
 `exit()` ends the program without that, the terminal is given back with the surfaces' closing messages first

@@ -250,6 +250,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `tui/theme.c`, `color.c`, `symbols.c` | `theme/*`, `utils/src/color.ts`, `theme/session-color.ts`, `theme/symbols.ts` |
 | `tui/fuzzy.c`, `ansi.c` | `fuzzy.ts`, width/slice helpers in `utils.ts` |
 | `ui/chat.c` | `chat/*`, `chrome/{transcript-container,error-block,...}.ts` |
+| `ui/messages/*.c` | `ui/transcript/messages/*.tsx`, `ui/styles/messages/*.ts` |
 | `ui/toolcards.c`, `ui/tools/tc_*.c` | `chat/tool-execution.ts`, `chat/read-tool-group.ts`, `tui/src/tools/*`, `render/*` |
 | `ui/statusline.c` | `status-line/*`, `prompt/composer-hints.ts` |
 | `ui/welcome.c` | `prompt/welcome.ts` |
