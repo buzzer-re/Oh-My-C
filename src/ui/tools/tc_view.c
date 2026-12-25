@@ -468,7 +468,8 @@ static void paint_concise(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
                                                       : pt_fg(cx, TUI_TC_SUCCESS, tui_sym("status.success"));
     const char *prefix = pt_fmt(cx, "%s %s %s ", pt_fg(cx, TUI_TC_DIM, pt_fmt(cx, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec)),
                                 glyph, pt_fg(cx, TUI_TC_MUTED, pt_cut(cx, pt_str(n, "name"), room, NULL)));
-    const char *summary = pt_cut(cx, pt_str(n, "target"), MAX(1, room - tui_visible_width(prefix)), NULL);
+    const char *own = json_sv(pt_term(n, "summary")); /* a read's head names its file */
+    const char *summary = pt_cut(cx, own ? own : pt_str(n, "target"), MAX(1, room - tui_visible_width(prefix)), NULL);
     pt_row(out, pt_cut(cx, pt_fmt(cx, "%s%s%s", prefix, summary, *tail ? pt_fg(cx, TUI_TC_DIM, tail) : ""), width, NULL));
 }
 
@@ -523,6 +524,17 @@ static void paint_command(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) { pa
 
 /* ---------- a call as rows, without the transcript ---------- */
 
+void tc_node_rows(tui_node_t *n, int64_t now, int term_rows, int width, strvec_t *out) {
+    static tui_paint_env_t *env;
+    if (!env) env = tui_paint_env_new();
+    tui_paint_env_set_now(env, now);
+    g_term_rows = term_rows;
+    const tui_block_t *b = tui_paint_node(env, n, MAX(1, width), -1);
+    g_term_rows = 0;
+    for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);
+    tui_node_unref(n);
+}
+
 void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     tc_call_t own = *c;
     int64_t now = c->spinner > 0 ? (int64_t)c->spinner * TUI_DEFAULT_SPINNER_INTERVAL_MS : 0;
@@ -532,14 +544,7 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
         tc_render_unconverted(c, width, out);
         return;
     }
-    static tui_paint_env_t *env;
-    if (!env) env = tui_paint_env_new();
-    tui_paint_env_set_now(env, now);
-    g_term_rows = c->term_rows;
-    const tui_block_t *b = tui_paint_node(env, n, MAX(1, width), -1);
-    g_term_rows = 0;
-    for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);
-    tui_node_unref(n);
+    tc_node_rows(n, now, c->term_rows, width, out);
 }
 
 void tc_tools_init(void) {
@@ -547,4 +552,6 @@ void tc_tools_init(void) {
     tc_toolcmd_init();
     tc_shell_init();
     tc_eval_init();
+    tc_read_init();
+    tc_write_init();
 }

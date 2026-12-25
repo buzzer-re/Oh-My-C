@@ -1846,6 +1846,7 @@ void ui_set_tool_activity(ui_t *u, int mode) {
     if (mode < TOOL_ACTIVITY_DETAILED || mode > TOOL_ACTIVITY_HIDDEN) mode = TOOL_ACTIVITY_DETAILED;
     u->tool_activity = mode;
     u->expand_tools = false;
+    u->expand_seq++;
     for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
     tui_request_full_render(u->tui);
 }

@@ -72,8 +72,7 @@ enum { TOOL_ACTIVITY_DETAILED, TOOL_ACTIVITY_CONCISE, TOOL_ACTIVITY_HIDDEN };
 int ui_tool_activity_mode(const char *name); /* "detailed" | "concise" | "hidden" (else detailed) */
 /* a tool call's concise row (agenthub.c, the hub inspector's recent-activity format); `error`: a failed call's text */
 enum { UI_ACT_PENDING = 1, UI_ACT_SUCCESS, UI_ACT_ERROR, UI_ACT_ABORTED };
-char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width);
-/* its summary alone, as one plain line: the call's intent, else a short form of its args, then what a failure reported */
+/* a call's summary in its concise row, as one plain line: the call's intent, else a short form of its args, then what a failure reported */
 char *ui_concise_activity_summary(const char *tool, const json_t *args, const char *error);
 
 typedef struct ui ui_t;
@@ -104,6 +103,7 @@ struct ui {
     bool worker_running;
     bool wt_hook_row; /* the working row shows /wt's "Running post-checkout hook…": a turn starting takes it over */
     bool expand_tools;
+    unsigned expand_seq; /* moves with each Ctrl+O and tool activity mode: folds of single cards end */
     bool hide_thinking;
     int tool_activity;        /* display.toolActivity: TOOL_ACTIVITY_* (app.tools.toggleVisibility cycles it) */
     tokrate_t tokrate;        /* generation tok/s of the main session (composer.tokenRate) */

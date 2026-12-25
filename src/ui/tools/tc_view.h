@@ -63,6 +63,12 @@ tui_node_t *tc_command_node(const tc_call_t *c, const tc_presenter_t *p);
 tui_node_t *tc_dispatch_node(const tc_call_t *run, const json_t *dispatch, const char *output, bool running, size_t index);
 /* a run the user typed (tc_bang_t) */
 tui_node_t *tc_describe_bang(const tc_bang_t *b);
+/* A run of consecutive reads as one block (ReadGroupBlock). Calls with a `concise` summary are activity rows of their own,
+ * keyed `c<id>`, the others one group keyed `full`. */
+tui_node_t *tc_describe_reads(const tc_call_t *calls, size_t n);
+json_t *tc_read_peek(const json_t *content); /* the picture a read returned, as a hover card; NULL when it returned none */
+/* the node's rows outside a TUI, at the paint clock `now` in a terminal of `term_rows` (0: unknown); consumes `n` */
+void tc_node_rows(tui_node_t *n, int64_t now, int term_rows, int width, strvec_t *out);
 /* what tc_describe() takes for a call: an unknown tool's is the generic card's; NULL: not converted yet */
 const tc_presenter_t *tc_presenter_of(const tc_call_t *c);
 
@@ -116,5 +122,7 @@ void tc_default_init(void);
 void tc_toolcmd_init(void);
 void tc_shell_init(void);
 void tc_eval_init(void);
+void tc_read_init(void);
+void tc_write_init(void);
 
 #endif

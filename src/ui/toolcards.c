@@ -577,11 +577,19 @@ static void fill_call(tc_call_t *c, const char *name, const json_t *args, const 
     c->show_images = ui_inline_images();
 }
 
-/* the user's own fold of the card (a click on its head in a Tern terminal): 1 folded, -1 unfolded, 0 none. Ctrl+O ends it. */
-static int card_fold(const msgview_t *v) {
-    int64_t fold = json_get_int(v->msg, "fold", 0);
-    return fold && g_ui && json_get_bool(v->msg, "foldedOver", false) == g_ui->expand_tools ? (int)fold : 0;
+/* The user's own fold of a card, or of one read of a group, kept in its state (a click on its head in a Tern terminal):
+ * 1 folded, -1 unfolded, 0 none. Ctrl+O ends it. */
+static int fold_of(const json_t *state) {
+    int64_t fold = json_get_int(state, "fold", 0);
+    return fold && g_ui && json_get_int(state, "foldSeq", 0) == g_ui->expand_seq ? (int)fold : 0;
 }
+
+static void fold_set(json_t *state, bool folded) {
+    json_set_int(state, "fold", folded ? 1 : -1);
+    json_set_int(state, "foldSeq", g_ui ? g_ui->expand_seq : 0);
+}
+
+static int card_fold(const msgview_t *v) { return fold_of(v->msg); }
 
 /* display.toolActivity: concise (and not unfolded): each call is its recent-activity row */
 bool toolcard_concise(const msgview_t *v) {
@@ -591,28 +599,18 @@ bool toolcard_concise(const msgview_t *v) {
 static bool on_card_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     msgview_t *v = ud;
     if (ev->type != TUI_EV_TOGGLE) return false;
-    json_set_int(state_of(v), "fold", ev->on ? 1 : -1);
-    json_set_bool(state_of(v), "foldedOver", g_ui && g_ui->expand_tools);
+    json_t *reads = json_get_arr(state_of(v), "group"), *e;
+    const char *key = tui_node_key(n); /* of a group's concise reads: `c<id>`, or `full` for those unfolded */
+    if (reads && key) {
+        json_arr_foreach(reads, i, e) {
+            if (str_eq(key, "full") ? fold_of(e) < 0 : str_eq(key + 1, json_get_str(e, "id"))) fold_set(e, ev->on);
+        }
+    } else {
+        fold_set(state_of(v), ev->on);
+    }
     v->dirty = true;
     if (g_ui) tui_request_render(g_ui->tui);
     return true;
-}
-
-static void concise_rows(msgview_t *v, int width, strvec_t *out) {
-    json_t *st = state_of(v);
-    json_t *grp = json_get_arr(st, "group");
-    if (grp) { /* each read its own row, no elapsed time (read-group.ts presented.activityLine) */
-        const json_t *e;
-        json_arr_foreach(grp, i, e) {
-            bool done = json_get_bool(e, "done", false), err = json_get_bool(e, "isError", false);
-            char *etext = err ? tc_text_of(json_get_arr(json_get_obj(e, "result"), "content")) : NULL;
-            strvec_push_own(out, ui_concise_activity_row("read", json_get(e, "args"), json_get_int(e, "calledAt", now_ms()),
-                                                         !done ? UI_ACT_PENDING : err ? UI_ACT_ERROR : UI_ACT_SUCCESS, etext,
-                                                         width));
-            free(etext);
-        }
-        return;
-    }
 }
 
 /* the card's call, as far as the events told; what `c` borrows lives as long as the card's state */
@@ -669,9 +667,48 @@ static tui_node_t *describe_bang(msgview_t *v) {
     return n;
 }
 
+/* the read group: one block for a run of reads, a row per read while tool activity is concise */
+static tui_node_t *describe_reads(msgview_t *v, const json_t *reads) {
+    size_t n = json_len(reads);
+    tc_call_t *calls = xcalloc(n + 1, sizeof *calls);
+    char **summaries = xcalloc(n + 1, sizeof *summaries);
+    bool concise = toolcard_concise(v), native = tui_image_protocol() == TUI_IMG_NATIVE;
+    int fold = card_fold(v);
+    for (size_t i = 0; i < n; i++) {
+        json_t *e = json_at(reads, i), *result = json_get_obj(e, "result");
+        tc_call_t *c = &calls[i];
+        fill_call(c, "read", json_get(e, "args"), result, json_get_bool(e, "done", false), false, json_get_bool(e, "isError", false));
+        c->id = json_get_str(e, "id");
+        c->called_at = json_get_int(e, "calledAt", 0);
+        c->fold = fold_of(e) ? fold_of(e) : fold;
+        if (c->fold) c->expanded = c->fold < 0;
+        if (concise && fold_of(e) >= 0) {
+            char *error = c->is_error ? tc_text_of(c->content) : NULL;
+            c->concise = summaries[i] = ui_concise_activity_summary("read", c->args, error);
+            free(error);
+        }
+        if (native && result) { /* made once: a result does not change */
+            if (!json_get(e, "peek")) {
+                json_t *peek = tc_read_peek(c->content);
+                json_set(e, "peek", peek ? peek : json_null());
+            }
+            c->peek = json_get_obj(e, "peek");
+        }
+    }
+    tui_node_t *node = tc_describe_reads(calls, n);
+    tui_handlers_t h = {.on_event = on_card_event, .ud = v};
+    tui_node_set_handlers(node, &h);
+    if (concise)
+        for (size_t i = 0; i < tui_node_count(node); i++) tui_node_set_handlers(tui_node_at(node, i), &h);
+    for (size_t i = 0; i < n; i++) free(summaries[i]);
+    free(summaries);
+    free(calls);
+    return node;
+}
+
 tui_node_t *toolcard_describe(msgview_t *v) {
-    json_t *st = state_of(v);
-    if (json_get_arr(st, "group")) return NULL;
+    json_t *st = state_of(v), *reads = json_get_arr(st, "group");
+    if (reads) return describe_reads(v, reads);
     if (v->kind == MV_BASH) return describe_bang(v);
     tc_call_t c;
     card_call(v, &c);
@@ -697,25 +734,8 @@ void toolcards_init(void) {
     tc_term_rows_fn = term_rows;
 }
 
+/* a card whose tool has no presenter yet */
 void render_tool(msgview_t *v, int width, strvec_t *out) {
-    json_t *st = state_of(v);
-    json_t *grp = json_get_arr(st, "group");
-    if (toolcard_concise(v)) {
-        concise_rows(v, width, out);
-        return;
-    }
-    if (grp) {
-        size_t n = json_len(grp);
-        tc_call_t *calls = xcalloc(n ? n : 1, sizeof(tc_call_t));
-        for (size_t i = 0; i < n; i++) {
-            json_t *e = json_at(grp, i);
-            fill_call(&calls[i], "read", json_get(e, "args"), json_get_obj(e, "result"), json_get_bool(e, "done", false), false,
-                      json_get_bool(e, "isError", false));
-        }
-        tc_render_read_group(calls, n, width, out);
-        free(calls);
-        return;
-    }
     tc_call_t c;
     card_call(v, &c);
     tc_render(&c, width, out);

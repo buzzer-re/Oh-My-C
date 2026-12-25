@@ -160,11 +160,5 @@ static void paint_exec(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
 }
 
 void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
-    static tui_paint_env_t *env;
-    if (!env) env = tui_paint_env_new();
-    tui_paint_env_set_now(env, (int64_t)MAX(0, b->spinner) * TUI_DEFAULT_SPINNER_INTERVAL_MS);
-    tui_node_t *n = tc_describe_bang(b);
-    const tui_block_t *blk = tui_paint_node(env, n, MAX(1, width), -1);
-    for (size_t i = 0; i < blk->rows.n; i++) strvec_push(out, blk->rows.v[i]);
-    tui_node_unref(n);
+    tc_node_rows(tc_describe_bang(b), (int64_t)MAX(0, b->spinner) * TUI_DEFAULT_SPINNER_INTERVAL_MS, 0, width, out);
 }

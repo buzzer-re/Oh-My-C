@@ -539,20 +539,6 @@ char *ui_concise_activity_summary(const char *tool, const json_t *args, const ch
     return line;
 }
 
-/* recentActivityRow (agent-hub.ts): a tool call as the hub inspector's recent-activity row, `21:59:20 ✓ bash Checking repo
- * states`, cut to `width` */
-char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width) {
-    arow_t r = {.kind = AK_TOOL, .status = status};
-    char *clk = clock_hms(ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(&r);
-    char *tt = one_line(tool ? tool : ""), *ttt = trunc_w(tt, width), *mt = S(TUI_TC_MUTED, ttt);
-    char *prefix = xasprintf("%s %s %s ", dc, gl, mt);
-    char *sm = ui_concise_activity_summary(tool, args, status == AS_ERROR ? error : NULL);
-    char *smt = trunc_w(sm, MAX(1, width - tui_visible_width(prefix)));
-    char *row = xasprintf("%s%s", prefix, smt);
-    free(clk), free(dc), free(gl), free(tt), free(ttt), free(mt), free(prefix), free(sm), free(smt);
-    return row;
-}
-
 /* ======================================================================================================== */
 /* ---------- subagent HUD ---------- */
 

@@ -4740,6 +4740,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
             return true;
         }
         u->expand_tools = !u->expand_tools;
+        u->expand_seq++;
         add_notice(u, "info", u->expand_tools ? "Tool output expansion: enabled" : "Tool output expansion: disabled");
         for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
         tui_request_render(t);

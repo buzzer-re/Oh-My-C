@@ -466,7 +466,7 @@ bool tc_wants_tick(const char *name) {
 }
 
 bool tc_unconverted(const tc_call_t *c) {
-    static const char *const NAMES[] = {"think", "read", "write", "edit", "grep", "glob", "find", "ast_grep",
+    static const char *const NAMES[] = {"think", "edit", "grep", "glob", "find", "ast_grep",
                                         "ast_edit", "todo", "web_search", "ask", "goal", "debug", "task", "wait", "lsp",
                                         "propose", "report_issue", "resolve", "reject"};
     const char *n = c->name ? c->name : "";
@@ -494,9 +494,7 @@ void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
         }
         return;
     }
-    if (!strcmp(n, "read")) tc_read(c, width, out);
-    else if (!strcmp(n, "write")) tc_write(c, width, out);
-    else if (!strcmp(n, "edit")) tc_edit(c, width, out);
+    if (!strcmp(n, "edit")) tc_edit(c, width, out);
     else if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
         /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
          * dd7aaca546: tui.tight drops it) */
