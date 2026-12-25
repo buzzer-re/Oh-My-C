@@ -48,6 +48,7 @@ void iq_dequeue(ui_t *u);                             /* app.message.dequeue (al
 bool iq_escape(ui_t *u);                              /* app.interrupt; false when Esc has nothing to do here */
 /* #confirmTurnStop: run `stop` now, or once "Stop current turn?" says yes when input.confirmInterrupt is on */
 void iq_confirm_turn_stop(ui_t *u, void (*stop)(ui_t *u));
+extern bool iq_stop_confirmed; /* set while an explicit stop runs: nothing asks */
 void iq_turn_ended(ui_t *u); /* agent_end: the turn's stop dialog closes unanswered */
 void iq_flush_deferred(ui_t *u);                      /* record `!`/`$` results that finished mid-run */
 bool iq_run_end(ui_t *u);                             /* a run's worker finished; true if it started follow-on work */

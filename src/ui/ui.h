@@ -316,6 +316,9 @@ void ui_working_compaction(ui_t *u, const char *label);
 tui_component_t *ui_bg_compaction_hud_new(ui_t *u);
 void ui_bg_compaction_start(ui_t *u, const char *label);
 void ui_bg_compaction_stop(ui_t *u);
+/* interruptFromPointer (modes/interactive.c): what the interrupt key does, from a Stop button: an explicit stop, so it skips
+ * input.confirmInterrupt. The key itself keeps asking. */
+void ui_interrupt(ui_t *u);
 bool ui_working_busy(ui_t *u); /* a retry countdown or compaction row replaces the working/title row */
 /* highlightMagicKeywords over a rendered row: paints each keyword standing as prose with its gradient; escapes in the row are
  * kept. `reset_to`: the SGR restored after a keyword (NULL: foreground reset); `only_fg`: only paint where this is the active
