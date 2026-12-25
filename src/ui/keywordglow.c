@@ -1,7 +1,7 @@
 /* keywordglow.c - the magic-keyword glow (port of omp prompt/gradient-highlight.ts, prompt/magic-keywords.ts highlight side and
  * CustomEditor's shimmer frame chain): standalone prose keywords paint with a per-word HSL gradient in the composer and in sent
  * bubbles; the composer's rotates while the prompt is focused. */
-#include "ui/ui.h"
+#include "ui/composer/view.h"
 
 #include "coding/keywords.h"
 #include "config/settings.h"
@@ -155,6 +155,21 @@ char *ui_keywords_paint(const char *row, const char *reset_to, double phase, con
 }
 
 /* ---------- the composer ---------- */
+
+/* A Tern terminal draws the word in the accent, with its own shimmer (magic-keywords.ts magicKeywordDecorator). */
+void ui_keywords_decor(const char *text, json_t *decor) {
+    keyword_range_t *rs = NULL;
+    size_t n = keywords_ranges(text, &rs);
+    for (size_t i = 0; i < n; i++) {
+        json_t *d = json_obj();
+        json_set_int(d, "from", pt_utf16_at(text, rs[i].start));
+        json_set_int(d, "to", pt_utf16_at(text, rs[i].end));
+        json_set_str(d, "s", "accent");
+        if (tui_motion_effects_enabled()) json_set_str(d, "fx", "shimmer");
+        json_push(decor, d);
+    }
+    free(rs);
+}
 
 static int g_frame_timer;
 

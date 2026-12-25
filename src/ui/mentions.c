@@ -412,11 +412,16 @@ static mention_item_t *model_item(models_t *m, size_t i, int tier, const char *e
         char *tag = ui_model_role_tag(a->role, &hidden);
         if (!hidden) {
             mention_item_chip(it, tag, true);
+            vec_last(&it->chips).dot = mention_thinking_dot(a->level);
             chips++;
         }
         free(tag);
     }
-    if (effort) mention_item_chip(it, effort, true);
+    it->provider = xstrdup(md->provider);
+    if (effort) {
+        mention_item_chip(it, effort, true);
+        vec_last(&it->chips).dot = mention_thinking_dot(effort);
+    }
     if (*ctx) it->fact_meta = xstrdup(ctx);
     if (*price) it->fact_right = xstrdup(price);
     supported_efforts(md, &it->efforts);
@@ -756,6 +761,7 @@ static mention_item_t *session_item(const sess_sum_t *e, int tier) {
     it->description = xstrdup(age);
     it->glyph = glyph;
     it->id = xasprintf("session:%s", e->id);
+    it->icon = "message";
     it->plabel = head;
     it->pdetail = detail ? xstrdup(detail) : xstrndup(e->id, 8);
     mention_item_badge(it, "history", "muted");
@@ -1223,7 +1229,7 @@ static strvec_t vcs_dirty(vcs_t *v, const char *cwd) {
     return d;
 }
 
-static mention_item_t *vcs_item(const char *url, const char *label, const char *detail, const char *sym, int tier,
+static mention_item_t *vcs_item(const char *url, const char *label, const char *detail, const char *sym, const char *icon, int tier,
                                 const char *id) {
     mention_item_t *it = mention_item_new(MCAT_VCS, tier);
     it->value = xstrdup(url);
@@ -1231,6 +1237,8 @@ static mention_item_t *vcs_item(const char *url, const char *label, const char *
     it->label = xstrdup(label);
     it->description = xstrdup(detail ? detail : "");
     it->glyph = xstrdup(tui_sym(sym));
+    it->icon = icon;
+    it->mono = strcmp(icon, "diff") != 0;
     it->id = xstrdup(id);
     it->plabel = xstrdup(label);
     it->pdetail = detail ? xstrdup(detail) : NULL;
@@ -1242,7 +1250,7 @@ static mention_item_t *diff_item(int kind, const char *detail, int tier, const c
     char *url = kind == 0 ? xstrdup("git://diff") : kind == 1 ? xstrdup("git://diff/staged") : xasprintf("git://diff/%s", base);
     char *label = kind == 0 ? xstrdup("Uncommitted changes") : kind == 1 ? xstrdup("Staged changes") : xasprintf("Changes vs %s", base);
     char *id = xasprintf("vcs:diff:%s:%s", kinds[kind], base ? base : "");
-    mention_item_t *it = vcs_item(url, label, detail, "mention.diff", tier, id);
+    mention_item_t *it = vcs_item(url, label, detail, "mention.diff", "diff", tier, id);
     it->fact_right = xstrdup("diff");
     free(url), free(label), free(id);
     return it;
@@ -1250,7 +1258,7 @@ static mention_item_t *diff_item(int kind, const char *detail, int tier, const c
 
 static mention_item_t *branch_item(const char *name, bool current, int tier) {
     char *url = xasprintf("git://branch/%s", name), *id = xasprintf("vcs:branch:%s", name);
-    mention_item_t *it = vcs_item(url, name, current ? "current branch" : "branch", "mention.branch", tier, id);
+    mention_item_t *it = vcs_item(url, name, current ? "current branch" : "branch", "mention.branch", "git-branch", tier, id);
     if (current) {
         it->dot = xstrdup("accent");
         mention_item_badge(it, "HEAD", "accent");
@@ -1262,7 +1270,7 @@ static mention_item_t *branch_item(const char *name, bool current, int tier) {
 static mention_item_t *commit_item(const char *sha, const char *subject, int tier) {
     char *s7 = xstrndup(sha, 7);
     char *url = xasprintf("git://commit/%s", s7), *id = xasprintf("vcs:commit:%s", s7);
-    mention_item_t *it = vcs_item(url, s7, subject, "mention.commit", tier, id);
+    mention_item_t *it = vcs_item(url, s7, subject, "mention.commit", "commit", tier, id);
     it->fact_right = xstrdup("commit");
     free(url), free(id), free(s7);
     return it;
@@ -1270,7 +1278,7 @@ static mention_item_t *commit_item(const char *sha, const char *subject, int tie
 
 static mention_item_t *tag_item(const char *name, int tier) {
     char *url = xasprintf("git://tag/%s", name), *id = xasprintf("vcs:tag:%s", name);
-    mention_item_t *it = vcs_item(url, name, "tag", "mention.tag", tier, id);
+    mention_item_t *it = vcs_item(url, name, "tag", "mention.tag", "tag", tier, id);
     it->fact_right = xstrdup("tag");
     free(url), free(id);
     return it;
@@ -1701,7 +1709,7 @@ static bool wants_github(int sub) { return sub == MSUB_NONE || sub == MSUB_PR ||
 static mention_item_t *forge_item(const forge_entry_t *e, int tier) {
     char *url = xasprintf("%s://%lld", e->pr ? "pr" : "issue", (long long)e->number);
     char *label = xasprintf("#%lld", (long long)e->number), *id = xasprintf("vcs:%s", url);
-    mention_item_t *it = vcs_item(url, label, e->title, e->pr ? "mention.pr" : "mention.issue", MTIER_MEDIUM, id);
+    mention_item_t *it = vcs_item(url, label, e->title, e->pr ? "mention.pr" : "mention.issue", e->pr ? "pr" : "info", MTIER_MEDIUM, id);
     it->tier = tier;
     const char *st = e->state, *text, *tone;
     if (!strcmp(st, "open")) text = "open", tone = "success";
@@ -1725,7 +1733,7 @@ static mention_item_t *synthetic_item(bool pr, const char *number) {
     char *url = xasprintf("%s://%s", pr ? "pr" : "issue", number), *label = xasprintf("%s #%s", pr ? "PR" : "Issue", number);
     char *id = xasprintf("vcs:%s", url);
     mention_item_t *it = vcs_item(url, label, pr ? "GitHub pull request" : "GitHub issue", pr ? "mention.pr" : "mention.issue",
-                                  MTIER_EXACT, id);
+                                  pr ? "pr" : "info", MTIER_EXACT, id);
     free(url), free(label), free(id);
     return it;
 }
@@ -1968,6 +1976,7 @@ static mention_item_t *mcp_item(const char *server, const char *uri, const char 
     it->label = xstrdup(label);
     it->description = xstrdup(detail);
     it->glyph = xstrdup(tui_sym("mention.integration"));
+    it->icon = "link";
     it->id = id;
     it->plabel = xstrdup(label);
     it->pdetail = *detail ? xstrdup(detail) : NULL;
@@ -2094,6 +2103,8 @@ static void ssh_sync(mention_source_t *s, const mention_query_t *q, mention_resu
             it->label = xstrdup(hi->name);
             it->description = xstrdup(detail);
             it->glyph = xstrdup(tui_sym("mention.ssh"));
+            it->icon = "host";
+            it->mono = true;
             it->id = xasprintf("ssh:%s", hi->name);
             it->plabel = xstrdup(hi->name);
             it->pdetail = *detail ? xstrdup(detail) : NULL;

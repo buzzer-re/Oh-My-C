@@ -45,6 +45,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <sys/wait.h>
+#include "ui/composer/composer.h"
 #include "ui/modelbrowser.h"
 #include "ui/tools/tc.h"
 #include "coding/title.h"
@@ -5205,6 +5206,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_container_add(root, ui_editor_gap_new(&u));
     tui_editor_set_on_submit(u.editor, on_submit, &u);
     ui_chrome_setup(&u);
+    composer_attach(&u);
     pred_attach(&u);
     history_load(u.editor);
     tui_ac_default_t *ac = tui_ac_default_new(a->cwd);

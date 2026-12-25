@@ -2,6 +2,7 @@
  * prompt/queued-messages.ts QueuedMessagesBand + ui-helpers updatePendingMessagesDisplay) and the
  * `->` / `=>` / `/queue` list splitting (prompt/queue-input.ts). */
 #include "ui/ui.h"
+#include "tui/native/backend.h"
 
 #include <ctype.h>
 
@@ -395,6 +396,7 @@ static char *qs_deco(void *ud, tui_editor_t *ed, size_t line, size_t seg_start, 
 /* an edit leaving just the prefix (typing its second character, deleting the body's line break) opens the body
  * beneath it, keeping the header's line to the prefix */
 static void qs_change(tui_editor_t *ed, void *ud) {
+    if (tui_native_rendering()) return; /* a Tern terminal keeps the body on the prefix's line */
     if (ed->lines.n == 1 && ed->cl == 0 && ed->cc == 2 && (!strcmp(ed->lines.v[0], "->") || !strcmp(ed->lines.v[0], "=>")))
         tui_editor_insert_text(ed, "\n");
 }

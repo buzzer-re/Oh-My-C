@@ -40,6 +40,7 @@ typedef struct {
 typedef struct {
     char *text;
     char *style; /* theme style tokens (a badge's tone, `accent`/`muted` for chips) */
+    char *dot;   /* natively a dot in this theme token leads the chip; NULL none */
 } mention_tag_t;
 
 typedef VEC(mention_tag_t) mention_tags_t;
@@ -54,6 +55,9 @@ typedef struct mention_item {
     char *glyph;                  /* the row's icon glyph */
     char *id, *plabel, *pdetail;  /* pickerItem id / label / detail */
     char *dot, *tone;             /* pickerItem dot / tone (theme tokens) */
+    const char *icon;             /* the icon a Tern terminal draws, by name (static); NULL: `provider`'s logo */
+    char *provider;               /* model rows: the provider their mark stands for */
+    bool mono;                    /* the label is code: a path, a ref */
     mention_tags_t badges;
     mention_tags_t chips;         /* chip text with `accent` (on) or `muted` */
     char *fact_meta, *fact_right;
@@ -68,6 +72,7 @@ mention_item_t *mention_item_ref(mention_item_t *it);
 void mention_item_unref(mention_item_t *it);
 void mention_item_badge(mention_item_t *it, const char *text, const char *style);
 void mention_item_chip(mention_item_t *it, const char *text, bool on);
+char *mention_thinking_dot(const char *level); /* thinkingDotToken: `high` -> `thinkingHigh`, NULL for auto (owned) */
 
 typedef VEC(mention_item_t *) mention_items_t;
 
@@ -170,6 +175,9 @@ size_t mention_typed_part(char trigger, const char *prefix, char **typed);
 bool mention_view_scope_entry(const mention_view_t *v);
 const char *mention_category_color(int cat); /* MENTION_STYLES color key */
 const char *mention_category_symbol(int cat);
+const char *mention_category_id(int cat);   /* MentionCategoryId */
+const char *mention_scope_id(int scope);    /* MentionScopeId */
+const char *mention_scope_icon(int scope);  /* its icon by name */
 
 /* the terminal painter (`omp.mention-picker`): scope strip, rows (group heads when mixed), the window around the
  * selection with a scrollbar, and the thinking footer of a model row (`level`: show it). `effort` is the active

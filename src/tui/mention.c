@@ -114,9 +114,9 @@ mention_item_t *mention_item_ref(mention_item_t *it) {
 void mention_item_unref(mention_item_t *it) {
     if (!it || --it->refs > 0) return;
     free(it->value), free(it->insert), free(it->label), free(it->description), free(it->state), free(it->glyph);
-    free(it->id), free(it->plabel), free(it->pdetail), free(it->dot), free(it->tone);
+    free(it->id), free(it->plabel), free(it->pdetail), free(it->dot), free(it->tone), free(it->provider);
     for (size_t i = 0; i < it->badges.n; i++) free(it->badges.v[i].text), free(it->badges.v[i].style);
-    for (size_t i = 0; i < it->chips.n; i++) free(it->chips.v[i].text), free(it->chips.v[i].style);
+    for (size_t i = 0; i < it->chips.n; i++) free(it->chips.v[i].text), free(it->chips.v[i].style), free(it->chips.v[i].dot);
     vec_free(&it->badges);
     vec_free(&it->chips);
     free(it->fact_meta), free(it->fact_right);
@@ -126,13 +126,18 @@ void mention_item_unref(mention_item_t *it) {
 }
 
 void mention_item_badge(mention_item_t *it, const char *text, const char *style) {
-    mention_tag_t t = {xstrdup(text), xstrdup(style ? style : "muted")};
+    mention_tag_t t = {xstrdup(text), xstrdup(style ? style : "muted"), NULL};
     vec_push(&it->badges, t);
 }
 
 void mention_item_chip(mention_item_t *it, const char *text, bool on) {
-    mention_tag_t t = {xstrdup(text), xstrdup(on ? "accent" : "muted")};
+    mention_tag_t t = {xstrdup(text), xstrdup(on ? "accent" : "muted"), NULL};
     vec_push(&it->chips, t);
+}
+
+char *mention_thinking_dot(const char *level) {
+    if (!level || !*level || !strcmp(level, "auto") || !strcmp(level, "inherit")) return NULL;
+    return xasprintf("thinking%c%s", toupper((unsigned char)level[0]), level + 1);
 }
 
 void mention_result_init(mention_result_t *r, int category) {
@@ -212,6 +217,12 @@ static const char *const NS_DETAIL[MCAT_N] = {NULL,
 
 const char *mention_category_color(int cat) { return cat >= 0 && cat < MCAT_N ? CAT_COLOR[cat] : NULL; }
 const char *mention_category_symbol(int cat) { return cat >= 0 && cat < MCAT_N ? CAT_SYMBOL[cat] : NULL; }
+const char *mention_category_id(int cat) { return cat >= 0 && cat < MCAT_N ? CAT_ID[cat] : NULL; }
+const char *mention_scope_id(int scope) { return scope == MCAT_VCS ? "git" : mention_category_id(scope); }
+const char *mention_scope_icon(int scope) {
+    static const char *const ICON[MCAT_N] = {"file", "cpu", "message", "git-branch", "link", "host"};
+    return scope >= 0 && scope < MCAT_N ? ICON[scope] : NULL;
+}
 
 /* splitMentionNamespace: the namespace category (MCAT_NONE when the body opens with none) and the rest */
 static int split_namespace(const char *body, const char **rest) {
@@ -591,6 +602,7 @@ static mention_item_t *namespace_item(int cat, size_t total) {
     it->description = xstrdup(NS_DETAIL[cat]);
     it->glyph = xstrdup(tui_sym(CAT_SYMBOL[cat]));
     it->id = xasprintf("ns:%s", CAT_ID[cat]);
+    it->icon = mention_scope_icon(cat);
     it->plabel = xstrdup(SCOPE_LABEL[cat]);
     it->pdetail = xstrdup(NS_DETAIL[cat]);
     it->fact_meta = token;
@@ -910,7 +922,7 @@ static mention_tag_t *row_chips(const mention_item_t *it, bool selected, const c
     bool override = selected && it->effort_selector && effort;
     for (size_t i = 0; i < it->chips.n; i++)
         if (!override || !is_effort(it, it->chips.v[i].text)) c[k++] = it->chips.v[i];
-    if (override && strcmp(effort, "auto")) c[k++] = (mention_tag_t){(char *)effort, (char *)"accent"};
+    if (override && strcmp(effort, "auto")) c[k++] = (mention_tag_t){(char *)effort, (char *)"accent", NULL};
     *n = k;
     return c;
 }
@@ -1374,6 +1386,8 @@ static mention_item_t *file_item(const char *display, bool dir, bool quoted, int
     it->state = dirty ? xstrdup("dirty") : recent ? xstrdup("recent") : NULL;
     it->glyph = xstrdup(tui_sym(dir ? "mention.folder" : "mention.file"));
     it->id = xasprintf("file:%s", completion);
+    it->icon = dir ? "folder" : "file";
+    it->mono = true;
     it->plabel = xstrdup(it->label);
     it->pdetail = xstrdup(!strcmp(parent, ".") ? "" : parent);
     if (dirty) it->dot = xstrdup("warning");
