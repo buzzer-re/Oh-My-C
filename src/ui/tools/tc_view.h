@@ -124,5 +124,6 @@ void tc_shell_init(void);
 void tc_eval_init(void);
 void tc_read_init(void);
 void tc_write_init(void);
+void tc_edit_init(void);
 
 #endif

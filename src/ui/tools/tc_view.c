@@ -554,4 +554,5 @@ void tc_tools_init(void) {
     tc_eval_init();
     tc_read_init();
     tc_write_init();
+    tc_edit_init();
 }

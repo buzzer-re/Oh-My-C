@@ -244,8 +244,7 @@ char *tc_count_text(int64_t n, const char *noun) {
 /* ---------- from presenter to look ---------- */
 
 static json_t *copy_of(const json_t *from, const char *const *keys) {
-    if (!json_is_obj(from) || !keys) return NULL;
-    if (!strcmp(*keys, "*")) return json_clone(from);
+    if (!json_is_obj(from) || !*keys) return NULL;
     json_t *out = json_obj();
     for (; *keys; keys++) {
         const json_t *val = json_get(from, *keys);

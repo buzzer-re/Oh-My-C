@@ -32,8 +32,8 @@ char *tc_count_text(int64_t n, const char *noun);          /* `1 match`, `2 matc
 
 /* ---------- from presenter to look ---------- */
 
-/* What a look that draws the raw facts of a call needs: the named args and details (NULL-terminated, "*": all) in
- * `term.args` and `term.details`, and the flags tc_look_call() gives back. */
+/* What a look that draws the raw facts of a call needs: the named args and details (NULL-terminated) in `term.args` and
+ * `term.details`, and the flags tc_look_call() gives back. */
 void tc_term_call(tc_view_t *v, const tc_call_t *c, const char *const *args, const char *const *details);
 /* the call as tc_term_call() described it; borrows from the node, and `content` stays NULL */
 tc_call_t tc_look_call(const tui_node_t *n, tui_paint_t *cx);

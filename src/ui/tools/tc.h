@@ -204,7 +204,6 @@ void tc_push_wrapped(strvec_t *out, const char *s, int width);
 /* per-tool renderers (internal) */
 /* bash.ts isSoleInvocation: `command` is one simple invocation of `tool` (no pipes, lists, redirections, substitutions) */
 bool tc_bash_sole_invocation(const char *command, const char *tool);
-void tc_edit(const tc_call_t *c, int width, strvec_t *out);
 void tc_grep(const tc_call_t *c, int width, strvec_t *out);
 void tc_glob(const tc_call_t *c, int width, strvec_t *out);
 void tc_todo(const tc_call_t *c, int width, strvec_t *out);

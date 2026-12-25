@@ -70,9 +70,10 @@ typedef struct {
 /* display.toolActivity: full cards, one recent-activity row per call (Ctrl+O opens the cards), or none */
 enum { TOOL_ACTIVITY_DETAILED, TOOL_ACTIVITY_CONCISE, TOOL_ACTIVITY_HIDDEN };
 int ui_tool_activity_mode(const char *name); /* "detailed" | "concise" | "hidden" (else detailed) */
-/* a tool call's concise row (agenthub.c, the hub inspector's recent-activity format); `error`: a failed call's text */
+/* states of the hub inspector's recent-activity rows */
 enum { UI_ACT_PENDING = 1, UI_ACT_SUCCESS, UI_ACT_ERROR, UI_ACT_ABORTED };
-/* a call's summary in its concise row, as one plain line: the call's intent, else a short form of its args, then what a failure reported */
+/* a call's summary in its concise row, as one plain line: its intent, else a short form of its args, then what a failure
+ * (`error`: its text) reported */
 char *ui_concise_activity_summary(const char *tool, const json_t *args, const char *error);
 
 typedef struct ui ui_t;

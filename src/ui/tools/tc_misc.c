@@ -466,13 +466,10 @@ bool tc_wants_tick(const char *name) {
 }
 
 bool tc_unconverted(const tc_call_t *c) {
-    static const char *const NAMES[] = {"think", "edit", "grep", "glob", "find", "ast_grep",
+    static const char *const NAMES[] = {"think", "grep", "glob", "find", "ast_grep",
                                         "ast_edit", "todo", "web_search", "ask", "goal", "debug", "task", "wait", "lsp",
                                         "propose", "report_issue", "resolve", "reject"};
     const char *n = c->name ? c->name : "";
-    /* a presenter that throws on wrong-typed args paints the generic card (omp a0db9466f9): edit's maps `edits` */
-    const json_t *edits = !strcmp(n, "edit") ? json_get(c->args, "edits") : NULL;
-    if (edits && !json_is_null(edits) && !json_is_arr(edits)) return false;
     for (size_t i = 0; i < ARRAY_LEN(NAMES); i++)
         if (!strcmp(n, NAMES[i])) return true;
     /* omp: generic unless the tool is registered */
@@ -494,8 +491,7 @@ void tc_render_unconverted(const tc_call_t *c, int width, strvec_t *out) {
         }
         return;
     }
-    if (!strcmp(n, "edit")) tc_edit(c, width, out);
-    else if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
+    if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
         /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
          * dd7aaca546: tui.tight drops it) */
         int pad = tui_padding_x(1);
