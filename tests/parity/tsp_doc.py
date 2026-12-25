@@ -75,8 +75,19 @@ def main_region(s, strip, out):
 FACTS = {"omp.composer." + x for x in ("context", "model", "effort", "rate", "extras", "usage")}
 
 
+# what one product has and the other lacks: commands, a mention scope, omp's eval preludes counted among the integrations
+COMMANDS = set("""vibe precise text-tools dose browser live autoresearch security ratchet secrets perf commit restart marketplace green
+annotate import-transcript switch-folder ultrafast""".split())
+
+
 def composer(s, strip, out):
     """the prompt field with its bar, cards and popups; a spacer stands where the facts leave the bar empty"""
+    def common(n):
+        p = dict(n.get("p") or {})
+        if n["k"] == "picker":
+            p["scopes"] = [{k: v for k, v in x.items() if (x["id"], k) != ("integrations", "count")} for x in p["scopes"] if x["id"] != "secrets"]
+        kept = lambda x: x["k"] != "item" or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
+        return dict(n, p=p, c=[common(x) for x in n.get("c") or [] if kept(x)])
     ids = {}
     names(s["doc"], ids)
     ids = {k: v for k, v in ids.items() if "/" in k}
@@ -93,7 +104,7 @@ def composer(s, strip, out):
             for c in n.get("c") or []: find(c)
     for region in s["doc"].get("c") or []:
         if region["id"] == "layer":
-            for n in region.get("c") or []: lines(n, ids, strip, 0, out)
+            for n in region.get("c") or []: lines(common(n), ids, strip, 0, out)
         else: find(region)
 
 

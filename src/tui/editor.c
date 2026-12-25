@@ -1761,6 +1761,7 @@ static void accept_ac(tui_editor_t *ed, bool tab) {
     close_ac(ed);
     if (str_ends(val, "/")) refresh_ac(ed, true);
     else if (!strcmp(val, "/" SKILL_NS)) refresh_ac(ed, false); /* the namespace row reopens on the skills */
+    else if (tab && val[0] == '/' && field_of(ed)) refresh_ac(ed, false); /* a command's name: its arguments */
     free(val);
     ed->last_action = ACT_OTHER;
     notify_change(ed);

@@ -4,6 +4,7 @@
 #include "ui/composer/view.h"
 
 #include "coding/slashcmd.h"
+#include "tui/keyhint.h"
 #include "tui/mention.h"
 
 #include <ctype.h>
@@ -55,7 +56,12 @@ static row_info_t command_info(ui_t *u, const char *label) {
     size_t at = 0;
     while (at < ac->commands.n && strcmp(ac->commands.v[at], name)) at++;
     char *live = at < ac->commands.n && ac->describe ? ac->describe(ac->describe_ud, name) : NULL;
-    const char *still = at < ac->commands.n ? ac->descriptions.v[at] : "", *colon = live ? strstr(live, ": ") : NULL;
+    /* a builtin's description names keys: they are drawn with the symbols of now, not of when the command was registered */
+    char *still = builtin                ? slash_format_description(builtin->description, tui_key_hint)
+                  : at < ac->commands.n ? xstrdup(ac->descriptions.v[at])
+                                         : xstrdup("");
+    const char *colon = live ? strstr(live, ": ") : NULL;
+    if (!live && builtin) r.detail = xstrdup(still);
     if (colon && colon > live && strcmp(live, still)) {
         const char *hint = at < ac->hints.n ? ac->hints.v[at] : "";
         char *detail = *still ? xstrdup(still) : xstrndup(live, (size_t)(colon - live));
@@ -63,7 +69,7 @@ static row_info_t command_info(ui_t *u, const char *label) {
         r.state = xstrdup(colon + 2);
         free(detail);
     }
-    free(live);
+    free(live), free(still);
     return r;
 }
 

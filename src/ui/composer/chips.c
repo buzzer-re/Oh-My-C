@@ -342,7 +342,7 @@ tui_node_t *composer_chips(ui_t *u, const char *text, const tui_editor_atoms_t *
         for (size_t k = 0; k < i && !again; k++) again = atoms->v[k].atom == p;
         if (!again && (a.kind == ATOM_PASTE || a.kind == ATOM_IMAGE)) card(u, row, p, &a);
     }
-    if (!tui_node_count(row)) tui_node_set_bool(row, "hidden", true);
+    tui_node_set_bool(row, "hidden", !tui_node_count(row));
     return row;
 }
 

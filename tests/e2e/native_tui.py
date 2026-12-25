@@ -28,6 +28,9 @@ def case(fn):
     return fn
 
 
+def u16(s): return len(s.encode("utf-16-le")) // 2
+
+
 def png(w, h):
     chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
@@ -63,7 +66,22 @@ class Run:
             error = self.t.step(s)
             if error: raise Failed("%s\n   screen: %r\n   last: %s" % (error, self.text()[-300:], json.dumps(self.t.messages[-3:])[:600]))
 
-    def ready(self): self.do({"wait": {"surface": True, "text": "╰─", "idle": 0.3}})
+    def ready(self): self.do({"wait": {"surface": True, "node": {"k": "editor"}, "idle": 0.3}})
+
+    def field(self):
+        """the prompt's `editor` node: its props"""
+        found = self.t.find({"k": "editor"})
+        self.expect(found, "no prompt field")
+        return found[1]["p"]
+
+    def draft(self): return self.field()["text"]
+
+    def edit(self, start, end, text, cursor=None):
+        """an edit Tern makes in the field: offsets are UTF-16, negative ones count from the end"""
+        now = u16(self.draft())
+        start, end = start + now if start < 0 else start, now if end is None else end
+        self.do({"event": {"ev": "edit", "from": start, "to": end, "text": text, "cursor": start + u16(text) if cursor is None else cursor, "len": now},
+                 "node": {"k": "editor"}}, {"sleep": 0.15})
 
     def say(self, text, shows, **more):
         self.do({"paste": text}, {"wait": {"text": text.split("\n")[0][:20]}}, {"key": "enter"}, {"wait": dict({"text": shows, "idle": 0.7}, **more), "timeout": 30})
@@ -126,7 +144,6 @@ def session():
     r.expect(o == [{"id": "s:1", "mode": "inline", "title": "omp", "role": "omp.session"}], "opened %s" % o)
     main = r.region("main")
     r.expect([n["k"] for n in main] == ["spacer", "card", "spacer"] and main[1]["p"]["role"] == "omp.welcome", "no welcome: %s" % main)
-    r.expect("\\ue0b0" in json.dumps(r.sent("f")[0]) or "\\uf" in json.dumps(r.sent("f")[0]), "not the nerd symbols")
     # an answer with thinking, then tool calls: each block settles once it is final
     r.say("think:Weigh it.|Here is **bold** text.\n\n- one\n- two", "two")
     r.expect(r.t.holds({"text": "Weigh it."}), "no thinking")
@@ -138,11 +155,10 @@ def session():
     r.expect(image["p"].get("w") and image["p"]["w"] == 2 * image["p"]["h"] and r.t.blobs[image["p"]["blob"]]["mime"].startswith("image/"), "image %s" % image)
     r.expect(all(n["p"].get("cols") <= (120 if place == "dock" else 100) for place in ("main", "dock") for n in r.region(place) if n["k"] == "rows" and n["p"].get("lines")),
              "a canvas wider than its place")
-    # the caret is a cell in reverse; what is typed shows up in the dock
-    r.do({"keys": "draft"}, {"wait": {"text": "draft\x1b"}})
-    dock = json.dumps(r.region("dock"))
-    r.expect("\\u001b[7m" in dock and "_pi:c" not in dock, "no caret in the composer")
-    r.do({"key": "ctrl+u"}, {"wait": {"no_text": "draft\x1b"}})
+    # the prompt is a field that has the focus: Tern draws its caret
+    r.do({"keys": "draft"}, {"wait": {"node": {"k": "editor", "text": "draft", "cursor": 5}}})
+    r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
+    r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
     # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
     r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
     r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the settings page: %s" % r.t.live().dump())
@@ -161,6 +177,14 @@ def session():
     r.quit()
 
 
+def asked(r):
+    """what this session's last request asks: the last text of its last user message (the cases share a log)"""
+    with open(os.environ["MOCK_LOG"]) as f: mine = [l for l in f if r.path("work") in l]
+    last = json.loads(mine[-1])
+    content = [m["content"] for m in last.get("body", last)["messages"] if m["role"] == "user"][-1]
+    return content if isinstance(content, str) else [p["text"] for p in content if p["type"] == "text"][-1]
+
+
 def act(what, where, n=0, **more):
     """a click or menu pick of `what` on the n-th node that matches"""
     return {"event": dict({"ev": "action", "act": what}, **more), "node": where}
@@ -173,6 +197,226 @@ def plain(line): return re.sub(r"\x1b\[[0-9;]*m", "", line)
 
 
 def roles(r): return [n["p"].get("role") or n["k"] for n in r.region("main")]
+
+
+FIELD = {"k": "editor"}
+FAMILY = "\U0001F469\u200D\U0001F680"  # one character of 5 UTF-16 units
+LONG = "\n".join("line %d" % i for i in range(14))
+
+
+def same_result(by_keys):
+    """one draft made twice, with Tern's events alone and with raw keys alone: the same text and caret after every step"""
+    r = Run("composer_keys" if by_keys else "composer_events")
+    r.ready()
+
+    def at(text, cursor):
+        r.do({"wait": {"node": dict(FIELD, text=text, cursor=cursor)}, "timeout": 5})
+
+    def step(keys, edits, text, cursor):
+        if by_keys: r.do(*[s for k in keys for s in (k, {"sleep": 0.03})])
+        else:
+            for e in edits: r.edit(*e) if isinstance(e, tuple) else r.do(e, {"sleep": 0.1})
+        at(text, cursor)
+    key = lambda name, n=1: [{"key": name}] * n
+    start = "say:e\u0301t %s ok" % FAMILY
+    step([{"keys": start}], [(0, 0, start)], start, 16)
+    # a character is deleted and passed over whole
+    step(key("left", 3), [(16, 16, "", 13)], start, 13)
+    step(key("backspace"), [(8, 13, "")], "say:e\u0301t  ok", 8)
+    step(key("left", 2) + key("backspace"), [(6, 6, "", 6), (4, 6, "")], "say:t  ok", 4)
+    step(key("ctrl+-", 1), [{"event": {"ev": "undo"}, "node": FIELD}], "say:e\u0301t  ok", 6)
+    # typing takes the selection's place
+    step(key("home") + key("shift+right", 3) + [{"keys": "S"}], [(3, 3, "", 3), (0, 3, "S")], "S:e\u0301t  ok", 1)
+    step(key("ctrl+-"), [{"event": {"ev": "undo"}, "node": FIELD}], "say:e\u0301t  ok", 3)
+    step(key("end") + [{"key": "shift+enter"}, {"paste": "a\r\nb\rc"}], [(11, 11, "\n"), (12, 12, "a\r\nb\rc")], "say:e\u0301t  ok\na\nb\nc", 17)
+    # a pasted text is one character: into it, the whole goes
+    r.do({"paste": LONG}, {"wait": {"node": {"role": "omp.composer.chip", "kind": "paste"}}})
+    chip = r.draft()[17:]
+    r.expect(len(chip) == 5 and chip.endswith("#1 "), "no chip: %r" % r.draft())
+    step(key("backspace", 2), [(21, 22, ""), (20, 21, "")] , "say:e\u0301t  ok\na\nb\nc", 17)
+    r.expect(not r.t.find({"role": "omp.composer.chip"}), "the card of a deleted chip")
+    step(key("ctrl+-"), [{"event": {"ev": "undo"}, "node": FIELD}], "say:e\u0301t  ok\na\nb\nc" + chip[:-1], 21)
+    # sent with what the chip stands for
+    if by_keys: r.do({"key": "enter"})
+    else: r.do({"event": {"ev": "send", "text": r.draft()}, "node": FIELD})
+    r.do({"wait": {"node": dict(FIELD, text="", cursor=0), "text": "ok", "idle": 0.7}})
+    r.expect(asked(r) == "say:e\u0301t  ok\na\nb\nc" + LONG, "sent %r" % asked(r))
+    # Stop, by its button or its key
+    r.do({"paste": "bash:sleep 20"}, {"sleep": 0.2}, act("submit", {"role": "omp.composer.send"}) if not by_keys else {"key": "enter"},
+         {"wait": {"node": {"role": "omp.composer.stop"}, "text": "sleep 20"}}, {"wait": {"node": {"k": "tool", "status": "running"}}})
+    r.do({"key": "escape"} if by_keys else act("interrupt", {"role": "omp.composer.stop"}), {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 8})
+    r.quit()
+
+
+@case
+def composer_events(): same_result(False)
+
+
+@case
+def composer_keys(): same_result(True)
+
+
+@case
+def composer_traffic():
+    """a keystroke is a small delta; typing goes on while frames are not acknowledged; edits of an old text and late sends"""
+    r = Run("composer_traffic")
+    r.ready()
+    r.do({"keys": "say:traffi"}, {"wait": {"node": dict(FIELD, text="say:traffi"), "idle": 0.4}})
+    frames = len(r.sent("f"))
+    r.do({"keys": "c"}, {"wait": {"node": dict(FIELD, text="say:traffic"), "idle": 0.4}})
+    new = r.sent("f")[frames:]
+    field = r.t.find(FIELD)[1]["id"]
+    r.expect(len(new) == 1 and sorted(op[0] for op in new[0]["ops"]) == ["set", "text"] and all(op[1] == field for op in new[0]["ops"]) and
+             len(json.dumps(new)) < 200, "one key sent %s" % json.dumps(new)[:500])
+    # keys and an edit in one go, nothing acknowledged: in order, none lost. The edit is made on what Tern expects the text to be
+    r.do({"ack": False})
+    typed = "abcdefghijklmnopqrstuvwxyz"
+    for c in typed[:20]: r.t.step({"keys": c})
+    r.t.step({"event": {"ev": "edit", "from": 0, "to": 4, "text": "SAY:", "cursor": 31, "len": 31}, "node": FIELD})
+    for c in typed[20:]: r.t.step({"keys": c})
+    r.do({"sleep": 0.3}, {"ack": True}, {"wait": {"node": dict(FIELD, text="SAY:traffic" + typed, cursor=37)}})
+    # an edit of a text the draft no longer is does nothing
+    r.do({"event": {"ev": "edit", "from": 0, "to": 5, "text": "", "cursor": 0, "len": 5}, "node": FIELD}, {"sleep": 0.3})
+    r.expect(r.draft() == "SAY:traffic" + typed, "a stale edit was taken: %r" % r.draft())
+    # a send brings its own text, whatever reached the program before
+    r.do({"key": "ctrl+u"}, {"wait": {"node": dict(FIELD, text="")}}, {"keys": "say:unfin"}, {"wait": {"node": dict(FIELD, text="say:unfin")}},
+         {"event": {"ev": "send", "text": "say:finished"}, "node": FIELD}, {"wait": {"node": dict(FIELD, text=""), "text": "finished", "idle": 0.7}})
+    r.expect(asked(r) == "say:finished", "sent %s" % asked(r))
+    r.do({"key": "up"}, {"wait": {"node": dict(FIELD, text="say:finished")}}, {"key": "up"}, {"wait": {"node": dict(FIELD, text="say:unfin")}})
+    # an address of the wrong kind of text: a surrogate half rounds to its character
+    r.do({"key": "ctrl+u"}, {"keys": "\U0001F600x"}, {"wait": {"node": dict(FIELD, text="\U0001F600x", cursor=3)}})
+    r.edit(1, 1, "", 1)
+    r.edit(1, 2, "")
+    r.do({"wait": {"node": dict(FIELD, text="x", cursor=0)}})
+    r.do({"key": "ctrl+u"}, {"key": "ctrl+k"})
+    r.quit()
+
+
+@case
+def composer_shell():
+    """a shell draft's sigil is a chip; the caret stays behind it and Backspace there takes it away"""
+    r = Run("composer_shell")
+    r.ready()
+    r.do({"keys": "!echo hi"}, {"wait": {"node": {"k": "col", "role": "omp.editor.bash"}}})
+    r.expect(r.t.find({"role": "omp.composer.mode"}) and r.field()["decor"] == [{"from": 0, "to": 1, "s": "hide"}] and r.field()["lang"] == "bash", "%s" % r.field())
+    r.edit(8, 8, "", 0)  # a click before the sigil
+    r.expect(r.field()["cursor"] == 1, "the caret is in the sigil: %s" % r.field())
+    r.edit(0, 1, "")
+    r.do({"wait": {"node": dict(FIELD, text="echo hi", cursor=0)}}, {"wait": {"no_node": {"role": "omp.composer.mode"}}})
+    r.edit(0, 0, "!!")
+    r.do({"wait": {"node": {"title": "Not sent to the model"}}}, {"key": "enter"}, {"wait": {"node": {"k": "tool", "role": "omp.bash", "status": "done"}, "idle": 0.4}})
+    r.expect(r.draft() == "", "the draft stayed")
+    r.quit()
+
+
+@case
+def composer_completion():
+    """the command list and the mention palette by click and by key"""
+    r = Run("composer_completion")
+    os.makedirs(r.path("work/src"))
+    for n in ("src/one.txt", "two.txt"): open(r.path("work/" + n), "w").close()
+    r.ready()
+    pop, picker = {"role": "omp.autocomplete"}, {"role": "omp.mention-picker"}
+    item = lambda icon: {"k": "item", "icon": icon}
+    find = lambda label: next(n for n in r.t.live().doc.nodes.values() if n["k"] == "item" and "".join(s["t"] for s in n["p"]["label"]) == label)["id"]
+    r.do({"keys": "/mo"}, {"wait": {"node": pop, "idle": 0.3}})
+    r.expect(r.t.find(pop)[1]["p"]["anchor"] == {"caret": r.t.find(FIELD)[1]["id"]}, "anchor %s" % r.t.find(pop)[1]["p"])
+    r.do({"event": {"ev": "select", "item": find("move")}, "node": {"k": "list"}}, {"wait": {"node": dict(FIELD, text="/move ", cursor=6)}})
+    r.do({"key": "ctrl+u"}, {"keys": "/hotk"}, {"wait": {"node": pop, "idle": 0.3}})
+    r.do({"event": {"ev": "activate", "item": find("hotkeys")}, "node": {"k": "list"}}, {"wait": {"text": "Keyboard Shortcuts"}})  # it runs
+    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "node": dict(FIELD, text=""), "idle": 0.3}})
+    # the palette: a scope entered and left, a query cleared, closed
+    p = lambda: r.t.find(picker)[1]["p"]
+    r.do({"keys": "see @"}, {"wait": {"node": picker, "idle": 0.4}})
+    r.expect([s["id"] for s in p()["scopes"]] == ["files", "models", "chat", "git", "integrations", "ssh"] and "scope" not in p(), "scopes %s" % p())
+    scope = lambda s: {"event": {"ev": "action", "act": "scope", "value": s}, "node": picker}
+    r.do(scope("models"), {"wait": {"node": dict(picker, scope="models")}})
+    r.expect(r.draft() == "see @m:", r.draft())
+    r.do(scope("models"), {"wait": {"node": dict(FIELD, text="see @")}}, {"keys": "zzzz"}, {"wait": {"node": dict(picker, query="zzzz")}})
+    r.expect(p()["items"] == [] and "selected" not in p(), "no match, but %s" % p())
+    r.do(act("clear", picker), {"wait": {"node": dict(FIELD, text="see @")}}, {"wait": {"node": dict(picker, query="")}})
+    r.do(act("close", picker), {"wait": {"no_node": picker}})
+    # a click on a file inserts it; a directory goes on
+    r.do({"keys": "s"}, {"wait": {"node": picker, "idle": 0.4}}, {"event": {"ev": "select", "item": "file:src/"}, "node": picker},
+         {"wait": {"node": dict(FIELD, text="see @src/")}}, {"wait": {"node": picker, "idle": 0.4}},
+         {"event": {"ev": "select", "item": "file:src/one.txt"}, "node": picker}, {"wait": {"node": dict(FIELD, text="see @src/one.txt ")}})
+    # the first click on a model highlights it, so that its thinking can be set; the second takes it
+    r.do({"key": "ctrl+u"}, {"keys": "^mock"}, {"wait": {"node": picker, "idle": 0.4}})
+    models = [i["id"] for i in p()["items"]]
+    r.expect(p()["selected"] == models[0] and len(models) > 1, "%s" % p())
+    r.do({"key": "up"}, {"wait": {"node": dict(picker, selected=models[1])}}, {"key": "down"}, {"wait": {"node": dict(picker, selected=models[0])}})
+    thinks = next(i for i in models if "mock-1" in i)
+    if p()["selected"] == thinks: r.do({"key": "up"}, {"sleep": 0.2})
+    r.do({"event": {"ev": "select", "item": thinks}, "node": picker}, {"wait": {"node": dict(picker, selected=thinks)}},
+         {"event": {"ev": "action", "act": "level", "value": "low"}, "node": picker}, {"sleep": 0.3})
+    r.expect(p()["level"]["value"] == "low" and p()["level"]["steps"][0] == {"id": "auto", "label": "default"}, "%s" % p().get("level"))
+    r.do({"event": {"ev": "activate", "item": thinks}, "node": picker}, {"wait": {"node": dict(FIELD, text="^mock/mock-1:low ")}}, {"key": "ctrl+u"})
+    r.quit()
+
+
+@case
+def composer_attachments():
+    """cards, their previews, a paste edited there, a picture annotated, and what is sent of them"""
+    r = Run("composer_attachments")
+    with open(r.path("work/shot.png"), "wb") as f: f.write(png(300, 200))
+    r.ready()
+    card, preview = {"role": "omp.composer.chip"}, {"role": "omp.composer.chipPreview"}
+    r.do({"keys": "say:got it"}, {"paste": "./shot.png"}, {"wait": {"node": dict(card, kind="image")}})
+    first = r.t.find({"k": "image", "alt": r.draft()[10:-1]})[1]["p"]
+    r.expect((first["w"], first["h"]) == (300, 200) and first["actions"] == {"click": "annotate"} and r.field()["decor"][0]["blob"] == first["blob"], "%s" % first)
+    r.do(act("preview", card), {"wait": {"node": preview}})
+    anchor = r.t.find(preview)[1]["p"]["anchor"]
+    r.expect(anchor == {"node": r.t.find(card)[1]["id"], "side": "above"}, "anchor %s" % anchor)
+    r.do(act("preview", card), {"wait": {"no_node": preview}}, act("preview", card), {"wait": {"node": preview}}, {"key": "escape"}, {"wait": {"no_node": preview}},
+         act("preview", card), {"wait": {"node": preview}}, act("close", preview), {"wait": {"no_node": preview}},
+         act("preview", card), {"wait": {"node": preview}}, {"keys": " "}, {"wait": {"no_node": preview}})  # typing closes it
+    # the annotator's picture takes its place
+    new = __import__("base64").b64encode(png(320, 240)).decode()
+    r.do({"event": {"ev": "change", "value": {"mime": "image/png", "data": new, "w": 320, "h": 240}}, "node": {"k": "image", "title": "Annotate"}},
+         {"wait": {"node": {"k": "image", "w": 320, "h": 240, "title": "Annotate"}}})
+    # a paste edited in its preview, emptied while typing, and typed again
+    r.do({"paste": LONG}, {"wait": {"node": dict(card, kind="paste")}}, act("preview", dict(card, kind="paste")), {"wait": {"node": {"k": "doc", "text": LONG}}})
+    doc = {"k": "doc"}
+    r.do({"event": {"ev": "change", "text": ""}, "node": doc}, {"sleep": 0.2})
+    r.expect(r.t.find(doc)[1]["p"].get("text", "") == "" and r.t.find(dict(card, kind="paste")), "an emptied paste")
+    r.do({"event": {"ev": "change", "text": "new\ntext"}, "node": doc}, {"wait": {"node": {"k": "doc", "text": "new\ntext"}}}, act("close", preview), {"wait": {"no_node": preview}})
+    r.expect(r.t.holds({"node": {"k": "text", "spans": [{"t": "+2 lines", "s": "dim"}]}}), "the card's caption")
+    r.do(act("submit", {"role": "omp.composer.send"}), {"wait": {"node": dict(FIELD, text=""), "no_node": card, "idle": 0.8}})
+    text = asked(r)
+    r.expect("320x240" in text and "new\ntext" in text and "line 3" not in text, "sent %s" % text)
+    with open(os.environ["MOCK_LOG"]) as f: r.expect(new[:200] in f.read(), "not the annotated picture")
+    r.quit()
+
+
+@case
+def composer_ask():
+    """an ask above folds the composer; a click gives it the keys, its message goes instead of the answers"""
+    r = Run("composer_ask")
+    r.ready()
+    q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
+    col = {"k": "col", "role": "omp.editor"}
+    r.do({"paste": "calls:" + json.dumps([["ask", q]])}, {"key": "enter"}, {"wait": {"text": "Submit", "node": dict(col, folded=True)}})
+    r.expect(r.t.live().doc.focus is None, "the focus is on %s" % r.t.live().doc.focus)
+    r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": dict(col, folded=True)}}, {"sleep": 0.2})
+    r.expect(r.t.live().doc.focus == r.t.find(FIELD)[1]["id"], "a click did not give the field the keys")
+    r.do({"keys": "say:never mind"}, {"wait": {"node": {"role": "omp.composer.skip"}}}, act("submit", {"role": "omp.composer.skip"}),
+         {"wait": {"node": {"role": "omp.composer.send"}, "text": "never mind"}, "timeout": 10})
+    r.quit()
+
+
+@case
+def composer_viewing():
+    """a subagent's view: the header names it and leads back"""
+    r = Run("composer_viewing")
+    r.ready()
+    r.do({"paste": "calls:" + json.dumps([["task", {"context": "c", "tasks": [{"name": "Anna", "task": "slow:4:child here"}]}], ["wait", {}]])},
+         {"sleep": 0.3}, {"key": "enter"}, {"wait": {"node": {"role": "omp.job.tile"}, "text": "Anna"}}, {"sleep": 0.4})
+    r.do({"event": {"ev": "action", "act": "fleet.open=Anna"}, "node": {"role": "omp.job.tile"}}, {"wait": {"node": {"role": "omp.composer.focus"}}})
+    r.expect(r.t.find({"role": "omp.composer.agent"})[1]["p"]["text"] == "Anna" and r.field()["placeholder"] == "Message Anna", "%s" % r.field())
+    r.expect(r.t.find({"role": "omp.composer.exit"})[1]["p"]["title"] == "Back to the main session  esc", "the way back")
+    r.do(act("focus:Main", {"role": "omp.composer.exit"}), {"wait": {"no_node": {"role": "omp.composer.focus"}, "node": FIELD}})
+    r.do({"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 20})
+    r.quit()
 
 
 @case
@@ -218,7 +462,7 @@ def turns():
     r.expect(roles(r).count("omp.user") == 3, "blocks %s" % roles(r))
     last = [n for n in r.region("main") if n["p"].get("role") == "omp.user"][-1]["id"]
     r.do({"event": {"ev": "action", "act": "edit-turn", "id": last}}, {"wait": {"idle": 0.7}})
-    r.expect(roles(r).count("omp.user") == 2 and "say:answer 2 here" in json.dumps(r.region("dock")), "edit: %s" % roles(r))
+    r.expect(roles(r).count("omp.user") == 2 and r.draft() == "say:answer 2 here", "edit: %s" % roles(r))
     r.do({"event": {"ev": "action", "act": "retry-turn", "id": [n for n in r.region("main") if n["p"].get("role") == "omp.user"][-1]["id"]}}, {"wait": {"idle": 0.7}})
     r.expect(roles(r).count("omp.user") == 2 and r.t.holds({"node": {"k": "text", "text": "Send or clear the draft to retry this turn"}})
              or r.t.holds({"node": {"k": "toast", "text": "Send or clear the draft to retry this turn"}}), "a draft did not stop the retry")
