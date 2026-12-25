@@ -45,6 +45,12 @@ const pt_rows_t *pt_field_rows(tui_node_t *n, int width);
 size_t pt_row_of(const pt_rows_t *rows, size_t offset); /* a soft-break boundary belongs to the next row */
 int pt_column_of(const char *text, const pt_row_t *row, size_t offset);
 size_t pt_offset_at(const char *text, const pt_rows_t *rows, size_t row, int col); /* nearest to a cell column */
+/* the widget's keys, for a program that takes some of them first: caret, selection and editing keys of `n`, turned into the
+ * events a Tern terminal would send; false: not one of them */
+bool pt_field_key(tui_node_t *n, const tui_key_t *k, int page_rows);
+/* the far end of the word before (`left`) or after `offset`; at a logical line's edge just over the newline */
+size_t pt_word_boundary(const char *s, size_t len, size_t offset, bool left);
+size_t pt_previous_boundary(const char *s, size_t offset); /* where the character before `offset` starts */
 int pt_cluster_width(const char *s, size_t n); /* a tab expands to TUI_TAB_WIDTH */
 bool pt_blank_at(const char *s, size_t n); /* a whitespace character starts here */
 

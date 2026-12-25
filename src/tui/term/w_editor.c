@@ -34,7 +34,7 @@ static ctx_t open_field(tui_node_t *n, int page_rows) {
 
 /* ---------- positions ---------- */
 
-static size_t previous_boundary(const char *s, size_t offset) {
+size_t pt_previous_boundary(const char *s, size_t offset) {
     /* a cluster is short: look back far enough for the longest emoji sequences */
     size_t from = offset > 64 ? offset - 64 : 0, at = from;
     while (from > 0 && ((unsigned char)s[from] & 0xC0) == 0x80) from++;
@@ -77,8 +77,7 @@ static bool word_joiner(const char *s, size_t n) {
     return cp == '\'' || cp == '-' || cp == 0x2019 || cp == 0x2010 || cp == 0x2011;
 }
 
-/* the word's far end from `offset`; at a logical line's edge just over the newline */
-static size_t word_boundary(const char *s, size_t len, size_t offset, bool left) {
+size_t pt_word_boundary(const char *s, size_t len, size_t offset, bool left) {
     size_t edge = left ? line_start(s, offset) : line_end(s, offset);
     if (edge == offset) return left ? (offset ? offset - 1 : 0) : MIN(len, offset + 1);
     size_t from = left ? edge : offset, to = left ? offset : edge;
@@ -237,10 +236,10 @@ static int handle_key(ctx_t *f, const tui_key_t *k) {
         int64_t held = pt_field_anchor(f->node), anchor = extend ? (held >= 0 ? held : (int64_t)f->cursor) : -1;
         size_t from, to;
         bool sel = !extend && selection(f, &from, &to), up = !strcmp(m, "cursorUp") || !strcmp(m, "pageUp");
-        if (!strcmp(m, "cursorLeft")) move_to(f, sel ? from : previous_boundary(f->text, f->cursor), anchor);
+        if (!strcmp(m, "cursorLeft")) move_to(f, sel ? from : pt_previous_boundary(f->text, f->cursor), anchor);
         else if (!strcmp(m, "cursorRight")) move_to(f, sel ? to : next_boundary(f->text, f->len, f->cursor), anchor);
-        else if (!strcmp(m, "cursorWordLeft")) move_to(f, word_boundary(f->text, f->len, f->cursor, true), anchor);
-        else if (!strcmp(m, "cursorWordRight")) move_to(f, word_boundary(f->text, f->len, f->cursor, false), anchor);
+        else if (!strcmp(m, "cursorWordLeft")) move_to(f, pt_word_boundary(f->text, f->len, f->cursor, true), anchor);
+        else if (!strcmp(m, "cursorWordRight")) move_to(f, pt_word_boundary(f->text, f->len, f->cursor, false), anchor);
         else if (!strcmp(m, "cursorLineStart")) move_to(f, line_start(f->text, f->cursor), anchor);
         else if (!strcmp(m, "cursorLineEnd")) move_to(f, line_end(f->text, f->cursor), anchor);
         else if (!f->multiline) return -1;
@@ -261,7 +260,7 @@ static int handle_key(ctx_t *f, const tui_key_t *k) {
     if (k->kind == TUI_KEY_BACKSPACE || k->kind == TUI_KEY_DELETE) bare.mods &= ~(unsigned)TUI_MOD_SHIFT;
     k = &bare;
     if (tui_kb(k, "tui.editor.deleteCharBackward")) {
-        replace(f, previous_boundary(f->text, f->cursor), f->cursor, "", 0, false);
+        replace(f, pt_previous_boundary(f->text, f->cursor), f->cursor, "", 0, false);
         return FIELD_OTHER;
     }
     if (tui_kb(k, "tui.editor.deleteCharForward")) {
@@ -269,11 +268,11 @@ static int handle_key(ctx_t *f, const tui_key_t *k) {
         return FIELD_OTHER;
     }
     if (tui_kb(k, "tui.editor.deleteWordBackward")) {
-        kill_range(f, word_boundary(f->text, f->len, f->cursor, true), f->cursor, false);
+        kill_range(f, pt_word_boundary(f->text, f->len, f->cursor, true), f->cursor, false);
         return FIELD_KILL;
     }
     if (tui_kb(k, "tui.editor.deleteWordForward")) {
-        kill_range(f, f->cursor, word_boundary(f->text, f->len, f->cursor, false), true);
+        kill_range(f, f->cursor, pt_word_boundary(f->text, f->len, f->cursor, false), true);
         return FIELD_KILL;
     }
     if (tui_kb(k, "tui.editor.deleteToLineStart")) {
@@ -318,7 +317,7 @@ static int handle_key(ctx_t *f, const tui_key_t *k) {
     return FIELD_OTHER;
 }
 
-static bool field_key(tui_node_t *n, const tui_key_t *k, tui_surface_t *s, int page_rows) {
+bool pt_field_key(tui_node_t *n, const tui_key_t *k, int page_rows) {
     tui_node_ref(n); /* the program may drop the field while it handles an edit */
     ctx_t f = open_field(n, page_rows);
     int action = handle_key(&f, k);
@@ -326,6 +325,8 @@ static bool field_key(tui_node_t *n, const tui_key_t *k, tui_surface_t *s, int p
     tui_node_unref(n);
     return action >= 0;
 }
+
+static bool field_key(tui_node_t *n, const tui_key_t *k, tui_surface_t *s, int page_rows) { return pt_field_key(n, k, page_rows); }
 
 static bool field_paste(tui_node_t *n, const char *text, size_t len, tui_surface_t *s) {
     if (pt_flag(n, "readonly")) return false;

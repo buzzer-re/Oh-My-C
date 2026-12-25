@@ -4,6 +4,7 @@
 #include "tui/mention.h"
 #include "core/fs.h"
 #include "tui/symbols.h"
+#include "tui/term/field.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -910,6 +911,98 @@ static bool overlaps_atom(const tui_editor_t *ed, size_t from, size_t to) {
     return false;
 }
 
+/* ---------- the field a Tern terminal shows the text in ---------- */
+
+static tui_node_t *field_of(const tui_editor_t *ed) {
+    return ed->base.node && ed->base.focus_node ? ed->base.focus_node((tui_component_t *)&ed->base) : NULL;
+}
+
+/* the field's node holds the text and caret of now: its widget works on them */
+static void field_sync(tui_editor_t *ed) {
+    tui_node_t *field = field_of(ed), *fresh;
+    if (!field) return;
+    char *text = tui_editor_get_text(ed);
+    if ((strcmp(pt_field_text(field), text) || pt_field_caret(field) != tui_editor_caret(ed)) && (fresh = ed->base.describe(&ed->base)))
+        tui_node_patch(ed->base.node, fresh);
+    free(text);
+}
+
+size_t tui_editor_caret(const tui_editor_t *ed) {
+    size_t at = ed->cc;
+    for (size_t i = 0; i < ed->cl; i++) at += strlen(ed->lines.v[i]) + 1;
+    return at;
+}
+
+static void set_caret(tui_editor_t *ed, size_t at) {
+    size_t line = 0, len;
+    while (line + 1 < ed->lines.n && at > (len = strlen(ed->lines.v[line]))) at -= len + 1, line++;
+    ed->cl = line;
+    ed->cc = MIN(at, strlen(ed->lines.v[line]));
+}
+
+void tui_editor_atoms(const tui_editor_t *ed, const char *text, tui_editor_atoms_t *out) {
+    for (size_t at = 0; ed->pastes.n && text[at];) {
+        const tui_editor_paste_t *found = NULL;
+        size_t len = 0;
+        for (size_t i = 0; i < ed->pastes.n; i++) { /* `#1` starts `#12`: the longest label is meant */
+            size_t n = strlen(ed->pastes.v[i].marker);
+            if (n > len && !strncmp(text + at, ed->pastes.v[i].marker, n)) found = &ed->pastes.v[i], len = n;
+        }
+        if (found) vec_push(out, ((tui_editor_atom_t){at, at + len, found}));
+        at += found ? len : 1;
+    }
+}
+
+/* AtomDocument.clampCursor: a caret going to `at` from `prev` stops at an atom's edge, and after what the field hides */
+static size_t clamp_caret(const tui_editor_t *ed, const char *text, size_t at, size_t prev) {
+    tui_editor_atoms_t atoms = {0};
+    tui_editor_atoms(ed, text, &atoms);
+    for (size_t i = 0; i < atoms.n; i++)
+        if (at > atoms.v[i].from && at < atoms.v[i].to) at = at < prev ? atoms.v[i].from : atoms.v[i].to;
+    vec_free(&atoms);
+    return ed->hidden_fn ? MAX(at, ed->hidden_fn(ed->hidden_ud, text)) : at;
+}
+
+/* AtomDocument.snapRange: a range reaching into an atom takes all of it */
+static void snap_range(const tui_editor_t *ed, const char *text, size_t *from, size_t *to) {
+    tui_editor_atoms_t atoms = {0};
+    if (*from < *to) tui_editor_atoms(ed, text, &atoms);
+    for (size_t i = 0; i < atoms.n; i++)
+        if (atoms.v[i].from < *to && atoms.v[i].to > *from) *from = MIN(*from, atoms.v[i].from), *to = MAX(*to, atoms.v[i].to);
+    vec_free(&atoms);
+}
+
+/* deletes [from, to) of the text, the caret at `from` */
+static void delete_span(tui_editor_t *ed, size_t from, size_t to) {
+    set_caret(ed, from);
+    size_t line = ed->cl, col = ed->cc;
+    set_caret(ed, to);
+    free(delete_range(ed, line, col, ed->cl, ed->cc));
+}
+
+/* the selection made with keys in the field as it shows the text now, whole atoms */
+static bool field_selection(const tui_editor_t *ed, size_t *from, size_t *to) {
+    const tui_node_t *field = field_of(ed);
+    int64_t anchor = field ? pt_field_anchor(field) : -1;
+    size_t caret = tui_editor_caret(ed);
+    if (anchor < 0 || pt_field_caret(field) != caret || (size_t)anchor == caret) return false;
+    char *text = tui_editor_get_text(ed);
+    bool now = !strcmp(text, pt_field_text(field));
+    if (now) {
+        *from = MIN((size_t)anchor, caret);
+        *to = MAX((size_t)anchor, caret);
+        snap_range(ed, text, from, to);
+    }
+    free(text);
+    return now;
+}
+
+/* what is inserted next takes the selection's place */
+static void drop_selection(tui_editor_t *ed) {
+    size_t from, to;
+    if (field_selection(ed, &from, &to)) delete_span(ed, from, to);
+}
+
 static void paste_free(tui_editor_paste_t *p) {
     free(p->marker);
     free(p->content);
@@ -930,6 +1023,7 @@ static void drop_label(tui_editor_t *ed, const char *label) {
 void tui_editor_insert_atom(tui_editor_t *ed, const char *label, const char *expansion, const char *style) {
     ed->hist_index = -1;
     push_undo(ed, ACT_OTHER);
+    drop_selection(ed);
     drop_label(ed, label);
     tui_editor_paste_t pp = {0, xstrdup(label), xstrdup(expansion), style ? xstrdup(style) : NULL};
     vec_push(&ed->pastes, pp);
@@ -1038,6 +1132,7 @@ void tui_editor_paste(tui_editor_t *ed, const char *text) {
     }
     ed->hist_index = -1;
     push_undo(ed, ACT_OTHER);
+    drop_selection(ed);
     if (nlines > 10 || nchars > 1000) {
         int id = ++ed->paste_counter;
         char *marker = nlines > 10 ? xasprintf("[Paste #%d, +%zu lines]", id, nlines)
@@ -1247,6 +1342,7 @@ static void history_nav(tui_editor_t *ed, int dir) {
     ed->hist_index = idx;
     push_undo(ed, ACT_OTHER);
     set_text_internal(ed, idx < 0 ? (ed->hist_draft ? ed->hist_draft : "") : ed->history.v[n - 1 - idx]);
+    if (dir < 0 && field_of(ed)) set_caret(ed, ed->lines.n > 1 ? 0 : tui_editor_caret(ed)); /* a tall entry opens at its top */
     notify_change(ed);
 }
 
@@ -1329,9 +1425,10 @@ static bool mention_try(tui_editor_t *ed, bool keep) {
         mention_close(ed);
         return true;
     }
-    bool show_sync = sync.items.n || mention_view_scope_entry(&sync.view);
+    bool show_sync = sync.items.n || mention_view_scope_entry(&sync.view), native = field_of(ed) != NULL;
     ed->mpending = fin.view.loading;
-    if (!fin.items.n && !mention_view_scope_entry(&fin.view)) {
+    /* natively the palette's bar is where the query is typed, so it does not come and go with the matches */
+    if (!fin.items.n && !mention_view_scope_entry(&fin.view) && !native) {
         /* showMention: an empty settled list closes the palette; one still loading leaves what is drawn (the Tier 0
          * frame, or the open palette on a refresh) */
         mention_snap_free(&fin);
@@ -1355,8 +1452,8 @@ static bool mention_try(tui_editor_t *ed, bool keep) {
     ed->msnap = xmalloc(sizeof *ed->msnap);
     *ed->msnap = fin;
     int idx = mention_index(ed->msnap, value);
-    ed->msel = idx >= 0 ? idx : 0;
     ed->mchosen = idx >= 0 && chosen;
+    ed->msel = idx >= 0 && (!native || chosen) ? idx : 0; /* the bar completes the query with the highlighted row */
     ed->meffort = idx >= 0 ? effort : (free(effort), NULL);
     free(value);
     return true;
@@ -1456,11 +1553,11 @@ static bool mention_key(tui_editor_t *ed, const tui_key_t *k) {
         }
     }
     int count = (int)s->items.n, sel = ed->msel;
-    bool moved = true;
-    if (tui_kb(k, "tui.select.up")) sel = (sel + count - 1) % count;
-    else if (tui_kb(k, "tui.select.down")) sel = (sel + 1) % count;
-    else if (tui_kb(k, "tui.select.pageUp")) sel = MAX(0, sel - ed->ac_max_visible);
-    else if (tui_kb(k, "tui.select.pageDown")) sel = MIN(count - 1, sel + ed->ac_max_visible);
+    bool moved = true, up = field_of(ed) != NULL; /* natively the list reads up from its bar: up walks away from it */
+    if (tui_kb(k, up ? "tui.select.down" : "tui.select.up")) sel = (sel + count - 1) % count;
+    else if (tui_kb(k, up ? "tui.select.up" : "tui.select.down")) sel = (sel + 1) % count;
+    else if (tui_kb(k, up ? "tui.select.pageDown" : "tui.select.pageUp")) sel = MAX(0, sel - ed->ac_max_visible);
+    else if (tui_kb(k, up ? "tui.select.pageUp" : "tui.select.pageDown")) sel = MIN(count - 1, sel + ed->ac_max_visible);
     else moved = false;
     if (moved) {
         ed->msel = sel;
@@ -1674,7 +1771,8 @@ static void accept_ac(tui_editor_t *ed, bool tab) {
 /* the first prediction the single-line buffer is a strict prefix of (cursor at its end, no list open); none while
  * the buffer is a prediction insert equal to one of two or more predictions (Tab opens their list instead) */
 static int shown_prediction(tui_editor_t *ed, const strvec_t **out) {
-    if (ed->ac_list || ed->msnap || !ed->predictions_fn || ed->lines.n != 1) return -1;
+    size_t from, to;
+    if (ed->ac_list || ed->msnap || !ed->predictions_fn || ed->lines.n != 1 || field_selection(ed, &from, &to)) return -1;
     const strvec_t *pv = ed->predictions_fn(ed->predictions_ud);
     if (!pv || !pv->n) return -1;
     const char *typed = ed->lines.v[0];
@@ -1912,6 +2010,258 @@ static void insert_typed(tui_editor_t *ed, const char *text, int prev_last) {
     ed->hist_index = -1;
 }
 
+/* Enter on the open list; false: the list closed and the draft goes as typed */
+static bool ac_enter(tui_editor_t *ed) {
+    if (!ed->ac_enter_accepts) { /* the top suggestion only matched a description */
+        close_ac(ed);
+        return false;
+    }
+    if (ed->ac_args) {
+        /* #selectedSlashArgumentIsAlreadyTyped: Enter submits a fully typed argument (unless its
+         * usage still names a required `<arg>`), otherwise it applies the completion only */
+        const tui_select_item_t *it = tui_select_list_selected(ed->ac_list);
+        const char *gh = it && ed->ac_list->selected < ed->ac_ghosts.n ? ed->ac_ghosts.v[ed->ac_list->selected] : "";
+        size_t pl = MIN(ed->ac_prefix_len, ed->cc);
+        char *typed = xstrndup(cur_line(ed) + ed->cc - pl, pl);
+        char *tt = str_trim(typed), *vt = it ? str_trim(it->value) : xstrdup("");
+        bool required = false;
+        int depth = 0;
+        for (const char *g = gh; *g; g++) {
+            if (*g == '[') depth++;
+            else if (*g == ']' && depth) depth--;
+            else if (*g == '<' && !depth) required = true;
+        }
+        bool done = it && *tt && !strcmp(tt, vt) && !required && strlen(cur_line(ed)) == ed->cc;
+        free(typed);
+        free(tt);
+        free(vt);
+        if (done) close_ac(ed);
+        else accept_ac(ed, false);
+        return !done;
+    }
+    accept_ac(ed, false);
+    /* like upstream: Enter on a slash-command completion runs the command */
+    if (lines_above_blank(ed) && !ed->ac_list) {
+        char *line = cur_line(ed);
+        size_t n = line ? strlen(line) : 0;
+        while (n && line[n - 1] == ' ') n--;
+        if (line && line[0] == '/' && !memchr(line, ' ', n)) do_submit(ed);
+    }
+    return true;
+}
+
+/* ---------- a Tern terminal's field (composer.tsx #onEdit, #onKey, #send) ---------- */
+
+/* the draft changed or the caret moved in the field */
+static void field_changed(tui_editor_t *ed) {
+    ed->preferred_col = -1;
+    char *text = tui_editor_get_text(ed);
+    size_t at = tui_editor_caret(ed), to = clamp_caret(ed, text, at, at);
+    if (to != at) set_caret(ed, to);
+    free(text);
+    field_sync(ed);
+    tui_component_request_render(&ed->base);
+}
+
+static bool field_edit(tui_editor_t *ed, const tui_event_t *ev) {
+    char *text = tui_editor_get_text(ed);
+    size_t len = strlen(text), caret = tui_editor_caret(ed);
+    if (ev->len != pt_utf16_at(text, len)) { /* made on a text the editor no longer has */
+        free(text);
+        return false;
+    }
+    size_t from = pt_byte_at(text, ev->from), to = MAX(from, pt_byte_at(text, ev->to));
+    ed->kill_state = KILL_NONE;
+    ed->jump_mode = 0;
+    if (from == to && !ev->text_len) { /* a caret move */
+        size_t at = clamp_caret(ed, text, pt_byte_at(text, ev->cursor), caret);
+        free(text);
+        if (at != caret) {
+            close_ac(ed);
+            ed->mfiles_at = -1;
+        }
+        ed->last_action = ACT_NONE;
+        set_caret(ed, at);
+        field_changed(ed);
+        return true;
+    }
+    /* Backspace right after a scope with nothing typed drops the scope, not a character */
+    if (!ev->text_len && ed->msnap && ed->msnap->view.scope != MCAT_NONE && mention_view_scope_entry(&ed->msnap->view) && to == caret &&
+        from == pt_previous_boundary(text, to) && mention_set_scope(ed, MCAT_NONE)) {
+        free(text);
+        field_changed(ed);
+        return true;
+    }
+    char *raw = xstrndup(ev->text, ev->text_len), *insert = sanitize_paste(raw);
+    free(raw);
+    size_t n = strlen(insert);
+    bool behind = ev->cursor == ev->from + pt_utf16_at(ev->text, ev->text_len);
+    bool typed = !ev->paste && from == to && n && behind && pt_cluster(insert, n) == n;
+    size_t hidden = !n && ed->hidden_fn ? ed->hidden_fn(ed->hidden_ud, text) : 0;
+    if (from < hidden) from = 0, to = MAX(to, hidden);
+    if (from == to) from = to = clamp_caret(ed, text, from, from);
+    else snap_range(ed, text, &from, &to);
+    free(text);
+    if (typed) {
+        int prev = from == caret ? ed->last_action : ACT_NONE;
+        set_caret(ed, from);
+        insert_typed(ed, insert, prev);
+    } else {
+        push_undo(ed, ACT_OTHER);
+        delete_span(ed, from, to);
+        insert_raw(ed, insert);
+        ed->hist_index = -1;
+        ed->last_action = ACT_OTHER;
+        if (!behind) {
+            text = tui_editor_get_text(ed);
+            set_caret(ed, clamp_caret(ed, text, pt_byte_at(text, ev->cursor), from));
+            free(text);
+        }
+    }
+    free(insert);
+    /* pasted text is content, not a request to complete */
+    if (ev->paste) close_ac(ed);
+    else maybe_trigger_ac(ed);
+    notify_change(ed);
+    field_changed(ed);
+    return true;
+}
+
+bool tui_editor_field_event(tui_editor_t *ed, const tui_event_t *ev) {
+    if (ev->type == TUI_EV_EDIT) return field_edit(ed, ev);
+    if (ev->type == TUI_EV_UNDO) {
+        ed->kill_state = KILL_NONE;
+        tui_editor_undo(ed);
+        close_ac(ed);
+        field_changed(ed);
+        return true;
+    }
+    if (ev->type != TUI_EV_SEND || ed->disable_submit) return false;
+    char *text = tui_editor_get_text(ed);
+    if (strlen(text) != ev->text_len || memcmp(text, ev->text, ev->text_len)) {
+        /* it was sent before what the field shows reached the editor: the text goes as sent, the draft stays recallable */
+        char *sent = xstrndup(ev->text, ev->text_len);
+        tui_editor_remember_draft(ed);
+        tui_editor_clear(ed);
+        tui_editor_set_text(ed, sent);
+        free(sent);
+    }
+    free(text);
+    do_submit(ed);
+    return true;
+}
+
+/* word and line deletions with their kill ring: the selection, else up to the boundary; -1: not one of these keys */
+static int field_kill(tui_editor_t *ed, const tui_key_t *k, int prev) {
+    bool word_back = tui_kb(k, "tui.editor.deleteWordBackward"), word = word_back || tui_kb(k, "tui.editor.deleteWordForward");
+    bool line_back = !word && tui_kb(k, "tui.editor.deleteToLineStart");
+    if (!word && !line_back && !tui_kb(k, "tui.editor.deleteToLineEnd")) return -1;
+    char *text = tui_editor_get_text(ed);
+    size_t len = strlen(text), caret = tui_editor_caret(ed), from = caret, to = caret;
+    if (!field_selection(ed, &from, &to)) {
+        if (word_back) from = pt_word_boundary(text, len, caret, true);
+        else if (word) to = pt_word_boundary(text, len, caret, false);
+        else if (line_back) from = ed->cc ? caret - ed->cc : caret ? caret - 1 : 0;
+        else to = ed->cc < strlen(cur_line(ed)) ? caret + strlen(cur_line(ed) + ed->cc) : MIN(len, caret + 1);
+        snap_range(ed, text, &from, &to);
+    }
+    if (from < to) {
+        char *cut = xstrndup(text + from, to - from);
+        int64_t at = pt_utf16_at(text, from);
+        field_edit(ed, &(tui_event_t){.type = TUI_EV_EDIT, .from = at, .to = pt_utf16_at(text, to), .cursor = at, .text = "",
+                                      .len = pt_utf16_at(text, len)});
+        record_kill(ed, cut, word_back || line_back, prev);
+    }
+    free(text);
+    return 1;
+}
+
+/* A key for the field: 1 taken, 0 nobody's, -1 the editor's own (submit, completion, undo, yank, jumps). The widget turns the
+ * rest into events, which come back to tui_editor_field_event(). */
+static int field_key(tui_editor_t *ed, tui_node_t *field, const tui_key_t *k, int prev_kill) {
+    size_t from, to;
+    field_sync(ed);
+    int killed = field_kill(ed, k, prev_kill);
+    if (killed >= 0) return killed;
+    bool tab = tui_kb(k, "tui.input.tab");
+    if (tab && field_selection(ed, &from, &to)) return 1; /* it leaves the selection alone */
+    static const char *const OWN[] = {"tui.input.submit",  "tui.editor.undo",        "tui.editor.yank",
+                                      "tui.editor.yankPop", "tui.editor.jumpForward", "tui.editor.jumpBackward"};
+    if (tab || (ed->redo_key && tui_kb(k, "tui.editor.redo"))) return -1;
+    for (size_t i = 0; i < ARRAY_LEN(OWN); i++)
+        if (tui_kb(k, OWN[i])) return -1;
+    if (tui_kb(k, "tui.editor.cursorRight") && accept_prediction(ed)) return 1; /* over the ghost as if it were typed */
+    if (tui_kb(k, "tui.editor.cursorUp") && ed->cl == 0) {
+        if (ed->hist_index < 0 && ed->up_from_top && ed->up_from_top(ed->ask_hook_ud)) return 1;
+        if ((tui_editor_is_empty(ed) || ed->hist_index >= 0) && ed->history.n) {
+            history_nav(ed, -1);
+            return 1;
+        }
+    }
+    if (tui_kb(k, "tui.editor.cursorDown") && ed->hist_index >= 0 && ed->cl + 1 == ed->lines.n) {
+        history_nav(ed, 1);
+        return 1;
+    }
+    int rows = ed->base.tui ? tui_term(ed->base.tui)->rows : 24;
+    return pt_field_key(field, k, MAX(1, rows - 2));
+}
+
+void tui_editor_completion_close(tui_editor_t *ed) {
+    close_ac(ed);
+    ed->mfiles_at = -1;
+    tui_component_request_render(&ed->base);
+}
+
+void tui_editor_completion_pick(tui_editor_t *ed, size_t item, bool enter) {
+    if (!ed->ac_list || item >= ed->ac_list->visible.n) return;
+    ed->ac_list->selected = item;
+    if (!enter) accept_ac(ed, true);
+    else {
+        ed->ac_enter_accepts = true; /* the row was chosen */
+        if (!ac_enter(ed)) do_submit(ed);
+    }
+}
+
+void tui_editor_mention_pick(tui_editor_t *ed, size_t item, bool activate) {
+    if (!ed->msnap || item >= ed->msnap->items.n) return;
+    const mention_item_t *it = ed->msnap->items.v[item];
+    bool other = (int)item != ed->msel;
+    if (other) {
+        ed->msel = (int)item;
+        free(ed->meffort);
+        ed->meffort = NULL;
+    }
+    ed->mchosen = true;
+    if (activate || !other || !it->effort_selector || !it->efforts.n) mention_accept(ed);
+    tui_component_request_render(&ed->base);
+}
+
+void tui_editor_mention_scope(tui_editor_t *ed, int scope) {
+    if (ed->msnap) mention_set_scope(ed, scope == ed->msnap->view.scope ? MCAT_NONE : scope);
+}
+
+void tui_editor_mention_level(tui_editor_t *ed, const char *level) {
+    const mention_item_t *it = ed->msnap && (size_t)ed->msel < ed->msnap->items.n ? ed->msnap->items.v[ed->msel] : NULL;
+    if (!it || !it->effort_selector || (strcmp(level, "auto") && !strvec_contains(&it->efforts, level))) return;
+    char *old = ed->meffort;
+    ed->meffort = xstrdup(level);
+    free(old);
+    ed->mchosen = true;
+    tui_component_request_render(&ed->base);
+}
+
+void tui_editor_mention_clear(tui_editor_t *ed) {
+    size_t n = ed->msnap && ed->msnap->view.typed ? strlen(ed->msnap->view.typed) : 0;
+    if (!n || n > ed->cc || strncmp(cur_line(ed) + ed->cc - n, ed->msnap->view.typed, n)) return;
+    long pinned = ed->mfiles_at;
+    push_undo(ed, ACT_OTHER);
+    free(delete_range(ed, ed->cl, ed->cc - n, ed->cl, ed->cc));
+    close_ac(ed);
+    ed->mfiles_at = pinned;
+    mention_try(ed, false);
+    notify_change(ed);
+}
+
 bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
     /* the mention palette */
     if (ed->msnap && k->kind != TUI_KEY_PASTE) {
@@ -1935,43 +2285,10 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
             tui_component_request_render(&ed->base);
             return true;
         }
-        if (tui_kb(k, "tui.input.submit") && !ed->ac_enter_accepts) {
-            /* the top suggestion only matched a description: Enter submits the typed text */
-            close_ac(ed);
-        } else if (tui_kb(k, "tui.input.submit") && ed->ac_args) {
-            /* #selectedSlashArgumentIsAlreadyTyped: Enter submits a fully typed argument (unless its
-             * usage still names a required `<arg>`), otherwise it applies the completion only */
-            const tui_select_item_t *it = tui_select_list_selected(ed->ac_list);
-            const char *gh = it && ed->ac_list->selected < ed->ac_ghosts.n ? ed->ac_ghosts.v[ed->ac_list->selected] : "";
-            size_t pl = MIN(ed->ac_prefix_len, ed->cc);
-            char *typed = xstrndup(cur_line(ed) + ed->cc - pl, pl);
-            char *tt = str_trim(typed), *vt = it ? str_trim(it->value) : xstrdup("");
-            bool required = false;
-            int depth = 0;
-            for (const char *g = gh; *g; g++) {
-                if (*g == '[') depth++;
-                else if (*g == ']' && depth) depth--;
-                else if (*g == '<' && !depth) required = true;
-            }
-            bool done = it && *tt && !strcmp(tt, vt) && !required && strlen(cur_line(ed)) == ed->cc;
-            free(typed);
-            free(tt);
-            free(vt);
-            if (done) close_ac(ed);
-            else {
-                accept_ac(ed, false);
-                return true;
-            }
-        } else if (tui_kb(k, "tui.input.tab") || tui_kb(k, "tui.input.submit")) {
-            bool submit = tui_kb(k, "tui.input.submit");
-            accept_ac(ed, !submit);
-            /* like upstream: Enter on a slash-command completion runs the command */
-            if (submit && lines_above_blank(ed) && !ed->ac_list) {
-                char *line = cur_line(ed);
-                size_t n = line ? strlen(line) : 0;
-                while (n && line[n - 1] == ' ') n--;
-                if (line && line[0] == '/' && !memchr(line, ' ', n)) do_submit(ed);
-            }
+        if (tui_kb(k, "tui.input.submit")) {
+            if (ac_enter(ed)) return true;
+        } else if (tui_kb(k, "tui.input.tab")) {
+            accept_ac(ed, true);
             return true;
         }
     }
@@ -1993,6 +2310,12 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
             tui_component_request_render(&ed->base);
             return true;
         }
+    }
+
+    tui_node_t *field = k->kind == TUI_KEY_PASTE ? NULL : field_of(ed);
+    if (field) {
+        int taken = field_key(ed, field, k, prev_kill);
+        if (taken >= 0) return taken > 0;
     }
 
     bool changed = true, moved = false, retrigger = false;
@@ -2052,6 +2375,7 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
     } else if (tui_kb(k, "tui.editor.yank")) {
         if (kill_peek(ed)) {
             push_undo(ed, ACT_OTHER);
+            drop_selection(ed);
             insert_raw(ed, kill_peek(ed));
             ed->kill_state = KILL_YANK;
         } else changed = false;
@@ -2230,6 +2554,30 @@ static void ac_render(tui_editor_t *ed, int width, strvec_t *out, size_t first_r
     if (rows <= 0) rows = 24;
     ed->ac_list->max_visible = MAX(3, MIN(ed->ac_max_visible, rows - (int)(out->n - first_row) - 2));
     tui_component_render(&ed->ac_list->base, width, out);
+}
+
+void tui_editor_set_expansion(tui_editor_t *ed, const char *label, const char *expansion) {
+    for (size_t i = 0; i < ed->pastes.n; i++) {
+        if (strcmp(ed->pastes.v[i].marker, label)) continue;
+        char *old = ed->pastes.v[i].content;
+        ed->pastes.v[i].content = xstrdup(expansion);
+        free(old);
+    }
+    tui_component_request_render(&ed->base);
+}
+
+void tui_editor_set_text_attachment(tui_editor_t *ed, const char *label, const char *content, const char *expansion) {
+    for (size_t i = 0; i < ed->texts.n; i++) {
+        tui_editor_text_att_t *t = &ed->texts.v[i];
+        if (strcmp(t->label, label)) continue;
+        char *old = t->content;
+        t->content = xstrdup(content);
+        t->line_count = 1 + str_count(content, "\n");
+        t->char_count = utf8_strlen(content);
+        tui_editor_set_expansion(ed, label, expansion ? expansion : content);
+        free(old);
+        return;
+    }
 }
 
 void tui_editor_set_autocomplete_max_visible(tui_editor_t *ed, double n) {
@@ -2611,6 +2959,7 @@ bool tui_editor_opens_with_paste(const tui_editor_t *ed) {
 
 void tui_editor_insert_text(tui_editor_t *ed, const char *text) {
     push_undo(ed, ACT_OTHER);
+    drop_selection(ed);
     char *clean = sanitize_paste(text ? text : "");
     insert_raw(ed, clean);
     free(clean);
@@ -2727,6 +3076,7 @@ void tui_editor_set_inline_hint(tui_editor_t *ed, char *(*fn)(void *ud, const ch
 char *tui_editor_ghost(tui_editor_t *ed) {
     const char *line = cur_line(ed);
     if (ed->cc != strlen(line)) return NULL;
+    if (ed->msnap && field_of(ed)) return NULL; /* the palette's bar completes the token */
     if (ed->ac_list) {
         size_t sel = ed->ac_list->selected;
         return sel < ed->ac_ghosts.n && *ed->ac_ghosts.v[sel] ? xstrdup(ed->ac_ghosts.v[sel]) : NULL;

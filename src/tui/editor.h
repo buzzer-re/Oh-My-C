@@ -262,6 +262,11 @@ struct tui_editor {
     char *meffort;              /* Shift+Left/Right thinking override of the selected model row (NULL none) */
     long mfiles_at;             /* line offset of the `@` pinned to the Files scope, -1 */
     bool mpending;              /* the last palette query was still loading (a source refresh may open it) */
+
+    /* As a field of a Tern terminal: the leading bytes of the text its mode chip stands in for (a shell sigil). They are hidden:
+     * the caret stays after them and deleting into them deletes them all. Optional. */
+    size_t (*hidden_fn)(void *ud, const char *text);
+    void *hidden_ud;
 };
 
 tui_editor_t *tui_editor_new(void);
@@ -337,5 +342,33 @@ void tui_editor_set_predictions(tui_editor_t *ed, const strvec_t *(*fn)(void *ud
 char *tui_editor_prediction_suffix(tui_editor_t *ed); /* the shown prediction's untyped rest (owned) or NULL */
 /* Feed a key (same as the component's handle_key). */
 bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k);
+
+/* ---------- the editor as a field of a Tern terminal ----------
+ * While the component describes itself (ui/composer/composer.c), the `editor` node its focus_node names shows the text and Tern
+ * edits it: what it sends goes to tui_editor_field_event(). Keys Tern leaves to the program go through that node's widget
+ * (term/w_editor.c), which selects and moves by whole characters and sends the same events, so both ways end in the same edit.
+ * Offsets are bytes of tui_editor_get_text(). */
+typedef struct {
+    size_t from, to;
+    const tui_editor_paste_t *atom; /* borrowed */
+} tui_editor_atom_t;
+typedef VEC(tui_editor_atom_t) tui_editor_atoms_t;
+/* the atoms of `text` (the editor's), in order */
+void tui_editor_atoms(const tui_editor_t *ed, const char *text, tui_editor_atoms_t *out);
+size_t tui_editor_caret(const tui_editor_t *ed);
+/* `edit`, `undo` and `send` of the field; false when it is another event or an edit of a text the editor no longer has */
+bool tui_editor_field_event(tui_editor_t *ed, const tui_event_t *ev);
+/* Picks from the open list (`item` counts from 0) or palette. `enter`: as Enter does, which runs a command; else as Tab. */
+void tui_editor_completion_pick(tui_editor_t *ed, size_t item, bool enter);
+void tui_editor_completion_close(tui_editor_t *ed);
+/* A model row is only highlighted by the first click, so that its thinking level can be set; `activate` inserts it. */
+void tui_editor_mention_pick(tui_editor_t *ed, size_t item, bool activate);
+void tui_editor_mention_scope(tui_editor_t *ed, int scope);           /* enters it, or leaves the one it is in */
+void tui_editor_mention_level(tui_editor_t *ed, const char *level);   /* thinking level of the highlighted model row */
+void tui_editor_mention_clear(tui_editor_t *ed);                      /* drops what is typed, not the trigger or scope */
+/* what the text attachment labelled `label` stands for now, and what it sends (NULL: the same) */
+void tui_editor_set_text_attachment(tui_editor_t *ed, const char *label, const char *content, const char *expansion);
+/* what the atom labelled `label` sends */
+void tui_editor_set_expansion(tui_editor_t *ed, const char *label, const char *expansion);
 
 #endif
