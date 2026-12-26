@@ -214,11 +214,10 @@ agree. The capture there is omp 19.8.14's. The scripts `tools-agent`, `tools-tas
 tools; the last needs `TSPD_SETUP=$PWD/tests/parity/tsp_setup.sh` (the mock MCP server, `gh` and `glab` faked).
 `tools-shell`, `tools-eval`, `tools-files`, `tools-search` and `tools-ast` run the others, with
 `TSPD_CONFIG='display:\n  shellVisualization: false'` (`tools-ast` also with `\nastGrep:\n  enabled: true`).
-agree. `main` compares only the transcript's documents, `composer` only the prompt field with its cards and popups (the
+`main` compares only the transcript's documents, `composer` only the prompt field with its cards and popups (the
 `composer-*` scripts, without the session's facts in its bar), `dock` only the live rows over the composer (without what is in
-the composer and omp's tray) and `outline` only what surrounds the contents; the suite runs `outline` for `session`, `main` for
-`resumed` and `messages`, `composer` for all of its scripts, and `dock` for `dock-turn`, `dock-queue`, `dock-retry` and
-`dock-compaction` (`dock-jobs` by hand). A `<script>.session.json` (a `mksession.py` spec) makes both apps resume
+the composer and omp's tray), `layer` only the sheets, pickers and pages over the session, and `outline` only what surrounds the contents. The
+lists of scripts the suite runs are in `tests/e2e/run.sh` ("native …"); `dock-jobs` takes longer and runs by hand. A `<script>.session.json` (a `mksession.py` spec) makes both apps resume
 that session, a `<script>.config.yml` is added to both configurations. The capture there is omp 19.8.14's.
 
 ## Golden captures

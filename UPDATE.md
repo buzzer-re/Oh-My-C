@@ -52,11 +52,11 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    - anything the model sees: prompts, tool schemas/descriptions, system prompt, tool result text,
      output truncation/notices, compaction, title/memory pipelines;
    - provider/API wire changes (new headers, endpoints, error handling, catalog/model data);
-   - TUI changes visible in the terminal renderer (omc does not port omp's native/TSP rendering);
+   - TUI changes, in the terminal and in Tern: omc supports Tern, so native views (`ui/**`, `packages/tui/src/native/**`),
+     the wire vocabulary (`packages/wire/src/tsp.ts`) and Tern reports are ported too ([docs/porting.md](docs/porting.md), "Tern");
    - security fixes.
 
-   Skip: Bun/Node/JS-runtime-only internals with no observable behaviour, native (TSP) rendering,
-   build/CI tooling, upstream tests themselves (port the behaviour they pin down instead), version bumps.
+   Skip: Bun/Node/JS-runtime-only internals with no observable behaviour, build/CI tooling, upstream tests themselves (port the behaviour they pin down instead), version bumps.
    When unsure, port it.
 
 4. **Port.** Map the upstream file to its omc counterpart (see the module map in
@@ -90,6 +90,7 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    - `make -B -j8` (zero warnings) and `make test` (unit + e2e) must pass;
    - `tests/parity/request_diff.sh` — first model request (tools, schemas, system prompt) identical;
    - `tests/tui/compare.sh` — TUI side by side (idle screen, a conversation, tool cards, overlays);
+   - `tests/parity/tsp_diff.sh` — what both send a Tern terminal; record the captures again (`record <script>`) once omp is updated;
    - never point either app at real models or the user's real `~/.omp`; use the mocks under `tests/e2e/`.
 
 7. **Record it.** Update [docs/status.md](docs/status.md) and the relevant docs under [docs/](docs/),

@@ -61,7 +61,8 @@ them: the rules, how to split the work, how to check it, and how to release.
    omp), and list `git log --no-merges --reverse $PIN..$TAG`.
 2. Classify every commit by the files it touches into streams, and auto-skip what can't apply: changelog-only, upstream
    tests and CI, docs-only, Rust natives (`crates/`), the Rust shell, browser, JS eval, stats, collab, robomp, speech,
-   metaharness, Tern-only UI. v19.4.0: 2,126 commits, 1,019 skipped.
+   metaharness. v19.4.0: 2,126 commits, 1,019 skipped. **Tern commits are not skipped any more**: omc supports Tern, see "Tern" below
+   for the few that still are.
 3. Hand-classify the rest (a script of overrides), and check that unknown folders under
    `packages/coding-agent/src` get a stream.
 4. Write one list per stream (`stream-<x>.txt`, one `<hash> <subject>` per line), ending with an "overlap" section of
@@ -69,7 +70,8 @@ them: the rules, how to split the work, how to check it, and how to release.
 
 Streams that worked well (v19.4.0 sizes after skips): **a** providers/catalog/auth/wire (232), **b** tools/LSP/MCP
 tool side (186), **c** TUI rendering: cards, markdown, status line, themes, `packages/tui` (173), **d** agent core,
-sessions, compaction, subagents, config (253), **e** modes, CLI, slash commands, overlays, pickers (259). Split any
+sessions, compaction, subagents, config (253), **e** modes, CLI, slash commands, overlays, pickers (259). Since omc draws natively in
+Tern, add **n**: `packages/tui/src/native`, `packages/wire/src/tsp.ts` and every commit that names Tern. Split any
 stream over ~250 commits. A foundational change goes first in its own stream (v19.4.0: **j**, the Jinja renderer that
 every prompt needed), and streams that depend on it start from its branch.
 
@@ -97,11 +99,33 @@ prompt too: agents skip them otherwise. Each agent:
 - keeps `notes-<x>.md`: one line per commit in its list, sections `ported`, `skipped (no observable behaviour)`, `too
   expensive / base feature absent` (with reasons), `recapture pending`, `unverified`, `status.md lines`;
 - doesn't edit `docs/status.md`, `docs/gaps.md`, `UPDATE.md`, `AGENTS.md`, README, release files or `OMC_VERSION`;
-- checks every visible change side by side with `tests/tui/compare.sh` at two terminal sizes, and model-facing changes
-  with `tests/parity/request_diff.sh` across feature configs;
+- checks every visible change side by side with `tests/tui/compare.sh` at two terminal sizes and, when omp's component tree changed, with
+  `tests/parity/tsp_diff.sh`; model-facing changes with `tests/parity/request_diff.sh` across feature configs;
 - finishes with `make -B -j3`, `make -B -j3 windows`, the full suite under the lock, and a short report.
 
 The coordinator relays cross-stream needs (v19.4.0: c's fork cost display needed d to write `forkBaseline`).
+
+## Tern
+
+omc draws natively in a Tern terminal, as omp does. A screen has two sides, kept in the files omp keeps them in, so a commit maps file to file:
+
+| omp | omc | Checked with |
+|---|---|---|
+| `ui/**/*.tsx`, `ui/tools/*.tsx`: the nodes a component returns | the component's `describe`: `ui/messages/`, `ui/tools/tc_*.c` (presenters), `ui/composer/`, `ui/status/`, `ui/dock/`, `ui/overlays/`, `ui/forms/`, `ui/setup/` | `tests/parity/tsp_diff.sh`, `tests/e2e/native_tui.py` |
+| `ui/styles/**`: the look of those nodes in an ordinary terminal | the painter of the same role, or the component's `render` where the terminal's rows never came from nodes (docs/tui.md says which) | `tests/tui/compare.sh`, goldens, `tests/tui/bytediff.sh` |
+| `packages/tui/src/native/**` | `tui/native/` files of the same names | `test_native`, `test_tsp`, `mock_tern.py` |
+| `packages/tui/src/term/painters/**`, `widgets/**` | `tui/term/*.c` | `test_paint`, `test_tui` |
+| `packages/wire/src/tsp.ts` | the kinds and props used above; `tui/native/connection.c` holds the list of kinds | read Tern's `app/tern-surface` for what it accepts |
+
+- **A commit that changes a `.tsx` view changes both renderers' source**: port the tree, then the look. Never send a prop, action or button omc does
+  not act on; an action that does nothing is worse than none.
+- **Values**: Tern ignores or rejects malformed props silently. `mock_tern.py` rejects what Tern rejects; extend it when the vocabulary grows.
+- **Captures** in `tests/fixtures/tsp/` hold omp's documents. When the installed omp moves, `tsp_diff.sh record <script>` writes them again (it
+  runs omp twice and refuses when the runs differ). What only one product has is left out in `tests/parity/tsp_doc.py`, by name and with a reason.
+- **Reports to the terminal** (OSC 7, 7577, 9;4, 1337, 7501) go where omp sends them, but with omc's own command. Never send the session file
+  (OSC 1337 `omp_session_file`) without a program resume record (OSC 7577): Tern would type `omp --resume` into the pane.
+- **A terminal change must not show in Tern work and the other way round**: `bytediff.sh` with the last release as the baseline proves the first.
+- **Still skipped**: what needs a browser, voice, the shell engine's trace, Stencil Cloud, or the git screen.
 
 ## 4. Merging
 

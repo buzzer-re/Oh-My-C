@@ -24,6 +24,9 @@ UPDATE.md) when done.
   running the system's `bash`, on purpose. Don't copy that engine's behaviour, even where omp's output differs: real bash
   decides things like `EXIT` trap timing and status, `jobs`, `$SHLVL`, `$-` and `BASH_SOURCE`. The tool's output format
   (truncation, notices, exit lines) still follows omp. Don't port `omp zsh`/`bash`/`sh` or the shell visualization.
+- **omc supports Tern.** In a [Tern](https://stencil.so/tern) terminal omc draws omp's native UI (the Tern Surface Protocol), everywhere else its terminal
+  rows. Upstream changes to native views, roles, props and Tern reports are ported like any other. Every screen has both sides: a change
+  to one is checked in both (see [docs/porting.md](docs/porting.md), "Tern").
 - **Never touch the user's real omp or omc setup** (`~/.omp`, `~/.omc`) or real model credentials/tokens in tests or
   comparisons; use the mocks under `tests/e2e/` and throwaway agent dirs.
 - **Default build stays a single binary:** `make` → `build/omc`. The library (`make lib`, public API in
@@ -46,6 +49,7 @@ Parity harnesses (both run the installed `omp` next to `build/omc` against the s
 
 - `tests/tui/compare.sh` — TUI side by side in tmux (see its header for options).
 - `tests/parity/request_diff.sh` — diff of the model request (tools, schemas, system prompt, messages).
+- `tests/parity/tsp_diff.sh` — diff of what each sends a Tern terminal, under the fake one of `tests/e2e/mock_tern.py`.
 
 ## Documentation
 

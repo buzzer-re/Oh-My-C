@@ -56,7 +56,7 @@ make install    # -> ~/.local/bin/omc  (system-wide: sudo make install PREFIX=/u
 
 ## Using
 
-You can use it the same way you already use `omp`. Just run `omc` and you will get the same UI and features, but without Node or Bun.
+You can use it the same way you already use `omp`. Just run `omc` and you will get the same UI and features, but without Node or Bun. In a [Tern](https://stencil.so/tern) terminal it draws omp's native UI.
 
 ![](images/example.png)
 ```sh

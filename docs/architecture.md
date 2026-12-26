@@ -259,6 +259,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `ui/status/*.c` | `ui/status/*.ts`, `modes/interactive/status-line.ts`, `view-model/status-line/*.ts` |
 | `ui/statusline.c` | `ui/status/status-line.tsx`, `ui/styles/status/*.ts`, `prompt/composer-hints.ts` |
 | `ui/welcome.c` | `prompt/welcome.ts` |
+| `ui/overlays/*.c`, `ui/forms/*.c`, `ui/setup/*.c` | what those screens show a Tern terminal: `ui/overlays/**`, `ui/forms/**`, `ui/setup/**` files of the same names; their state, keys and terminal rows are in the next row's files |
 | `ui/setup.c`, `login.c`, `modelbrowser.c`, `modelhub.c`, `sessions.c`, `settings.c`, `ask.c`, `formdlg.c`, `overlays.c`, `appearance.c`, `widgets.c`, `slash.c` | `setup/*`, `overlays/{oauth-selector,login-dialog,model-browser,model-hub,hub-frame,session-selector,settings-selector,ask-dialog,thinking-selector,report-panel,composer-shape-preview}.ts`, `html-form/{dialog,media}.ts`, `theme/theme.ts`, `slash-commands/builtin-*.ts` metadata |
 
 The prompts under `prompts/` mirror omp's source paths (`prompts/coding-agent/prompts/system/...` is
