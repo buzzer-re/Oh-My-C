@@ -118,6 +118,9 @@ def lines(n, ids, strip, depth, out):
         for seg in (n.get("c") or [{}])[0].get("c") or []:
             seg["p"].pop("actions", None)
             for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
+    if role == "omp.jobs.widget": return  # omc has no job widgets and traces no shell steps
+    if role == "omp.jobs.command": n, p = dict(n, k="code"), {"text": "<command>"}
+    if role == "omp.jobs.follow": p["title"] = p["title"].split(";")[0]
     if n["k"] == "chart": p = calendar(p)
     if role == "omp.info.names": p["items"] = [x for x in p["items"] if not str(x["k"]).startswith("Computer ")]  # omc has no computer use
     if role == "omp.hotkeys.table": p["rows"] = shortcuts(p["rows"])
