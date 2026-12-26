@@ -4,7 +4,7 @@
 # account of a provider; what several look like is in tests/test_usage.c.
 set -eu
 ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd) agent=$1 home=$(dirname "$1")/home
-export PI_CODING_AGENT_DIR=$agent OMC_CODING_AGENT_DIR=$agent HOME=$home
+export TZ=UTC PI_CODING_AGENT_DIR=$agent OMC_CODING_AGENT_DIR=$agent HOME=$home
 for _ in 1 2 3 4 5 6 7 8; do
     port=$((20000 + RANDOM % 10000))
     (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && continue

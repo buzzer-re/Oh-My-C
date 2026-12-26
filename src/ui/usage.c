@@ -1664,7 +1664,9 @@ static bool dash_key(tui_component_t *c, const tui_key_t *k) {
         tui_component_request_render(c);
         return true;
     }
-    if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "q")) {
+    if (tui_native_rendering() && ov_scroll_key(&d->scrolled, k)) {
+        d->rev++;
+    } else if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "q")) {
         if (d->detail) {
             udash_view(d, false);
         } else {

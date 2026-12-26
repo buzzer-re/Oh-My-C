@@ -855,14 +855,12 @@ tui_node_t *udash_sheet(const udash_t *d) {
     head(col, d);
     tui_node_t *body = msg_node(col, "col", d->detail ? "detail" : "overview", "omp.usage.body");
     tui_node_set_str(body, "gap", "lg");
+    tui_node_set_scroll(body, d->scrolled);
     if (d->detail) details(body, d);
     else overview(body, d);
-    tui_node_t *actions = lay(msg_node(col, "row", "actions", "omp.actions"), "sm", "center");
-    grow(actions);
-    const char *key = dock_key("tui.select.cancel", "escape");
-    char *title = dock_tooltip("Close", key);
-    ov_button(actions, "close", "Close", d->detail ? NULL : &(ov_button_t){.title = title, .keycap = key});
-    free(title);
+    tui_node_t *actions = ov_actions(col);
+    if (d->detail) ov_button(actions, "close", "Close", NULL);
+    else ov_close_button(actions);
     return sheet;
 }
 

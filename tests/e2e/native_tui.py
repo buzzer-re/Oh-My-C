@@ -173,9 +173,9 @@ def session():
     r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
     r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
     # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
-    r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
-    r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the settings page: %s" % r.t.live().dump())
-    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "no_text": "Appearance", "idle": 0.3}})
+    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.4}})
+    r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the rewind page: %s" % r.t.live().dump())
+    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.3}})
     r.expect(r.t.live().mode == "inline", "the page is still up")
     r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "overlay", "anchor": "bottom", "modal": True, "role": "omp.app.screen"}}})
     r.do({"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
@@ -547,11 +547,9 @@ def expanded_thinking():
     r.ready()
     r.say("think:Weigh it.|Done here.", "Done here.", node={"k": "row", "role": "omp.turn.usage"})
     r.expect(r.t.holds({"node": {"k": "section", "role": "omp.thinking", "collapsed": False}}), "the thought was folded")
-    r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
+    r.say("/settings", "Appearance", node={"k": "prefs"})
     r.do({"keys": "expand thinking"}, {"wait": {"text": "Expand Thinking Blocks", "idle": 0.4}}, {"key": "enter"}, {"sleep": 0.4})
-    for _ in range(3):  # out of the search, then of the page
-        if r.t.live().mode != "screen": break
-        r.do({"key": "escape"}, {"sleep": 0.4})
+    r.do({"key": "escape"}, {"sleep": 0.4}, {"key": "escape"}, {"wait": {"no_node": {"k": "prefs"}}})  # out of the search, then of the window
     r.do({"wait": {"surface": "s:1", "node": {"k": "section", "role": "omp.thinking", "collapsed": True}}})
     r.quit()
 
@@ -1143,7 +1141,8 @@ def signals():
 def crash():
     r = Run("crash")
     r.ready()
-    r.say("/settings", "Appearance")  # both surfaces are open
+    r.say("say:kept words", "kept words")
+    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.3}})  # both surfaces are open
     os.kill(omc_pid(r), signal.SIGSEGV)
     r.end(rc=r"\d+", native=False)
     r.expect([x["id"] for x in r.sent("x")][-2:] == [r.sent("o")[1]["id"], "s:1"], "closed %s" % r.sent("x"))
@@ -1228,6 +1227,28 @@ def settings():
     r.do({"key": "ctrl+u"}, {"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": prefs, "idle": 0.3}},
          {"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"keys": "kept"}, {"event": {"ev": "action", "act": "close"}, "node": prefs},
          {"wait": {"no_node": prefs, "idle": 0.2}}, {"keys": "!"}, {"wait": {"node": {"k": "editor", "text": "kept!"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+@case
+def sheets():
+    """command reports are sheets with nodes in them: they scroll by key, close by click and by key, and one replaces another"""
+    r = Run("sheets")
+    r.ready()
+    open_ = lambda cmd, **sheet: ({"paste": cmd}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": dict({"k": "overlay", "modal": True}, **sheet), "idle": 0.3}})
+    scrolls = lambda: [o[2] for o in r.ops(0) if o[0] == "scroll"]
+    for cmd, sheet, inside in (("/hotkeys", {"role": "omp.overlay.hotkeys", "head": "Keyboard shortcuts"}, "table"),
+                               ("/tools", {"role": "omp.overlay.report", "head": "Available Tools"}, "md"),
+                               ("/mcp help", {"role": "omp.overlay.report", "head": "MCP Server Management"}, "text")):
+        r.do(*open_(cmd, **sheet))
+        r.expect(r.t.live().mode == "inline" and inside in [n["k"] for n in r.inside("layer")] and not [n for n in r.inside("layer") if n["k"] == "rows"],
+                 "%s: %s" % (cmd, r.region("layer")))
+        before = len(scrolls())
+        r.do({"key": "pagedown"}, {"key": "down"}, {"key": "home"}, {"sleep": 0.3})
+        r.expect(scrolls()[before:], "%s does not scroll by key" % cmd)
+        r.do({"event": {"ev": "action", "act": "close"}, "node": {"text": "Close"}}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.2}})
+        r.do(*open_(cmd, **sheet), {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.2}})
+        r.do({"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
     r.quit()
 
 

@@ -70,6 +70,7 @@ struct udash {
     strvec_t detail_cache;
     int viewport;
     udash_job_t *activity_job, *refresh_job;
+    tui_scroll_req_t scrolled;
     uint32_t rev; /* natively: moved by every change it shows */
 };
 

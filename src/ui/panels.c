@@ -683,7 +683,7 @@ static void jobs_report(ui_t *u, bool full) {
         json_free(anodes);
         while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == ' ')) b.s[--b.len] = 0;
     }
-    ui_show_report(u, "Background Jobs", &tui_text_new(sb_cstr(&b), 0, 0)->base);
+    ui_show_text_report(u, "Background Jobs", sb_cstr(&b));
     sb_free(&b);
     json_free(tree);
 }

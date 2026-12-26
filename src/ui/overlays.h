@@ -276,6 +276,13 @@ char *ui_hotkeys_markdown(void);
  * Docks above the editor when it fits there (Esc dismisses), else a focused full-screen page that scrolls. */
 void ui_show_report(ui_t *u, const char *title, tui_component_t *body);
 void ui_show_markdown_report(ui_t *u, const char *title, const char *markdown);
+void ui_show_text_report(ui_t *u, const char *title, const char *styled); /* reportTextView: styled text, word-wrapped */
+/* a markdown report that is a sheet of its own in a Tern terminal: `content` describes what is in it (owned) */
+typedef struct {
+    const char *role, *head;
+    tui_node_t *(*content)(void);
+} ui_report_sheet_t;
+void ui_show_report_as(ui_t *u, const char *title, const char *markdown, const ui_report_sheet_t *sheet);
 tui_component_t *ui_report_slot_new(ui_t *u); /* the docking slot (omp reportContainer) */
 int ui_report_rows(ui_t *u);                  /* commandReportRows: screen rows above the chrome below the slot; -1 unknown */
 bool ui_report_dismiss(ui_t *u);              /* Esc: drop the docked report; false when none */
