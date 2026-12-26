@@ -361,6 +361,8 @@ typedef struct {
     size_t noptions;
     const int *disabled;               /* indices into options that render dimmed and cannot be picked */
     size_t ndisabled;
+    const char *disabled_why;          /* why those cannot be picked (static), for a Tern terminal's menu, like: */
+    const char *const *ids, *const *details; /* per option: its id, and what it does (NULL: none) */
     const char *const *metas;          /* per option: a dim `(meta)` after its label (NULL entries / array: none) */
     const char *refine_label;          /* "Refine plan": listed first, preselected, only while the plan has feedback */
     const char *help_text;             /* trailing footer hint (the cancel hint) */

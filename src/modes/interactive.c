@@ -1778,6 +1778,7 @@ static json_t *ui_form(void *ud, const char *html, int64_t timeout_ms, bool *tim
 
 #define PLAN_KEEP_CONTEXT_INDEX 2
 #define PLAN_KEEP_DISABLE_PERCENT 95.0
+#define PLAN_KEEP_DISABLED "Context is over 95% full"
 
 typedef struct {
     ui_t *u;
@@ -2439,6 +2440,8 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
     /* the approval choices; Refine shows only while the plan has feedback, Save writes a copy and keeps the review */
     const char *options[] = {"Approve and execute", "Approve and compact context", g_pr.keep_label};
     const char *metas[] = {NULL, NULL, keep_meta};
+    static const char *const ids[] = {"execute", "compact", "keep"};
+    static const char *const does[] = {"Start fresh with just the plan", "Summarize this conversation, then execute", NULL};
     int disabled[] = {PLAN_KEEP_CONTEXT_INDEX};
     const char **labels = xcalloc(MAX(1, g_pr.ncycle), sizeof *labels), **details = xcalloc(MAX(1, g_pr.ncycle), sizeof *details);
     for (size_t i = 0; i < g_pr.ncycle; i++) {
@@ -2451,6 +2454,9 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
                                .options = options,
                                .noptions = ARRAY_LEN(options),
                                .metas = metas,
+                               .ids = ids,
+                               .details = does,
+                               .disabled_why = PLAN_KEEP_DISABLED,
                                .refine_label = "Refine plan",
                                .disabled = disabled,
                                .ndisabled = keep_disabled ? 1 : 0,
