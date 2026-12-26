@@ -68,6 +68,7 @@ static json_t *draft_decor(ui_t *u, const char *text, const tui_editor_atoms_t *
 
 /* #nativeComposerPlaceholder */
 static json_t *placeholder(ui_t *u) {
+    if (ui_btw_focused(u)) return json_str("Ask about this\xe2\x80\xa6");
     if (ui_ask_current(u)) return json_str(NATIVE_ASK_PLACEHOLDER);
     if (u->focus_id) return json_str_own(xasprintf("Message %s", u->focus_id));
     const char *title = ui_session_title(u);
@@ -90,6 +91,17 @@ static void mode_chip(tui_node_t *line, int mode, bool excluded) {
     centered(chip, title);
     if (excluded) tui_node_set_str(msg_icon(chip, "excluded", NULL, "eye-off"), "title", "Not sent to the model");
     msg_icon(chip, "icon", NULL, ICONS[mode]);
+    free(title);
+}
+
+/* the drafts go to a /btw note; a click leads back to the chat */
+static void btw_chip(tui_node_t *line) {
+    char *title = dock_tooltip("Asking the side question \xc2\xb7 back to the chat", dock_key("app.interrupt", "escape"));
+    tui_node_t *chip = msg_node(line, "row", "mode", "omp.composer.mode");
+    centered(chip, title);
+    tui_node_set_str(chip, "tone", "accent");
+    msg_click(chip, "interrupt");
+    msg_icon(chip, "icon", NULL, "question");
     free(title);
 }
 
@@ -211,7 +223,8 @@ static tui_node_t *describe(tui_component_t *c) {
     composer_facts(u, &slots);
 
     char role[32];
-    snprintf(role, sizeof role, "omp.editor%s%s", mode ? "." : "", mode == UI_DRAFT_BTW ? "btw-ask" : mode ? SHELL_KIND[mode] : "");
+    bool btw = !mode && ui_btw_focused(u); /* drafts are the follow-ups of a note */
+    snprintf(role, sizeof role, "omp.editor%s%s", mode || btw ? "." : "", mode == UI_DRAFT_BTW ? "btw-ask" : mode ? SHELL_KIND[mode] : btw ? "btw" : "");
     tui_node_t *col = msg_node(NULL, "col", "composer", role);
     if (running) tui_node_set_str(col, "tone", "pending");
     if (ui_ask_holds_keys(u) || (ui_selector_open(u) && !c->focused && !tui_component_floats(ui_selector_top(u)))) tui_node_set_bool(col, "folded", true);
@@ -225,6 +238,7 @@ static tui_node_t *describe(tui_component_t *c) {
     tui_node_set_str(line, "align", "start");
     tui_node_set_str(line, "gap", "sm");
     if (mode) mode_chip(line, mode, excluded);
+    if (btw) btw_chip(line);
     tui_node_t *field = msg_node(line, "editor", "input", NULL);
     json_t *term = json_obj();
     json_set_str(term, "role", FIELD_ROLE);

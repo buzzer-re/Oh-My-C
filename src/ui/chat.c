@@ -326,12 +326,15 @@ static const tui_component_vt MV_VT = {"message", NULL, NULL, mv_invalidate, mv_
 /* First row of a transcript block (its kept rows from `a` on) that may still change, or -1 when it is settled: a running
  * tool card or an open read group as a whole; a streaming reply from the block being written on. */
 static int mv_unsettled_from(tui_component_t *c, size_t a) {
+    if (ui_btw_is_note(c)) return 0;
     if (c->vt != &MV_VT) return -1;
     msgview_t *v = (msgview_t *)c;
     if (v->kind == MV_TOOL || v->kind == MV_BASH) return !v->done || toolcard_group_open(v) ? 0 : -1;
     if (v->kind != MV_ASSISTANT || (!v->streaming && !v->reveal_timer)) return -1;
     return MAX(0, tui_component_stable(c) - (int)a);
 }
+
+const msgview_t *ui_message_view(const tui_component_t *c) { return c->vt == &MV_VT ? (const msgview_t *)c : NULL; }
 
 static bool mv_compact(tui_component_t *c) { return c->vt == &MV_VT && toolcard_concise((msgview_t *)c); }
 
@@ -1636,5 +1639,6 @@ void ui_chat_rebuild(ui_t *u) {
     /* restorePendingReply (omp 1be7c87ee6): providers hold a reply's first event until its first content, so a request
      * that is waiting or stalled has no message to restore, only its trace */
     ui_request_restore(u);
+    ui_btw_place_notes(u);
     tui_request_full_render(u->tui);
 }
