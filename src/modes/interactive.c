@@ -4767,7 +4767,8 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
             }
         }
     }
-    if (tui_overlay_visible(t) || ui_selector_open(u)) return false;
+    /* in a Tern terminal a click gives the composer its keys back while a dialog waits over it */
+    if (tui_overlay_visible(t) || (ui_selector_open(u) && tui_focus(t) != &u->editor->base)) return false;
     if (ask_wheel(u, k)) return true;
     if (fullscreen_key(u, k)) return true;
     if (k->kind == TUI_KEY_MOUSE) return inline_mouse(u, k);

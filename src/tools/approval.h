@@ -108,6 +108,7 @@ typedef struct approval_prompt {
     char *full;     /* header + details + folder block (owned) */
     char *compact;  /* header + details summary + compact folder block (owned) */
     char *session;  /* "Approve <subject> for this session" (owned) or NULL */
+    char *shell;    /* a bash call's whole command, for a host that draws it as the transcript does (owned) or NULL */
     approval_grant_choice_t grants[2];
     size_t ngrants;
     char *folder_key; /* the folder a directory answer would grant (owned) or NULL */

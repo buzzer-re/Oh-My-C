@@ -164,8 +164,8 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     case TUI_EV_EDIT:
     case TUI_EV_UNDO:
     case TUI_EV_SEND: tui_editor_field_event(u->editor, ev); return true;
-    case TUI_EV_FOCUS: /* a click on the composer while an ask has the keys; a dialog over it keeps them: it could not get them back */
-        if (!tui_overlay_visible(u->tui) && !ui_selector_open(u)) tui_set_focus(u->tui, &u->editor->base);
+    case TUI_EV_FOCUS: /* a click on the composer while an ask or a dialog has the keys; one that is only rows could not get them back */
+        if (!tui_overlay_visible(u->tui) && (!ui_selector_open(u) || ui_selector_top(u)->describe)) tui_set_focus(u->tui, &u->editor->base);
         break;
     case TUI_EV_ACTION:
         if (str_eq(ev->act, "submit")) tui_editor_submit(u->editor);
