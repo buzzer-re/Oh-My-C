@@ -14,7 +14,7 @@
 #include "tui/components.h"
 #include "tui/lang.h"
 #include "tui/markdown.h"
-#include "tui/native/connection.h"
+#include "tui/native/backend.h"
 #include "tui/term/painters.h"
 
 #define CARD_ROWS 12       /* rows of a collapsed content cell */
@@ -349,6 +349,7 @@ static bool read_present(const tc_call_t *c, tc_view_t *v) {
         if (!start) start = first_line(sel);
         if (!start && !display_int(arg, &start)) start = 1;
         tui_node_t *code = tc_numbered_code(text, start, nums, path);
+        if (code && tui_native_rendering()) tui_node_set_bool(code, "wrap", true);
         if (code) tc_text_source(code, text);
         else json_set_str(term, "text", text);
         tc_view_add(v, code);
@@ -361,7 +362,10 @@ static bool read_present(const tc_call_t *c, tc_view_t *v) {
     if (resolved) {
         char *p = tc_shorten_path(resolved);
         json_set_str(term, "resolved", p);
-        strvec_push_own(&notes, xasprintf("resolved %s", p));
+        /* omc's details name the file of every read; the foot tells only what the asked path does not */
+        char *asked = path_abs(path, c->cwd);
+        if (json_get_bool(d, "isDirectory", false) || !str_eq(asked, resolved)) strvec_push_own(&notes, xasprintf("resolved %s", p));
+        free(asked);
         free(p);
     }
     char *warning = json_get_obj(meta, "truncation") ? out_format_warning(meta) : NULL;

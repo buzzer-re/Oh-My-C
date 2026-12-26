@@ -112,6 +112,7 @@ typedef struct {
     /* Shift+L label edit saved; label NULL removes it */
     void (*on_label)(void *ud, const char *entry_id, const char *label);
     void *ud;
+    const char *session_name; /* NULL: none; copied */
 } ui_tree_cb_t;
 /* `entries`: the session's entries (borrowed for the component's lifetime); `filter_mode` one of
  * default / no-tools / user-only / labeled-only / all (treeFilterMode). Callbacks run on the UI thread. */
@@ -121,14 +122,16 @@ tui_component_t *ui_tree_selector_new(const json_t *entries, const char *leaf_id
 /* ---------- rewind.c: Esc-Esc / /branch rewind selector (overlays/rewind-selector.ts) ---------- */
 
 typedef struct {
-    void (*on_select)(void *ud, const char *entry_id); /* rewind to that entry */
+    void (*on_select)(void *ud, const char *entry_id, int part); /* rewind to that entry; part >= 0: app_navigate_tree's keep_part */
     void (*on_cancel)(void *ud);
+    void (*on_turn)(void *ud, const char *act, const char *entry_id); /* `retry` or `fork` a turn, from its menu */
     void *ud;
 } ui_rewind_cb_t;
 /* fullscreen transcript replica of the current branch with a dotted outline on the target; NULL when the
  * branch has no rewind target */
 tui_component_t *ui_rewind_selector_new(ui_t *u, const ui_rewind_cb_t *cb);
 void ui_rewind_start_at(tui_component_t *c, const char *entry_id); /* outlines the turn of that entry */
+void ui_rewind_from_escape(tui_component_t *c); /* a double Escape opened it: one more right after it is not Cancel (in a Tern terminal) */
 
 /* The shared engine of the fullscreen transcript selectors (rewind, /copy): chat/transcript-outline.ts and
  * chat/transcript-browser.ts. Entries are session transcript entries (`message` / `custom_message`). */
@@ -262,6 +265,7 @@ void ui_switch_folder_pick(ui_t *u, const char *path);
 /* interactive.c: the session picker closed; when it was opened by `omc --resume` (no value) and nothing was
  * chosen, the TUI quits like omp's standalone startup picker. True when it handled the close. */
 bool ix_startup_picker_closed(ui_t *u, bool resumed);
+bool ix_startup_picker(void); /* the session picker that opens is that of `omc --resume` */
 void ui_overlay_thinking(ui_t *u);
 void ui_overlay_theme(ui_t *u);
 /* settings.c: the /settings menu (fullscreen, alternate screen) */

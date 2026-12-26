@@ -13,6 +13,7 @@
  * past its prompt without the summary prompt, Rewind opens the selector on it, Fork continues in a new session. omp's Undo (a
  * native toast button) and the `ask` re-answer are not in omc. */
 #include "modes/interactive.h"
+#include "tui/native/backend.h"
 
 #include "config/settings.h"
 
@@ -23,7 +24,7 @@ typedef enum { PICK_TREE, PICK_REWIND } picker_t;
 static struct {
     ui_t *u;
     char *pending_id;   /* a pick waiting for the posted close */
-    bool pending_sum;
+    bool pending_sum, pending_retry;
     char *target;       /* the move's target while the summary prompt / editor is open or the summary runs */
     picker_t from;      /* the picker the move came from: Esc in the summary prompt, or an aborted summary, reopens it */
     bool summarize;     /* Shift+Enter in /tree: summarize without asking */
@@ -34,12 +35,15 @@ static struct {
     app_nav_result_t res;
     char *err;
     tui_component_t *rewind;
+    int part;           /* the last content part of a reply the move keeps, -1: all of the entry */
+    char *start_at;     /* what the page was left on: it opens there again in a Tern terminal */
     char *rewind_after; /* a pick made while a turn ran: the move follows once it settled */
     bool withdraw;      /* the move withdraws an unanswered turn (Esc): no summary prompt, the draft merged */
     enum { TURN_NONE, TURN_EDIT, TURN_RETRY } turn; /* the move of a turn's action: no summary prompt; RETRY sends again */
-} g;
+} g = {.part = -1};
 
 static void navigate(ui_t *u, bool summarize, const char *custom);
+static void rewind_open(ui_t *u, const char *start_at);
 static void summary_prompt(ui_t *u);
 
 static bool user_request(const json_t *e) {
@@ -67,8 +71,11 @@ static void rewind_close(ui_t *u) {
 static void picker_done(ui_t *u) { rewind_close(u); }
 
 static void reopen(ui_t *u) {
+    char *at = g.start_at;
+    g.start_at = NULL;
     if (g.from == PICK_TREE) tc_tree_open(u);
-    else tc_rewind_open(u);
+    else rewind_open(u, tui_native_rendering() ? at : NULL);
+    free(at);
 }
 
 /* ---------- the move (#rewindTo) ---------- */
@@ -126,7 +133,7 @@ static void nav_done(void *p) {
 
 static void *nav_main(void *p) {
     ui_t *u = p;
-    g.rc = app_navigate_tree(u->app, g.target, g.summarize, g.custom, &g.res, &g.err);
+    g.rc = app_navigate_tree(u->app, g.target, g.part, g.summarize, g.custom, &g.res, &g.err);
     tui_post(u->tui, nav_done, u);
     return NULL;
 }
@@ -135,7 +142,7 @@ static void navigate(ui_t *u, bool summarize, const char *custom) {
     if (!summarize) {
         app_nav_result_t res;
         char *err = NULL;
-        int rc = app_navigate_tree(u->app, g.target, false, NULL, &res, &err);
+        int rc = app_navigate_tree(u->app, g.target, g.part, false, NULL, &res, &err);
         free(g.target);
         g.target = NULL;
         finish_nav(u, rc, &res, err);
@@ -199,7 +206,7 @@ static void rewind_go(ui_t *u, char *id) {
     const json_t *m = json_get(e, "message");
     bool ask = str_eq(json_get_str(e, "type"), "message") && str_eq(json_get_str(m, "role"), "toolResult") &&
                str_eq(json_get_str(m, "toolName"), "ask");
-    if (str_eq(id, s->leaf_id) && !user && !ask) {
+    if (str_eq(id, s->leaf_id) && !user && !ask && g.part < 0) {
         picker_done(u);
         add_notice(u, "info", "Already at this point");
         free(id);
@@ -216,8 +223,11 @@ static void rewind_go(ui_t *u, char *id) {
 /* a pick from either picker: running work stops first, the move follows once the turn settled */
 static void rewind_to(ui_t *u, char *id, picker_t from, bool summarize) {
     if (from == PICK_TREE || summarize) g.turn = TURN_NONE;
+    if (from == PICK_TREE || g.turn) g.part = -1;
     g.from = from;
     g.summarize = summarize;
+    free(g.start_at);
+    g.start_at = from == PICK_REWIND ? xstrdup(id) : NULL;
     if (u->worker_running) {
         free(g.rewind_after);
         g.rewind_after = id;
@@ -236,6 +246,7 @@ void tc_withdraw_turn(ui_t *u) {
     json_free(branch);
     /* the prompt has not reached the branch yet: the unstarted turn still stops */
     g.withdraw = prompt != NULL;
+    g.part = -1;
     g.from = PICK_REWIND;
     g.summarize = false;
     free(g.rewind_after);
@@ -305,7 +316,7 @@ void tc_tree_open(ui_t *u) {
         add_notice(u, "warning", "Cannot switch branches while the agent is running.");
         return;
     }
-    ui_tree_cb_t cb = {tree_select, tree_cancel, tree_label, u};
+    ui_tree_cb_t cb = {tree_select, tree_cancel, tree_label, u, ui_session_title(u)};
     int rows = tui_term(u->tui)->rows;
     tui_component_t *c = ui_tree_selector_new(s->entries, s->leaf_id, rows, settings_str("treeFilterMode", "branches"), &cb);
     ui_show_selector(u, c, c);
@@ -321,10 +332,11 @@ static void rewind_picked(void *p) {
     if (id) rewind_to(u, id, PICK_REWIND, false);
 }
 
-static void rewind_select(void *ud, const char *entry_id) {
+static void rewind_select(void *ud, const char *entry_id, int part) {
     ui_t *u = ud;
     if (g.pending_id) return;
     g.pending_id = xstrdup(entry_id);
+    g.part = part;
     tui_post(u->tui, rewind_picked, u);
 }
 
@@ -335,13 +347,42 @@ static void rewind_cancel(void *ud) {
     tui_post(u->tui, rewind_cancel_posted, u);
 }
 
+/* a turn's Retry or Fork from the page: it closes, then the turn's prompt is sent again, or a new session continues from the turn */
+static void rewind_turn_posted(void *p) {
+    ui_t *u = p;
+    char *id = g.pending_id;
+    bool retry = g.pending_retry;
+    g.pending_id = NULL;
+    rewind_close(u);
+    if (id && retry && ix_composer_has_draft(u)) {
+        add_notice(u, "hint", "Send or clear the draft to retry this turn");
+    } else if (id && retry) {
+        json_t *path = session_path_to(u->app->session, id);
+        char *prompt = NULL;
+        for (size_t i = json_len(path); i-- > 0 && !prompt;)
+            if (user_request(json_at(path, i))) prompt = xstrdup(json_get_str(json_at(path, i), "id"));
+        json_free(path);
+        g.turn = TURN_RETRY;
+        if (prompt) rewind_to(u, prompt, PICK_REWIND, false);
+    } else if (id) ix_fork_at(u, id);
+    free(id);
+}
+
+static void rewind_turn_act(void *ud, const char *act, const char *entry_id) {
+    ui_t *u = ud;
+    if (g.pending_id) return;
+    g.pending_id = xstrdup(entry_id);
+    g.pending_retry = !strcmp(act, "retry");
+    tui_post(u->tui, rewind_turn_posted, u);
+}
+
 static void rewind_open(ui_t *u, const char *start_at) {
     if (g.rewind || g.rewind_after) return;
     if (g.running) {
         add_notice(u, "warning", "Cannot switch branches while the agent is running.");
         return;
     }
-    ui_rewind_cb_t cb = {rewind_select, rewind_cancel, u};
+    ui_rewind_cb_t cb = {rewind_select, rewind_cancel, rewind_turn_act, u};
     tui_component_t *c = ui_rewind_selector_new(u, &cb);
     if (!c) {
         add_notice(u, "info", "No messages to branch from");
@@ -357,6 +398,9 @@ static void rewind_open(ui_t *u, const char *start_at) {
 }
 
 void tc_rewind_open(ui_t *u) { rewind_open(u, NULL); }
+void tc_rewind_from_escape(void) {
+    if (g.rewind) ui_rewind_from_escape(g.rewind);
+}
 
 /* ---------- a turn's actions (runTurnAction) ---------- */
 
@@ -409,8 +453,8 @@ bool tc_escape(ui_t *u) {
 
 void tc_shutdown(ui_t *u) {
     if (g.rewind) rewind_close(u);
-    free(g.rewind_after);
-    g.rewind_after = NULL;
+    free(g.rewind_after), free(g.start_at);
+    g.rewind_after = g.start_at = NULL;
     if (!g.running) return;
     app_abort_branch_summary(u->app);
     pthread_join(g.th, NULL);
@@ -422,4 +466,5 @@ void tc_shutdown(ui_t *u) {
     free(g.target);
     free(g.custom);
     memset(&g, 0, sizeof g);
+    g.part = -1;
 }

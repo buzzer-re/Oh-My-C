@@ -11,10 +11,10 @@
  * each alternate branch's latest path beside it). `f` filters the current path by words (Esc leaves the
  * filter, keeping the selection), `a` loads turns older than the 600-entry replay window, the expand key
  * toggles tool output, Enter rewinds, Esc cancels. PgUp/PgDn/Home/End/Shift+arrows and the wheel scroll
- * without moving the selection. */
-#include "ui/convtree.h"
-#include "ui/overlays.h"
-#include "ui/ui.h"
+ * without moving the selection. A Tern terminal shows it as a page of the session's own blocks (overlays/rewind_selector.c). */
+#include "ui/rewind.h"
+
+#include "tui/native/backend.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -24,6 +24,7 @@
 #define STRIP_GAP 2
 #define SLIDE_MS 160
 #define FAST_SCROLL 5
+#define ESCAPE_GESTURE_MS 500
 
 typedef ui_tx_target_t target_t;
 typedef ui_tx_targets_t targets_t;
@@ -31,44 +32,8 @@ typedef ui_tx_rows_t rows_t;
 typedef ui_tx_composed_t composed_t;
 typedef VEC(size_t) idxv_t;
 
-typedef struct {
-    char *root_id, *label;
-    tui_container_t *c;
-    targets_t targets;
-} column_t;
-
-typedef struct {
-    char *turn_id;
-    VEC(column_t *) cols;
-} strip_t;
-
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    ui_rewind_cb_t cb;
-    json_t *entries; /* the whole branch's transcript entries */
-    bool truncated;
-    tui_container_t *main;
-    targets_t targets;
-    size_t selected;
-    bool *visible; /* per main target, from the last frame (NULL = all) */
-    bool *sib_visible;
-    size_t nsib_visible;
-    bool expanded;
-    VEC(strip_t) strips;
-    size_t active, sib_sel;
-    double slide_from, slide_to;
-    int64_t slide_start;
-    bool sliding;
-    int timer;
-    bool filtering;
-    ui_input_t filter;
-    rows_t main_rows; /* main rows of the last frame (filter haystack) */
-    ui_tx_view_t view;
-    hmap_t leaves_under; /* entry id -> branch ends under it (sessionLeafCounts), built on first use */
-    bool leaves_counted;
-    bool done;
-} rewind_t;
+typedef rw_column_t column_t;
+typedef rw_strip_t strip_t;
 
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 
@@ -125,7 +90,7 @@ static char *text_of(const json_t *content, const char *sep) {
 }
 
 /* isUserTurnEntry: a user message with prompt text, or a user-initiated custom message */
-static bool is_user_turn(const json_t *e) {
+bool rewind_is_user_turn(const json_t *e) {
     if (str_eq(json_get_str(e, "type"), "message") && str_eq(json_get_str(json_get(e, "message"), "role"), "user")) {
         char *t = text_of(json_get(json_get(e, "message"), "content"), "");
         bool any = false;
@@ -137,7 +102,7 @@ static bool is_user_turn(const json_t *e) {
 }
 
 /* userTurnLabel: the prompt text on one line */
-static char *user_turn_label(const json_t *e) {
+char *rewind_turn_label(const json_t *e) {
     const json_t *m = str_eq(json_get_str(e, "type"), "message") ? json_get(e, "message") : e;
     char *t = text_of(json_get(m, "content"), " ");
     sb_t b = SB_INIT;
@@ -171,7 +136,7 @@ void ui_tx_replay(ui_t *u, tui_container_t *c, const json_t *entries, ui_tx_targ
             vec_push(&prev->ents, i);
             if (after > prev->end) prev->end = after;
         } else if (before < after) {
-            target_t t = {xstrdup(json_get_str(e, "id")), xstrdup(json_get_str(e, "id")), is_user_turn(e), before, after, {0}};
+            target_t t = {xstrdup(json_get_str(e, "id")), xstrdup(json_get_str(e, "id")), rewind_is_user_turn(e), before, after, {0}};
             vec_push(&t.ents, i);
             vec_push(out, t);
         }
@@ -207,6 +172,8 @@ json_t *ui_tx_recent_entries(const json_t *entries) {
 
 static void load_main(rewind_t *r, const json_t *entries) {
     if (r->main) tui_component_destroy(&r->main->base);
+    json_free(r->tail);
+    r->tail = NULL;
     targets_free(&r->targets);
     memset(&r->targets, 0, sizeof r->targets);
     r->main = tui_container_new();
@@ -271,7 +238,7 @@ static json_t *sibling_paths(rewind_t *r, const char *entry_id, strvec_t *roots)
 }
 
 /* a fork column's head label, counting the branches that end under its turn when there are several (omp ba90fc9fbe) */
-static char *counted(rewind_t *r, const char *label, const char *root_id) {
+char *rewind_counted(rewind_t *r, const char *label, const char *root_id) {
     session_t *s = r->u->app->session;
     if (!r->leaves_counted && s) {
         hmap_init(&r->leaves_under);
@@ -297,12 +264,12 @@ static strip_t *strip_columns(rewind_t *r) {
         c->c = tui_container_new();
         ui_tx_replay(r->u, c->c, p, &c->targets);
         const json_t *e;
-        json_arr_foreach(p, k, e) if (!c->label && is_user_turn(e)) {
-            char *l = user_turn_label(e);
+        json_arr_foreach(p, k, e) if (!c->label && rewind_is_user_turn(e)) {
+            char *l = rewind_turn_label(e);
             if (*l) c->label = l;
             else free(l);
         }
-        char *l = counted(r, c->label ? c->label : c->root_id, c->root_id);
+        char *l = rewind_counted(r, c->label ? c->label : c->root_id, c->root_id);
         free(c->label);
         c->label = l;
         vec_push(&st.cols, c);
@@ -522,7 +489,7 @@ static void column_header(rewind_t *r, size_t index, size_t count, const char *l
 static bool word_char(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80; }
 
 /* every query word in `hay` (lowercase): Latin/digit words as whole words, others as substrings */
-static bool word_in(const char *hay, const char *word) {
+bool rewind_word_in(const char *hay, const char *word) {
     bool latin = true;
     for (const unsigned char *p = (const unsigned char *)word; *p; p++)
         if (!(isalnum(*p) || *p == '_')) latin = false;
@@ -558,7 +525,7 @@ static void filter_matches(rewind_t *r, idxv_t *out) {
                     free(p);
                 }
                 for (size_t x = 0; x < t.len; x++) t.s[x] = (char)tolower((unsigned char)t.s[x]);
-                any = word_in(sb_cstr(&t), words.v[k]);
+                any = rewind_word_in(sb_cstr(&t), words.v[k]);
                 sb_free(&t);
             }
             all = any;
@@ -730,8 +697,30 @@ static int term_rows(rewind_t *r) {
     return rows > 0 ? rows : 40;
 }
 
+static bool select_entry(rewind_t *r, const char *id) {
+    for (size_t i = r->targets.n; i > 0; i--) {
+        const target_t *t = &r->targets.v[i - 1];
+        if (!str_eq(t->entry_id, id) && !str_eq(t->turn_id, id)) continue;
+        r->selected = i - 1;
+        return true;
+    }
+    return false;
+}
+
+/* the turns replayed for a text terminal; a Tern terminal's page has lanes of its own */
+static void drawn_as_cells(rewind_t *r) {
+    json_t *tail = json_ref(r->tail);
+    load_main(r, tail);
+    json_free(tail);
+    r->selected = r->targets.n ? r->targets.n - 1 : 0;
+    if (!r->start_at || select_entry(r, r->start_at) || !r->truncated) return;
+    load_full(r);
+    if (!select_entry(r, r->start_at)) r->selected = r->targets.n - 1;
+}
+
 static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
     rewind_t *r = (rewind_t *)c;
+    if (!r->main) drawn_as_cells(r);
     int content_w = MAX(1, width - 1);
     int child_w = MAX(10, content_w - 4);
     rows_free(&r->main_rows);
@@ -839,7 +828,7 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
                     vec_push(&sts, t);
                 }
                 strvec_t hdr = {0};
-                char *cur = counted(r, "current", r->targets.v[r->selected].turn_id);
+                char *cur = rewind_counted(r, "current", r->targets.v[r->selected].turn_id);
                 column_header(r, 0, count, cur, col_w, &hdr);
                 free(cur);
                 composed_t c0;
@@ -941,13 +930,19 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
 
 /* ---------- input ---------- */
 
-static void finish_select(rewind_t *r, const char *entry_id) {
+void rewind_finish(rewind_t *r, const char *entry_id, int part) {
     if (r->done || !entry_id) return;
     r->done = true;
-    if (r->cb.on_select) r->cb.on_select(r->cb.ud, entry_id);
+    if (r->cb.on_select) r->cb.on_select(r->cb.ud, entry_id, part);
 }
 
-static void finish_cancel(rewind_t *r) {
+void rewind_turn(rewind_t *r, const char *act, const char *entry_id) {
+    if (r->done) return;
+    r->done = true;
+    if (r->cb.on_turn) r->cb.on_turn(r->cb.ud, act, entry_id);
+}
+
+void rewind_cancel(rewind_t *r) {
     if (r->done) return;
     r->done = true;
     if (r->cb.on_cancel) r->cb.on_cancel(r->cb.ud);
@@ -965,7 +960,7 @@ static void filter_key(rewind_t *r, const tui_key_t *k) {
         bool has = false;
         for (size_t i = 0; i < m.n; i++) has |= m.v[i] == r->selected;
         vec_free(&m);
-        if (has) finish_select(r, r->targets.v[r->selected].entry_id);
+        if (has) rewind_finish(r, r->targets.v[r->selected].entry_id, -1);
     } else if (tui_kb(k, "app.tools.expand")) r->expanded = !r->expanded;
     else if (tui_kb(k, "tui.select.up")) step_filtered(r, -1, false);
     else if (tui_key_matches(k, "left")) step_filtered(r, -1, true);
@@ -984,10 +979,11 @@ static void filter_key(rewind_t *r, const tui_key_t *k) {
 static bool rewind_key(tui_component_t *c, const tui_key_t *k) {
     rewind_t *r = (rewind_t *)c;
     if (r->done) return true;
+    if (tui_native_rendering()) return rewind_page_key(r, k);
     if (k->kind == TUI_KEY_MOUSE) mouse(r, k);
     else if (r->filtering) filter_key(r, k);
     else if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "escape")) {
-        finish_cancel(r);
+        rewind_cancel(r);
         return true;
     } else if (str_eq(tui_key_text(k), "f")) {
         ui_input_free(&r->filter);
@@ -1015,7 +1011,7 @@ static bool rewind_key(tui_component_t *c, const tui_key_t *k) {
             column_t *col = s && r->active - 1 < s->cols.n ? s->cols.v[r->active - 1] : NULL;
             t = col && r->sib_sel < col->targets.n ? &col->targets.v[r->sib_sel] : NULL;
         } else if (r->targets.n) t = &r->targets.v[r->selected];
-        if (t) finish_select(r, t->entry_id);
+        if (t) rewind_finish(r, t->entry_id, -1);
         return true;
     } else scroll_key(r, k);
     tui_component_request_render(c);
@@ -1036,6 +1032,9 @@ static void rewind_destroy(tui_component_t *c) {
     ui_input_free(&r->filter);
     if (r->leaves_counted) hmap_free(&r->leaves_under, NULL);
     json_free(r->entries);
+    json_free(r->tail);
+    free(r->start_at);
+    rewind_page_free(r);
     free(r);
 }
 
@@ -1077,35 +1076,34 @@ tui_component_t *ui_rewind_selector_new(ui_t *u, const ui_rewind_cb_t *cb) {
         const json_t *x = json_at(entries, i - 1);
         const char *role = json_get_str(json_get(x, "message"), "role");
         if (!str_eq(json_get_str(x, "type"), "message") || !(str_eq(role, "user") || str_eq(role, "assistant"))) continue;
+        point = true;
+        if (tui_native_rendering()) break; /* the page shows what is there: blocks of commands are turns, too */
         json_free(tail);
         tail = json_arr();
         for (size_t k = i - 1; k < json_len(entries); k++) json_push(tail, json_clone(json_at(entries, k)));
-        point = true;
     }
     r->truncated = json_len(tail) < json_len(entries);
-    load_main(r, tail);
-    json_free(tail);
-    if (!r->targets.n) {
-        rewind_destroy(&r->base);
-        return NULL;
+    r->tail = tail;
+    r->base.describe = rewind_describe;
+    r->base.version = rewind_version;
+    r->base.focus_node = rewind_focus;
+    if (tui_native_rendering()) {
+        if (point) return &r->base;
+    } else {
+        drawn_as_cells(r);
+        if (r->targets.n) return &r->base;
     }
-    r->selected = r->targets.n - 1;
-    return &r->base;
-}
-
-static bool select_entry(rewind_t *r, const char *id) {
-    for (size_t i = r->targets.n; i > 0; i--) {
-        const target_t *t = &r->targets.v[i - 1];
-        if (!str_eq(t->entry_id, id) && !str_eq(t->turn_id, id)) continue;
-        r->selected = i - 1;
-        return true;
-    }
-    return false;
+    rewind_destroy(&r->base);
+    return NULL;
 }
 
 void ui_rewind_start_at(tui_component_t *c, const char *entry_id) {
     rewind_t *r = (rewind_t *)c;
-    if (select_entry(r, entry_id) || !r->truncated) return;
+    free(r->start_at);
+    r->start_at = xstrdup(entry_id);
+    if (!r->main || select_entry(r, entry_id) || !r->truncated) return;
     load_full(r);
     if (!select_entry(r, entry_id)) r->selected = r->targets.n - 1;
 }
+
+void ui_rewind_from_escape(tui_component_t *c) { ((rewind_t *)c)->escape_until = mono_ms() + ESCAPE_GESTURE_MS; }

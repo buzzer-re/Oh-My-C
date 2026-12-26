@@ -79,6 +79,8 @@ typedef struct {
     uint64_t seq;       /* names the description: another number after each (tui_component_t.version) */
     int8_t fold;        /* a Tern terminal folded (-1) or opened (1) the block itself (cardExpansion), 0: as the transcript */
     bool fold_under;    /* the transcript's expand state that fold was made under */
+    const bool *expand; /* that state, NULL: the session's (ui_t.expand_tools). It stands there while the block is described. */
+    bool copy_only;     /* of another session than the view's: its turns cannot be edited, retried, rewound or forked from here */
     bool dirty;
 } msgview_t;
 
@@ -389,6 +391,12 @@ void ui_apply_screen_mode(ui_t *u); /* tui.screen + fullscreen options (modes/in
 /* replay transcript entries (message / custom_message, one path) into `dest`, a container apart from the
  * live transcript (rewind selector replica); ends[i] receives dest's child count after entries[i] */
 void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends);
+/* the same as the Agent Hub's viewer shows an agent's file: compactions too, a card for each call, one without a result pending */
+void ui_chat_replay_file(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends);
+/* the folds a Tern terminal's user gave a block: kept by the block that takes its place in a new replay, dropped when what they were
+ * made under changes (a replica's own Ctrl+O) */
+void mv_keep_folds(msgview_t *to, const msgview_t *from);
+void mv_drop_folds(msgview_t *v);
 /* the main session's title (NULL: none), safe while its worker renames it; borrowed for the process lifetime */
 const char *ui_session_title(ui_t *u);
 /* toolcards.c: the open read group (omp #lastReadGroup); returns the previous one */
@@ -426,6 +434,7 @@ void toolcard_replay(ui_t *u, const json_t *msg);
 void toolcard_frame(ui_t *u, const char *id, json_t *details);
 /* history rebuild in progress: persisted background results render settled, not live */
 void toolcard_set_replaying(bool on);
+void toolcard_set_single(bool on); /* calls that start get a card of their own, which waits for the result without a clock */
 void toolcard_frames_reset(void); /* a session switch drops the cached background-job frames */
 /* #priorTurnToolComponents: the cards of the run that just ended, by call id. A tool replay (F5 on a failed batch)
  * re-executes those ids in the next run: its start drops the stale card so the fresh one takes its place. */
@@ -462,6 +471,7 @@ void ui_statusline_vcs_mark(void);
 void ui_statusline_vcs_settle(ui_t *u);
 void ui_statusline_refresh_vcs(ui_t *u);
 void ui_picker_age(int64_t at_ms, char *buf, size_t n); /* pickerAge: now, 5m, 3h, 2d, 1w, 4mo, 2y */
+char *ui_picker_date(int64_t at_ms); /* pickerDate: `28 Sep 2026, 18:02`, local (owned) */
 bool ui_terminal_is_mac(void);                 /* the terminal runs on a Mac (also over ssh / from a VM) */
 char *ui_key_hint_terminal(const char *key); /* a terminal-side chord (Cmd+click): Mac labels in a Mac terminal */
 char *ui_key_hint_ascii(const char *key);   /* the same in the ascii preset: "Shift+Tab" (setup's keyLabel) */

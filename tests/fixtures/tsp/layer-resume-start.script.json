@@ -1,0 +1,11 @@
+[
+ {"wait": {"node": {"k": "picker"}, "text": "4 branches", "idle": 1.5}, "timeout": 60},
+ {"snapshot": "opened"},
+ {"keys": "stars"}, {"wait": {"idle": 1.0}},
+ {"snapshot": "filtered"},
+ {"key": "f2"}, {"wait": {"node": {"k": "input"}, "idle": 0.6}},
+ {"snapshot": "rename"},
+ {"key": "escape"}, {"wait": {"node": {"k": "picker"}, "idle": 0.6}},
+ {"event": {"ev": "action", "act": "close"}, "node": {"k": "picker"}},
+ {"wait": {"exit": true}, "timeout": 20}
+]

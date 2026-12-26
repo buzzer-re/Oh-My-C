@@ -1,0 +1,44 @@
+== opened
+  page title=omp role=omp.session
+  main
+    picker omp.picker.sessions {"actions":[{"id":"resume","keys":["enter"],"label":"Resume","primary":true},{"id":"delete","keys":["backspace"],"label":"Delete"},{"id":"rename","keys":["f2"],"label":"Rename"},{"id":"pin","keys":["alt","shift","k"],"label":"Unpin"},{"id":"scope","keys":["tab"],"label":"All projects"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"time","id":"when","priority":80},{"format":"dim","id":"size"},{"format":"dim","id":"model"}],"cursor":0,"density":"snug","empty":"No sessions in this folder yet","icon":"history","items":[{"badges":[{"text":"Pinned"}],"facts":{"model":"mock/mock-1","size":"1.6KB","when":"1w"},"id":"<dir>/agent/sessions/<session 10>","label":"Reading list","title":"<dir> · <date>, <time> · 1.6KB"},{"facts":{"model":"mock/mock-1","size":"1.4KB","when":"<duration>"},"id":"<dir>/agent/sessions/<session 5>","label":"Plan the release with a second line","title":"<dir> · <date>, <time> · 1.4KB"},{"badges":[{"text":"Error","tone":"error"}],"facts":{"model":"mock/mock-1","size":"1.5KB","when":"<duration>"},"id":"<dir>/agent/sessions/<session 6>","label":"Broken build","title":"<dir> · <date>, <time> · 1.5KB"},{"badges":[{"text":"Aborted","tone":"muted"}],"facts":{"model":"mock/mock-1","size":"1.4KB","when":"<duration>"},"id":"<dir>/agent/sessions/<session 7>","label":"Cut short","title":"<dir> · <date>, <time> · 1.4KB"},{"badges":[{"text":"Interrupted","tone":"warning"}],"facts":{"model":"mock/mock-1","size":"1.4KB","when":"<duration>"},"id":"<dir>/agent/sessions/<session 8>","label":"Stars","title":"<dir> · <date>, <time> · 1.4KB"},{"badges":[{"text":"/btw","title":"Forked from “Plan the release with a second line”"}],"facts":{"model":"mock/mock-1","size":"2.2KB","when":"<duration>"},"id":"<dir>/agent/sessions/<session 9>","label":"Release aside","title":"<dir> · <date>, <time> · 2.2KB"},{"detail":[{"t":"4 branches · latest 2d ago"}],"facts":{"model":"mock/mock-1","size":"3.6KB","when":"2d"},"id":"<dir>/agent/sessions/<session 4>","label":"Parser work","open":false,"title":"<dir> · <date>, <time> · 3.6KB"}],"layout":"cards","noun":"sessions","order":["<dir>/agent/sessions/<session 10>","<dir>/agent/sessions/<session 5>","<dir>/agent/sessions/<session 6>","<dir>/agent/sessions/<session 7>","<dir>/agent/sessions/<session 8>","<dir>/agent/sessions/<session 9>","<dir>/agent/sessions/<session 4>"],"placeholder":"Search sessions in work…","preview":"none","query":"","selected":"<dir>/agent/sessions/<session 10>","size":"screen","state":"ready","total":10,"window":{"at":0,"size":7}}
+  dock
+  layer
+== filtered
+  page title=omp role=omp.session
+  main
+    picker omp.picker.sessions {"actions":[{"id":"resume","keys":["enter"],"label":"Resume","primary":true},{"id":"delete","keys":["backspace"],"label":"Delete"},{"id":"rename","keys":["f2"],"label":"Rename"},{"id":"pin","keys":["alt","k"],"label":"Pin"},{"id":"scope","keys":["tab"],"label":"All projects"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"time","id":"when","priority":80},{"format":"dim","id":"size"},{"format":"dim","id":"model"}],"cursor":5,"density":"snug","empty":"No sessions in this folder yet","hits":{"<dir>/agent/sessions/<session 8>":[[0,5]]},"icon":"history","items":[{"badges":[{"text":"Interrupted","tone":"warning"}],"detail":[{"t":"Count the "},{"s":"accent strong","t":"stars"}],"facts":{"model":"mock/mock-1","size":"1.4KB","when":"<duration>"},"id":"<dir>/agent/sessions/<session 8>","label":"Stars","title":"<dir> · <date>, <time> · 1.4KB"}],"layout":"cards","noun":"sessions","order":["<dir>/agent/sessions/<session 8>"],"placeholder":"Search sessions in work…","preview":"none","query":"stars","selected":"<dir>/agent/sessions/<session 8>","size":"screen","state":"ready","total":10,"window":{"at":0,"size":1}}
+  dock
+  layer
+== rename
+  page title=omp role=omp.session
+  main
+    card omp.overlay.sessions {"head":"Resume Session"}
+      tabs {"active":"folder","items":[{"id":"folder","label":"Current folder"},{"id":"all","label":"All projects"}]}
+      card omp.overlay {"head":"Rename Session"}
+        col omp.form.field {"gap":"sm"}
+          text {"spans":[{"s":"strong","t":"Rename session"}]}
+          input {"cursor":5,"prompt":"> ","sendable":false,"text":"Stars"}
+          text {"hidden":true,"text":""}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["backspace"]}
+          kbd {"keys":["delete"]}
+          text {"spans":[{"s":"muted","t":"delete"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["f2"]}
+          text {"spans":[{"s":"muted","t":"rename"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["alt","k"]}
+          text {"spans":[{"s":"muted","t":"pin"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"select"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["tab"]}
+          text {"spans":[{"s":"muted","t":"all projects"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["escape"]}
+          text {"spans":[{"s":"muted","t":"cancel"}]}
+  dock
+  layer

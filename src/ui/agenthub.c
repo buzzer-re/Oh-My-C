@@ -7,8 +7,9 @@
  *   - the transcript viewer (Enter on an activity row): an agent's transcript with a message box that prompts it
  *   - session focus (Enter on a roster row): the main view shows the subagent's live session until Esc / ←←
  *
- * The registry (coding/agents.c) is process-global; its change listener posts one coalesced refresh to the UI loop. */
-#include "ui/ui.h"
+ * The registry (coding/agents.c) is process-global; its change listener posts one coalesced refresh to the UI loop. In a Tern
+ * terminal the hub and the viewer are the nodes of overlays/agent_hub.c and overlays/agent_transcript_viewer.c. */
+#include "ui/agenthub.h"
 #include "ui/tools/tc.h"
 
 #include "coding/agents.h"
@@ -18,7 +19,12 @@
 #include "config/usage.h"
 #include "tui/keys.h"
 
+#include "tui/fuzzy.h"
+#include "ui/overlays/common.h"
+
 #include <time.h>
+
+#define HUB_REFRESH_MS 100 /* a Tern terminal's hub: registry changes that come together are read once */
 
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 static const char *sym(const char *k) { return tui_sym(k); }
@@ -59,7 +65,7 @@ static char *age_of(int64_t last_ms) {
     return fmt_age(MAX(1, s));
 }
 
-static char *clock_hms(int64_t ms) {
+char *aghub_clock(int64_t ms) {
     time_t t = (time_t)(ms / 1000);
     struct tm tm;
     localtime_r(&t, &tm);
@@ -67,7 +73,7 @@ static char *clock_hms(int64_t ms) {
 }
 
 /* formatLocalDateTimeWithOffset */
-static char *local_datetime(int64_t ms) {
+char *aghub_datetime(int64_t ms) {
     time_t t = (time_t)(ms / 1000);
     struct tm tm;
     localtime_r(&t, &tm);
@@ -83,7 +89,7 @@ static char *local_datetime(int64_t ms) {
 }
 
 /* sanitizeDisplaySingleLine: control bytes dropped, line breaks collapsed to one space */
-static char *one_line(const char *s) {
+char *aghub_line(const char *s) {
     char *plain = tui_strip_ansi(s ? s : "");
     sb_t b = SB_INIT;
     for (const char *p = plain; *p; p++) {
@@ -149,15 +155,8 @@ static const char *status_symbol(const char *st) {
 
 static char *status_glyph(const char *st) { return S(status_tone(st), status_symbol(st)); }
 
-typedef struct {
-    double cost;
-    int64_t duration, requests, tools, tokens;
-    int64_t ctx_tokens, ctx_window; /* 0 = unknown */
-    bool active;                    /* durationKind active */
-} metrics_t;
-
 /* hubRowMetrics: observer progress (exact executor usage), else the live session's assistant messages */
-static bool row_metrics(const json_t *ref, metrics_t *m) {
+bool aghub_metrics(const json_t *ref, aghub_metrics_t *m) {
     memset(m, 0, sizeof *m);
     const json_t *p = json_get_obj(ref, "progress");
     if (!p) return false;
@@ -172,15 +171,15 @@ static bool row_metrics(const json_t *ref, metrics_t *m) {
     return true;
 }
 
-static char *metric_duration(const metrics_t *m) {
+char *aghub_duration(const aghub_metrics_t *m) {
     if (m->duration <= 0) return NULL;
     char *d = fmt_duration(m->duration), *r = xasprintf("%s %s", d, m->active ? "active" : "duration");
     free(d);
     return r;
 }
 
-static char *metrics_text(const metrics_t *m) {
-    char *c = usage_fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
+char *aghub_metrics_text(const aghub_metrics_t *m) {
+    char *c = usage_fmt_cost(m->cost), *d = aghub_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
          *tk = fmt_number((double)m->tokens, -1);
     const char *dot = sym("sep.dot");
     char *r = xasprintf("%s%s%s%s%s req%s%s tools%s%s tok", c, dot, d ? d : "time —", dot, rq, dot, tl, dot, tk);
@@ -189,8 +188,8 @@ static char *metrics_text(const metrics_t *m) {
 }
 
 /* formatMetricColumns: fixed cells 8L 13R 8R 9R 8R 8R, one space apart */
-static char *metric_columns(const metrics_t *m, const char *age) {
-    char *c = usage_fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
+static char *metric_columns(const aghub_metrics_t *m, const char *age) {
+    char *c = usage_fmt_cost(m->cost), *d = aghub_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
          *tk = fmt_number((double)m->tokens, -1);
     char *cells[6];
     cells[0] = xstrdup(c);
@@ -237,31 +236,41 @@ static char *context_gauge(int64_t tokens, int64_t window) {
     return sb_detach(&b);
 }
 
-/* modelBadge: the model that produced the row's work (`provider/` dropped) + the thinking level when shown */
-static char *model_badge(const json_t *ref) {
-    const char *resolved = json_get_str(json_get_obj(ref, "progress"), "resolvedModel");
+char *aghub_model(const json_t *ref, const char **level, tui_tc_t *color) {
+    const char *resolved = json_get_str(json_get_obj(ref, "progress"), "resolvedModel"), *lv = json_get_str(ref, "thinking");
+    ai_effort_t e;
+    *level = NULL;
     if (!resolved) resolved = json_get_str(ref, "model");
     if (!resolved) return NULL;
+    if (lv && json_get_bool(ref, "reasoning", false) && effort_parse(lv, &e) == 0 && e != EFFORT_OFF) {
+        *level = lv;
+        *color = (tui_tc_t)(TUI_TC_THINKING_OFF + (int)e);
+    }
     const char *slash = strchr(resolved, '/');
-    char *label = one_line(slash ? slash + 1 : resolved);
+    return aghub_line(slash ? slash + 1 : resolved);
+}
+
+/* modelBadge: the model + the thinking level when shown */
+static char *model_badge(const json_t *ref) {
+    const char *lv;
+    tui_tc_t color;
+    char *label = aghub_model(ref, &lv, &color);
+    if (!label) return NULL;
     sb_t b = SB_INIT;
     put(&b, S(TUI_TC_MUTED, label));
     free(label);
-    const char *lv = json_get_str(ref, "thinking");
-    ai_effort_t e;
-    if (lv && json_get_bool(ref, "reasoning", false) && effort_parse(lv, &e) == 0 && e != EFFORT_OFF) {
+    if (lv) {
         char key[40];
         snprintf(key, sizeof key, "thinking.%s", lv);
-        const char *disp = *sym(key) ? sym(key) : lv;
         sb_putc(&b, ' ');
-        put(&b, S((tui_tc_t)(TUI_TC_THINKING_OFF + (int)e), disp));
+        put(&b, S(color, *sym(key) ? sym(key) : lv));
     }
     return sb_detach(&b);
 }
 
 /* the roster's one-line task (agentTask): description, else the assignment, else the progress task (the assignment
  * rendered into the subagent template), else the activity */
-static const char *ref_task(const json_t *ref) {
+const char *aghub_task(const json_t *ref) {
     const json_t *p = json_get_obj(ref, "progress");
     const char *t = json_get_str(p, "description");
     if (!t) t = json_get_str(p, "assignment");
@@ -271,7 +280,7 @@ static const char *ref_task(const json_t *ref) {
 }
 
 /* taskSummary: the task on one line, without the subagent template's `Complete assignment thoroughly:` lead (owned) */
-static char *task_summary(const char *task) {
+char *aghub_task_summary(const char *task) {
     static const char lead[] = "complete assignment thoroughly:";
     const char *p = task;
     while (isspace((unsigned char)*p)) p++;
@@ -280,51 +289,46 @@ static char *task_summary(const char *task) {
         while (isspace((unsigned char)*p)) p++;
         task = p;
     }
-    return one_line(task);
+    return aghub_line(task);
+}
+
+char *aghub_current(const json_t *ref) {
+    const json_t *p = json_get_obj(ref, "progress");
+    const char *tool = json_get_str(p, "currentTool"), *args = json_get_str(p, "currentToolArgs"), *intent = json_get_str(p, "lastIntent"),
+               *activity = json_get_str(ref, "activity");
+    if (tool) return args ? xasprintf("%s%s%s", tool, sym("sep.dot"), args) : xstrdup(tool);
+    return intent ? tool_intent_label(intent) : activity ? xstrdup(activity) : NULL;
 }
 
 /* ---------- activity rows (agent-activity.ts + activity/index.ts over in-memory transcripts) ---------- */
 
-enum { AK_RESPONSE, AK_TOOL, AK_IRC, AK_LIFECYCLE };
-enum { AS_NONE, AS_PENDING = UI_ACT_PENDING, AS_SUCCESS = UI_ACT_SUCCESS, AS_ERROR = UI_ACT_ERROR, AS_ABORTED = UI_ACT_ABORTED };
-
-typedef struct {
-    char *id, *agent;
-    int64_t ts;
-    int kind, status;
-    char *title, *summary, *tool;
-    bool intent; /* summaryIsToolIntent: the summary is a tool-call intent, shown by its label (omp 4d08e232b3) */
-} arow_t;
-
-static void arow_free(arow_t *r) {
+static void arow_free(aghub_act_t *r) {
     free(r->id), free(r->agent), free(r->title), free(r->summary), free(r->tool);
 }
 
-typedef VEC(arow_t) arows_t;
-
-static void arows_clear(arows_t *v) {
+static void arows_clear(aghub_acts_t *v) {
     for (size_t i = 0; i < v->n; i++) arow_free(&v->v[i]);
     v->n = 0;
 }
 
-static void arow_push(arows_t *v, const char *id, const char *agent, int64_t ts, int kind, const char *title,
+static void arow_push(aghub_acts_t *v, const char *id, const char *agent, int64_t ts, int kind, const char *title,
                       const char *summary, int status, const char *tool) {
-    arow_t r = {xstrdup(id), xstrdup(agent), ts, kind, status, xstrdup(title ? title : ""), xstrdup(summary ? summary : ""),
+    aghub_act_t r = {xstrdup(id), xstrdup(agent), ts, kind, status, xstrdup(title ? title : ""), xstrdup(summary ? summary : ""),
                 tool ? xstrdup(tool) : NULL, false};
     vec_push(v, r);
 }
 
 /* activitySummaryLabel: the full intent stays searchable, the list shows its headline */
-static char *arow_summary_label(const arow_t *r) { return r->intent ? tool_intent_label(r->summary) : xstrdup(r->summary); }
+char *aghub_act_summary(const aghub_act_t *r) { return r->intent ? tool_intent_label(r->summary) : xstrdup(r->summary); }
 
 static int arow_cmp(const void *a, const void *b) {
-    const arow_t *x = a, *y = b;
+    const aghub_act_t *x = a, *y = b;
     if (x->ts != y->ts) return x->ts < y->ts ? -1 : 1;
     return strcmp(x->id, y->id);
 }
 
 /* activityRowsFromProgress */
-static void live_rows(const json_t *ref, int64_t last_update, arows_t *out) {
+static void live_rows(const json_t *ref, int64_t last_update, aghub_acts_t *out) {
     const json_t *p = json_get_obj(ref, "progress");
     if (!p) return;
     const char *id = json_get_str(ref, "id");
@@ -426,7 +430,7 @@ static char *activity_args_summary(const char *tool, const json_t *args) {
 }
 
 /* transcript rows: assistant responses and tool calls (status from their results), newest 256 */
-static void transcript_rows(const char *agent, const json_t *msgs, arows_t *out) {
+static void transcript_rows(const char *agent, const json_t *msgs, aghub_acts_t *out) {
     size_t start = out->n;
     const json_t *m;
     json_arr_foreach(msgs, i, m) {
@@ -449,6 +453,13 @@ static void transcript_rows(const char *agent, const json_t *msgs, arows_t *out)
                 static const char *const I[] = {"i", NULL};
                 char *intent = first_arg(json_get(b, "arguments"), I);
                 char *sum = intent ? intent : activity_args_summary(json_get_str(b, "name"), json_get(b, "arguments"));
+                for (size_t o = start; o < out->n; o++) { /* a provider may use an id again: the row is the latest call's */
+                    if (!str_eq(out->v[o].id, rid)) continue;
+                    arow_free(&out->v[o]);
+                    memmove(&out->v[o], &out->v[o + 1], (out->n - o - 1) * sizeof(aghub_act_t));
+                    out->n--;
+                    break;
+                }
                 arow_push(out, rid, agent, ts, AK_TOOL, json_get_str(b, "name"), sum, AS_PENDING, json_get_str(b, "name"));
                 out->v[out->n - 1].intent = intent != NULL;
                 free(sum);
@@ -467,15 +478,15 @@ static void transcript_rows(const char *agent, const json_t *msgs, arows_t *out)
     size_t n = out->n - start;
     if (n > 256) {
         for (size_t k = start; k < start + n - 256; k++) arow_free(&out->v[k]);
-        memmove(&out->v[start], &out->v[start + n - 256], 256 * sizeof(arow_t));
+        memmove(&out->v[start], &out->v[start + n - 256], 256 * sizeof(aghub_act_t));
         out->n = start + 256;
     }
 }
 
 /* one agent's merged rows: transcript rows not echoed by a live row, then the live rows; sorted */
-static void agent_rows(const json_t *ref, arows_t *out) {
+static void agent_rows(const json_t *ref, aghub_acts_t *out) {
     const char *id = json_get_str(ref, "id");
-    arows_t live = {0}, tr = {0};
+    aghub_acts_t live = {0}, tr = {0};
     live_rows(ref, json_get_int(ref, "lastActivity", now_ms()), &live);
     json_t *msgs = agents_messages(id);
     transcript_rows(id, msgs, &tr);
@@ -494,22 +505,28 @@ static void agent_rows(const json_t *ref, arows_t *out) {
     for (size_t i = 0; i < live.n; i++) vec_push(out, live.v[i]);
     vec_free(&tr);
     vec_free(&live);
-    xqsort(&out->v[start], out->n - start, sizeof(arow_t), arow_cmp);
+    xqsort(&out->v[start], out->n - start, sizeof(aghub_act_t), arow_cmp);
 }
 
-static char *activity_glyph(const arow_t *r) {
-    if (r->status == AS_ERROR) return S(TUI_TC_ERROR, sym("status.error"));
-    if (r->status == AS_ABORTED) return S(TUI_TC_WARNING, sym("status.aborted"));
-    if (r->status == AS_PENDING) return S(TUI_TC_ACCENT, sym("status.running"));
+const char *aghub_act_glyph(const aghub_act_t *r, tui_tc_t *color) {
+    if (r->status == AS_ERROR) return *color = TUI_TC_ERROR, sym("status.error");
+    if (r->status == AS_ABORTED) return *color = TUI_TC_WARNING, sym("status.aborted");
+    if (r->status == AS_PENDING) return *color = TUI_TC_ACCENT, sym("status.running");
     switch (r->kind) {
-    case AK_RESPONSE: return S(TUI_TC_SUCCESS, "◆");
-    case AK_TOOL: return S(TUI_TC_SUCCESS, sym("status.success"));
-    case AK_IRC: return S(TUI_TC_ACCENT, "→");
-    default: return S(TUI_TC_MUTED, "○");
+    case AK_RESPONSE: return *color = TUI_TC_SUCCESS, "◆";
+    case AK_TOOL: return *color = TUI_TC_SUCCESS, sym("status.success");
+    case AK_IRC: return *color = TUI_TC_ACCENT, "→";
+    default: return *color = TUI_TC_MUTED, "○";
     }
 }
 
-static const char *arow_title(const arow_t *r) { return r->kind == AK_TOOL && r->tool ? r->tool : r->title; }
+static char *activity_glyph(const aghub_act_t *r) {
+    tui_tc_t color;
+    const char *glyph = aghub_act_glyph(r, &color);
+    return S(color, glyph);
+}
+
+const char *aghub_act_title(const aghub_act_t *r) { return r->kind == AK_TOOL && r->tool ? r->tool : r->title; }
 
 /* conciseActivityLine (tool-block.tsx): the call's intent label, else a short summary of its args. A failure appends the last
  * line of what it reported after the summary's first 48 cells, so the error stays readable without opening the card. */
@@ -534,7 +551,7 @@ char *ui_concise_activity_summary(const char *tool, const json_t *args, const ch
         free(gist);
         free(t);
     }
-    char *line = one_line(summary);
+    char *line = aghub_line(summary);
     free(summary);
     return line;
 }
@@ -587,7 +604,7 @@ static char *hud_preview(const json_t *p, int width) {
     int budget = width - prefix_w - tui_visible_width(st) - elw - 2;
     free(st);
     if (detail && budget >= 8) {
-        char *one = one_line(detail), *tr = trunc_w(one, MIN(40, budget));
+        char *one = aghub_line(detail), *tr = trunc_w(one, MIN(40, budget));
         sb_append(&b, ": ");
         put(&b, S(TUI_TC_DIM, tr));
         free(one), free(tr);
@@ -623,7 +640,7 @@ static char *hud_head(const json_t *ref, int row_w, const char *label) {
     if (desc && *desc) {
         int budget = MAX(0, row_w - tui_visible_width(line.s) - 2);
         if (budget > 0) {
-            char *f = one_line(desc), *t = trunc_w(f, budget);
+            char *f = aghub_line(desc), *t = trunc_w(f, budget);
             put(&line, S(TUI_TC_ACCENT, ":"));
             sb_putc(&line, ' ');
             put(&line, S(TUI_TC_ACCENT, t));
@@ -688,7 +705,7 @@ static void hud_forest_build(const json_t *running, hud_forest_t *f, hud_ints_t 
                 free(prefix);
             } else {
                 char *raw = xstrndup(id + seg, end - seg);
-                hud_node_t n = {.label = one_line(raw), .entry = -1};
+                hud_node_t n = {.label = aghub_line(raw), .entry = -1};
                 free(raw);
                 vec_push(f, n);
                 node = (int)f->n - 1;
@@ -898,26 +915,11 @@ tui_component_t *ui_subagent_hud_new(ui_t *u) {
 /* ======================================================================================================== */
 /* ---------- transcript viewer (agent-transcript-viewer.ts) ---------- */
 
-typedef struct viewer {
-    tui_component_t base;
-    ui_t *u;
-    struct agent_hub *hub;
-    char *id;
-    tui_editor_t *ed; /* NULL: read-only */
-    tui_container_t *body;
-    size_t msg_count;  /* messages replayed into body */
-    char *last_sig;    /* last message's shape (a streaming/changed tail rebuilds) */
-    char *notice;
-    char *model;
-    int offset;        /* scroll offset into the body (rows from the top) */
-    bool follow;       /* stick to the bottom */
-    bool expanded;
-    int timer;
-} viewer_t;
-
-static void viewer_close(viewer_t *v, bool hub_too);
-
-static void viewer_reload(viewer_t *v) {
+static void viewer_reload(atv_t *v) {
+    if (tui_native_rendering()) {
+        atv_poll(v);
+        return;
+    }
     json_t *msgs = agents_messages(v->id);
     size_t n = json_len(msgs);
     char *sig = n ? json_dump(json_at(msgs, n - 1), 0) : xstrdup("");
@@ -956,13 +958,22 @@ static void viewer_reload(viewer_t *v) {
 
 static void viewer_tick(void *ud) { viewer_reload(ud); }
 
+char *atv_context_text(const json_t *p) {
+    int64_t used = json_get_int(p, "contextTokens", 0), window = json_get_int(p, "contextWindow", 0);
+    if (used <= 0) return NULL;
+    if (window <= 0) return fmt_number((double)used, -1);
+    char *w = fmt_number((double)window, -1), *t = xasprintf("%.1f%%/%s", (double)used / (double)window * 100.0, w);
+    free(w);
+    return t;
+}
+
 static char *viewer_status_badge(const char *st) {
     tui_tc_t c = str_eq(st, "running") ? TUI_TC_SUCCESS : str_eq(st, "idle") ? TUI_TC_ACCENT : str_eq(st, "parked") ? TUI_TC_MUTED : TUI_TC_ERROR;
     return S(c, st);
 }
 
 static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
-    viewer_t *v = (viewer_t *)c;
+    atv_t *v = (atv_t *)c;
     int frame_w = MAX(0, width);
     int content_w = MAX(1, frame_w - 1), chrome_w = MAX(1, frame_w - 2);
     json_t *ref = agents_get(v->id);
@@ -988,7 +999,7 @@ static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
         strvec_push_own(&header, sb_detach(&b));
     }
     if (v->notice) {
-        char *one = one_line(v->notice), *t = trunc_w(one, chrome_w);
+        char *one = aghub_line(v->notice), *t = trunc_w(one, chrome_w);
         strvec_push_own(&footer, S(TUI_TC_ERROR, t));
         free(one), free(t);
     }
@@ -997,14 +1008,8 @@ static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
     const json_t *p = json_get_obj(ref, "progress");
     if (p) {
         strvec_t st = {0};
-        int64_t ct = json_get_int(p, "contextTokens", 0), cw = json_get_int(p, "contextWindow", 0);
-        if (ct > 0) {
-            if (cw > 0) {
-                char *w = fmt_number((double)cw, -1);
-                strvec_push_own(&st, xasprintf("%.1f%%/%s", (double)ct / (double)cw * 100.0, w));
-                free(w);
-            } else strvec_push_own(&st, fmt_number((double)ct, -1));
-        }
+        char *context = atv_context_text(p);
+        if (context) strvec_push_own(&st, context);
         int64_t dur = json_get_int(p, "durationMs", 0);
         if (dur > 0) strvec_push_own(&st, fmt_duration(dur));
         int64_t tools = json_get_int(p, "toolCount", 0);
@@ -1092,9 +1097,10 @@ static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
 }
 
 static void viewer_submit(tui_editor_t *ed, const char *text, void *ud) {
-    viewer_t *v = ud;
+    atv_t *v = ud;
     char *t = str_trim(text ? text : "");
     tui_editor_clear(ed);
+    v->rev++;
     if (*t) {
         free(v->notice);
         v->notice = NULL;
@@ -1106,29 +1112,45 @@ static void viewer_submit(tui_editor_t *ed, const char *text, void *ud) {
     tui_request_render(v->u->tui);
 }
 
+void atv_escape(atv_t *v) {
+    if (v->ed && !tui_editor_is_empty(v->ed)) {
+        tui_editor_clear(v->ed);
+        v->rev++;
+        tui_request_render(v->u->tui);
+    } else atv_close(v, false);
+}
+
 static bool viewer_key(tui_component_t *c, const tui_key_t *k) {
-    viewer_t *v = (viewer_t *)c;
+    atv_t *v = (atv_t *)c;
+    v->rev++;
     if (tui_kb(k, "app.agents.hub") || tui_kb(k, "app.session.observe")) {
-        viewer_close(v, true);
+        atv_close(v, true);
         return true;
     }
     if (tui_key_matches(k, "escape")) {
-        if (v->ed && !tui_editor_is_empty(v->ed)) {
-            tui_editor_clear(v->ed);
-            tui_request_render(v->u->tui);
-            return true;
-        }
-        viewer_close(v, false);
+        atv_escape(v);
         return true;
     }
     if (tui_kb(k, "app.tools.expand")) {
         v->expanded = !v->expanded;
-        for (size_t i = 0; i < tui_container_count(v->body); i++) tui_component_invalidate(v->body->children.v[i]);
+        for (size_t i = 0; i < tui_container_count(v->body); i++) {
+            tui_component_t *b = v->body->children.v[i];
+            if (!strcmp(b->vt->name, "message")) mv_drop_folds((msgview_t *)b);
+            tui_component_invalidate(b);
+        }
         tui_request_render(v->u->tui);
         return true;
     }
     bool empty = !v->ed || tui_editor_is_empty(v->ed);
-    if (empty) {
+    if (empty && tui_native_rendering()) { /* the page scrolls by itself, and where it is asked to */
+        const char *text = tui_key_text(k);
+        const char *by = str_eq(text, "j") ? "line-down" : str_eq(text, "k") ? "line-up" : str_eq(text, "g") ? "start" : str_eq(text, "G") ? "end" : NULL;
+        if (by) v->scrolled = (tui_scroll_req_t){by, v->scrolled.n + 1};
+        if (by || ov_scroll_key(&v->scrolled, k)) {
+            tui_request_render(v->u->tui);
+            return true;
+        }
+    } else if (empty) {
         int page = MAX(1, (tui_term(v->u->tui)->rows > 0 ? tui_term(v->u->tui)->rows : 40) - 10);
         int d = 0;
         bool top = false, bottom = false;
@@ -1165,11 +1187,12 @@ static bool viewer_key(tui_component_t *c, const tui_key_t *k) {
 }
 
 static void viewer_destroy(tui_component_t *c) {
-    viewer_t *v = (viewer_t *)c;
+    atv_t *v = (atv_t *)c;
     if (v->timer) tui_remove_timer(v->u->tui, v->timer);
     if (v->ed) tui_component_destroy(&v->ed->base);
     tui_component_destroy(&v->body->base);
-    free(v->id), free(v->notice), free(v->model), free(v->last_sig);
+    free(v->id), free(v->notice), free(v->model), free(v->last_sig), free(v->meta), free(v->file.path);
+    json_free(v->entries);
     free(v);
 }
 
@@ -1178,38 +1201,9 @@ static const tui_component_vt VIEWER_VT = {"agent-transcript-viewer", viewer_ren
 /* ======================================================================================================== */
 /* ---------- Agent Hub (agent-hub.ts) ---------- */
 
-typedef struct agent_hub {
-    tui_component_t base;
-    ui_t *u;
-    int section;      /* 0 agents, 1 activity */
-    json_t *rows;     /* roster in display order */
-    json_t *ranks;    /* id -> [batch, statusOrder, lastActivity] frozen when first seen */
-    int spawn_batches;
-    bool opened;
-    int sel, act_sel;
-    bool follow;
-    int filter;       /* all, errors, responses, tools */
-    int scope;        /* all, agent, subtree */
-    bool tree;
-    ui_input_t agent_filter, act_search;
-    bool agent_filter_editing, act_search_editing;
-    char *notice;
-    int detail_scroll;
-    char *detail_id;
-    int64_t last_left_tap;
-    bool narrow_details;
-    bool split;       /* last render's layout */
-    arows_t acts;     /* every agent's merged rows */
-    VEC(size_t) act_view; /* filtered rows (indices into acts) */
-    json_t *depth, *parent, *last_sib; /* tree projection */
-    int max_depth;
-    int age_timer;
-    viewer_t *viewer;
-} hub_t;
-
 static const char *const FILTERS[] = {"all", "errors", "responses", "tools"};
 
-static hub_t *g_sort_hub;
+static aghub_t *g_sort_hub;
 static int rank_cmp(const void *x, const void *y) {
     const json_t *a = *(const json_t *const *)x, *b = *(const json_t *const *)y;
     const json_t *ra = json_get(g_sort_hub->ranks, json_get_str(a, "id")), *rb = json_get(g_sort_hub->ranks, json_get_str(b, "id"));
@@ -1233,10 +1227,56 @@ static bool fuzzy_has(const char *query, const char *text) {
     return true;
 }
 
-static const json_t *sel_ref(const hub_t *h) { return json_at(h->rows, (size_t)h->sel); }
+const json_t *aghub_selected(const aghub_t *h) { return json_at(h->rows, (size_t)h->sel); }
 
-static void project_tree(hub_t *h, json_t *rows) {
-    /* parent-before-child projection (projectAgentTree without spawn-while-open reordering) */
+typedef struct {
+    json_t *ref;
+    int64_t group, order;
+} sibling_t;
+
+static int sibling_cmp(const void *x, const void *y) {
+    const sibling_t *a = x, *b = y;
+    return a->group != b->group ? (a->group < b->group ? -1 : 1) : a->order < b->order ? -1 : a->order > b->order;
+}
+
+/* groupOrder: a group sits where its earliest row would, and a child spawned while the hub is open does not lift its parent's */
+static void order_groups(const aghub_t *h, const json_t *rows, json_t *children) {
+    json_t *order = json_obj(), *group = json_obj(), *sibs;
+    const json_t *r;
+    const char *k;
+    json_arr_foreach(rows, i, r) {
+        json_set_int(order, json_get_str(r, "id"), (int64_t)i);
+        json_set_int(group, json_get_str(r, "id"), (int64_t)i);
+    }
+    size_t n = json_len(rows);
+    for (size_t i = 0; i < n; i++) {
+        const char *at = json_get_str(json_at(rows, i), "id");
+        for (size_t depth = 0; depth < n; depth++) { /* no deeper: a cycle */
+            const char *up = json_get_str(h->parent, at);
+            if (!up || str_eq(up, "Main")) break;
+            if (json_get_int(json_get(h->ranks, at), "b", 0) < 0 && json_get_int(order, at, 0) < json_get_int(order, up, 0)) break;
+            if ((int64_t)i < json_get_int(group, up, 0)) json_set_int(group, up, (int64_t)i);
+            at = up;
+        }
+    }
+    json_obj_foreach(children, oi, k, sibs) {
+        UNUSED(k);
+        size_t count = json_len(sibs);
+        sibling_t *v = xcalloc(count, sizeof *v);
+        for (size_t i = 0; i < count; i++) {
+            const char *id = json_get_str(json_at(sibs, i), "id");
+            v[i] = (sibling_t){json_ref(json_at(sibs, i)), json_get_int(group, id, 0), json_get_int(order, id, 0)};
+        }
+        xqsort(v, count, sizeof *v, sibling_cmp);
+        while (json_len(sibs)) json_free(json_arr_remove(sibs, json_len(sibs) - 1));
+        for (size_t i = 0; i < count; i++) json_push(sibs, v[i].ref);
+        free(v);
+    }
+    json_free(order), json_free(group);
+}
+
+static void project_tree(aghub_t *h, json_t *rows) {
+    /* parent-before-child projection (projectAgentTree; in cells without the order of groups) */
     json_free(h->depth), json_free(h->parent), json_free(h->last_sib);
     h->depth = json_obj(), h->parent = json_obj(), h->last_sib = json_obj();
     h->max_depth = 0;
@@ -1254,6 +1294,7 @@ static void project_tree(hub_t *h, json_t *rows) {
         }
         json_push(sib, json_clone(r));
     }
+    if (tui_native_rendering()) order_groups(h, rows, children);
     const char *k;
     json_t *sibs;
     json_obj_foreach(children, oi, k, sibs) {
@@ -1300,8 +1341,6 @@ static void project_tree(hub_t *h, json_t *rows) {
     json_free(out);
 }
 
-static void refresh_activity_view(hub_t *h);
-
 /* the session header's id of a transcript (owned), NULL when unreadable */
 static char *transcript_header_id(const char *path) {
     FILE *f = fopen(path, "r");
@@ -1338,7 +1377,7 @@ static bool ref_in_session(const json_t *ref, const char *root) {
     return same;
 }
 
-static json_t *session_refs(hub_t *h) {
+static json_t *session_refs(aghub_t *h) {
     json_t *refs = agents_list();
     session_t *s = h->u->app->session;
     const char *root = s ? s->file : NULL;
@@ -1350,8 +1389,8 @@ static json_t *session_refs(hub_t *h) {
     return out;
 }
 
-static void refresh_rows(hub_t *h) {
-    const json_t *cur = sel_ref(h);
+void aghub_refresh(aghub_t *h) {
+    const json_t *cur = aghub_selected(h);
     char *selected = cur ? xstrdup(json_get_str(cur, "id")) : NULL;
     json_t *refs = session_refs(h), *r;
     int batch = 0;
@@ -1375,21 +1414,39 @@ static void refresh_rows(hub_t *h) {
     json_t *ordered = json_arr();
     const char *q = ui_input_value(&h->agent_filter);
     char *qt = str_trim(q ? q : "");
+    bool native = tui_native_rendering();
+    tui_fuzzy_query_t *fq = native && *qt ? tui_fuzzy_query_new(qt) : NULL;
+    size_t counts[4] = {0};
     for (size_t i = 0; i < n; i++) { /* id and display name, else the task summary the row shows */
         char *hay = xasprintf("%s %s", json_get_str(arr[i], "id"), json_get_str(arr[i], "displayName") ? json_get_str(arr[i], "displayName") : "");
-        bool hit = !*qt || fuzzy_has(qt, hay);
-        const char *task = hit ? NULL : ref_task(arr[i]);
+        bool hit = !*qt || (fq ? tui_fuzzy_query_match(fq, hay, NULL) : fuzzy_has(qt, hay));
+        const char *task = hit ? NULL : aghub_task(arr[i]);
         if (task) {
-            char *sum = task_summary(task);
-            hit = fuzzy_has(qt, sum);
+            char *sum = aghub_task_summary(task);
+            hit = fq ? tui_fuzzy_query_match(fq, sum, NULL) : fuzzy_has(qt, sum);
             free(sum);
         }
         if (hit) json_push(ordered, json_clone(arr[i]));
         free(hay);
+        counts[status_order(json_get_str(arr[i], "status"))]++;
     }
+    tui_fuzzy_query_free(fq);
     free(qt);
+    h->total = n, h->running = counts[0], h->idle = counts[1], h->parked = counts[2];
+    /* activity: every listed agent's rows; natively the filter of the roster is not one of the log */
+    arows_clear(&h->acts);
+    for (size_t i = 0; native && i < n; i++) agent_rows(arr[i], &h->acts);
     free(arr);
     json_free(refs);
+    json_free(h->matched);
+    h->matched = json_ref(ordered);
+    if (native && h->status) {
+        ordered = json_arr();
+        json_arr_foreach(h->matched, i, r) if (str_eq(json_get_str(r, "status"), h->status)) json_push(ordered, json_ref(r));
+    } else if (h->tree) { /* the projection puts its order in place */
+        ordered = json_arr();
+        json_arr_foreach(h->matched, i, r) json_push(ordered, json_ref(r));
+    }
     if (h->tree) project_tree(h, ordered);
     json_free(h->rows);
     h->rows = ordered;
@@ -1398,29 +1455,29 @@ static void refresh_rows(hub_t *h) {
     int nrows = (int)json_len(h->rows);
     h->sel = keep >= 0 ? keep : MIN(h->sel, MAX(0, nrows - 1));
     free(selected);
-    const char *did = sel_ref(h) ? json_get_str(sel_ref(h), "id") : NULL;
+    const char *did = aghub_selected(h) ? json_get_str(aghub_selected(h), "id") : NULL;
     if (!str_eq(did, h->detail_id)) {
         free(h->detail_id);
         h->detail_id = did ? xstrdup(did) : NULL;
         h->detail_scroll = 0;
     }
-    /* activity: every listed agent's rows */
-    arows_clear(&h->acts);
-    json_arr_foreach(h->rows, i, r) agent_rows(r, &h->acts);
-    xqsort(h->acts.v, h->acts.n, sizeof(arow_t), arow_cmp);
-    if (h->section == 1) refresh_activity_view(h);
+    if (!native) json_arr_foreach(h->rows, i, r) agent_rows(r, &h->acts);
+    xqsort(h->acts.v, h->acts.n, sizeof(aghub_act_t), arow_cmp);
+    json_free(h->items);
+    h->items = NULL;
+    if (h->section == AGHUB_ACTIVITY) aghub_refresh_activity(h);
 }
 
-static int count_children(const hub_t *h, const char *id) {
+int aghub_children(const aghub_t *h, const char *id) {
     int n = 0;
     const json_t *r;
-    json_arr_foreach(h->rows, i, r) if (str_eq(json_get_str(r, "parentId") ? json_get_str(r, "parentId") : "Main", id)) n++;
+    json_arr_foreach(h->matched, i, r) if (str_eq(json_get_str(r, "parentId") ? json_get_str(r, "parentId") : "Main", id)) n++;
     return n;
 }
 
-static bool in_scope(const hub_t *h, const char *agent) {
+static bool in_scope(const aghub_t *h, const char *agent) {
     if (h->scope == 0) return true;
-    const json_t *s = sel_ref(h);
+    const json_t *s = aghub_selected(h);
     if (!s) return false;
     const char *sid = json_get_str(s, "id");
     if (str_eq(agent, sid)) return true;
@@ -1430,7 +1487,7 @@ static bool in_scope(const hub_t *h, const char *agent) {
     for (int guard = 0; guard < 64; guard++) {
         const char *p = NULL;
         const json_t *r;
-        json_arr_foreach(h->rows, i, r) if (str_eq(json_get_str(r, "id"), cur)) p = json_get_str(r, "parentId");
+        json_arr_foreach(h->matched, i, r) if (str_eq(json_get_str(r, "id"), cur)) p = json_get_str(r, "parentId");
         free(cur);
         if (!p) return false;
         if (str_eq(p, sid)) return true;
@@ -1440,13 +1497,15 @@ static bool in_scope(const hub_t *h, const char *agent) {
     return false;
 }
 
-static void refresh_activity_view(hub_t *h) {
+void aghub_refresh_activity(aghub_t *h) {
     h->act_view.n = 0;
+    json_free(h->act_items);
+    h->act_items = NULL;
     const char *q = ui_input_value(&h->act_search);
     char *search = q && *q ? str_lower(q) : NULL;
     char *st = search ? str_trim(search) : NULL;
     for (size_t i = 0; i < h->acts.n; i++) {
-        const arow_t *r = &h->acts.v[i];
+        const aghub_act_t *r = &h->acts.v[i];
         if (!in_scope(h, r->agent)) continue;
         if (h->filter == 2 && r->kind != AK_RESPONSE) continue;
         if (h->filter == 3 && r->kind != AK_TOOL) continue;
@@ -1520,7 +1579,7 @@ static char *tab_chip(bool active, const char *label) {
     return r;
 }
 
-static char *section_tabs(const hub_t *h) {
+static char *section_tabs(const aghub_t *h) {
     sb_t b = SB_INIT;
     put(&b, tab_chip(h->section == 0, "1 Agents"));
     putc_s(&b, TUI_TC_DIM, sym("sep.dot"));
@@ -1530,7 +1589,7 @@ static char *section_tabs(const hub_t *h) {
 
 static char *status_text(const char *st, const char *text) { return S(status_tone(st), text); }
 
-static void summary_lines(hub_t *h, int width, strvec_t *out) {
+static void summary_lines(aghub_t *h, int width, strvec_t *out) {
     const char *dot = sym("sep.dot");
     sb_t hd = SB_INIT;
     put(&hd, tui_bold("Roster"));
@@ -1557,11 +1616,11 @@ static void summary_lines(hub_t *h, int width, strvec_t *out) {
     tui_wrap_text_with_ansi(hd.s, MAX(1, width), out);
     sb_free(&hd);
     /* aggregate */
-    metrics_t tot = {0};
+    aghub_metrics_t tot = {0};
     int reported = 0, timed = 0;
     json_arr_foreach(h->rows, i, r) {
-        metrics_t m;
-        if (!row_metrics(r, &m)) continue;
+        aghub_metrics_t m;
+        if (!aghub_metrics(r, &m)) continue;
         reported++;
         tot.tokens += m.tokens, tot.requests += m.requests, tot.tools += m.tools, tot.cost += m.cost;
         if (m.active) tot.duration += m.duration, timed++;
@@ -1574,7 +1633,7 @@ static void summary_lines(hub_t *h, int width, strvec_t *out) {
         return;
     }
     tot.active = true;
-    char *dur = metric_duration(&tot);
+    char *dur = aghub_duration(&tot);
     char *c = usage_fmt_cost(tot.cost), *rq = fmt_number((double)tot.requests, -1), *tl = fmt_number((double)tot.tools, -1), *tk = fmt_number((double)tot.tokens, -1);
     sb_t u = SB_INIT;
     put(&u, S(TUI_TC_STATUS_LINE_COST, c));
@@ -1595,7 +1654,7 @@ static void summary_lines(hub_t *h, int width, strvec_t *out) {
     free(dur), free(c), free(rq), free(tl), free(tk);
 }
 
-static char *tree_prefix(hub_t *h, const json_t *ref, int max_w, bool cont) {
+static char *tree_prefix(aghub_t *h, const json_t *ref, int max_w, bool cont) {
     const char *id = json_get_str(ref, "id");
     if (json_get_int(h->depth, id, 0) == 0) return xstrdup("");
     bool last = json_get_bool(h->last_sib, id, false);
@@ -1620,11 +1679,11 @@ static char *tree_prefix(hub_t *h, const json_t *ref, int max_w, bool cont) {
 }
 
 /* #renderEntry: identity row, task row, metrics row */
-static void render_entry(hub_t *h, const json_t *ref, bool selected, int width, strvec_t *out) {
+static void render_entry(aghub_t *h, const json_t *ref, bool selected, int width, strvec_t *out) {
     int max = MAX(1, width);
     char *cursor = selected ? S(TUI_TC_ACCENT, sym("nav.cursor")) : xstrdup(" ");
     char *branch = h->tree ? tree_prefix(h, ref, max, false) : xstrdup("");
-    char *id = one_line(json_get_str(ref, "id"));
+    char *id = aghub_line(json_get_str(ref, "id"));
     char *sid;
     if (selected) sid = bold_fg(TUI_TC_ACCENT, id);
     else { /* the agent's identity colour (omp e696bb732b) */
@@ -1662,7 +1721,7 @@ static void render_entry(hub_t *h, const json_t *ref, bool selected, int width, 
     char *indent, *meta_prefix;
     if (h->tree) {
         char *contp = tree_prefix(h, ref, max, true);
-        char *own = count_children(h, json_get_str(ref, "id")) ? S(TUI_TC_DIM, "│ ") : xstrdup("  ");
+        char *own = aghub_children(h, json_get_str(ref, "id")) ? S(TUI_TC_DIM, "│ ") : xstrdup("  ");
         char *cont = xasprintf("  %s%s", contp, own);
         free(contp), free(own);
         int meta_indent = MIN(MAX(0, max - 1), 4 + MAX(0, h->max_depth) * 4);
@@ -1688,21 +1747,21 @@ static void render_entry(hub_t *h, const json_t *ref, bool selected, int width, 
     }
     free(branch);
     int dw = MAX(1, max - detail_indent);
-    const char *task = ref_task(ref);
+    const char *task = aghub_task(ref);
     if (task) {
-        char *one = task_summary(task), *t = trunc_w(one, dw), *m = S(TUI_TC_MUTED, t);
+        char *one = aghub_task_summary(task), *t = trunc_w(one, dw), *m = S(TUI_TC_MUTED, t);
         strvec_push_own(out, xasprintf("%s%s", indent, m));
         free(one), free(t), free(m);
     }
     char *age = age_of(json_get_int(ref, "lastActivity", now_ms()));
-    metrics_t mt;
-    char *meta = row_metrics(ref, &mt) ? metric_columns(&mt, age) : xasprintf("usage %s %s", sym("sep.dot"), age);
+    aghub_metrics_t mt;
+    char *meta = aghub_metrics(ref, &mt) ? metric_columns(&mt, age) : xasprintf("usage %s %s", sym("sep.dot"), age);
     char *dm = S(TUI_TC_DIM, meta);
     strvec_push_own(out, xasprintf("%s%s", meta_prefix, dm));
     free(age), free(meta), free(dm), free(indent), free(meta_prefix);
 }
 
-static void roster_panel(hub_t *h, int width, int rows, strvec_t *out) {
+static void roster_panel(aghub_t *h, int width, int rows, strvec_t *out) {
     strvec_t lines = {0};
     summary_lines(h, width, &lines);
     if (rows >= 8) strvec_push(&lines, "");
@@ -1759,7 +1818,7 @@ static void roster_panel(hub_t *h, int width, int rows, strvec_t *out) {
         free(done);
     }
     if (h->notice) {
-        char *one = one_line(h->notice), *t = trunc_w(one, MAX(10, width));
+        char *one = aghub_line(h->notice), *t = trunc_w(one, MAX(10, width));
         strvec_push_own(&lines, S(TUI_TC_ERROR, t));
         free(one), free(t);
     }
@@ -1768,8 +1827,8 @@ static void roster_panel(hub_t *h, int width, int rows, strvec_t *out) {
     strvec_free(&lines);
 }
 
-static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
-    const json_t *ref = sel_ref(h);
+static void detail_panel(aghub_t *h, int width, int rows, strvec_t *out) {
+    const json_t *ref = aghub_selected(h);
     if (!ref) {
         strvec_push_own(out, S(TUI_TC_DIM, "Select an agent to inspect"));
         for (int i = 1; i < rows; i++) strvec_push(out, "");
@@ -1789,7 +1848,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
     const char *id = json_get_str(ref, "id");
     const char *dn = json_get_str(ref, "displayName");
     {
-        char *g = status_glyph(st), *nm = one_line(dn && *dn ? dn : id), *b = tui_bold(nm), *l = xasprintf("%s %s", g, b);
+        char *g = status_glyph(st), *nm = aghub_line(dn && *dn ? dn : id), *b = tui_bold(nm), *l = xasprintf("%s %s", g, b);
         ADD(l);
         free(g), free(nm), free(b), free(l);
     }
@@ -1798,10 +1857,10 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
         ADD(t);
         free(t);
     }
-    metrics_t m;
-    bool has_m = row_metrics(ref, &m);
+    aghub_metrics_t m;
+    bool has_m = aghub_metrics(ref, &m);
     {
-        char *d = has_m ? metric_duration(&m) : NULL;
+        char *d = has_m ? aghub_duration(&m) : NULL;
         char *age = age_of(json_get_int(ref, "lastActivity", now_ms()));
         char *details = d ? xasprintf("%s%sactive %s", d, dot, age) : xasprintf("active %s", age);
         char *tail = xasprintf("%s%s", dot, details), *dt = S(TUI_TC_DIM, tail), *sw = status_text(st, st);
@@ -1814,26 +1873,20 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
         ADD(badge);
         free(badge);
     }
-    const json_t *p = json_get_obj(ref, "progress");
-    const char *task = ref_task(ref);
+    const char *task = aghub_task(ref);
     if (task) {
         SECTION("Task", 0);
-        char *one = task_summary(task);
+        char *one = aghub_task_summary(task);
         strvec_t w = {0};
         tui_wrap_text_with_ansi(one, MAX(1, width), &w);
         for (size_t i = 0; i < w.n && i < 2; i++) ADD(w.v[i]);
         strvec_free(&w);
         free(one);
     }
-    const char *cur_tool = json_get_str(p, "currentTool");
-    char *current = cur_tool ? (json_get_str(p, "currentToolArgs") ? xasprintf("%s%s%s", cur_tool, dot, json_get_str(p, "currentToolArgs"))
-                                                                    : xstrdup(cur_tool))
-                  : json_get_str(p, "lastIntent") ? tool_intent_label(json_get_str(p, "lastIntent"))
-                  : json_get_str(ref, "activity") ? xstrdup(json_get_str(ref, "activity"))
-                                                  : NULL;
+    char *current = aghub_current(ref);
     if (current) {
         SECTION("Current", 0);
-        char *one = one_line(current);
+        char *one = aghub_line(current);
         strvec_t w = {0};
         tui_wrap_text_with_ansi(one, MAX(1, width), &w);
         for (size_t i = 0; i < w.n && i < 2; i++) ADD(w.v[i]);
@@ -1843,7 +1896,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
     }
     SECTION("Usage", 1);
     if (has_m) {
-        char *mt = metrics_text(&m);
+        char *mt = aghub_metrics_text(&m);
         strvec_t w = {0};
         tui_wrap_text_with_ansi(mt, MAX(1, width), &w);
         for (size_t i = 0; i < w.n && i < 3; i++) ADD(w.v[i]);
@@ -1860,7 +1913,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
         free(t);
     }
     SECTION("Lineage", 0);
-    int nchild = count_children(h, id);
+    int nchild = aghub_children(h, id);
     {
         const char *pid = json_get_str(ref, "parentId");
         char *l = nchild ? xasprintf("Spawned by %s%s%d children", pid ? pid : "Main", dot, nchild) : xasprintf("Spawned by %s", pid ? pid : "Main");
@@ -1901,7 +1954,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
         sb_free(&ids);
     }
     {
-        char *dt = local_datetime(json_get_int(ref, "createdAt", now_ms())), *t = xasprintf("Registered %s", dt), *d = S(TUI_TC_DIM, t);
+        char *dt = aghub_datetime(json_get_int(ref, "createdAt", now_ms())), *t = xasprintf("Registered %s", dt), *d = S(TUI_TC_DIM, t);
         ADD(d);
         free(dt), free(t), free(d);
     }
@@ -1913,7 +1966,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
         free(d);
     }
     if (json_get_str(ref, "outputPath")) { /* the `<id>.md` output artifact (addWrapped, two rows) */
-        char *sp = tc_shorten_path(json_get_str(ref, "outputPath")), *l = xasprintf("Output %s", sp), *one = one_line(l);
+        char *sp = tc_shorten_path(json_get_str(ref, "outputPath")), *l = xasprintf("Output %s", sp), *one = aghub_line(l);
         strvec_t w = {0};
         tui_wrap_text_with_ansi(one, MAX(1, width), &w);
         for (size_t i = 0; i < w.n && i < 2; i++) ADD(w.v[i]);
@@ -1937,13 +1990,13 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
     } else if (budget > 0) {
         size_t skip = total > (size_t)budget ? total - (size_t)budget : 0, seen = 0;
         for (size_t i = 0; i < h->acts.n; i++) {
-            const arow_t *a = &h->acts.v[i];
+            const aghub_act_t *a = &h->acts.v[i];
             if (!str_eq(a->agent, id)) continue;
             if (seen++ < skip) continue;
-            char *clk = clock_hms(a->ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(a);
-            char *tt = one_line(arow_title(a)), *ttt = trunc_w(tt, width), *mt = S(TUI_TC_MUTED, ttt);
+            char *clk = aghub_clock(a->ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(a);
+            char *tt = aghub_line(aghub_act_title(a)), *ttt = trunc_w(tt, width), *mt = S(TUI_TC_MUTED, ttt);
             char *prefix = xasprintf("%s %s %s ", dc, gl, mt);
-            char *sl = arow_summary_label(a), *sm = one_line(sl), *smt = trunc_w(sm, MAX(1, width - tui_visible_width(prefix)));
+            char *sl = aghub_act_summary(a), *sm = aghub_line(sl), *smt = trunc_w(sm, MAX(1, width - tui_visible_width(prefix)));
             char *l = xasprintf("%s%s", prefix, smt);
             ADD(l);
             free(clk), free(dc), free(gl), free(tt), free(ttt), free(mt), free(prefix), free(sm), free(smt), free(l), free(sl);
@@ -1960,7 +2013,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
     strvec_free(&L);
 }
 
-static char *footer_agents(hub_t *h, bool narrow_details, int avail) {
+static char *footer_agents(aghub_t *h, bool narrow_details, int avail) {
     const char *next = h->tree ? "flat" : "by parent";
     char *filter;
     if (h->agent_filter_editing) {
@@ -1986,7 +2039,7 @@ static char *footer_agents(hub_t *h, bool narrow_details, int avail) {
 
 static int term_rows(const ui_t *u) { return tui_term(u->tui)->rows > 0 ? tui_term(u->tui)->rows : 40; }
 
-static void render_agents(hub_t *h, int width, strvec_t *out) {
+static void render_agents(aghub_t *h, int width, strvec_t *out) {
     int content = MAX(1, term_rows(h->u) - 4);
     /* SplitPane: prefix "│ ", divider " │ ", suffix " │"; left ratio 0.58 min 48, right min 34, split at 96 */
     int avail = MAX(0, width - 7);
@@ -1998,7 +2051,7 @@ static void render_agents(hub_t *h, int width, strvec_t *out) {
         L = MAX(0, MIN(avail - 34, MAX(48, desired)));
         R = MAX(0, avail - L);
     }
-    const json_t *sel = sel_ref(h);
+    const json_t *sel = aghub_selected(h);
     if (split) strvec_push_own(out, top_split(width, "Agent Hub", L));
     else if (h->narrow_details && sel) {
         char *t = xasprintf("Agent Hub · %s", json_get_str(sel, "id"));
@@ -2033,12 +2086,12 @@ static void render_agents(hub_t *h, int width, strvec_t *out) {
     strvec_push_own(out, ui_box_bottom(width));
 }
 
-static void render_activity(hub_t *h, int width, strvec_t *out) {
+static void render_activity(aghub_t *h, int width, strvec_t *out) {
     int inner = MAX(1, width - 4);
     int content = MAX(1, term_rows(h->u) - 4);
     strvec_t body = {0};
     strvec_push_own(&body, section_tabs(h));
-    const json_t *s = sel_ref(h);
+    const json_t *s = aghub_selected(h);
     const char *sid = s ? json_get_str(s, "id") : NULL;
     char *scope = h->scope == 0 ? xstrdup("all agents") : h->scope == 1 ? xstrdup(sid ? sid : "selected agent")
                                                                            : xasprintf("%s subtree", sid ? sid : "selected");
@@ -2069,14 +2122,14 @@ static void render_activity(hub_t *h, int width, strvec_t *out) {
             free(t);
         }
         for (int i = start + (start > 0); i < end; i++) {
-            const arow_t *a = &h->acts.v[h->act_view.v[i]];
+            const aghub_act_t *a = &h->acts.v[h->act_view.v[i]];
             char *cursor = i == sel ? S(TUI_TC_ACCENT, sym("nav.cursor")) : xstrdup(" ");
-            char *clk = clock_hms(a->ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(a);
-            char *ag1 = one_line(a->agent), *ag = trunc_w(ag1, MAX(8, MIN(18, (int)floor(inner * 0.18)))), *agb = tui_bold(ag);
-            char *tt1 = one_line(arow_title(a)), *tt = trunc_w(tt1, inner), *ttc = S(a->kind == AK_RESPONSE ? TUI_TC_SUCCESS : TUI_TC_MUTED, tt);
+            char *clk = aghub_clock(a->ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(a);
+            char *ag1 = aghub_line(a->agent), *ag = trunc_w(ag1, MAX(8, MIN(18, (int)floor(inner * 0.18)))), *agb = tui_bold(ag);
+            char *tt1 = aghub_line(aghub_act_title(a)), *tt = trunc_w(tt1, inner), *ttc = S(a->kind == AK_RESPONSE ? TUI_TC_SUCCESS : TUI_TC_MUTED, tt);
             char *prefix = xasprintf("%s %s %s %s %s", cursor, dc, gl, agb, ttc);
             int availw = MAX(1, inner - tui_visible_width(prefix) - tui_visible_width(dot));
-            char *sl = arow_summary_label(a), *sm1 = one_line(sl), *sm = trunc_w(sm1, availw), *dd = S(TUI_TC_DIM, dot);
+            char *sl = aghub_act_summary(a), *sm1 = aghub_line(sl), *sm = trunc_w(sm1, availw), *dd = S(TUI_TC_DIM, dot);
             strvec_push_own(&body, xasprintf("%s%s%s", prefix, dd, sm));
             free(cursor), free(clk), free(dc), free(gl), free(ag1), free(ag), free(agb), free(tt1), free(tt), free(ttc), free(prefix),
                 free(sm1), free(sm), free(dd), free(sl);
@@ -2096,7 +2149,7 @@ static void render_activity(hub_t *h, int width, strvec_t *out) {
 }
 
 static void hub_render(tui_component_t *c, int width, strvec_t *out) {
-    hub_t *h = (hub_t *)c;
+    aghub_t *h = (aghub_t *)c;
     strvec_t frame = {0};
     if (h->section == 1) render_activity(h, width, &frame);
     else render_agents(h, width, &frame);
@@ -2112,20 +2165,21 @@ static void hub_render(tui_component_t *c, int width, strvec_t *out) {
 }
 
 static void hub_age_tick(void *ud) {
-    hub_t *h = ud;
-    tui_request_render(h->u->tui);
+    aghub_t *h = ud;
+    if (!tui_native_rendering()) tui_request_render(h->u->tui); /* Tern's picker shows no ages */
 }
 
-static void hub_close(hub_t *h);
-
-static void open_chat(hub_t *h, const char *id) {
+void aghub_open_transcript(aghub_t *h, const char *id) {
     json_t *ref = agents_get(id);
     if (!ref) return;
     json_free(ref);
     free(h->notice);
     h->notice = NULL;
-    viewer_t *v = xcalloc(1, sizeof *v);
+    atv_t *v = xcalloc(1, sizeof *v);
     tui_component_init(&v->base, &VIEWER_VT);
+    v->base.describe = atv_describe;
+    v->base.focus_node = atv_focus;
+    v->base.version = atv_version;
     v->u = h->u;
     v->hub = h;
     v->id = xstrdup(id);
@@ -2147,74 +2201,74 @@ static void open_chat(hub_t *h, const char *id) {
     tui_request_render(h->u->tui);
 }
 
-static void viewer_close(viewer_t *v, bool hub_too) {
-    hub_t *h = v->hub;
+void atv_close(atv_t *v, bool hub_too) {
+    aghub_t *h = v->hub;
     tui_overlay_hide(v->u->tui, &v->base);
     h->viewer = NULL;
     tui_component_destroy(&v->base);
-    if (hub_too) hub_close(h);
+    if (hub_too) aghub_close(h);
     else {
         tui_set_focus(h->u->tui, &h->base);
         tui_request_render(h->u->tui);
     }
 }
 
-static void set_notice(hub_t *h, char *owned) {
+void aghub_notice(aghub_t *h, char *owned) {
     free(h->notice);
     h->notice = owned;
 }
 
-static void activate(hub_t *h, const json_t *ref) {
-    ui_t *u = h->u; /* hub_close frees h */
-    set_notice(h, NULL);
+void aghub_activate(aghub_t *h, const json_t *ref) {
+    ui_t *u = h->u; /* aghub_close frees h */
+    aghub_notice(h, NULL);
     char *id = xstrdup(json_get_str(ref, "id")), *err = NULL;
-    if (ui_focus_agent(u, id, &err)) hub_close(h);
-    else set_notice(h, err);
+    if (ui_focus_agent(u, id, &err)) aghub_close(h);
+    else aghub_notice(h, err);
     free(id);
     tui_request_render(u->tui);
 }
 
-static void revive_selected(hub_t *h) {
-    const json_t *ref = sel_ref(h);
+void aghub_revive(aghub_t *h) {
+    const json_t *ref = aghub_selected(h);
     if (!ref) return;
     const char *st = json_get_str(ref, "status");
     if (!str_eq(st, "parked") && !str_eq(st, "aborted")) {
-        set_notice(h, xasprintf("Agent \"%s\" is %s — only parked or killed agents can be revived.", json_get_str(ref, "id"), st));
+        aghub_notice(h, xasprintf("Agent \"%s\" is %s — only parked or killed agents can be revived.", json_get_str(ref, "id"), st));
         tui_request_render(h->u->tui);
         return;
     }
-    set_notice(h, NULL);
+    aghub_notice(h, NULL);
     char *err = NULL;
-    if (!agents_revive(json_get_str(ref, "id"), &err)) set_notice(h, err);
-    refresh_rows(h);
+    if (!agents_revive(json_get_str(ref, "id"), &err)) aghub_notice(h, err);
+    aghub_refresh(h);
     tui_request_render(h->u->tui);
 }
 
-static void kill_selected(hub_t *h) {
-    const json_t *ref = sel_ref(h);
+void aghub_kill(aghub_t *h) {
+    const json_t *ref = aghub_selected(h);
     if (!ref) return;
-    set_notice(h, NULL);
+    aghub_notice(h, NULL);
     char *err = NULL;
     char *id = xstrdup(json_get_str(ref, "id"));
     if (h->u->focus_id && str_eq(h->u->focus_id, id)) ui_unfocus(h->u, NULL);
-    if (!agents_kill(id, &err)) set_notice(h, err);
+    if (!agents_kill(id, &err)) aghub_notice(h, err);
     free(id);
-    refresh_rows(h);
+    aghub_refresh(h);
     tui_request_render(h->u->tui);
 }
 
-static void switch_section(hub_t *h, int s) {
+void aghub_show(aghub_t *h, int s) {
     if (h->section == s) return;
     h->section = s;
     h->narrow_details = false;
-    if (s == 1) refresh_activity_view(h);
+    if (s == 1) aghub_refresh_activity(h);
     tui_request_render(h->u->tui);
 }
 
-static void select_row(hub_t *h, int i) {
+void aghub_select(aghub_t *h, int i) {
     if (i != h->sel) h->detail_scroll = 0;
     h->sel = i;
-    const json_t *r = sel_ref(h);
+    const json_t *r = aghub_selected(h);
     free(h->detail_id);
     h->detail_id = r ? xstrdup(json_get_str(r, "id")) : NULL;
 }
@@ -2224,36 +2278,39 @@ static bool is_char(const tui_key_t *k, char c) {
     return k->kind == TUI_KEY_CHAR && k->codepoint == (uint32_t)c && !(k->mods & (TUI_MOD_CTRL | TUI_MOD_ALT | TUI_MOD_SUPER));
 }
 
-static bool activity_key(hub_t *h, const tui_key_t *k) {
+void aghub_toggle_follow(aghub_t *h) {
+    h->follow = !h->follow;
+    if (h->follow && h->act_view.n) h->act_sel = (int)h->act_view.n - 1;
+}
+
+static bool activity_key(aghub_t *h, const tui_key_t *k) {
     if (h->act_search_editing) {
         if (k->kind == TUI_KEY_ESCAPE || is_enter(k)) h->act_search_editing = false;
         else if (!ui_input_key(&h->act_search, k)) return true;
-        refresh_activity_view(h);
+        aghub_refresh_activity(h);
         tui_request_render(h->u->tui);
         return true;
     }
     if (k->kind == TUI_KEY_ESCAPE) {
         if (*ui_input_value(&h->act_search)) {
             ui_input_set(&h->act_search, "");
-            refresh_activity_view(h);
+            aghub_refresh_activity(h);
             tui_request_render(h->u->tui);
-        } else hub_close(h);
+        } else aghub_close(h);
         return true;
     }
     if (k->kind == TUI_KEY_LEFT && !k->mods) {
-        switch_section(h, 0);
+        aghub_show(h, 0);
         return true;
     }
     if (is_char(k, '/')) h->act_search_editing = true;
-    else if (is_char(k, ' ')) {
-        h->follow = !h->follow;
-        if (h->follow && h->act_view.n) h->act_sel = (int)h->act_view.n - 1;
-    } else if (is_char(k, 'f')) {
+    else if (is_char(k, ' ')) aghub_toggle_follow(h);
+    else if (is_char(k, 'f')) {
         h->filter = (h->filter + 1) % 4;
-        refresh_activity_view(h);
+        aghub_refresh_activity(h);
     } else if (is_char(k, 's')) {
         h->scope = (h->scope + 1) % 3;
-        refresh_activity_view(h);
+        aghub_refresh_activity(h);
     } else if (is_char(k, 'j') || tui_kb(k, "tui.select.down")) {
         if (h->act_view.n) h->follow = false, h->act_sel = MIN(h->act_sel + 1, (int)h->act_view.n - 1);
     } else if (is_char(k, 'k') || tui_kb(k, "tui.select.up")) {
@@ -2263,7 +2320,7 @@ static bool activity_key(hub_t *h, const tui_key_t *k) {
     } else if (is_enter(k)) {
         if (h->act_sel < (int)h->act_view.n) {
             char *id = xstrdup(h->acts.v[h->act_view.v[h->act_sel]].agent);
-            open_chat(h, id);
+            aghub_open_transcript(h, id);
             free(id);
         }
         return true;
@@ -2272,24 +2329,24 @@ static bool activity_key(hub_t *h, const tui_key_t *k) {
     return true;
 }
 
-static bool table_key(hub_t *h, const tui_key_t *k) {
+static bool table_key(aghub_t *h, const tui_key_t *k) {
     int n = (int)json_len(h->rows);
     if (h->agent_filter_editing) {
         if (k->kind == TUI_KEY_ESCAPE || is_enter(k)) {
             h->agent_filter_editing = false;
             if (k->kind == TUI_KEY_ESCAPE) ui_input_set(&h->agent_filter, "");
         } else if (!ui_input_key(&h->agent_filter, k)) return true;
-        refresh_rows(h);
+        aghub_refresh(h);
         tui_request_render(h->u->tui);
         return true;
     }
     if (k->kind == TUI_KEY_ESCAPE) {
         if (*ui_input_value(&h->agent_filter)) {
             ui_input_set(&h->agent_filter, "");
-            refresh_rows(h);
+            aghub_refresh(h);
         } else if (h->narrow_details && !h->split) h->narrow_details = false;
         else {
-            hub_close(h);
+            aghub_close(h);
             return true;
         }
         tui_request_render(h->u->tui);
@@ -2305,37 +2362,37 @@ static bool table_key(hub_t *h, const tui_key_t *k) {
         h->detail_scroll += 5;
     } else if (is_char(k, 't')) {
         h->tree = !h->tree;
-        refresh_rows(h);
+        aghub_refresh(h);
     } else if (k->kind == TUI_KEY_LEFT && !k->mods) {
         if (h->narrow_details && !h->split) h->narrow_details = false;
         else {
             int64_t now = now_ms();
             if (now - h->last_left_tap < 500) {
                 h->last_left_tap = 0;
-                hub_close(h);
+                aghub_close(h);
                 return true;
             }
             h->last_left_tap = now;
         }
     } else if (is_char(k, 'j') || tui_kb(k, "tui.select.down")) {
-        if (n) select_row(h, MIN(h->sel + 1, n - 1));
+        if (n) aghub_select(h, MIN(h->sel + 1, n - 1));
     } else if (is_char(k, 'k') || tui_kb(k, "tui.select.up")) {
-        if (n) select_row(h, MAX(h->sel - 1, 0));
+        if (n) aghub_select(h, MAX(h->sel - 1, 0));
     } else if (tui_key_matches(k, "home") || tui_key_matches(k, "end")) { /* the first / last agent (omp 45a2089bf8) */
-        if (n) select_row(h, tui_key_matches(k, "home") ? 0 : n - 1);
+        if (n) aghub_select(h, tui_key_matches(k, "home") ? 0 : n - 1);
     } else if (is_enter(k)) {
-        const json_t *r = sel_ref(h);
+        const json_t *r = aghub_selected(h);
         if (r) {
             json_t *ref = json_clone(r);
-            activate(h, ref);
+            aghub_activate(h, ref);
             json_free(ref);
         }
         return true;
     } else if (is_char(k, 'r')) {
-        revive_selected(h);
+        aghub_revive(h);
         return true;
     } else if (is_char(k, 'x')) {
-        kill_selected(h);
+        aghub_kill(h);
         return true;
     }
     tui_request_render(h->u->tui);
@@ -2343,26 +2400,34 @@ static bool table_key(hub_t *h, const tui_key_t *k) {
 }
 
 static bool hub_key(tui_component_t *c, const tui_key_t *k) {
-    hub_t *h = (hub_t *)c;
+    aghub_t *h = (aghub_t *)c;
+    if (tui_native_rendering()) {
+        h->split = true; /* the preview stands beside the list: there is nothing to swap */
+        if (h->section == AGHUB_AGENTS && (k->kind == TUI_KEY_PAGEUP || k->kind == TUI_KEY_PAGEDOWN)) {
+            if (ov_scroll_key(&h->scrolled, k)) tui_request_render(h->u->tui);
+            return true;
+        }
+    }
     if (tui_kb(k, "app.agents.hub") || tui_kb(k, "app.session.observe")) {
-        hub_close(h);
+        aghub_close(h);
         return true;
     }
     if (h->section == 1 && h->act_search_editing) return activity_key(h, k);
     if (!h->agent_filter_editing && is_char(k, '1')) {
-        switch_section(h, 0);
+        aghub_show(h, 0);
         return true;
     }
     if (!h->agent_filter_editing && is_char(k, '2')) {
-        switch_section(h, 1);
+        aghub_show(h, 1);
         return true;
     }
     return h->section == 1 ? activity_key(h, k) : table_key(h, k);
 }
 
 static void hub_destroy(tui_component_t *c) {
-    hub_t *h = (hub_t *)c;
+    aghub_t *h = (aghub_t *)c;
     json_free(h->rows), json_free(h->ranks), json_free(h->depth), json_free(h->parent), json_free(h->last_sib);
+    json_free(h->matched), json_free(h->items), json_free(h->act_items);
     ui_input_free(&h->agent_filter);
     ui_input_free(&h->act_search);
     free(h->notice), free(h->detail_id);
@@ -2374,15 +2439,16 @@ static void hub_destroy(tui_component_t *c) {
 
 static const tui_component_vt HUB_VT = {"agent-hub", hub_render, hub_key, NULL, hub_destroy};
 
-static void hub_close(hub_t *h) {
+void aghub_close(aghub_t *h) {
     ui_t *u = h->u;
     if (h->viewer) {
-        viewer_t *v = h->viewer;
+        atv_t *v = h->viewer;
         tui_overlay_hide(u->tui, &v->base);
         h->viewer = NULL;
         tui_component_destroy(&v->base);
     }
     if (h->age_timer) tui_remove_timer(u->tui, h->age_timer);
+    if (h->refresh_timer) tui_remove_timer(u->tui, h->refresh_timer);
     tui_overlay_hide(u->tui, &h->base);
     tui_alt_screen(u->tui, false);
     /* a prompt that asked for the keys while the page was open has them now */
@@ -2394,7 +2460,7 @@ static void hub_close(hub_t *h) {
 
 void ui_agent_hub_open(ui_t *u, bool activity, bool require_content, bool arm_close) {
     if (u->hub) { /* a repeat request reuses the open hub, still honoring its deep link */
-        if (activity) switch_section(u->hub, 1);
+        if (activity) aghub_show(u->hub, 1);
         return;
     }
     if (require_content) {
@@ -2402,15 +2468,16 @@ void ui_agent_hub_open(ui_t *u, bool activity, bool require_content, bool arm_cl
         agents_counts(NULL, &all);
         if (!all) return;
     }
-    hub_t *h = xcalloc(1, sizeof *h);
+    aghub_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HUB_VT);
+    h->base.describe = aghub_describe;
+    h->base.focus_node = aghub_focus;
     h->u = u;
     h->section = activity ? 1 : 0;
     h->follow = true;
     h->ranks = json_obj();
     h->depth = json_obj(), h->parent = json_obj(), h->last_sib = json_obj();
-    refresh_rows(h);
-    if (h->section == 1) refresh_activity_view(h);
+    aghub_refresh(h);
     if (arm_close) h->last_left_tap = now_ms();
     u->hub = h;
     h->age_timer = tui_add_timer(u->tui, 5000, true, hub_age_tick, h);
@@ -2530,6 +2597,13 @@ static void focus_leave(ui_t *u, const json_t *ref) {
     if (u->focus_id && (!pid || !str_eq(u->focus_id, pid))) ui_unfocus(u, NULL);
 }
 
+static void hub_refresh_due(void *ud) {
+    aghub_t *h = ud;
+    h->refresh_timer = 0;
+    aghub_refresh(h);
+    tui_request_render(h->u->tui);
+}
+
 static void agents_sync(void *ud) {
     ui_t *u = ud;
     pthread_mutex_lock(&u->mu);
@@ -2540,7 +2614,8 @@ static void agents_sync(void *ud) {
         if (focus_ended(u, ref)) focus_leave(u, ref);
         json_free(ref);
     }
-    if (u->hub) refresh_rows(u->hub);
+    if (u->hub && !tui_native_rendering()) aghub_refresh(u->hub);
+    else if (u->hub && !u->hub->refresh_timer) u->hub->refresh_timer = tui_add_timer(u->tui, HUB_REFRESH_MS, false, hub_refresh_due, u->hub);
     if (u->subagent_hud) tui_component_invalidate(u->subagent_hud);
     tui_request_render(u->tui);
 }
@@ -2579,25 +2654,25 @@ char *ui_hub_format(const char *what, int64_t v) {
 
 /* formatMetricColumns of a roster ref's progress (NULL without one); owned */
 char *ui_hub_metric_columns(const json_t *ref, const char *age) {
-    metrics_t m;
-    return row_metrics(ref, &m) ? metric_columns(&m, age) : NULL;
+    aghub_metrics_t m;
+    return aghub_metrics(ref, &m) ? metric_columns(&m, age) : NULL;
 }
 
 /* one agent's activity rows as [{source, kind, title, summary, status}]: transcript rows, then live rows */
 json_t *ui_hub_activity_rows(const json_t *ref, const json_t *messages) {
-    arows_t live = {0}, tr = {0};
+    aghub_acts_t live = {0}, tr = {0};
     live_rows(ref, 1000, &live);
     transcript_rows(json_get_str(ref, "id"), messages, &tr);
     json_t *out = json_arr();
     static const char *const K[] = {"response", "tool", "irc", "lifecycle"}, *const ST[] = {"", "pending", "success", "error", "aborted"};
-    arows_t *src[2] = {&tr, &live};
+    aghub_acts_t *src[2] = {&tr, &live};
     for (int s = 0; s < 2; s++)
         for (size_t i = 0; i < src[s]->n; i++) {
-            const arow_t *a = &src[s]->v[i];
+            const aghub_act_t *a = &src[s]->v[i];
             json_t *o = json_obj();
             json_set_str(o, "source", s ? "live" : "transcript");
             json_set_str(o, "kind", K[a->kind]);
-            json_set_str(o, "title", arow_title(a));
+            json_set_str(o, "title", aghub_act_title(a));
             json_set_str(o, "summary", a->summary);
             json_set_str(o, "status", ST[a->status]);
             json_push(out, o);

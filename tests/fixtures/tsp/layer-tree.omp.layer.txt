@@ -1,0 +1,853 @@
+== opened
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 0>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [branches]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"muted","t":"after “Write the parser with a second line”"}],"node":"marker","open":true},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"after “Add tests for it”"}],"node":"marker","open":true},{"depth":2,"id":"0000100e","label":[{"s":"strong","t":"Now the docs"},{"s":"dim","t":" · → Documented. · from mid-turn"}],"node":"user"},{"depth":1,"id":"00001010","label":[{"s":"strong","t":"Benchmark it instead"},{"s":"dim","t":" · → Fast enough. · from mid-turn"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"strong","t":"Add a fuzzer"},{"s":"dim","t":" · say:live end → live end"}],"node":"user"}],"layout":"tree","noun":"entries","order":["00001003","00001006","0000100e","00001010","<entry 0>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"<entry 0>","size":"lg","tab":"branches","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 sel","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Assistant message"}
+    md {"text":"live end"}
+== moved
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 0>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [branches]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"muted","t":"after “Write the parser with a second line”"}],"node":"marker","open":true},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"after “Add tests for it”"}],"node":"marker","open":true},{"depth":2,"id":"0000100e","label":[{"s":"strong","t":"Now the docs"},{"s":"dim","t":" · → Documented. · from mid-turn"}],"node":"user"},{"depth":1,"id":"00001010","label":[{"s":"strong","t":"Benchmark it instead"},{"s":"dim","t":" · → Fast enough. · from mid-turn"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"strong","t":"Add a fuzzer"},{"s":"dim","t":" · say:live end → live end"}],"node":"user"}],"layout":"tree","noun":"entries","order":["00001003","00001006","0000100e","00001010","<entry 0>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"0000100e","size":"lg","tab":"branches","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Bash execution"}
+    code {"text":"git status\nclean","wrap":true}
+== default
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [default]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"0000100e","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Bash execution"}
+    code {"text":"git status\nclean","wrap":true}
+== reply
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [default]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001003","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick sel","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Assistant message"}
+    md {"text":"A parser is there.\n\n```c\nint parse(void);\n```\n\nSee https://example.com/spec for `more`."}
+== tool
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [default]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001006","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick sel","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Bash result"}
+    code {"text":"ok 3","wrap":true}
+== turn
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [default]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"0000100f","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 sel","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"User message"}
+    md {"text":"Benchmark it instead"}
+== filtered
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":4,"empty":[{"s":"muted","t":"No entries match search \"docs\". Press "},{"s":"key","t":"backspace"},{"s":"muted","t":" to clear the search"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001008","00001011"],"placeholder":"Search entries…","preview":"side","query":"docs","selected":"00001008","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"User message"}
+    md {"text":"Now the docs"}
+== empty
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":7,"empty":[{"s":"muted","t":"No entries match search \"docszzz\". Press "},{"s":"key","t":"backspace"},{"s":"muted","t":" to clear the search"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant"},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":[],"placeholder":"Search entries…","preview":"side","query":"docszzz","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+== labeling
+  picker {"actions":[{"id":"label-save","keys":["enter"],"label":"Save label","primary":true},{"end":true,"id":"close","keys":["esc"],"label":"Cancel"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [default]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"preview","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001008","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Label"}
+    text {"spans":[{"s":"muted","t":"Empty to remove"}]}
+    input {"cursor":7,"prompt":"> ","sendable":false,"text":"my mark"}
+== labeled
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [default]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"badges":[{"text":"my mark","tone":"warning"}],"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001008","size":"lg","tab":"default","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"User message"}
+    text {"spans":[{"s":"warning","t":"my mark"}]}
+    md {"text":"Now the docs"}
+== labeled-only
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [labeled]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant"},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"badges":[{"text":"my mark","tone":"warning"}],"depth":0,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":0,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001008","0000100c"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001008","size":"lg","tab":"labeled-only","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"User message"}
+    text {"spans":[{"s":"warning","t":"my mark"}]}
+    md {"text":"Now the docs"}
+== all
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [all]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"badges":[{"text":"my mark","tone":"warning"}],"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001001","00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100d","0000100e","00001011","00001012","00001013","00001014","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001008","size":"lg","tab":"all","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2 sel","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"User message"}
+    text {"spans":[{"s":"warning","t":"my mark"}]}
+    md {"text":"Now the docs"}
+== all-moved
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [all]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"badges":[{"text":"my mark","tone":"warning"}],"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001001","00001002","00001003","00001004","00001006","0000100f","00001010","00001007","00001008","0000100a","0000100b","0000100c","0000100d","0000100e","00001011","00001012","00001013","00001014","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001001","size":"lg","tab":"all","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick sel","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"[model: mock/mock-1]"}
+== user-only
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [user]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"badges":[{"text":"my mark","tone":"warning"}],"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001004","0000100f","00001008","00001012","00001015","00001017","<entry 0>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001002","size":"lg","tab":"user-only","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick sel","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"User message"}
+    md {"text":"Write the parser\nwith a second line"}
+== no-tools
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 1>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [no-tools]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001001","label":[{"s":"dim","t":"[model: mock/mock-1]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001002","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Write the parser with a second line"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"success","t":"assistant: "},{"t":"A parser is there.  ```c int parse(void); ```  See https://example.com/spec for `more`."}],"node":"assistant","open":true},{"depth":1,"id":"00001004","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add tests for it"}],"node":"user"},{"depth":1,"id":"00001005","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"[bash: make test]"}],"node":"tool","open":true,"role":"omp.tool.bash"},{"depth":2,"id":"0000100f","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Benchmark it instead"}],"node":"user"},{"depth":2,"id":"00001010","label":[{"s":"success","t":"assistant: "},{"t":"Fast enough."}],"node":"assistant"},{"depth":1,"id":"00001007","label":[{"s":"success","t":"assistant: "},{"t":"Three tests."}],"node":"assistant"},{"badges":[{"text":"my mark","tone":"warning"}],"depth":1,"id":"00001008","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Now the docs"}],"node":"user"},{"depth":1,"id":"00001009","label":[{"s":"success","t":"assistant: "},{"s":"muted","t":"(no content)"}],"node":"assistant"},{"depth":1,"id":"0000100a","label":[{"s":"muted","t":"[read: docs/a.md]"}],"node":"tool","role":"omp.tool.read"},{"depth":1,"id":"0000100b","label":[{"s":"muted","t":"[grep: /parse/ in src]"}],"node":"tool","role":"omp.tool.grep"},{"badges":[{"text":"documented","tone":"warning"}],"depth":1,"id":"0000100c","label":[{"s":"success","t":"assistant: "},{"t":"Documented."}],"node":"assistant"},{"depth":1,"id":"0000100d","label":[{"s":"dim","t":"[label: documented]"}],"node":"marker"},{"depth":1,"id":"0000100e","label":[{"s":"dim","t":"[bash]: git status"}],"node":"tool","role":"omp.tool.bash"},{"depth":0,"dot":"accent","id":"00001011","label":[{"s":"warning","t":"[branch summary]: "},{"t":"Tried **docs**, went back."}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001012","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Add a fuzzer"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001013","label":[{"s":"success","t":"assistant: "},{"t":"> It found > a bug."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001014","label":[{"s":"dim","t":"[thinking: high]"}],"node":"marker"},{"depth":0,"dot":"accent","id":"00001015","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Fix the bug"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001016","label":[{"s":"success","t":"assistant: "},{"s":"error","t":"503 overloaded"}],"node":"assistant"},{"depth":0,"dot":"accent","id":"00001017","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"Again"}],"node":"user"},{"depth":0,"dot":"accent","id":"00001018","label":[{"s":"success","t":"assistant: "},{"t":"Fixed."}],"node":"assistant"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"accent strong","t":"user: "},{"s":"accent strong","t":"say:live end"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 1>","label":[{"s":"success","t":"assistant: "},{"t":"live end"}],"node":"assistant"}],"layout":"tree","noun":"entries","order":["00001002","00001003","00001004","0000100f","00001010","00001007","00001008","0000100c","0000100e","00001011","00001012","00001013","00001015","00001016","00001017","00001018","<entry 0>","<entry 1>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"<entry 1>","size":"lg","tab":"no-tools","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 sel","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Assistant message"}
+    md {"text":"live end"}
+== branches
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 0>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [branches]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"muted","t":"after “Write the parser with a second line”"}],"node":"marker","open":true},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"after “Add tests for it”"}],"node":"marker","open":true},{"depth":2,"id":"0000100e","label":[{"s":"strong","t":"Now the docs"},{"s":"dim","t":" · → Documented. · from mid-turn"}],"node":"user"},{"depth":1,"id":"00001010","label":[{"s":"strong","t":"Benchmark it instead"},{"s":"dim","t":" · → Fast enough. · from mid-turn"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"strong","t":"Add a fuzzer"},{"s":"dim","t":" · say:live end → live end"}],"node":"user"}],"layout":"tree","noun":"entries","order":["00001003","00001006","0000100e","00001010","<entry 0>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"<entry 0>","size":"lg","tab":"branches","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 sel","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Assistant message"}
+    md {"text":"live end"}
+== graph-picked
+  picker {"actions":[{"id":"switch","keys":["enter"],"label":"Switch","primary":true},{"id":"summarize","keys":["shift","enter"],"label":"Summarize & switch"},{"id":"label","keys":["shift","l"],"label":"Label"},{"id":"filter","keys":["ctrl","o"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"current":["<entry 0>"],"cursor":0,"empty":[{"s":"muted","t":"<n> entries hidden by the current filter [branches]. Press "},{"s":"key","t":"alt+a"},{"s":"muted","t":" to show all, "},{"s":"key","t":"alt+d"},{"s":"muted","t":" for default"}],"focus":"list","icon":"git-branch","items":[{"depth":0,"dot":"accent","id":"00001003","label":[{"s":"muted","t":"after “Write the parser with a second line”"}],"node":"marker","open":true},{"depth":1,"id":"00001006","label":[{"s":"muted","t":"after “Add tests for it”"}],"node":"marker","open":true},{"depth":2,"id":"0000100e","label":[{"s":"strong","t":"Now the docs"},{"s":"dim","t":" · → Documented. · from mid-turn"}],"node":"user"},{"depth":1,"id":"00001010","label":[{"s":"strong","t":"Benchmark it instead"},{"s":"dim","t":" · → Fast enough. · from mid-turn"}],"node":"user"},{"depth":0,"dot":"accent","id":"<entry 0>","label":[{"s":"strong","t":"Add a fuzzer"},{"s":"dim","t":" · say:live end → live end"}],"node":"user"}],"layout":"tree","noun":"entries","order":["00001003","00001006","0000100e","00001010","<entry 0>"],"placeholder":"Search entries…","preview":"side","query":"","selected":"00001010","size":"lg","tab":"branches","tabs":[{"id":"branches","label":"Branches"},{"id":"default","label":"Default"},{"id":"no-tools","label":"No tools"},{"id":"user-only","label":"User only"},{"id":"labeled-only","label":"Labeled"},{"id":"all","label":"All"}],"title":"Session tree","total":"<n>"}
+    el omp.picker.sessions.graph {"class":"sg","tag":"div"}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0 split pick","tag":"div","title":"after “Write the parser with a second line”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-fork l0 w1 c1","tag":"div"}
+          el {"class":"sg-bot l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Write the parser with a second line”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 split pick","tag":"div","title":"after “Add tests for it”"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-fork l1 w1 c2","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-bot l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1 split","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"after “Add tests for it”"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c2","tag":"div","title":"Now the docs · → Documented. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-bar l1 c1","tag":"div"}
+          el {"class":"sg-top l2 c2","tag":"div"}
+          el {"class":"sg-node l2 c2","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Now the docs"}
+          el {"class":"sg-last","tag":"span","text":"→ Documented. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c1 sel","tag":"div","title":"Benchmark it instead · → Fast enough. · from mid-turn"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-bar l0 c0","tag":"div"}
+          el {"class":"sg-top l1 c1","tag":"div"}
+          el {"class":"sg-node l1 c1","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Benchmark it instead"}
+          el {"class":"sg-last","tag":"span","text":"→ Fast enough. · from mid-turn"}
+        el {"class":"sg-when","tag":"span","text":""}
+      el {"actions":{"click":"pick-branch","dblclick":"resume-branch"},"class":"sg-row c0","tag":"div","title":"Add a fuzzer · say:live end → live end"}
+        el {"class":"sg-lanes n3","tag":"div"}
+          el {"class":"sg-top l0 c0","tag":"div"}
+          el {"class":"sg-node l0 c0 cur","tag":"div"}
+        el {"class":"sg-sum","tag":"span"}
+          el {"class":"sg-name","tag":"span","text":"Add a fuzzer"}
+          el {"class":"sg-last","tag":"span","text":"say:live end → live end"}
+        el {"class":"sg-when","tag":"span","text":""}
+    text omp.picker.title {"text":"Assistant message"}
+    md {"text":"Fast enough."}
+== closed
+== switched

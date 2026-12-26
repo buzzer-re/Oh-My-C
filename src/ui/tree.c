@@ -14,83 +14,28 @@
  * settings/bookkeeping entries, no-tools also tool results, user-only keeps user requests, labeled-only labelled
  * entries, all everything. Assistant messages without text are always hidden (unless errored/aborted or the
  * current leaf). Typing fuzzy-filters by entry text; Esc clears the search first. Shift+L edits the
- * selected entry's label, Enter switches, Shift+Enter summarizes & switches. */
-#include "ui/convtree.h"
-#include "ui/overlays.h"
-#include "ui/ui.h"
+ * selected entry's label, Enter switches, Shift+Enter summarizes & switches. A Tern terminal draws the same state as a picker
+ * (overlays/tree_selector.c). */
+#include "ui/tree.h"
 
 #include "core/fs.h"
 #include "tui/fuzzy.h"
+#include "ui/overlays/select_sheet.h"
 
 #include <ctype.h>
 #include <math.h>
 
 #define SEARCH_TEXT_LIMIT 200
-#define NONE ((size_t)-1)
+#define NONE TREE_NONE
 
 /* the tabs in order; Branches (the conversation's lane graph) is the default of treeFilterMode (omp b818e438b8) */
-static const char *const FILTER_MODES[] = {"branches", "default", "no-tools", "user-only", "labeled-only", "all"};
-enum { F_BRANCHES, F_DEFAULT, F_NO_TOOLS, F_USER, F_LABELED, F_ALL, F__N };
-
-typedef struct {
-    const json_t *e;
-    const char *id;
-    char *label;  /* owned, NULL = none */
-    size_t parent; /* NONE for roots */
-    VEC(size_t) kids;
-    bool active; /* the current leaf or one of its ancestors */
-    size_t size; /* entries at and under it */
-    char *search; /* lazily built search text (owned) */
-    char *search_label; /* label the search text was built with */
-} tnode_t;
-
-typedef struct {
-    size_t node;
-    size_t parent_node; /* NONE for roots */
-    int depth;
-    int siblings;  /* branches of the fork a side branch's head leaves; 1 on a line going on at its fork's depth */
-    bool last;     /* the last branch of its fork */
-    size_t guides; /* offset of the row's `depth` guide flags in the pool: a `│` runs at that level */
-} trow_t;
-
-typedef struct tree_sel {
-    tui_component_t base;
-    VEC(tnode_t) nodes;
-    VEC(size_t) roots; /* ordered: the branch the line goes on along first */
-    hmap_t by_id;      /* id -> node index + 1 */
-    json_t *tool_calls; /* toolCallId -> {name, arguments} */
-    size_t leaf;       /* NONE when no leaf */
-    /* projection */
-    VEC(trow_t) rows;
-    VEC(bool) guide_pool;
-    size_t *row_of; /* node -> row index */
-    VEC(size_t) vis; /* visible row indices */
-    ssize_t *vis_of; /* node -> visible index, -1 hidden */
-    size_t sel, anchor; /* node indices, NONE */
-    int filter;
-    int entry_filter; /* the entry list's filter app.tree.graph swaps back to */
-    /* the Branches tab: the conversation tree's rows, each on the entry Enter switches to */
-    ct_rows_t branches;
-    size_t *branch_node;    /* branch row -> node */
-    size_t *branch_row_of;  /* node -> the node of its branch's graph row (NONE: none) */
-    size_t total; /* the entries the unfiltered tree lays out */
-    int max_rows;
-    ui_input_t search;
-    /* label editor */
-    bool dirty; /* filter/search changed: rows recompute lazily on the next access (TreeView) */
-    bool labeling;
-    size_t label_node;
-    ui_input_t label_in;
-    ui_tree_cb_t cb;
-    tui_tc_t assistant_tc;
-} tree_sel_t;
-
+const char *const TREE_FILTERS[F__N] = {"branches", "default", "no-tools", "user-only", "labeled-only", "all"};
 /* ---------- text helpers ---------- */
 
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 
 /* plainText(value with line breaks folded): strip ANSI and control characters */
-static char *row_text(const char *v) {
+char *tree_row_text(const char *v) {
     char *plain = tui_strip_ansi(v ? v : "");
     sb_t b = SB_INIT;
     for (const unsigned char *p = (const unsigned char *)plain; *p; p++) {
@@ -118,7 +63,7 @@ static char *normalize(const char *s) {
 
 /* sanitizeTreeField: strip control characters, fold whitespace breaks, trim */
 static char *field(const char *s) {
-    char *t = row_text(s);
+    char *t = tree_row_text(s);
     for (char *p = t; *p; p++)
         if (*p == '\t') *p = ' ';
     char *r = str_trim(t);
@@ -275,20 +220,12 @@ static bool is_user_request(const json_t *e) {
 
 /* ---------- display parts ---------- */
 
-typedef struct {
-    char *t;
-    int s; /* theme slot, -1 none */
-    bool strong;
-} part_t;
-
-typedef VEC(part_t) parts_t;
-
 static void part(parts_t *p, char *t, int s, bool strong) {
     part_t x = {t, s, strong};
     vec_push(p, x);
 }
 
-static void parts_free(parts_t *p) {
+void tree_parts_free(parts_t *p) {
     for (size_t i = 0; i < p->n; i++) free(p->v[i].t);
     vec_free(p);
 }
@@ -411,7 +348,7 @@ static char *format_tool_call(const char *name, const json_t *args) {
     return r;
 }
 
-static void entry_parts(tree_sel_t *t, const tnode_t *nd, parts_t *out) {
+void tree_entry_parts(tree_sel_t *t, const tnode_t *nd, parts_t *out) {
     const json_t *e = nd->e;
     const char *type = json_get_str(e, "type");
     if (str_eq(type, "message")) {
@@ -432,7 +369,7 @@ static void entry_parts(tree_sel_t *t, const tnode_t *nd, parts_t *out) {
             return;
         }
         if (str_eq(role, "assistant")) {
-            part(out, xstrdup("assistant: "), (int)t->assistant_tc, false);
+            part(out, xstrdup("assistant: "), tui_native_rendering() ? TUI_TC_SUCCESS : (int)t->assistant_tc, false);
             const json_t *rr = json_get(m, "retryRecovery");
             if (str_eq(json_get_str(rr, "status"), "recovered")) {
                 char *note = field(json_get_str(rr, "note") ? json_get_str(rr, "note") : "");
@@ -497,7 +434,9 @@ static void entry_parts(tree_sel_t *t, const tnode_t *nd, parts_t *out) {
     }
     if (str_eq(type, "compaction")) {
         double tb = (double)json_get_int(e, "tokensBefore", 0);
-        part(out, xasprintf("[compaction: %lldk tokens]", (long long)llround(tb / 1000.0)), TUI_TC_BORDER_ACCENT, false);
+        char *name = tui_native_rendering() ? msg_compaction_name(json_get_str(e, "method")) : xstrdup("compaction");
+        part(out, xasprintf("[%s: %lldk tokens]", name, (long long)llround(tb / 1000.0)), TUI_TC_BORDER_ACCENT, false);
+        free(name);
         return;
     }
     if (str_eq(type, "branch_summary")) {
@@ -596,9 +535,9 @@ static const char *search_text(tree_sel_t *t, tnode_t *nd) {
     } else if (type) {
         /* model usage, service tier, title, mode, credential pin, ttsr injection, reset boundary, session init */
         parts_t parts = {0};
-        entry_parts(t, nd, &parts);
+        tree_entry_parts(t, nd, &parts);
         for (size_t i = 0; i < parts.n; i++) strvec_push(&p, parts.v[i].t);
-        parts_free(&parts);
+        tree_parts_free(&parts);
     }
     sb_t b = SB_INIT;
     for (size_t i = 0; i < p.n; i++) {
@@ -613,7 +552,7 @@ static const char *search_text(tree_sel_t *t, tnode_t *nd) {
 
 /* ---------- tree model ---------- */
 
-static size_t node_of(const tree_sel_t *t, const char *id) {
+size_t tree_node(const tree_sel_t *t, const char *id) {
     void *v = id ? hmap_get(&t->by_id, id) : NULL;
     return v ? (size_t)(uintptr_t)v - 1 : NONE;
 }
@@ -678,7 +617,7 @@ static void build_model(tree_sel_t *t, const json_t *entries, const char *leaf_i
     }
     for (size_t i = 0; i < t->nodes.n; i++) {
         tnode_t *nd = &t->nodes.v[i];
-        size_t p = node_of(t, json_get_str(nd->e, "parentId"));
+        size_t p = tree_node(t, json_get_str(nd->e, "parentId"));
         if (p != NONE && p != i) {
             nd->parent = p;
             vec_push(&t->nodes.v[p].kids, i);
@@ -686,7 +625,7 @@ static void build_model(tree_sel_t *t, const json_t *entries, const char *leaf_i
         const json_t *e2 = nd->e;
         const char *type = json_get_str(e2, "type");
         if (str_eq(type, "label")) {
-            size_t tg = node_of(t, json_get_str(e2, "targetId"));
+            size_t tg = tree_node(t, json_get_str(e2, "targetId"));
             if (tg != NONE) {
                 const char *l = json_get_str(e2, "label");
                 free(t->nodes.v[tg].label);
@@ -703,7 +642,7 @@ static void build_model(tree_sel_t *t, const json_t *entries, const char *leaf_i
             }
         }
     }
-    t->leaf = node_of(t, leaf_id);
+    t->leaf = tree_node(t, leaf_id);
     for (size_t n = t->leaf, guard = 0; n != NONE && guard <= t->nodes.n; n = t->nodes.v[n].parent, guard++)
         t->nodes.v[n].active = true;
     compute_sizes(t);
@@ -738,6 +677,7 @@ static void project(tree_sel_t *t, const bool *live) {
     VEC(size_t) kids = {0};
     t->rows.n = t->guide_pool.n = 0;
     for (size_t i = 0; i < t->nodes.n; i++) t->row_of[i] = NONE;
+    memset(t->fork, 0, t->nodes.n * sizeof *t->fork);
     /* roots never go on from one another: the current leaf's comes first, the rest in order */
     for (size_t i = 0; i < t->roots.n; i++)
         if (!live || live[t->roots.v[i]]) vec_push(&kids, t->roots.v[i]);
@@ -773,6 +713,7 @@ static void project(tree_sel_t *t, const bool *live) {
             }
         order_continuing_first(t, kids.v, kids.n);
         size_t nk = kids.n;
+        t->fork[p.node] = nk > 1;
         if (!nk) continue;
         if (multiple_roots && p.parent == NONE) { /* several roots: each one's entries hang under it */
             size_t g = guides_derive(t, below, p.depth, -1, false, 0);
@@ -828,16 +769,16 @@ static bool row_visible(tree_sel_t *t, size_t node, tui_fuzzy_query_t **tokens, 
 }
 
 /* the node of visible row `i`: an entry row, or a Branches-tab row */
-static size_t vis_node(const tree_sel_t *t, size_t i) {
+size_t tree_row_node(const tree_sel_t *t, size_t i) {
     return t->filter == F_BRANCHES ? t->branch_node[t->vis.v[i]] : t->rows.v[t->vis.v[i]].node;
 }
 
 static size_t nearest_visible(tree_sel_t *t, size_t key) {
     if (!t->vis.n) return NONE;
-    if (key == NONE) return vis_node(t, 0);
+    if (key == NONE) return tree_row_node(t, 0);
     for (size_t c = key, guard = 0; c != NONE && guard <= t->nodes.n; c = t->nodes.v[c].parent, guard++)
         if (t->vis_of[c] >= 0) return c;
-    return vis_node(t, t->vis.n - 1);
+    return tree_row_node(t, tui_native_rendering() ? 0 : t->vis.n - 1);
 }
 
 /* a Branches-tab row passes the search on what it reads: its label, detail and the entry's label */
@@ -855,6 +796,8 @@ static bool branch_visible(tree_sel_t *t, size_t b, tui_fuzzy_query_t **tokens, 
 
 static void refilter(tree_sel_t *t) {
     t->vis.n = 0;
+    json_free(t->items);
+    t->items = NULL;
     for (size_t i = 0; i < t->nodes.n; i++) t->vis_of[i] = -1;
     /* the query splits on whitespace, every token must fuzzy-match */
     char *q = xstrdup(ui_input_value(&t->search));
@@ -891,16 +834,16 @@ static void refilter(tree_sel_t *t) {
     if (t->sel != NONE) t->anchor = t->sel;
 }
 
-static void ensure(tree_sel_t *t) {
+void tree_ensure(tree_sel_t *t) {
     if (!t->dirty) return;
     t->dirty = false;
     refilter(t);
 }
 
-static void apply_filter(tree_sel_t *t) { t->dirty = true; }
+void tree_search_changed(tree_sel_t *t) { t->dirty = true; }
 
-static void set_selected(tree_sel_t *t, size_t key) {
-    ensure(t);
+void tree_select(tree_sel_t *t, size_t key) {
+    tree_ensure(t);
     size_t r = nearest_visible(t, key);
     t->sel = r;
     if (r != NONE) t->anchor = r;
@@ -908,22 +851,22 @@ static void set_selected(tree_sel_t *t, size_t key) {
 }
 
 static ssize_t sel_index(tree_sel_t *t) {
-    ensure(t);
+    tree_ensure(t);
     return t->sel == NONE ? -1 : t->vis_of[t->sel];
 }
 
 static void set_index(tree_sel_t *t, ssize_t i) {
-    ensure(t);
+    tree_ensure(t);
     if (!t->vis.n) {
-        set_selected(t, NONE);
+        tree_select(t, NONE);
         return;
     }
     i = MAX(0, MIN(i, (ssize_t)t->vis.n - 1));
-    set_selected(t, vis_node(t, (size_t)i));
+    tree_select(t, tree_row_node(t, (size_t)i));
 }
 
 static void move_sel(tree_sel_t *t, ssize_t delta, bool wrap) {
-    ensure(t);
+    tree_ensure(t);
     ssize_t n = (ssize_t)t->vis.n;
     if (!n) return;
     ssize_t next = MAX(0, sel_index(t)) + delta;
@@ -940,9 +883,9 @@ static bool is_turn(const tree_sel_t *t, size_t node) {
 
 static void move_turn(tree_sel_t *t, int dir) {
     for (ssize_t i = sel_index(t) + dir; i >= 0 && i < (ssize_t)t->vis.n; i += dir) {
-        size_t node = vis_node(t, (size_t)i);
+        size_t node = tree_row_node(t, (size_t)i);
         if (is_turn(t, node)) {
-            set_selected(t, node);
+            tree_select(t, node);
             return;
         }
     }
@@ -951,7 +894,7 @@ static void move_turn(tree_sel_t *t, int dir) {
 /* app.tree.previousBranch / nextBranch: every visible branch head in rendered order, a filtered head
  * standing in by its first visible descendant */
 static void move_branch(tree_sel_t *t, int dir) {
-    ensure(t);
+    tree_ensure(t);
     if (t->sel == NONE) return;
     if (t->filter == F_BRANCHES) { /* the Branches tab lists only branches: the next one is the next row */
         move_sel(t, dir, true);
@@ -1009,24 +952,27 @@ static void move_branch(tree_sel_t *t, int dir) {
                 if (targets.v[k] == target_of_root[root]) cur = (ssize_t)k;
         ssize_t n = (ssize_t)targets.n;
         ssize_t next = cur < 0 ? (dir > 0 ? 0 : n - 1) : (cur + dir + n) % n;
-        set_selected(t, targets.v[next]);
+        tree_select(t, targets.v[next]);
     }
     vec_free(&targets);
     free(first_vis);
     free(target_of_root);
 }
 
+/* rowOf: the graph row of the entry's branch, or of the nearest entry above it on one */
+size_t tree_graph_row(const tree_sel_t *t, size_t node) {
+    for (size_t at = node, guard = 0; at != NONE && guard <= t->nodes.n; at = t->nodes.v[at].parent, guard++)
+        if (t->branch_row_of[at] != NONE) return t->branch_row_of[at];
+    return NONE;
+}
+
 /* setFilter: into the graph, the selected entry's branch row takes the selection; back out, that row's entry keeps
  * it (omp ba90fc9fbe) */
-static void set_filter(tree_sel_t *t, int mode) {
-    ensure(t);
+void tree_set_filter(tree_sel_t *t, int mode) {
+    tree_ensure(t);
     if (mode == F_BRANCHES && t->filter != F_BRANCHES && t->anchor != NONE) {
-        /* the graph row of the entry's branch, or of the nearest entry above it on one */
-        for (size_t at = t->anchor, guard = 0; at != NONE && guard <= t->nodes.n; at = t->nodes.v[at].parent, guard++)
-            if (t->branch_row_of[at] != NONE) {
-                t->anchor = t->branch_row_of[at];
-                break;
-            }
+        size_t row = tree_graph_row(t, t->anchor);
+        if (row != NONE) t->anchor = row;
     }
     if (mode != F_BRANCHES) t->entry_filter = mode;
     t->filter = mode;
@@ -1035,7 +981,7 @@ static void set_filter(tree_sel_t *t, int mode) {
 
 /* ---------- rendering ---------- */
 
-static const char *filter_label(const tree_sel_t *t) {
+const char *tree_filter_label(const tree_sel_t *t) {
     switch (t->filter) {
     case F_BRANCHES: return " [branches]";
     case F_NO_TOOLS: return " [no-tools]";
@@ -1094,15 +1040,15 @@ static char *row_body(tree_sel_t *t, size_t node, bool selected) {
         free(m), free(a);
     }
     if (nd->label) {
-        char *lt = row_text(nd->label), *l = xasprintf("[%s] ", lt), *w = S(TUI_TC_WARNING, l);
+        char *lt = tree_row_text(nd->label), *l = xasprintf("[%s] ", lt), *w = S(TUI_TC_WARNING, l);
         sb_append(&b, w);
         free(lt), free(l), free(w);
     }
     parts_t parts = {0};
-    entry_parts(t, nd, &parts);
+    tree_entry_parts(t, nd, &parts);
     sb_t d = SB_INIT;
     for (size_t i = 0; i < parts.n; i++) {
-        char *v = row_text(parts.v[i].t);
+        char *v = tree_row_text(parts.v[i].t);
         if (parts.v[i].s >= 0) {
             char *c = S((tui_tc_t)parts.v[i].s, v);
             free(v);
@@ -1116,7 +1062,7 @@ static char *row_body(tree_sel_t *t, size_t node, bool selected) {
         sb_append(&d, v);
         free(v);
     }
-    parts_free(&parts);
+    tree_parts_free(&parts);
     if (selected) {
         char *bd = tui_bold(sb_cstr(&d));
         sb_append(&b, bd);
@@ -1132,12 +1078,12 @@ static char *branch_body(tree_sel_t *t, const ct_row_t *br, size_t node, bool se
     sb_t b = SB_INIT;
     tnode_t *nd = &t->nodes.v[node];
     if (nd->label) {
-        char *lt = row_text(nd->label), *l = xasprintf("[%s] ", lt), *w = S(TUI_TC_WARNING, l);
+        char *lt = tree_row_text(nd->label), *l = xasprintf("[%s] ", lt), *w = S(TUI_TC_WARNING, l);
         sb_append(&b, w);
         free(lt), free(l), free(w);
     }
     sb_t d = SB_INIT;
-    char *lab = row_text(br->label);
+    char *lab = tree_row_text(br->label);
     if (!br->split && !selected) {
         char *s = tui_bold(lab);
         sb_append(&d, s);
@@ -1145,7 +1091,7 @@ static char *branch_body(tree_sel_t *t, const ct_row_t *br, size_t node, bool se
     } else sb_append(&d, lab);
     free(lab);
     if (br->detail) {
-        char *dt = row_text(br->detail), *x = xasprintf(" \xc2\xb7 %s", dt), *s = S(TUI_TC_DIM, x);
+        char *dt = tree_row_text(br->detail), *x = xasprintf(" \xc2\xb7 %s", dt), *s = S(TUI_TC_DIM, x);
         sb_append(&d, s);
         free(dt), free(x), free(s);
     }
@@ -1159,13 +1105,13 @@ static char *branch_body(tree_sel_t *t, const ct_row_t *br, size_t node, bool se
 }
 
 static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
-    ensure(t);
+    tree_ensure(t);
     size_t total = t->total;
     if (!t->vis.n) {
         char *s;
         if (!total) {
             push_muted(out, "No entries found", width);
-            s = xasprintf("(0/0)%s", filter_label(t));
+            s = xasprintf("(0/0)%s", tree_filter_label(t));
         } else if (*ui_input_value(&t->search)) {
             s = xasprintf("No entries match search \"%s\"", ui_input_value(&t->search));
             push_muted(out, s, width);
@@ -1175,9 +1121,9 @@ static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
             free(k);
             push_muted(out, s, width);
             free(s);
-            s = xasprintf("(0/%zu)%s", total, filter_label(t));
+            s = xasprintf("(0/%zu)%s", total, tree_filter_label(t));
         } else {
-            const char *fl = filter_label(t);
+            const char *fl = tree_filter_label(t);
             s = xasprintf("%zu entries hidden by the current filter %s", total, *fl ? fl + 1 : "[default]");
             push_muted(out, s, width);
             free(s);
@@ -1225,7 +1171,7 @@ static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
         lanes_window = ct_term_lane_window(lanes, focus, cw - 2 - MAX(24, width / 2));
     }
     for (int i = start; i < end; i++) {
-        size_t node = vis_node(t, (size_t)i);
+        size_t node = tree_row_node(t, (size_t)i);
         bool selected = node == t->sel;
         char *g, *body;
         if (t->filter == F_BRANCHES) { /* its lanes of the conversation's graph in place of the guides */
@@ -1255,7 +1201,7 @@ static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
         } else strvec_push_own(out, tr);
         free(g), free(body), free(lead), free(bt), free(line);
     }
-    const char *fl = filter_label(t);
+    const char *fl = tree_filter_label(t);
     if (*fl) push_muted(out, fl + 1, width);
 }
 
@@ -1336,8 +1282,8 @@ static void tree_render(tui_component_t *c, int width, strvec_t *out) {
 
 static bool kb_interrupt(const tui_key_t *k) { return tui_kb(k, "app.interrupt"); }
 
-static void edit_label(tree_sel_t *t) {
-    ensure(t);
+void tree_edit_label(tree_sel_t *t) {
+    tree_ensure(t);
     if (t->sel == NONE) return;
     t->labeling = true;
     t->label_node = t->sel;
@@ -1345,18 +1291,40 @@ static void edit_label(tree_sel_t *t) {
     ui_input_set(&t->label_in, t->nodes.v[t->sel].label ? t->nodes.v[t->sel].label : "");
 }
 
+void tree_save_label(tree_sel_t *t) {
+    char *v = str_trim(ui_input_value(&t->label_in));
+    tnode_t *nd = &t->nodes.v[t->label_node];
+    free(nd->label);
+    nd->label = *v ? xstrdup(v) : NULL;
+    t->labeling = false;
+    tree_search_changed(t);
+    if (t->cb.on_label) t->cb.on_label(t->cb.ud, nd->id, nd->label);
+    free(v);
+}
+
+/* editLine; a text terminal's fields keep their own keys */
+static bool line_key(ui_input_t *in, const tui_key_t *k) { return tui_native_rendering() ? sheet_line_key(in, k) : ui_input_key(in, k); }
+
 static void label_key(tree_sel_t *t, const tui_key_t *k) {
-    if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j")) {
-        char *v = str_trim(ui_input_value(&t->label_in));
-        tnode_t *nd = &t->nodes.v[t->label_node];
-        free(nd->label);
-        nd->label = *v ? xstrdup(v) : NULL;
-        t->labeling = false;
-        apply_filter(t);
-        if (t->cb.on_label) t->cb.on_label(t->cb.ud, nd->id, nd->label);
-        free(v);
-    } else if (kb_interrupt(k)) t->labeling = false;
-    else ui_input_key(&t->label_in, k);
+    if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j")) tree_save_label(t);
+    else if (kb_interrupt(k)) t->labeling = false;
+    else line_key(&t->label_in, k);
+}
+
+void tree_go(tree_sel_t *t, size_t node) {
+    if (t->cb.on_select) t->cb.on_select(t->cb.ud, t->nodes.v[node].id, false);
+}
+
+void tree_confirm(tree_sel_t *t, bool summarize) {
+    tree_ensure(t);
+    if (t->sel != NONE && t->cb.on_select) t->cb.on_select(t->cb.ud, t->nodes.v[t->sel].id, summarize);
+}
+
+void tree_escape(tree_sel_t *t) {
+    if (*ui_input_value(&t->search)) {
+        ui_input_set(&t->search, "");
+        tree_search_changed(t);
+    } else if (t->cb.on_cancel) t->cb.on_cancel(t->cb.ud);
 }
 
 static bool tree_key(tui_component_t *c, const tui_key_t *k) {
@@ -1370,42 +1338,34 @@ static bool tree_key(tui_component_t *c, const tui_key_t *k) {
     else if (tui_kb(k, "app.tree.previousBranch")) move_branch(t, -1);
     else if (tui_kb(k, "app.tree.nextBranch")) move_branch(t, 1);
     else if (tui_key_matches(k, "home")) set_index(t, 0);
-    else if (tui_key_matches(k, "end")) set_index(t, (ssize_t)t->vis.n - 1);
+    else if (tui_key_matches(k, "end")) set_index(t, (ssize_t)t->nodes.n); /* the last one, whatever a filter just set leaves */
     else if (tui_kb(k, "tui.select.pageUp") || tui_key_matches(k, "left")) move_sel(t, -t->max_rows, false);
     else if (tui_kb(k, "tui.select.pageDown") || tui_key_matches(k, "right")) move_sel(t, t->max_rows, false);
     else if (tui_key_matches(k, "shift+enter") || tui_key_matches(k, "ctrl+j")) {
-        ensure(t);
-        if (t->sel != NONE && t->cb.on_select) t->cb.on_select(t->cb.ud, t->nodes.v[t->sel].id, true);
+        tree_confirm(t, true);
         return true;
     } else if (tui_key_matches(k, "enter")) {
-        ensure(t);
-        if (t->sel != NONE && t->cb.on_select) t->cb.on_select(t->cb.ud, t->nodes.v[t->sel].id, false);
+        tree_confirm(t, false);
         return true;
     } else if (kb_interrupt(k)) {
-        if (*ui_input_value(&t->search)) {
-            ui_input_set(&t->search, "");
-            apply_filter(t);
-        } else {
-            if (t->cb.on_cancel) t->cb.on_cancel(t->cb.ud);
-            return true;
-        }
+        tree_escape(t);
     } else if (tui_key_matches(k, "ctrl+c")) {
         if (t->cb.on_cancel) t->cb.on_cancel(t->cb.ud);
         return true;
-    } else if (tui_key_matches(k, "ctrl+shift+o")) set_filter(t, (t->filter + F__N - 1) % F__N);
-    else if (tui_key_matches(k, "ctrl+o")) set_filter(t, (t->filter + 1) % F__N);
+    } else if (tui_key_matches(k, "ctrl+shift+o")) tree_set_filter(t, (t->filter + F__N - 1) % F__N);
+    else if (tui_key_matches(k, "ctrl+o")) tree_set_filter(t, (t->filter + 1) % F__N);
     else if (tui_kb(k, "app.tree.graph")) /* the graph, or back to the entry list as it was filtered */
-        set_filter(t, t->filter == F_BRANCHES ? t->entry_filter : F_BRANCHES);
-    else if (tui_key_matches(k, "alt+d")) set_filter(t, F_DEFAULT);
-    else if (tui_key_matches(k, "alt+t")) set_filter(t, F_NO_TOOLS);
-    else if (tui_key_matches(k, "alt+u")) set_filter(t, F_USER);
-    else if (tui_key_matches(k, "alt+l")) set_filter(t, F_LABELED);
-    else if (tui_key_matches(k, "alt+a")) set_filter(t, F_ALL);
+        tree_set_filter(t, t->filter == F_BRANCHES ? t->entry_filter : F_BRANCHES);
+    else if (tui_key_matches(k, "alt+d")) tree_set_filter(t, F_DEFAULT);
+    else if (tui_key_matches(k, "alt+t")) tree_set_filter(t, F_NO_TOOLS);
+    else if (tui_key_matches(k, "alt+u")) tree_set_filter(t, F_USER);
+    else if (tui_key_matches(k, "alt+l")) tree_set_filter(t, F_LABELED);
+    else if (tui_key_matches(k, "alt+a")) tree_set_filter(t, F_ALL);
     else if ((tui_key_matches(k, "shift+l") || str_eq(tui_key_text(k), "L")) && !*ui_input_value(&t->search))
-        edit_label(t);
+        tree_edit_label(t);
     else {
         char *before = xstrdup(ui_input_value(&t->search));
-        if (ui_input_key(&t->search, k) && strcmp(before, ui_input_value(&t->search))) apply_filter(t);
+        if (line_key(&t->search, k) && strcmp(before, ui_input_value(&t->search))) tree_search_changed(t);
         free(before);
     }
     tui_component_request_render(c);
@@ -1426,6 +1386,9 @@ static void tree_destroy(tui_component_t *c) {
     vec_free(&t->guide_pool);
     vec_free(&t->vis);
     free(t->row_of);
+    free(t->full), free(t->full_depth), free(t->fork), free(t->name);
+    json_free(t->items);
+    graph_rows_free(&t->graph);
     free(t->vis_of);
     ct_rows_free(&t->branches);
     free(t->branch_node);
@@ -1488,7 +1451,7 @@ static void build_branches(tree_sel_t *t, const json_t *entries, const char *lea
     bool *placed = xcalloc(nn ? nn : 1, sizeof *placed);
     t->branch_node = xmalloc((rows.n ? rows.n : 1) * sizeof *t->branch_node);
     for (size_t i = 0; i < rows.n; i++) {
-        size_t node = node_of(t, rows.v[i].at);
+        size_t node = tree_node(t, rows.v[i].at);
         if (node == NONE || placed[node]) {
             free(rows.v[i].at), free(rows.v[i].label), free(rows.v[i].detail);
             strvec_free(&rows.v[i].keys);
@@ -1517,22 +1480,33 @@ tui_component_t *ui_tree_selector_new(const json_t *entries, const char *leaf_id
     t->assistant_tc = assistant_color();
     int initial = F_DEFAULT;
     for (int i = 0; i < F__N; i++)
-        if (str_eq(filter_mode, FILTER_MODES[i])) initial = i;
+        if (str_eq(filter_mode, TREE_FILTERS[i])) initial = i;
     if (term_rows <= 0) term_rows = 40;
     t->max_rows = MAX(1, MIN(MAX(5, term_rows / 2), term_rows - 8));
     t->sel = t->anchor = NONE;
     build_model(t, entries, leaf_id);
     size_t nn = t->nodes.n ? t->nodes.n : 1;
     t->row_of = xmalloc(nn * sizeof *t->row_of);
+    t->fork = xcalloc(nn, sizeof *t->fork);
     t->vis_of = xmalloc(nn * sizeof *t->vis_of);
     project(t, NULL);
     t->total = t->rows.n;
+    t->full = xmalloc(nn * sizeof *t->full);
+    t->full_depth = xcalloc(nn, sizeof *t->full_depth);
+    for (size_t i = 0; i < t->rows.n; i++) {
+        t->full[i] = t->rows.v[i].node;
+        t->full_depth[t->full[i]] = t->rows.v[i].depth;
+    }
     build_branches(t, entries, leaf_id);
+    conversation_graph_rows(&t->branches, leaf_id, &t->graph);
+    t->base.describe = tree_describe;
+    t->base.focus_node = tree_focus;
+    if (cb && cb->session_name && *cb->session_name) t->name = xstrdup(cb->session_name);
     t->entry_filter = initial == F_BRANCHES ? F_DEFAULT : initial;
     /* a session that never branched has no graph to show: it opens on the entry list */
     t->filter = initial == F_BRANCHES && t->branches.n < 2 ? t->entry_filter : initial;
-    apply_filter(t);
+    tree_search_changed(t);
     if (t->leaf == NONE) set_index(t, (ssize_t)t->vis.n - 1);
-    else set_selected(t, t->leaf);
+    else tree_select(t, t->leaf);
     return &t->base;
 }

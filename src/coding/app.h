@@ -506,7 +506,8 @@ int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **er
  * its text in *editor_text, set only then); any other entry stays on the branch, landing through the recorded results
  * of its tool-call batch (app_resolve_cut_leaf). With `summarize`, the abandoned branch (old leaf back to the common
  * ancestor) is summarized by the current model (branch-summary prompt, or `custom_instructions`) and a
- * branch_summary entry is recorded at the new position. Blocking (run off the UI thread when summarizing).
+ * branch_summary entry is recorded at the new position. `keep_part` >= 0: an assistant message is kept only up to and including
+ * that content part, as a cut copy on a new branch with the results of the calls it keeps. Blocking (run off the UI thread when summarizing).
  * Returns 0 ok, 1 aborted (app_abort_branch_summary), -1 error (*err owned). */
 typedef struct {
     char *editor_text;   /* owned, NULL when none */
@@ -519,7 +520,7 @@ typedef struct {
  * a /clear, a compaction or a summary; its images go back to the composer with the source paths their attachment
  * notices recorded (*attachments: [{image, path?}] or NULL). Owned parent id, NULL at the root. */
 char *app_rewound_turn_parent(const session_t *s, const json_t *entry, const json_t *request, json_t **attachments);
-int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const char *custom_instructions,
+int app_navigate_tree(app_t *a, const char *target_id, int keep_part, bool summarize, const char *custom_instructions,
                       app_nav_result_t *out, char **err);
 void app_abort_branch_summary(app_t *a);
 /* #resolveCutLeaf: `entry_id`, extended through the recorded tool results of the assistant tool-call batch it sits

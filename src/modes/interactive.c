@@ -4375,6 +4375,7 @@ static void on_escape(ui_t *u) {
             int64_t now = mono_ms();
             if (now - u->last_escape < 500) {
                 handle_command(u, str_eq(action, "tree") ? "/tree" : "/branch");
+                tc_rewind_from_escape();
                 u->last_escape = 0;
                 tui_request_render(u->tui);
             } else {
@@ -5077,6 +5078,8 @@ static void startup_picker_cb(void *ud) {
 }
 
 /* the startup picker closed: Esc (no resume) quits like omp's standalone picker */
+bool ix_startup_picker(void) { return g_start_picker; }
+
 bool ix_startup_picker_closed(ui_t *u, bool resumed) {
     if (!g_start_picker) return false;
     g_start_picker = false;

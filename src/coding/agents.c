@@ -2777,7 +2777,13 @@ bool agents_kill(const char *id, char **err) {
         if (r->app) agent_abort_user(r->app->agent);
         if (r->cancel) *r->cancel = 1;
     }
+    app_t *app = r->app;
+    if (app) r->pins++;
     pthread_mutex_unlock(&g_mu);
+    if (app) { /* what it left running in the background ends with it, the agents it spawned too (omp disposes its session) */
+        if (app->env && app->env->jobs) jobs_cancel(app->env->jobs, NULL);
+        agents_unpin(app);
+    }
     if (!was) notify_change();
     return true;
 }

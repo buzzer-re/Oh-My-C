@@ -4657,7 +4657,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         else {
             app_nav_result_t nav;
             char *err = NULL;
-            int rc = app_navigate_tree(a, eid, json_get_bool(cmd, "summarize", false), json_get_str(cmd, "customInstructions"),
+            int rc = app_navigate_tree(a, eid, -1, json_get_bool(cmd, "summarize", false), json_get_str(cmd, "customInstructions"),
                                        &nav, &err);
             if (rc < 0) respond(r, id, type, false, NULL, err);
             else {

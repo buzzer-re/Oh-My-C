@@ -55,6 +55,7 @@ PARAM = re.compile(rb"([A-Za-z0-9_-]+)=([\x21-\x3a\x3c-\x7e]*)\Z")
 KEYS = {"enter": (13, b"\r"), "tab": (9, b"\t"), "backspace": (127, b"\x7f"), "escape": (27, b"\x1b"), "space": (32, b" ")}
 CSI_KEYS = {"up": b"A", "down": b"B", "right": b"C", "left": b"D", "home": b"H", "end": b"F"}
 TILDE_KEYS = {"insert": b"2", "delete": b"3", "pageup": b"5", "pagedown": b"6"}
+F_KEYS = {"f1": b"\x1bOP", "f2": b"\x1bOQ", "f3": b"\x1bOR", "f4": b"\x1bOS", "f5": b"\x1b[15~", "f6": b"\x1b[17~"}
 MODS = {"shift": 1, "alt": 2, "ctrl": 4, "super": 8}
 
 
@@ -674,6 +675,7 @@ class MockTern:
         kitty = self.kitty[-1] & 1
         if base in CSI_KEYS: return b"\x1b[1;%d" % (mod + 1) + CSI_KEYS[base] if mod else b"\x1b[" + CSI_KEYS[base]
         if base in TILDE_KEYS: return b"\x1b[" + TILDE_KEYS[base] + (b";%d~" % (mod + 1) if mod else b"~")
+        if name in F_KEYS: return F_KEYS[name]
         code, plain = KEYS.get(base) or (ord(base), base.encode())
         if kitty and (mod & ~1 or base == "escape" or (mod and base in KEYS)): return b"\x1b[%d" % code + (b";%du" % (mod + 1) if mod else b"u")
         if mod == MODS["ctrl"] and base.isalpha(): return bytes([code & 0x1f])

@@ -9,11 +9,12 @@
  * outlined turn or block, `o` opens a link block, Left/Esc ascend, Esc closes. Captions carry clickable
  * `⧉ copy` / `↗ open` controls (SGR mouse on the alternate screen). `a` replays turns older than the
  * 600-entry window, the expand key toggles tool output, PgUp/PgDn/Home/End/Shift+arrows and the wheel
- * scroll without moving the selection.
+ * scroll without moving the selection. A Tern terminal draws the same state as a picker (overlays/copy_selector.c).
  *
  * The copy-targets helpers (`/copy code|cmd|link`, `/open`) work on the agent's messages. */
-#include "ui/overlays.h"
-#include "ui/ui.h"
+#include "ui/copysel.h"
+
+#include "ui/overlays/common.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -214,29 +215,22 @@ char *ui_copy_last_link(const json_t *messages) {
 
 /* ---------- transcript entries (copy-selector.ts collectBlocks / targetCopy) ---------- */
 
-typedef struct {
-    char *label, *content, *lang, *href;
-    const char *kind; /* "code" | "quote" | "command" | NULL */
-} block_t;
-typedef VEC(block_t) blocks_t;
-
-static void blocks_free(blocks_t *b) {
+void copy_blocks_free(copy_blocks_t *b) {
     for (size_t i = 0; i < b->n; i++) free(b->v[i].label), free(b->v[i].content), free(b->v[i].lang), free(b->v[i].href);
     vec_free(b);
 }
 
-static void add_block(blocks_t *out, char *label, char *content, const char *kind, const char *lang, const char *href) {
-    block_t b = {label, content, lang && *lang ? xstrdup(lang) : NULL, href ? xstrdup(href) : NULL, kind};
+static void add_block(copy_blocks_t *out, char *label, char *content, const char *kind, const char *lang, const char *href) {
+    copy_block_t b = {label, content, lang && *lang ? xstrdup(lang) : NULL, href ? xstrdup(href) : NULL, kind};
     vec_push(out, b);
 }
 
-/* transcriptEntryMessage: a `custom_message` entry reads as a custom message */
-static const char *entry_role(const json_t *e) {
+const char *copy_entry_role(const json_t *e) {
     if (str_eq(json_get_str(e, "type"), "custom_message")) return "custom";
     return json_get_str(json_get(e, "message"), "role");
 }
 
-static const json_t *entry_msg(const json_t *e) {
+const json_t *copy_entry_message(const json_t *e) {
     return str_eq(json_get_str(e, "type"), "custom_message") ? e : json_get(e, "message");
 }
 
@@ -261,8 +255,7 @@ static char *trimmed(char *s) {
     return t;
 }
 
-/* assistantText: an assistant message's text blocks, concatenated in document order, trimmed */
-static char *assistant_visible(const json_t *m) {
+char *copy_prose(const json_t *m) {
     sb_t b = SB_INIT;
     const json_t *c;
     json_arr_foreach(json_get_arr(m, "content"), i, c) if (str_eq(json_get_str(c, "type"), "text") && json_get_str(c, "text"))
@@ -291,7 +284,7 @@ static char *skill_draft(const json_t *m) {
     return r;
 }
 
-static void push_markdown_blocks(blocks_t *out, const char *text) {
+static void push_markdown_blocks(copy_blocks_t *out, const char *text) {
     ui_md_blocks_t bl = {0};
     ui_md_extract_blocks(text, &bl);
     for (size_t i = 0; i < bl.n; i++) {
@@ -311,18 +304,17 @@ static void push_markdown_blocks(blocks_t *out, const char *text) {
     strvec_free(&hrefs), strvec_free(&labels);
 }
 
-/* collectBlocks: markdown code/quotes, commands and tool output of a turn's entries */
-static void collect_blocks(const json_t *entries, const ui_tx_target_t *t, blocks_t *out) {
-    for (size_t k = 0; k < t->ents.n; k++) {
-        const json_t *e = json_at(entries, t->ents.v[k]);
-        const json_t *m = entry_msg(e);
-        const char *role = entry_role(e);
+void copy_blocks(const json_t *entries, const size_t *ents, size_t n, copy_blocks_t *out) {
+    for (size_t k = 0; k < n; k++) {
+        const json_t *e = json_at(entries, ents[k]);
+        const json_t *m = copy_entry_message(e);
+        const char *role = copy_entry_role(e);
         if (str_eq(role, "user")) {
             char *raw = text_join(json_get(m, "content"), "\n");
             push_markdown_blocks(out, raw);
             free(raw);
         } else if (str_eq(role, "assistant")) {
-            char *vis = assistant_visible(m);
+            char *vis = copy_prose(m);
             push_markdown_blocks(out, vis);
             free(vis);
             const json_t *c;
@@ -346,17 +338,16 @@ static void collect_blocks(const json_t *entries, const ui_tx_target_t *t, block
     }
 }
 
-/* targetCopy: the clipboard payload of a whole turn, falling back to its blocks when it has no prose */
-static void target_copy(const json_t *entries, const ui_tx_target_t *t, const blocks_t *blocks, char **content, char **label) {
-    const json_t *e = json_at(entries, t->ents.v[0]);
-    const json_t *m = entry_msg(e);
-    const char *role = entry_role(e);
+void copy_turn(const json_t *entries, const size_t *ents, size_t n, const copy_blocks_t *blocks, char **content, char **label) {
+    const json_t *e = n ? json_at(entries, ents[0]) : NULL;
+    const json_t *m = copy_entry_message(e);
+    const char *role = copy_entry_role(e);
     *content = *label = NULL;
     if (str_eq(role, "user")) {
         *content = text_join(json_get(m, "content"), "\n");
         *label = xstrdup("user message");
     } else if (str_eq(role, "assistant")) {
-        char *vis = assistant_visible(m);
+        char *vis = copy_prose(m);
         if (*vis) *content = vis, *label = xstrdup("assistant message");
         else free(vis);
     } else if (str_eq(role, "toolResult")) {
@@ -398,41 +389,31 @@ static void target_copy(const json_t *entries, const ui_tx_target_t *t, const bl
 
 /* ---------- the selector ---------- */
 
-typedef struct {
-    bool open; /* the ↗ open control */
-    size_t block;
-    int start, end;
-} region_t;
-
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    ui_copy_cb_t cb;
-    json_t *entries;  /* the whole branch */
-    json_t *replayed; /* the replayed entries (the tail, or the whole branch) */
-    bool truncated;
-    tui_container_t *main;
-    ui_tx_targets_t targets;
-    size_t selected;
-    bool *visible;
-    bool expanded;
-    blocks_t *cache; /* per target */
-    bool *collected;
-    bool descended;
-    size_t block_sel;
-    VEC(region_t) regions;
-    VEC(int) region_lines; /* composed line index of each region */
-    ui_tx_view_t view;
-    int body_top, body_rows, body_total;
-    bool done;
-} copysel_t;
-
 static void cache_free(copysel_t *c) {
-    for (size_t i = 0; c->cache && i < c->targets.n; i++) blocks_free(&c->cache[i]);
+    for (size_t i = 0; c->cache && i < c->targets.n; i++) copy_blocks_free(&c->cache[i]);
     free(c->cache);
     free(c->collected);
     c->cache = NULL;
     c->collected = NULL;
+}
+
+/* a target for each message of `entries`, tool results folded into the one before them */
+static void turns(const json_t *entries, ui_tx_targets_t *out) {
+    const json_t *e;
+    json_arr_foreach(entries, i, e) {
+        const char *role = copy_entry_role(e), *id = json_get_str(e, "id");
+        if (!role || !id) continue;
+        if (!strcmp(role, "toolResult") && out->n) {
+            ui_tx_target_t *last = &out->v[out->n - 1];
+            free(last->entry_id);
+            last->entry_id = xstrdup(id);
+            vec_push(&last->ents, i);
+            continue;
+        }
+        ui_tx_target_t t = {.entry_id = xstrdup(id), .turn_id = xstrdup(id), .user = ui_tx_is_user_request(e)};
+        vec_push(&t.ents, i);
+        vec_push(out, t);
+    }
 }
 
 static void load(copysel_t *c, json_t *entries) {
@@ -442,8 +423,15 @@ static void load(copysel_t *c, json_t *entries) {
     memset(&c->targets, 0, sizeof c->targets);
     json_free(c->replayed);
     c->replayed = entries;
-    c->main = tui_container_new();
-    ui_tx_replay(c->u, c->main, entries, &c->targets);
+    c->main = NULL;
+    json_free(c->items);
+    c->items = NULL;
+    if (tui_native_rendering()) {
+        turns(entries, &c->targets);
+    } else {
+        c->main = tui_container_new();
+        ui_tx_replay(c->u, c->main, entries, &c->targets);
+    }
     /* targetsOf: an assistant message with neither prose nor tool calls (a cancelled reply, one with only thinking) has
      * nothing to copy, so it is no target (omp 541b7c4662, 27a4a7cd0c) */
     size_t keep = 0;
@@ -476,14 +464,14 @@ static void load(copysel_t *c, json_t *entries) {
     c->visible = NULL;
 }
 
-static blocks_t *blocks_for(copysel_t *c, size_t i) {
-    if (!c->collected[i]) collect_blocks(c->replayed, &c->targets.v[i], &c->cache[i]);
+copy_blocks_t *copysel_blocks(copysel_t *c, size_t i) {
+    if (!c->collected[i]) copy_blocks(c->replayed, c->targets.v[i].ents.v, c->targets.v[i].ents.n, &c->cache[i]);
     c->collected[i] = true;
     return &c->cache[i];
 }
 
 /* loadFullHistory: replay the whole branch, keeping the outline on the same turn */
-static void load_full(copysel_t *c) {
+void copysel_load_all(copysel_t *c) {
     if (!c->truncated) return;
     char *sel = c->targets.n ? xstrdup(c->targets.v[c->selected].turn_id) : NULL;
     load(c, json_clone(c->entries));
@@ -506,13 +494,13 @@ static char *plural_lines(size_t n) { return xasprintf("%zu line%s", n, n == 1 ?
 
 /* #composeBlocks: the selected turn exploded into captioned block previews, the selected one outlined;
  * caption control spans are recorded per composed line (offset by `line_off`) for clicks */
-static void compose_blocks(copysel_t *c, const blocks_t *blocks, int col_w, int line_off, ui_tx_composed_t *out) {
+static void compose_blocks(copysel_t *c, const copy_blocks_t *blocks, int col_w, int line_off, ui_tx_composed_t *out) {
     int inner = MAX(10, col_w - 4);
     memset(out, 0, sizeof *out);
     out->sel_start = out->sel_end = -1;
     const char *dot = tui_sym("sep.dot");
     for (size_t i = 0; i < blocks->n; i++) {
-        const block_t *b = &blocks->v[i];
+        const copy_block_t *b = &blocks->v[i];
         bool sel = i == c->block_sel;
         /* preview rows: the first 12 lines, highlighted, width-cut, then "… +N more lines" */
         strvec_t raw = {0}, rows = {0};
@@ -557,7 +545,7 @@ static void compose_blocks(copysel_t *c, const blocks_t *blocks, int col_w, int 
         for (int k = 0; k < 2; k++) {
             if (!ctl[k]) continue;
             cursor += 2;
-            region_t rg = {k == 1, i, cursor, cursor + tui_visible_width(ctl[k])};
+            copy_region_t rg = {k == 1, i, cursor, cursor + tui_visible_width(ctl[k])};
             vec_push(&c->regions, rg);
             vec_push(&c->region_lines, line_off + (int)out->lines.n + 1);
             char *a = S(TUI_TC_ACCENT, ctl[k]);
@@ -591,8 +579,20 @@ static char *header_line(void) {
     return r;
 }
 
+/* what a Tern terminal did without: the turns replayed as blocks */
+static void drawn_as_cells(copysel_t *c) {
+    char *at = c->targets.n ? xstrdup(c->targets.v[c->selected].turn_id) : NULL;
+    load(c, json_clone(c->replayed));
+    c->selected = c->targets.n ? c->targets.n - 1 : 0;
+    for (size_t i = 0; at && i < c->targets.n; i++)
+        if (str_eq(c->targets.v[i].turn_id, at)) c->selected = i;
+    c->descended = false;
+    free(at);
+}
+
 static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     copysel_t *c = (copysel_t *)cp;
+    if (!c->main) drawn_as_cells(c);
     int content_w = MAX(1, width - 1);
     int child_w = MAX(10, content_w - 4);
     ui_tx_rows_t rows = {0};
@@ -614,7 +614,7 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
         }
     }
     const ui_tx_target_t *t = c->targets.n ? &c->targets.v[c->selected] : NULL;
-    blocks_t *blocks = t ? blocks_for(c, c->selected) : NULL;
+    copy_blocks_t *blocks = t ? copysel_blocks(c, c->selected) : NULL;
     size_t nblocks = blocks ? blocks->n : 0;
     c->regions.n = c->region_lines.n = 0;
     ui_tx_composed_t comp;
@@ -646,7 +646,7 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     /* copy.ts hints: fixed keycaps in every symbol preset (omp 19.2); the expand key follows the preset */
     char *hint;
     if (c->descended && blocks) {
-        const block_t *b = c->block_sel < blocks->n ? &blocks->v[c->block_sel] : NULL;
+        const copy_block_t *b = c->block_sel < blocks->n ? &blocks->v[c->block_sel] : NULL;
         hint = xasprintf("%zu/%zu  \xe2\x86\x91/\xe2\x86\x93 block  \xe2\x86\x90/\xe2\x8e\x8b back  \xe2\x8f\x8e copy%s  click "
                          "\xe2\xa7\x89/\xe2\x86\x97",
                          c->block_sel + 1, blocks->n, b && b->href ? "  o open" : "");
@@ -685,29 +685,52 @@ static void finish_open(copysel_t *c, const char *href, const char *label) {
     c->cb.on_open(c->cb.ud, href, label);
 }
 
-static void pick_outlined(copysel_t *c) {
+void copysel_pick_part(copysel_t *c, ssize_t block) {
     if (!c->targets.n) return;
-    blocks_t *blocks = blocks_for(c, c->selected);
-    if (c->descended) {
-        if (c->block_sel < blocks->n) finish_pick(c, blocks->v[c->block_sel].content, blocks->v[c->block_sel].label);
+    const ui_tx_target_t *t = &c->targets.v[c->selected];
+    copy_blocks_t *blocks = copysel_blocks(c, c->selected);
+    if (block >= 0) {
+        if ((size_t)block < blocks->n) finish_pick(c, blocks->v[block].content, blocks->v[block].label);
         return;
     }
     char *content, *label;
-    target_copy(c->replayed, &c->targets.v[c->selected], blocks, &content, &label);
+    copy_turn(c->replayed, t->ents.v, t->ents.n, blocks, &content, &label);
     finish_pick(c, content, label);
     free(content), free(label);
 }
 
-static void open_selected(copysel_t *c) {
+void copysel_pick(copysel_t *c) { copysel_pick_part(c, c->descended ? (ssize_t)c->block_sel : -1); }
+
+void copysel_open_link(copysel_t *c) {
     if (!c->descended || !c->targets.n) return;
-    blocks_t *blocks = blocks_for(c, c->selected);
+    copy_blocks_t *blocks = copysel_blocks(c, c->selected);
     if (c->block_sel < blocks->n && blocks->v[c->block_sel].href)
         finish_open(c, blocks->v[c->block_sel].href, blocks->v[c->block_sel].label);
 }
 
-static void move_vertical(copysel_t *c, int delta) {
+void copysel_descend(copysel_t *c) {
+    if (c->descended || !c->targets.n || !copysel_blocks(c, c->selected)->n) return;
+    c->descended = true;
+    c->block_sel = 0;
+}
+
+void copysel_ascend(copysel_t *c) {
+    c->descended = false;
+    c->block_sel = 0;
+}
+
+void copysel_escape(copysel_t *c) {
     if (c->descended) {
-        blocks_t *blocks = blocks_for(c, c->selected);
+        copysel_ascend(c);
+        return;
+    }
+    c->done = true;
+    if (c->cb.on_cancel) c->cb.on_cancel(c->cb.ud);
+}
+
+void copysel_move(copysel_t *c, int delta) {
+    if (c->descended) {
+        copy_blocks_t *blocks = copysel_blocks(c, c->selected);
         ssize_t next = (ssize_t)c->block_sel + delta;
         if (next >= 0 && (size_t)next < blocks->n) c->block_sel = (size_t)next;
         return;
@@ -720,8 +743,8 @@ static void move_vertical(copysel_t *c, int delta) {
     }
     /* stepping above the replayed tail continues into the earlier history */
     if (delta < 0 && c->truncated) {
-        load_full(c);
-        move_vertical(c, delta);
+        copysel_load_all(c);
+        copysel_move(c, delta);
     }
 }
 
@@ -732,9 +755,9 @@ static void click(copysel_t *c, int row, int col) {
     int line = c->view.offset + local;
     if (line >= c->body_total) return;
     for (size_t i = 0; i < c->regions.n; i++) {
-        const region_t *rg = &c->regions.v[i];
+        const copy_region_t *rg = &c->regions.v[i];
         if (c->region_lines.v[i] != line || col < rg->start || col >= rg->end) continue;
-        blocks_t *blocks = blocks_for(c, c->selected);
+        copy_blocks_t *blocks = copysel_blocks(c, c->selected);
         if (rg->block >= blocks->n) return;
         c->block_sel = rg->block;
         if (rg->open) finish_open(c, blocks->v[rg->block].href, blocks->v[rg->block].label);
@@ -751,25 +774,21 @@ static bool copysel_key(tui_component_t *cp, const tui_key_t *k) {
         int row, col;
         if (ui_tx_mouse(&c->view, k, &row, &col)) click(c, row, col);
     } else if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "escape")) {
-        if (c->descended) c->descended = false, c->block_sel = 0;
-        else {
-            c->done = true;
-            if (c->cb.on_cancel) c->cb.on_cancel(c->cb.ud);
-            return true;
-        }
+        copysel_escape(c);
+        if (c->done) return true;
     } else if (tui_kb(k, "app.tools.expand")) c->expanded = !c->expanded;
-    else if (tui_kb(k, "tui.select.up")) move_vertical(c, -1);
-    else if (tui_kb(k, "tui.select.down")) move_vertical(c, 1);
+    else if (tui_kb(k, "tui.select.up")) copysel_move(c, -1);
+    else if (tui_kb(k, "tui.select.down")) copysel_move(c, 1);
     else if (tui_key_matches(k, "right")) {
-        if (!c->descended && c->targets.n && blocks_for(c, c->selected)->n) c->descended = true, c->block_sel = 0;
+        copysel_descend(c);
     } else if (tui_key_matches(k, "left")) {
-        if (c->descended) c->descended = false, c->block_sel = 0;
-    } else if ((str_eq(txt, "a") || str_eq(txt, "A")) && !c->descended) load_full(c);
+        copysel_ascend(c);
+    } else if ((str_eq(txt, "a") || str_eq(txt, "A")) && !c->descended) copysel_load_all(c);
     else if (str_eq(txt, "o") || str_eq(txt, "O")) {
-        open_selected(c);
+        copysel_open_link(c);
         return true;
     } else if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j")) {
-        pick_outlined(c);
+        copysel_pick(c);
         return true;
     } else ui_tx_scroll_key(&c->view, term_rows(c), k);
     tui_component_request_render(cp);
@@ -787,6 +806,7 @@ static void copysel_destroy(tui_component_t *cp) {
     ui_tx_view_free(&c->view);
     json_free(c->entries);
     json_free(c->replayed);
+    json_free(c->items);
     free(c);
 }
 
@@ -798,6 +818,7 @@ tui_component_t *ui_copy_selector_new(ui_t *u, const ui_copy_cb_t *cb) {
     copysel_t *c = xcalloc(1, sizeof *c);
     tui_component_init(&c->base, &COPYSEL_VT);
     c->base.wants_mouse = true;
+    c->base.describe = copysel_describe;
     c->u = u;
     if (cb) c->cb = *cb;
     c->entries = entries;

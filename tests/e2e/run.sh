@@ -2005,7 +2005,7 @@ for tsp in resumed messages retry-cancel handoff-prompt main-ask-form main-ask-m
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done
 # sheets, pickers and pages: what stands over the session
-for tsp in pause thinking login history move model-picker model-hub agents-hub settings settings-edit usage reports session context jobs signin mcpwizard hook-editor plan btw setup; do
+for tsp in pause thinking login history move model-picker model-hub agents-hub settings settings-edit usage reports session context jobs signin mcpwizard hook-editor plan btw setup resume resume-forks resume-start tree copy rewind agent-hub agent-family agent-viewer; do
     CHECK_TIMEOUT=280 check "native layer $tsp" "layers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-l-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" layer layer-$tsp
 done

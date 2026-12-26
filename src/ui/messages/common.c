@@ -98,17 +98,19 @@ static void hold_entry(json_t *menu, const char *id, const char *label, const ch
     json_push(menu, e);
 }
 
-void msg_hold_menu(tui_node_t *n, bool prompt) {
+void msg_hold_menu(tui_node_t *n, bool prompt, bool copy_only) {
     json_t *menu = json_arr(), *actions = json_obj();
     if (prompt) {
         hold_entry(menu, "copy-message", "Copy message", "copy", NULL);
-        hold_entry(menu, "edit-turn", "Edit & resend", "edit", "To composer");
+        if (!copy_only) hold_entry(menu, "edit-turn", "Edit & resend", "edit", "To composer");
     } else {
         hold_entry(menu, "copy-answer", "Copy reply", "copy", NULL);
     }
-    hold_entry(menu, "retry-turn", "Retry turn", "refresh", NULL);
-    hold_entry(menu, "rewind-turn", "Rewind to here\xe2\x80\xa6", "rewind", NULL);
-    hold_entry(menu, "fork-turn", "Fork from here", "branch", "New session");
+    if (!copy_only) {
+        hold_entry(menu, "retry-turn", "Retry turn", "refresh", NULL);
+        hold_entry(menu, "rewind-turn", "Rewind to here\xe2\x80\xa6", "rewind", NULL);
+        hold_entry(menu, "fork-turn", "Fork from here", "branch", "New session");
+    }
     json_set(actions, "hold", menu);
     tui_node_set(n, "actions", actions);
 }

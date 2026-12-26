@@ -12,12 +12,16 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
 
-DURATIONS = {"age", "took", "stopped"}
+DURATIONS = {"age", "took", "stopped", "time"}
 STRINGS = [
+    (re.compile(r"/sessions/[^/\s]+/[^/\s]*_0190a0a0-0000-7000-8000-0*(\d+)\.jsonl"), r"/sessions/<session \1>"),  # sessions.setup.sh's
     (re.compile(r"/sessions/[^/\s]+/[^/\s]+?(\.jsonl|/local|$)"), r"/sessions/<session>\1"),
     (re.compile(r"(?<![\d.])127\.0\.0\.1(?::|%3A)\d+"), "localhost:<port>"),
     (re.compile(r"(localhost:<port>/authorize\?)[^\s\"]*"), r"\1<query>"),  # each program's own order and client
     (re.compile(r"\blocalhost:\d+/launch\b"), "localhost:<port>/launch"),
+    (re.compile(r"/sessions/[^/\s]+/[^/\s]+/(?=[\w.-]+\.md$)"), "/sessions/<session>/"),  # an agent's output
+    (re.compile(r"^(live:[\w.]+:tool):\d{13}:"), r"\1:<n>:"),  # the hub's activity rows
+    (re.compile(r"^([\w.]+:(?:response|tool)):\w+$"), r"\1:<entry>"),
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"(?<!(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}(?=, \d\d:)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
@@ -33,9 +37,17 @@ STRINGS = [
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
 
 
+MODIFIERS = ("ctrl", "alt", "shift", "super")
+
+
+def chord(keys):
+    """a keycap's modifiers in one order: omc keeps chords in its own"""
+    return sorted((k for k in keys if k in MODIFIERS), key=MODIFIERS.index) + [k for k in keys if k not in MODIFIERS]
+
+
 def normal(v, ids, strip, key=None):
-    if isinstance(v, dict): return {k: normal(x, ids, strip, k) for k, x in sorted(v.items())}
-    if isinstance(v, list): return [normal(x, ids, strip) for x in v]
+    if isinstance(v, dict): return {normal(k, ids, strip) if key == "hits" else k: normal(x, ids, strip, k) for k, x in sorted(v.items())}
+    if isinstance(v, list): return [normal(x, ids, strip) for x in (chord(v) if key == "keys" else v)]
     if isinstance(v, str):
         if v in ids: return "@" + ids[v]  # a reference to a node: ids are each program's own
         for d in strip: v = v.replace(d, "<dir>")
@@ -129,9 +141,18 @@ def side_answer(n):
     n["c"] = [dict(x, c=[y for y in x.get("c") or [] if not gone(y)]) for x in n.get("c") or [] if not gone(x)]
 
 
+def copies_only(n):
+    """a turn in an agent's transcript without the acts on the session's own turns: in omp they find no such turn, omc leaves them out"""
+    p = n.get("p") or {}
+    if (p.get("actions") or {}).get("click") == "edit-turn": return None
+    if hold := (p.get("actions") or {}).get("hold"): n = dict(n, p=dict(p, actions=dict(p["actions"], hold=[a for a in hold if not a["id"].endswith("-turn")])))
+    return dict(n, c=[c for c in map(copies_only, n.get("c") or []) if c])
+
+
 def lines(n, ids, strip, depth, out):
     if (n.get("p") or {}).get("role") in ("omp.btw.aside.head", "omp.btw.aside.folded"): side_answer(n)
     if (n.get("p") or {}).get("role") == "omp.btn" and n["p"].get("text") == "Branch to chat": return  # omp notes the date in the session meanwhile, then cannot
+    if (n.get("p") or {}).get("role") == "omp.hub.transcript": n = copies_only(n)
     if (n.get("p") or {}).get("role") == "omp.context": estimates(n)
     p = dict(n.get("p") or {})
     if n["k"] == "text" and isinstance(p.get("spans"), list): p["spans"] = joined(p["spans"])
@@ -159,6 +180,9 @@ def lines(n, ids, strip, depth, out):
         text = p["text"]
         for d in strip: text = text.replace(d, "<dir>")
         p["cursor"] += len(text) - len(p["text"])
+    if role == "omp.tool.bash.command" and (n["k"] == "shell" or p.get("text") is not None): n, p = dict(n, k="code"), {"text": "<command>"}  # omp's `shell` view
+    if role == "omp.bash" and p.get("took") == 0: del p["took"]  # a replayed `!` run: nobody took its time
+    if role == "omp.run.time" and p.get("stopped") == 0: return
     if role == "omp.approval.shell": n, p = dict(n, k="text"), {"text": "<command>"}  # omp's `shell` view, which omc has not
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
@@ -249,9 +273,25 @@ def facts(n, ids, strip, out):
 OMP_ACTIONS = ("icon", "refresh")
 
 
+def session_tree(p):
+    """/tree without what either program journals beside the conversation, each at a place of its own; the entries of this run by number"""
+    label = lambda x: "".join(t["t"] for t in x["label"])
+    own = {x["id"] for x in p["items"] if label(x).startswith("[custom: ")}
+    live = {}
+    for x in p["items"]:
+        if x["id"] not in own and not x["id"].startswith("0000"): live[x["id"]] = "<entry %d>" % len(live)
+    p = json.loads(json.dumps(dict(p, items=[x for x in p["items"] if x["id"] not in own], order=[x for x in p["order"] if x not in own])))
+    for x in p["items"]: x["id"] = live.get(x["id"], x["id"])
+    p.update(total="<n>", order=[live.get(x, x) for x in p["order"]], current=[live.get(x, x) for x in p["current"]])
+    if "selected" in p: p["selected"] = live.get(p["selected"], p["selected"])
+    if isinstance(p["empty"], list): p["empty"][0]["t"] = re.sub(r"^\d+", "<n>", p["empty"][0]["t"])
+    return p
+
+
 def both_have(n):
     """`n` without the debug tools and picker buttons only omp has"""
     p = n.get("p") or {}
+    if n["k"] == "picker" and p.get("title") == "Session tree": n = dict(n, p=(p := session_tree(p)))
     label = p.get("label")
     if n["k"] == "item" and isinstance(label, list) and "".join(t["t"] for t in label) in DEBUG_TOOLS: return None
     if n["k"] == "picker" and p.get("actions"): n = dict(n, p=dict(p, actions=[a for a in p["actions"] if a["id"] not in OMP_ACTIONS]))
