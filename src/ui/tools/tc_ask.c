@@ -4,6 +4,7 @@
 #include "text/htmlform.h"
 #include "tools/outsink.h"
 #include "tui/ansi.h"
+#include "tui/native/backend.h"
 #include "ui/tools/tc_common.h"
 
 #include <ctype.h>
@@ -492,7 +493,7 @@ static const char *first_question(const hf_form_t *form, size_t *n) {
     return first;
 }
 
-static json_t *form_spans(const hf_spans_t *spans) {
+json_t *tc_form_spans(const hf_spans_t *spans) {
     static const char *const STYLE[] = {[HF_PLAIN] = NULL, [HF_CODE] = "code", [HF_STRONG] = "strong", [HF_EM] = "em", [HF_MARK] = "mark"};
     json_t *out = json_arr();
     for (size_t i = 0; i < spans->n; i++) json_push(out, tc_span(spans->v[i].text, STYLE[spans->v[i].style]));
@@ -512,7 +513,7 @@ static tui_node_t *draft_field(const hf_field_t *f) {
     tui_node_t *col = stack(key, "omp.ask.field", "xs");
     free(key);
     if (f->label.n) {
-        json_t *label = form_spans(&f->label);
+        json_t *label = tc_form_spans(&f->label);
         if (f->required) json_push(label, tc_span(" *", "error"));
         tui_node_add(col, tc_keyed(tc_spans_role("omp.ask.label", label, "word"), "label", NULL));
     }
@@ -536,7 +537,7 @@ static tui_node_t *draft_field(const hf_field_t *f) {
         char *id = xasprintf("o%zu", i);
         tui_node_t *item = tc_keyed(tui_node_new("item"), id, NULL);
         tui_node_set_str(item, "role", role);
-        tui_node_set(item, "label", form_spans(&o->label));
+        tui_node_set(item, "label", tc_form_spans(&o->label));
         if (o->disabled) tui_node_set_bool(item, "disabled", true);
         if (o->checked && f->multi) tui_node_set_str(item, "icon", "check");
         if (o->checked) tui_node_set_str(item, "tone", "accent");
@@ -560,14 +561,14 @@ static tui_node_t *form_table(const hf_block_t *b) {
     for (size_t c = 0; c < width; c++) {
         json_t *col = json_obj();
         json_set(col, "id", json_str_own(xasprintf("c%zu", c)));
-        json_set(col, "head", b->header_rows && c < b->rows.v[0].n ? form_spans(&b->rows.v[0].v[c]) : json_arr());
+        json_set(col, "head", b->header_rows && c < b->rows.v[0].n ? tc_form_spans(&b->rows.v[0].v[c]) : json_arr());
         json_push(cols, col);
     }
     for (size_t r = b->header_rows; r < b->rows.n; r++) {
         json_t *row = json_obj(), *cells = json_obj();
         for (size_t c = 0; c < b->rows.v[r].n; c++) {
             char *id = xasprintf("c%zu", c);
-            json_set(cells, id, form_spans(&b->rows.v[r].v[c]));
+            json_set(cells, id, tc_form_spans(&b->rows.v[r].v[c]));
             free(id);
         }
         json_set(row, "id", json_str_own(xasprintf("r%zu", r - b->header_rows)));
@@ -611,7 +612,7 @@ static tui_node_t *draft_block(const hf_block_t *b, bool open) {
         tui_node_set_str(n, "gap", "xs");
         for (size_t i = 0; i < b->items.n; i++) {
             char *mark = b->ordered ? xasprintf("%zu.", i + 1) : xstrdup("\xe2\x80\xa2");
-            json_t *spans = tc_spans(mark, "muted"), *item = form_spans(&b->items.v[i]);
+            json_t *spans = tc_spans(mark, "muted"), *item = tc_form_spans(&b->items.v[i]);
             json_push(spans, tc_span(" ", NULL));
             while (json_len(item)) json_push(spans, json_arr_remove(item, 0));
             tui_node_add(n, tc_spans_role("omp.ask.text", spans, "word"));
@@ -620,6 +621,13 @@ static tui_node_t *draft_block(const hf_block_t *b, bool open) {
         }
         break;
     case HF_B_PRE: {
+        if (b->mermaid) {
+            char *source = str_trim(b->text), *fence = xasprintf("```mermaid\n%s\n```", source);
+            n = tc_text_node("md", fence);
+            role = "omp.ask.figure";
+            free(fence), free(source);
+            break;
+        }
         char *t = tc_replace_tabs(b->text);
         n = tc_text_node("code", t);
         role = "omp.ask.pre";
@@ -643,13 +651,15 @@ static tui_node_t *draft_block(const hf_block_t *b, bool open) {
         break;
     }
     default:
-        n = tc_spans_node(form_spans(&b->spans), "word");
+        n = tc_spans_node(tc_form_spans(&b->spans), "word");
         if (b->heading) role = "omp.ask.heading";
         break;
     }
     tui_node_set_str(n, "role", role);
     return n;
 }
+
+tui_node_t *tc_form_block(const hf_block_t *b) { return draft_block(b, false); }
 
 /* the form as it streams in: its sections in order (legends, content, fields); nothing is answerable */
 static tui_node_t *draft_form(const hf_form_t *form, bool streaming) {
@@ -663,7 +673,7 @@ static tui_node_t *draft_form(const hf_form_t *form, bool streaming) {
         char *key = xasprintf("s%zu", s);
         tui_node_t *col = stack(key, NULL, "sm");
         free(key);
-        if (sec->title.n) tui_node_add(col, tc_keyed(tc_spans_role("omp.ask.legend", form_spans(&sec->title), "word"), "legend", NULL));
+        if (sec->title.n) tui_node_add(col, tc_keyed(tc_spans_role("omp.ask.legend", tc_form_spans(&sec->title), "word"), "legend", NULL));
         for (size_t b = 0; b < sec->blocks.n; b++) {
             const hf_block_t *blk = &sec->blocks.v[b];
             if (blk->kind == HF_B_FIELD) {
@@ -722,14 +732,16 @@ static tui_node_t *answer_section(size_t index, const char *question, const char
     return sec;
 }
 
-/* `option: note` of the notes on the options of answer `name` to `question` (detailsNotes, notesForAnswer) */
+/* `option: note` of the notes on the options of answer `name` to `question` (detailsNotes, notesForAnswer). A Tern terminal shows
+ * those on options left unchosen too, and a note's line breaks. */
 static json_t *answer_notes(const json_t *notes, const char *name, const char *question) {
     json_t *out = json_arr();
     const json_t *n;
     json_arr_foreach(notes, i, n) {
         const char *nn = json_get_str(n, "name"), *nq = json_get_str(n, "question"), *option = json_get_str(n, "option"), *text = json_get_str(n, "text");
-        if (!nn || !nq || !option || !text || !json_is_str(json_get(n, "value")) || !str_eq(nn, name) || !str_eq(nq, question)) continue;
-        char *o = one_line(option), *t = one_line(text);
+        bool all = tui_native_rendering();
+        if (!nn || !nq || !option || !text || (!all && !json_is_str(json_get(n, "value"))) || !str_eq(nn, name) || !str_eq(nq, question)) continue;
+        char *o = one_line(option), *t = all ? clean(text) : one_line(text);
         json_push(out, json_str_own(xasprintf("%s: %s", o, t)));
         free(t), free(o);
     }

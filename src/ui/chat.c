@@ -112,8 +112,8 @@ static void transcript_lay(tui_container_t *c, tui_component_t *ch, const strvec
     while (a < b && plain_blank(rows->v[a])) a++;
     while (b > a && plain_blank(rows->v[b - 1])) b--;
     if (a == b) {
-        /* described to a Tern terminal all the same: a reply without text yet must not settle */
-        if (tui_native_rendering() && mv_unsettled_from(ch, a) >= 0) tui_hold_history(tui, out->n);
+        /* described to a Tern terminal all the same: a reply without text yet must not settle, until a call follows it */
+        if (tui_native_rendering() && ch == vec_last(&c->children) && mv_unsettled_from(ch, a) >= 0) tui_hold_history(tui, out->n);
         return;
     }
     strvec_t cut = {0};

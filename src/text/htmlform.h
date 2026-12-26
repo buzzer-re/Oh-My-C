@@ -64,6 +64,7 @@ typedef struct {
     VEC(hf_spans_t) items;    /* list */
     bool ordered;             /* list */
     char *text;               /* pre */
+    bool mermaid;             /* pre: a Mermaid diagram (`<pre class="mermaid">`, `<pre><code class="language-mermaid">`) */
     VEC(hf_row_t) rows;       /* table */
     size_t header_rows;       /* table */
     char *src, *alt;          /* image: src (http(s), data:, file: URL or path); image/svg: alt */

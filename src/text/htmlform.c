@@ -1519,6 +1519,25 @@ static char *svg_title(const dnode_t *svg) {
     return r;
 }
 
+/* mermaidSource: the classes of a <pre>, or of the one <code> in it, name the language */
+static bool names_mermaid(const char *classes) {
+    for (const char *p = classes ? classes : ""; *p;) {
+        while (isspace((unsigned char)*p)) p++;
+        size_t n = strcspn(p, " \t\r\n\f");
+        if ((n == 7 && !strncasecmp(p, "mermaid", n)) || (n == 16 && !strncasecmp(p, "language-mermaid", n))) return true;
+        p += n;
+    }
+    return false;
+}
+
+static bool is_mermaid(const dnode_t *pre) {
+    const dnode_t *only = NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < pre->kids.n; i++)
+        if (is_el(pre->kids.v[i], NULL)) only = pre->kids.v[i], n++;
+    return names_mermaid(dn_attr(pre, "class")) || (n == 1 && is_el(only, "code") && names_mermaid(dn_attr(only, "class")));
+}
+
 static void fb_walk(fb_t *b, const dnode_t *node, int style) {
     if (node->type == DN_COMMENT) return;
     if (node->type == DN_TEXT) {
@@ -1563,7 +1582,7 @@ static void fb_walk(fb_t *b, const dnode_t *node, int style) {
         char *raw = dn_text(node);
         char *t = js_trim(raw[0] == '\n' ? raw + 1 : raw, false, true);
         free(raw);
-        hf_block_t blk = {.kind = HF_B_PRE, .text = t};
+        hf_block_t blk = {.kind = HF_B_PRE, .text = t, .mermaid = is_mermaid(node)};
         push_block(b, blk);
         return;
     }
