@@ -160,7 +160,7 @@ static void finish(deck_t *d, json_t *data, json_t *notes, bool timed_out) {
     stop_countdown(d);
     ui_form_done_fn done = d->o.done;
     void *ud = d->o.ud;
-    ask_unmount(d->o.ui, &d->base);
+    if (d->o.ui) ask_unmount(d->o.ui, &d->base); /* destroys it */
     done(ud, data, notes, timed_out);
 }
 

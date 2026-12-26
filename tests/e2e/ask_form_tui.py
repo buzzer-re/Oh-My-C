@@ -19,6 +19,8 @@ Scenarios, each a fresh `omc --model mock/mock-1 --no-session call:ask:{html}`:
            (omp 61384081d3, #21522)
   wheel    tui.mouse: wheel notches over a question taller than the card scroll it to its last option without moving the
            highlight, so Enter still answers the first (omp e66fa405da, e889b1ec05)
+  deck     a <booldeck>: yes, a note, no, back to change it, a skip; the tally shows and Enter sends the cards
+  deckskip sending a draft skips a deck, and the cards swiped so far go along
 Prints "ask form tui ok" or the first failing step."""
 import json, os, pty, re, select, sys, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
@@ -103,7 +105,7 @@ def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, befo
                 continue
             sent = len(raw)
             os.write(fd, k.encode())
-            time.sleep(0.25)
+            pump(lambda s: False, 0.25)  # reading: a full pty would hold omc up, and the next key would meet a lone Esc
         if expect_tool is not None:
             end = time.time() + 20
             got = None
@@ -170,4 +172,11 @@ TALL = ('<form><fieldset><legend>Pick one</legend>' + "".join(
 WHEEL = "".join("\x1b[<65;5;%dM" % row for row in range(1, 25))
 run("wheel", TALL, [("\u25cb Opt00",), WHEEL, ("\u25cb Opt29", "new"), ENTER], agent=magent, ready="\u25cb Opt00",
     expect_tool='User answers:\n{\n  "p": "0"\n}')
+DECK = ('<form><p>Sort them</p><booldeck yes="Fix" no="Ignore">' + "".join(
+    '<card name="c%d"><p>Card%d</p><p>more</p></card>' % (i, i) for i in range(3)) + '</booldeck></form>')
+RIGHT, LEFT = "\x1b[C", "\x1b[D"
+run("deck", DECK, [RIGHT, ("\u2665 Fix", "new"), UP, "why", ENTER, LEFT, DOWN, RIGHT, "s", ("send", "new"), ENTER], ready="Ask \u00b7 1 of 3",
+    expect_tool='User answers:\n{\n  "c0": true,\n  "c1": true\n}\nOption notes:\n- Card1: Fix [c1=true] \u2014 why')
+run("deckskip", DECK, [RIGHT, ESC, "go on", ("Sending your message skips these questions",), ENTER], ready="Ask \u00b7 1 of 3",
+    expect_tool='Ask interrupted by message. Answers the user gave before it:\n{\n  "c0": true\n}')
 print("ask form tui ok")

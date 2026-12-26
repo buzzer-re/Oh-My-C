@@ -1,0 +1,9 @@
+<form><h3>Triage</h3><p>Which findings should I fix? See <code>report.md</code>.</p>
+<booldeck yes="Fix" no="Ignore">
+<card name="n1"><p>N+1 queries in /orders</p><p>Each order loads its lines on its own: 51 queries for a page of 50.</p></card>
+<card name="n2" yes="Übernehmen"><h4>Badge count lags after logout</h4><ul><li>seen on staging</li><li>needs the websocket to close first, which takes a while</li></ul></card>
+<card name="n3"><p>Flaky upload test 漢字 🎉</p><pre>assert_eq(upload(), OK);
+retry();</pre></card>
+<card name="n4"><p>Rename the table?</p><table><tr><th>old</th><th>new</th></tr><tr><td>usr</td><td>users</td></tr></table></card>
+<card name="n5"><p>Ship it</p></card>
+</booldeck></form>

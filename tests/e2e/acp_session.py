@@ -82,6 +82,9 @@ class Client:
             if getattr(self, "fail_elicit", False):  # the client fails the request: a tool error, not a user cancel
                 self.send({"id": rid, "error": {"code": -32603, "message": "schema not renderable"}})
                 return
+            if "card" in props:
+                self.send({"id": rid, "result": {"action": "accept", "content": {"card": False, "left": "no boolean"}}})
+                return
             res = {"action": "accept", "content": {"color": props["color"]["oneOf"][1]["const"], "n": 5, "bogus": 1}}
         self.send({"id": rid, "result": res})
 
@@ -293,6 +296,12 @@ want_schema = {"type": "object", "properties": {
     "n": {"type": "number", "title": "Coats", "minimum": 1, "default": 2}}, "required": ["n"]}
 check("elicitation", el.get("message") == "Paint it" and el.get("requestedSchema") == want_schema and
       'User answers:\n{\n  "color": "blue",\n  "n": 5\n}' in texts(fr), (el, texts(fr)))
+deck = '<form><p>Sort</p><booldeck><card name="card"><p>Keep it?</p><p>It is old.</p></card><card name="left"><p>And this?</p></card></booldeck></form>'
+r, fr = prompt(c, sid, "call:ask:" + json.dumps({"html": deck}))
+el = getattr(c, "elicited", {})
+check("deck elicitation", el.get("message") == "Sort" and el.get("requestedSchema") == {"type": "object", "properties": {
+    "card": {"type": "boolean", "title": "Keep it?", "description": "It is old."}, "left": {"type": "boolean", "title": "And this?"}}} and
+      'User answers:\n{\n  "card": false\n}' in texts(fr), (el, texts(fr)))
 c.fail_elicit = True
 r, fr = prompt(c, sid, "call:ask:" + json.dumps({"html": form}))
 c.fail_elicit = False

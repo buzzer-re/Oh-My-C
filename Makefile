@@ -282,6 +282,7 @@ T_test_settings_threads := $(LIB_OBJ)
 T_test_live_settings := $(LIB_OBJ)
 T_test_update        := $(CORE_OBJ) $(NET_OBJ) $(O)/core/tarx.o $(O)/coding/selfupdate.o
 T_test_htmlform      := $(LIB_OBJ)
+T_test_deck          := $(LIB_OBJ)
 T_test_transcript    := $(LIB_OBJ)
 T_test_readctx       := $(LIB_OBJ)
 T_test_sessionlink   := $(LIB_OBJ)
@@ -291,7 +292,7 @@ T_test_fuzz_regress  := $(LIB_OBJ) $(patsubst tests/fuzz/%.c,$(O)/tests/fuzz/%.o
 UNIT_TESTS := test_text test_node test_paint test_tui test_tsp test_native test_host test_providers_ag test_providers_oai test_providers_bedrock test_readfmt test_editmodes \
               test_chrome test_status test_providers_google test_toolcards test_agentcards test_cursor test_judgment test_auth test_memory test_outsink test_catalog test_model_resolver test_compaction_point \
               test_planreview test_img test_img_jpeg test_img_webp test_btw test_queue test_guards test_keybindings test_slash test_commands test_export test_dump test_signals \
-              test_panels test_tree test_approval test_compaction test_tiers test_workspace test_agenthub test_mcp test_loop test_usage test_extracmds test_display test_turn_recovery test_dcr test_persistent test_settings_audit test_settings_threads test_live_settings test_htmlform test_update test_kiro test_toolcmd test_magic test_template test_foreigncfg test_transcript test_sessionlink test_readctx test_stepsummary test_termlaunch test_fuzz_regress
+              test_panels test_tree test_approval test_compaction test_tiers test_workspace test_agenthub test_mcp test_loop test_usage test_extracmds test_display test_turn_recovery test_dcr test_persistent test_settings_audit test_settings_threads test_live_settings test_htmlform test_deck test_update test_kiro test_toolcmd test_magic test_template test_foreigncfg test_transcript test_sessionlink test_readctx test_stepsummary test_termlaunch test_fuzz_regress
 
 .SECONDEXPANSION:
 $(O)/tests/%: tests/%.c $$(T_$$*)
