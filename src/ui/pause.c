@@ -3,6 +3,7 @@
  * (main, subagents, advisor) parks at its next model call or tool start; nothing is aborted. While engaged the
  * screen owns the alternate screen with a large pause glyph and a live hold clock; the interrupt key, Enter,
  * Space or Ctrl+C release the gate. */
+#include "ui/overlays/common.h"
 #include "ui/ui.h"
 
 #include <ctype.h>
@@ -253,6 +254,91 @@ static bool pause_key(tui_component_t *c, const tui_key_t *k) {
     return true;
 }
 
+/* ---------- the sheet in a Tern terminal (panels/pause-screen.tsx) ---------- */
+
+static const char *const FACTS[][3] = {
+    {"users", "Every agent holds", "Main agent, subagents and advisor stop at their next step."},
+    {"activity", "Running calls finish", "A reply or tool already under way completes; nothing new starts."},
+    {"message", "Queued messages wait", "Steering and follow-ups already queued send after you resume."},
+    {"pen", "The repo is yours", "Edit files freely, then tell the agent what changed."},
+};
+
+static bool pause_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    if (!dock_click(ev, "resume")) return false;
+    pause_close(ud);
+    return true;
+}
+
+static tui_node_t *pause_describe(tui_component_t *c) {
+    pause_t *p = (pause_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *sheet = ov_sheet("omp.overlay.pause", NULL), *col = msg_node(sheet, "col", NULL, NULL);
+    tui_node_set_str(sheet, "head", "Paused");
+    tui_node_set_str(col, "gap", "md");
+    ov_handle(col, c, pause_event);
+
+    tui_node_t *hero = msg_node(col, "row", "hero", "omp.pause.hero"), *text;
+    tui_node_set_str(hero, "align", "center");
+    tui_node_set_str(hero, "gap", "md");
+    msg_icon(hero, "glyph", "omp.pause.glyph", "pause");
+    text = msg_node(hero, "col", NULL, NULL);
+    tui_node_set_str(text, "gap", "none");
+    tui_node_set_int(text, "grow", 1);
+    tui_node_set_int(text, "shrink", 1);
+    tui_node_t *clock = msg_node(text, "elapsed", "clock", "omp.pause.clock");
+    tui_node_set_int(clock, "age", 0); /* the sheet comes up with the pause: Tern counts from there */
+    tui_node_set_str(clock, "format", "clock");
+    tui_node_set_str(clock, "title", "Paused for");
+    const char *name = ui_session_title(p->u);
+    tui_node_t *session = msg_spans(text, "session", "omp.pause.session", msg_span(NULL, name && *name ? name : "Every agent in this session", "muted"));
+    tui_node_set_str(session, "wrap", "none");
+    tui_node_set_str(session, "truncate", "end");
+
+    bool settled = !p->turns && !p->jobs;
+    tui_node_t *status = msg_node(col, "col", "settlement-status", "omp.pause.settlement-status");
+    tui_node_set_str(status, "gap", "sm");
+    msg_spans(status, "settlement", "omp.pause.settlement",
+              settled ? msg_span(NULL, "Paused \xe2\x80\x94 ready to suspend", "success")
+                      : msg_span(NULL, "Pausing \xe2\x80\x94 waiting for work to settle", "warning"));
+    if (!settled) {
+        char *turns = xasprintf("Unsettled turns: %d", p->turns), *jobs = xasprintf("Unfinished jobs: %d", p->jobs);
+        msg_spans(status, "unsettled-turns", "omp.pause.unsettled-turn-count", msg_span(NULL, turns, "muted"));
+        msg_spans(status, "unfinished-jobs", "omp.pause.unfinished-job-count", msg_span(NULL, jobs, "muted"));
+        free(turns);
+        free(jobs);
+    }
+
+    tui_node_t *facts = msg_node(col, "col", "facts", "omp.pause.facts");
+    tui_node_set_str(facts, "gap", "md");
+    for (size_t i = 0; i < ARRAY_LEN(FACTS); i++) {
+        char key[16];
+        snprintf(key, sizeof key, "fact-%zu", i);
+        tui_node_t *row = msg_node(facts, "row", key, "omp.pause.fact");
+        tui_node_set_str(row, "align", "start");
+        tui_node_set_str(row, "gap", "md");
+        msg_icon(row, NULL, NULL, FACTS[i][0]);
+        text = msg_node(row, "col", NULL, NULL);
+        tui_node_set_str(text, "gap", "none");
+        tui_node_set_int(text, "grow", 1);
+        tui_node_set_int(text, "shrink", 1);
+        msg_spans(text, NULL, NULL, msg_span(NULL, FACTS[i][1], "strong"));
+        tui_node_set_str(msg_spans(text, NULL, NULL, msg_span(NULL, FACTS[i][2], "muted")), "wrap", "word");
+    }
+
+    tui_node_t *actions = msg_node(col, "row", "actions", "omp.actions");
+    tui_node_set_str(actions, "align", "center");
+    tui_node_set_str(actions, "gap", "sm");
+    tui_node_set_int(msg_node(actions, "spacer", NULL, NULL), "grow", 1);
+    const char *interrupt = dock_key("app.interrupt", "escape");
+    char *esc = dock_tooltip("Resume", interrupt), *enter = dock_tooltip(" \xc2\xb7 ", "enter"), *space = dock_tooltip(" \xc2\xb7 ", "space");
+    char *title = xasprintf("%s%s%s", esc, enter, space);
+    ov_button(actions, "resume", "Resume", &(ov_button_t){.title = title, .tone = "accent", .keycap = interrupt});
+    free(esc), free(enter), free(space), free(title);
+    return sheet;
+}
+
+static tui_node_t *pause_focus(tui_component_t *c) { return tui_node_at(c->node, 0); }
+
 static void pause_destroy(tui_component_t *c) { free(c); }
 
 static const tui_component_vt PAUSE_VT = {"pause-screen", pause_render, pause_key, NULL, pause_destroy};
@@ -269,6 +355,8 @@ void ui_pause_run(ui_t *u) {
     if (g_pause || !agent_pause_gate_pause()) return;
     pause_t *p = xcalloc(1, sizeof *p);
     tui_component_init(&p->base, &PAUSE_VT);
+    p->base.describe = pause_describe;
+    p->base.focus_node = pause_focus;
     p->u = u;
     p->started = mono_ms();
     work_status(p, &p->turns, &p->jobs);

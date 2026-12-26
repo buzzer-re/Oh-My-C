@@ -356,6 +356,7 @@ void tui_free(tui_t *t) {
     if (!t) return;
     tui_shutdown(t);
     t->focus = NULL;
+    for (size_t i = 0; i < t->overlays.n; i++) tui_node_unref(t->overlays.v[i].node);
     vec_free(&t->overlays);
     tui_host_free(t->host);
     for (size_t i = 0; i < t->early.n; i++) tui_key_free(&t->early.v[i]);
@@ -1007,6 +1008,24 @@ static void native_mount(tui_t *t, tui_component_t *c, int width) {
     if (tui_node_hidden(c->node) != hidden) tui_node_set(c->node, "hidden", hidden ? json_bool(true) : NULL);
 }
 
+/* The layer holds what the overlays describe as it is (a `picker`, or an `overlay` with its own size and anchor, as omp's
+ * screens return them), and the sheet made for it around one that only draws rows. */
+static void layer_place(tui_t *t) {
+    tui_node_t *layer = tui_surface_region(t->surface, TUI_REGION_LAYER);
+    for (size_t i = 0; i < t->overlays.n; i++) {
+        const overlay_t *o = &t->overlays.v[i];
+        tui_node_t *own = o->comp->node, *want = mount_of(own)->described ? own : o->node, *at = tui_node_at(layer, i);
+        if (want == o->node && tui_node_parent(own) != o->node) {
+            tui_node_ref(own);
+            tui_node_clear(o->node);
+            tui_node_add(o->node, own);
+        }
+        if (at == want) continue;
+        tui_node_insert(layer, i, tui_node_ref(want));
+        if (at == own || at == o->node) tui_node_remove(layer, at);
+    }
+}
+
 static void native_sync(tui_t *t) {
     /* marks for the cell renderer: components leave them wherever they are drawn */
     t->hold = INT_MAX;
@@ -1038,6 +1057,7 @@ static void native_sync(tui_t *t) {
         bool page = json_get(tui_node_props(o->node), "page") != NULL;
         native_mount(t, o->comp, tui_host_cols(t->host, page ? TUI_PLACE_PAGE : TUI_PLACE_SHEET));
     }
+    layer_place(t);
     tui_surface_focus(t->surface, focused_node(t)); /* a node may have been replaced */
 }
 
@@ -1062,9 +1082,13 @@ static void surface_remount(tui_t *t) {
         tui_component_t *c = t->root->children.v[i];
         if (c->node && !tui_node_parent(c->node)) tui_node_unref(c->node);
     }
+    tui_node_t *layer = tui_surface_region(t->surface, TUI_REGION_LAYER);
+    tui_node_clear(layer);
     for (size_t i = 0; i < t->overlays.n; i++) {
-        tui_node_clear(t->overlays.v[i].node);
-        tui_node_add(t->overlays.v[i].node, mount_node(t, t->overlays.v[i].comp));
+        tui_node_t *sheet = t->overlays.v[i].node;
+        tui_node_clear(sheet);
+        tui_node_add(sheet, mount_node(t, t->overlays.v[i].comp));
+        tui_node_add(layer, tui_node_ref(sheet));
     }
 }
 
@@ -1106,7 +1130,7 @@ void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *op
         tui_node_set_bool(o.node, "modal", true);
     }
     tui_node_add(o.node, mount_node(t, c));
-    tui_node_add(tui_surface_region(t->surface, TUI_REGION_LAYER), o.node);
+    tui_node_add(tui_surface_region(t->surface, TUI_REGION_LAYER), tui_node_ref(o.node));
     c->tui = t;
     vec_push(&t->overlays, o);
     tui_set_focus(t, c);
@@ -1128,7 +1152,9 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
     for (size_t i = 0; i < t->overlays.n; i++) {
         if (t->overlays.v[i].comp != c) continue;
         tui_component_t *pf = t->overlays.v[i].prev_focus;
-        tui_node_remove(tui_surface_region(t->surface, TUI_REGION_LAYER), t->overlays.v[i].node);
+        tui_node_t *layer = tui_surface_region(t->surface, TUI_REGION_LAYER), *sheet = t->overlays.v[i].node;
+        tui_node_remove(layer, tui_node_parent(sheet) == layer ? sheet : c->node);
+        tui_node_unref(sheet);
         memmove(t->overlays.v + i, t->overlays.v + i + 1, (t->overlays.n - i - 1) * sizeof(overlay_t));
         t->overlays.n--;
         /* fix up later overlays that remembered c as their previous focus */
@@ -2817,6 +2843,8 @@ static bool component_key(tui_t *t, const tui_key_t *k) {
     tui_request_render(t);
     return taken;
 }
+
+bool tui_component_key(tui_t *t, const tui_key_t *k) { return component_key(t, k); }
 
 void tui_dispatch_key(tui_t *t, const tui_key_t *k) {
     if (k->kind == TUI_KEY_RESPONSE) {

@@ -1,0 +1,11 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "/pause"}, {"wait": {"idle": 0.4}}, {"key": "enter"},
+ {"wait": {"node": {"k": "overlay"}, "idle": 1.0}, "timeout": 20},
+ {"snapshot": "paused"},
+ {"event": {"ev": "action", "act": "resume"}, "node": {"role": "omp.btn"}},
+ {"wait": {"no_node": {"k": "overlay"}, "idle": 0.8}, "timeout": 20},
+ {"snapshot": "resumed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

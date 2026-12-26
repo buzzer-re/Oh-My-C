@@ -72,6 +72,12 @@ change (`tui_component_stable()`), which is how a streaming reply reaches the sc
 by the node's `on_event`; a turn's Edit, Retry, Rewind and Fork go to `ui_transcript_action()`. The welcome (`welcome.c`), the
 release notes and `/debug` output describe themselves the same way. Still canvases: the output of `/mcp` and `/ssh`, which omp also sends as drawn rows.
 
+**Sheets, pickers and pages.** A screen shown with `tui_overlay_show()` keeps its component: state, keys and, in cells, its rows. In a Tern
+terminal its `describe` returns omp's nodes, and they stand in the `layer` region as they are: a `picker`, or an `overlay` with its own
+role, size, anchor and, for a page, `page`. `ui/overlays/common.h` has what they share (omp's `panels/common.tsx`, `select-sheet.tsx`,
+`sheet.tsx`): `ov_handle()` sends raw keys to the component before any widget and clicks and edits to its `on_event`. `ui/pause.c` is
+the shortest complete example, with its test (`native_tui.py pause`) and its comparison with omp (`tsp_diff.sh layer layer-pause`).
+
 **Status line** (`ui/status/`, omp's `ui/status`): `status_facts()` gathers what the status line shows as plain data, `status_segment()`
 turns it into a segment's view (spans, icon, tone, title, motion for a Tern terminal; pieces for any other), and `status_look()` draws
 the pieces. `statusline.c` lays them out as the terminal's bar. In a Tern terminal there is no bar: `composer_facts()` hands the

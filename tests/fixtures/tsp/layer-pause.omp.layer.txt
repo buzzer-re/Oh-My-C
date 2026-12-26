@@ -1,0 +1,35 @@
+== paused
+  overlay omp.overlay.pause {"anchor":"center","head":"Paused","modal":true,"size":"md"}
+    col {"gap":"md"}
+      row omp.pause.hero {"align":"center","gap":"md"}
+        icon omp.pause.glyph {"name":"pause"}
+        col {"gap":"none","grow":1,"shrink":1}
+          elapsed omp.pause.clock {"age":"<n>","format":"clock","title":"Paused for"}
+          text omp.pause.session {"spans":[{"s":"muted","t":"Every agent in this session"}],"truncate":"end","wrap":"none"}
+      col omp.pause.settlement-status {"gap":"sm"}
+        text omp.pause.settlement {"spans":[{"s":"success","t":"Paused — ready to suspend"}]}
+      col omp.pause.facts {"gap":"md"}
+        row omp.pause.fact {"align":"start","gap":"md"}
+          icon {"name":"users"}
+          col {"gap":"none","grow":1,"shrink":1}
+            text {"spans":[{"s":"strong","t":"Every agent holds"}]}
+            text {"spans":[{"s":"muted","t":"Main agent, subagents and advisor stop at their next step."}],"wrap":"word"}
+        row omp.pause.fact {"align":"start","gap":"md"}
+          icon {"name":"activity"}
+          col {"gap":"none","grow":1,"shrink":1}
+            text {"spans":[{"s":"strong","t":"Running calls finish"}]}
+            text {"spans":[{"s":"muted","t":"A reply or tool already under way completes; nothing new starts."}],"wrap":"word"}
+        row omp.pause.fact {"align":"start","gap":"md"}
+          icon {"name":"message"}
+          col {"gap":"none","grow":1,"shrink":1}
+            text {"spans":[{"s":"strong","t":"Queued messages wait"}]}
+            text {"spans":[{"s":"muted","t":"Steering and follow-ups already queued send after you resume."}],"wrap":"word"}
+        row omp.pause.fact {"align":"start","gap":"md"}
+          icon {"name":"pen"}
+          col {"gap":"none","grow":1,"shrink":1}
+            text {"spans":[{"s":"strong","t":"The repo is yours"}]}
+            text {"spans":[{"s":"muted","t":"Edit files freely, then tell the agent what changed."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"resume"},"keys":["escape"],"text":"Resume","title":"Resume  esc ·   ⏎ ·   ␣","tone":"accent","variant":"primary"}
+== resumed

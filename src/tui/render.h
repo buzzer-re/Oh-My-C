@@ -118,10 +118,15 @@ void tui_overlay_block_under(tui_t *t, tui_component_t *c);
 /* Show `c` over the viewport and give it focus; the previous focus is restored on hide.
  * The TUI does not take ownership. */
 void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *opts);
+/* Natively a component that describes itself is in the layer as it says: a `picker`, or an `overlay` with its role, size, anchor and
+ * (a page) `page`. `opts` place only what draws rows. */
 void tui_overlay_hide(tui_t *t, tui_component_t *c);
 /* anchor overlay `c` against the full terminal height (content shorter than the screen is padded first), like
  * omp's overlays over a short transcript */
 void tui_overlay_fill_screen(tui_t *t, tui_component_t *c);
+/* A key as an overlay without nodes gets it: the global hook, then the top component. For a described one, whose node would else
+ * hand it to the widget of its kind first (ov_handle in ui/overlays/common.h). */
+bool tui_component_key(tui_t *t, const tui_key_t *k);
 bool tui_overlay_visible(const tui_t *t);
 /* `c` is going away: an overlay that would hand it the keys on closing hands none (omp: a disposed previous falls
  * back to the home node) */

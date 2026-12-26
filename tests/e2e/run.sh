@@ -2004,6 +2004,11 @@ for tsp in resumed messages retry-cancel handoff-prompt; do
     CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done
+# sheets, pickers and pages: what stands over the session
+for tsp in pause; do
+    CHECK_TIMEOUT=280 check "native layer $tsp" "layers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
+        TSPD_DIR="$T/tspd-l-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" layer layer-$tsp
+done
 # and the composer: the field with its chips, cards and popups
 for tsp in typing multiline queue shell slash mention paste json image running ask; do
     CHECK_TIMEOUT=280 check "native composer $tsp" "composers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \

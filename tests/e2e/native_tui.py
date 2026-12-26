@@ -1161,6 +1161,25 @@ def restart():
     r.quit()
 
 
+@case
+def pause():
+    """the first sheet that is omp's own: its size and anchor, Resume by click and by key, the draft and the focus after it"""
+    r = Run("pause")
+    r.ready()
+    r.do({"keys": "a draft"}, {"wait": {"node": {"k": "editor", "text": "a draft"}}})
+    sheet = {"k": "overlay", "role": "omp.overlay.pause", "anchor": "center", "size": "md", "modal": True, "head": "Paused"}
+    for leave in (act("resume", {"role": "omp.btn"}), {"key": "enter"}, {"key": "escape"}):
+        r.do({"key": "ctrl+u"}, {"paste": "/pause"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": sheet, "idle": 0.3}})
+        r.expect(r.t.live().mode == "inline" and not r.t.holds({"node": {"k": "rows"}}), "not a sheet of nodes: %s" % r.t.live().dump())
+        frames = len(r.sent("f"))
+        r.do({"sleep": 1.3})
+        r.expect(len(r.sent("f")) == frames, "the clock is Tern's: %s" % r.sent("f")[frames:])
+        r.do(leave, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
+        r.do({"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}})
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
 def main():
     names = sys.argv[4:] or list(CASES)
     if len(names) == 1:

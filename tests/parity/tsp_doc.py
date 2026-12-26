@@ -7,6 +7,7 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
   tsp_doc.py <dump.json> --facts [--strip DIR]...  the composer's facts only: the meter, the chips, the bar's items, the cost;
                                             without what omc leaves out on purpose
   tsp_doc.py <dump.json> --dock [--strip DIR]...  the `dock` region only, without what is in the composer and the tray
+  tsp_doc.py <dump.json> --layer [--strip DIR]...  the overlays, and all of a page
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -141,6 +142,19 @@ def dock_region(s, strip, out):
         lines(n, ids, strip, 1, out)
 
 
+def layer_region(s, strip, out):
+    """what is over the session: the overlays of the `layer` region, and everything on a page, which is a surface of its own"""
+    page = s["mode"] == "screen"
+    if page: out.append("  page title=%s role=%s" % (s["title"], s["role"]))
+    ids = {}
+    names(s["doc"], ids)
+    ids = {k: v for k, v in ids.items() if "/" in k}
+    for region in s["doc"].get("c") or []:
+        if region["id"] != "layer" and not page: continue
+        if page: out.append("  " + region["id"])
+        for n in region.get("c") or []: lines(n, ids, strip, 1 + page, out)
+
+
 def words(v):
     """every letter and digit a node or prop shows"""
     if isinstance(v, str): return re.sub(r"\W|_", "", re.sub(r"\x1b\[[0-9;:]*m", "", v))
@@ -179,7 +193,7 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
-    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
+    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--layer": layer_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
     region = next((only[a] for a in args if a in only), None)
     args = [a for a in args if a not in only]
     while "--strip" in args:
