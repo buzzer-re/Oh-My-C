@@ -254,6 +254,9 @@ void tc_wrap_prefixed(const char *prefix, const char *cont, const char *content,
 char *tc_form_sanitize(const char *s);                       /* tabs expanded, control bytes dropped, \n kept */
 char *tc_form_trunc(const char *s, int w, const char *ellipsis); /* truncateToWidth; a plain string's ellipsis unreset */
 void tc_form_table(const hf_block_t *blk, int width, strvec_t *out); /* a table block's rows */
+void tc_form_title(const hf_spans_t *title, int width, strvec_t *out); /* a section title's rows */
+/* the rows of a content block, a picture's as its loading stand-in (blockLines) */
+void tc_form_block_lines(const hf_block_t *b, int width, strvec_t *out);
 json_t *tc_form_spans(const hf_spans_t *spans);              /* a form's text as the spans of a node */
 tui_node_t *tc_form_block(const hf_block_t *b);              /* a content block as its node, a picture as its stand-in */
 

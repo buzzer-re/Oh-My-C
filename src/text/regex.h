@@ -58,6 +58,7 @@ void rx_free(rx_t *rx);
 /* membership in the engine's approximate Unicode tables (the \p{L} / \p{Nd} / \p{M} / \p{Pc} classes) */
 enum { RX_UC_LETTER = 1, RX_UC_DIGIT = 2, RX_UC_MARK = 4, RX_UC_CONNECT = 8 };
 bool rx_unicode_is(uint32_t cp, int cats);
+uint32_t rx_to_upper(uint32_t cp); /* simple case mapping of the scripts the engine folds; else `cp` */
 
 /* Leftmost-first search in s[start..len). Context before `start` is visible to assertions. */
 bool rx_search(const rx_t *rx, const char *s, size_t len, size_t start, rx_match_t *m);

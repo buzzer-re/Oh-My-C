@@ -96,8 +96,6 @@ typedef struct {
 
 /* parseHtmlForm: content outside the first `<form>` is ignored when one exists. Never fails. */
 hf_form_t *hf_parse(const char *html);
-/* the same, with the cards of its `<booldeck>` decks apart; hf_parse() leaves them as the text they hold, for hosts without decks */
-hf_form_t *hf_parse_deck(const char *html);
 void hf_form_free(hf_form_t *f);
 /* spansText (owned) */
 char *hf_spans_text(const hf_spans_t *s);

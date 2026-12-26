@@ -1723,12 +1723,6 @@ static void form_abort(void *ud) {
     ui_ask_close(u, NULL); /* destroying it reports a cancel */
 }
 
-/* a deck is drawn by a Tern terminal only */
-static bool ui_decks(void *ud) {
-    UNUSED(ud);
-    return tui_native_rendering();
-}
-
 static json_t *ui_form(void *ud, const char *html, int64_t timeout_ms, bool *timed_out, json_t **notes, json_t **given,
                        volatile sig_atomic_t *cancel, char **err) {
     ui_t *u = ud;
@@ -5240,7 +5234,6 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->reload_task_agents = true; /* reloadTuiPluginState: refreshAgentDiscovery */
     a->env->ui.ask = ui_ask;
     a->env->ui.form = ui_form;
-    a->env->ui.decks = ui_decks;
     a->env->ui.tool_frame = ui_tool_frame;
     a->env->ui.ud = &u;
     ui_approval_install(&u);
@@ -5347,7 +5340,6 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->wake = NULL;
     a->env->ui.ask = NULL;
     a->env->ui.form = NULL;
-    a->env->ui.decks = NULL;
     a->env->ui.tool_frame = NULL;
     app_set_plan_review_ui(a, false);
     if (g_pr.open) plan_review_hide(&u);

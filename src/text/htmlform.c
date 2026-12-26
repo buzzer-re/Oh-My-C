@@ -859,7 +859,6 @@ typedef struct {
     dvec_t label_els;       /* ... and the label */
     int depth;
     const char *src; /* the markup (svg source spans) */
-    bool decks;      /* cards are told apart */
     bool in_card;    /* content only: no controls and no sections */
 } fb_t;
 
@@ -1606,7 +1605,7 @@ static void fb_walk(fb_t *b, const dnode_t *node, int style) {
         fb_fieldset(b, node);
         return;
     }
-    if (b->decks && !strcmp(tag, "booldeck")) {
+    if (!strcmp(tag, "booldeck")) {
         if (!b->in_card) fb_deck(b, node);
         return;
     }
@@ -1746,7 +1745,7 @@ static void block_free(hf_block_t *blk) {
     free(blk->markup);
 }
 
-static hf_form_t *parse(const char *html, bool decks) {
+hf_form_t *hf_parse(const char *html) {
     dnode_t *doc = html_parse(html ? html : "");
     const dnode_t *form = dn_query(doc, pred_tag, "form");
     fb_t b = {0};
@@ -1755,7 +1754,6 @@ static hf_form_t *parse(const char *html, bool decks) {
     hf_section_t first = {0};
     vec_push(&b.form->sections, first);
     b.src = html ? html : "";
-    b.decks = decks;
     collect_labels(&b, b.root);
     fb_children(&b, b.root, HF_PLAIN);
     fb_flush(&b, false);
@@ -1790,9 +1788,6 @@ static hf_form_t *parse(const char *html, bool decks) {
     dn_free(doc);
     return b.form;
 }
-
-hf_form_t *hf_parse(const char *html) { return parse(html, false); }
-hf_form_t *hf_parse_deck(const char *html) { return parse(html, true); }
 
 void hf_form_free(hf_form_t *f) {
     if (!f) return;

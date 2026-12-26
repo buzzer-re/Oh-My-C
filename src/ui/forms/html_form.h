@@ -2,6 +2,7 @@
 #ifndef OMC_UI_FORMS_HTML_FORM_H
 #define OMC_UI_FORMS_HTML_FORM_H
 
+#include "img/img.h"
 #include "text/htmlform.h"
 #include "tui/native/backend.h"
 #include "ui/overlays.h"
@@ -31,6 +32,7 @@ typedef struct {
     char *svg;         /* an <img>'s SVG source, which only a Tern terminal draws */
     char blob[65];     /* natively: what its bytes are registered as, "" until then, and the size its header states */
     int w, h;
+    img_t pixels;      /* a card's picture for the terminal's deck, CARD_PIXELS on a side at most; `px` NULL: none */
     struct media_job *job;
 } media_t;
 
@@ -142,9 +144,12 @@ void fd_submit(fd_t *v); /* these two end the form: `v` is gone */
 void fd_cancel(fd_t *v);
 
 void form_pics_open(form_pics_t *p, tui_t *tui, const char *cwd); /* `cwd` is borrowed */
-void form_pics_load(form_pics_t *p, const hf_block_t *blk);        /* for the two kinds of picture blocks */
+void form_pics_load(form_pics_t *p, const hf_block_t *blk, bool pixels); /* for the two kinds of picture blocks */
 media_t *form_pics_of(form_pics_t *p, const hf_block_t *blk);
 void form_pics_close(form_pics_t *p);
+
+/* the one row of a hidden ask: its title, `summary` clipped to fit, and how to bring it back; owned */
+char *form_hidden_row(const char *title, const char *summary, int width);
 
 /* the ask at the end of the transcript, over the composer: it has the keys unless there is a draft */
 void ask_mount(ui_t *u, tui_component_t *ask);

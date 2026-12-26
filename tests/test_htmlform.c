@@ -735,17 +735,16 @@ static void test_dialog_wheel(void) {
     sb_free(&html);
 }
 
-/* a deck: its cards apart, their controls dropped and their sides labelled; the plain parser leaves them as text */
+/* a deck: its cards apart, their controls dropped and their sides labelled */
 static void test_deck(void) {
     const char *html = "<form><p>Pick</p><booldeck yes=' Fix  it '><i>dropped</i>"
                        "<card name='a'><fieldset><legend>Slow</legend><p>Why</p><input name='x'></fieldset></card>"
                        "<card name='b' no='Keep'><img src='x.png' alt='A  shot'><table><tr><td>1</td><td><input type=radio name=r></td></tr></table></card>"
                        "<card></card></booldeck><pre><code class='Language-Mermaid'> a </code></pre></form>";
-    hf_form_t *f = hf_parse_deck(html), *plain = hf_parse(html);
+    hf_form_t *f = hf_parse(html);
     CHECK(f->cards.n == 3 && !f->fields.n && f->sections.n == 1 && f->sections.v[0].blocks.n == 2, "cards %zu fields %zu sections %zu",
           f->cards.n, f->fields.n, f->sections.n);
     CHECK(f->sections.v[0].blocks.v[1].mermaid, "no diagram");
-    CHECK(!plain->cards.n && plain->fields.n == 2, "the plain parser has %zu cards", plain->cards.n);
     const hf_card_t *a = &f->cards.v[0], *b = &f->cards.v[1];
     char *qa = hf_card_question(a), *qb = hf_card_question(b), *ctx = hf_card_context(a);
     CHECK(!strcmp(a->yes, "Fix it") && !strcmp(a->no, "No") && !strcmp(b->no, "Keep"), "sides %s %s %s", a->yes, a->no, b->no);
@@ -757,7 +756,6 @@ static void test_deck(void) {
     free(s), free(qa), free(qb), free(ctx);
     json_free(data), json_free(answers);
     hf_form_free(f);
-    hf_form_free(plain);
 }
 
 /* a drawing as a document of its own: tokens in the theme's colors, a size from its viewBox, nothing it already has twice */

@@ -131,7 +131,7 @@ static char *composer_hint(void *ud) {
     ui_t *u = ud;
     /* an ask above holding the keys: its key hints; the keys here: what typing does */
     tui_component_t *ask = ui_ask_current(u);
-    if (ask) return ui_ask_holds_keys(u) ? ui_form_dialog_key_hints(ask) : xstrdup(ASK_COMPOSER_HINT);
+    if (ask) return ui_ask_holds_keys(u) ? ui_ask_key_hints(ask) : xstrdup(ASK_COMPOSER_HINT);
     size_t running = 0;
     agents_counts(&running, NULL);
     if (running && !u->focus_id && hint_uses("agents") < 3) { /* the ←← gesture opens the agent hub */

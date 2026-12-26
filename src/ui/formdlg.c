@@ -46,6 +46,7 @@
 /* chrome/ask-fold.ts ASK_RESERVED_ROWS: rows the panel leaves to the composer, its borders, the spacer and working row
  * over it, the status line and some slack */
 #define ASK_RESERVED_ROWS 8
+#define CARD_PIXELS 128 /* longest side of a card picture's pixels: more than a terminal card has cells for it */
 #define FOLD_INDENT "  " /* cells the folded summary and error sit in from the mark */
 #define FIELD_INDENT 4
 #define MAX_TEXTAREA_ROWS 10
@@ -308,7 +309,9 @@ typedef struct media_job {
     char *src, *cwd;
     tui_t *tui;
     volatile sig_atomic_t cancel;
+    bool want_pixels;
     char *b64, *mime, *reason, *svg;
+    img_t pixels;
 } media_job_t;
 
 static bool svg_like(const uint8_t *d, size_t n) {
@@ -403,6 +406,20 @@ static uint8_t *read_source(media_job_t *j, size_t *n, char **err) {
     return (uint8_t *)d;
 }
 
+/* decodePixels: a card picture's pixels, never enlarged; one that does not decode keeps none, and its card shows its alt */
+static void decode_pixels(const uint8_t *d, size_t n, img_t *out) {
+    img_t im = {0};
+    char *err = NULL;
+    if (img_decode(d, n, &im, NULL, &err) != 0) {
+        free(err);
+        return;
+    }
+    double scale = fmin(1, (double)CARD_PIXELS / MAX(im.w, im.h));
+    if (scale < 1 && img_resize(&im, MAX(1, (int)lround(im.w * scale)), MAX(1, (int)lround(im.h * scale)), out) != 0) *out = (img_t){0};
+    if (scale < 1) img_free(&im);
+    else *out = im;
+}
+
 /* loadFormImage */
 static void media_load(media_job_t *j) {
     size_t n = 0;
@@ -417,6 +434,7 @@ static void media_load(media_job_t *j) {
     else if (img_sniff(d, MIN(n, 64), &m) && img_fmt_mime(m.fmt)) {
         j->b64 = base64_encode(d, n);
         j->mime = xstrdup(img_fmt_mime(m.fmt));
+        if (j->want_pixels) decode_pixels(d, n, &j->pixels);
     } else if (svg_like(d, n)) {
         j->mime = xstrdup("image/svg+xml");
         j->svg = xstrndup((char *)d, n);
@@ -431,6 +449,7 @@ static void media_job_free(media_job_t *j) {
     free(j->mime);
     free(j->reason);
     free(j->svg);
+    img_free(&j->pixels);
     free(j);
 }
 
@@ -445,7 +464,9 @@ static void media_settle(form_pics_t *p, media_t *m, media_job_t *j) {
         m->b64 = j->b64;
         m->mime = j->mime;
         m->svg = j->svg;
+        m->pixels = j->pixels;
         j->b64 = j->mime = j->svg = NULL;
+        j->pixels = (img_t){0};
     }
     p->version++;
 }
@@ -479,8 +500,8 @@ void form_pics_open(form_pics_t *p, tui_t *tui, const char *cwd) {
     pthread_mutex_unlock(&g_live_mu);
 }
 
-/* an inline <svg> is ready at once; an <img> loads in the background and re-renders when it lands */
-void form_pics_load(form_pics_t *p, const hf_block_t *blk) {
+/* an inline <svg> is ready at once; an <img> loads in the background and re-renders when it lands, with `pixels` decoded, too */
+void form_pics_load(form_pics_t *p, const hf_block_t *blk, bool pixels) {
     media_t m = {.blk = blk, .state = MEDIA_LOADING};
     if (blk->kind != HF_B_IMAGE && blk->kind != HF_B_SVG) return;
     m.key = xasprintf("askform-%llu-%zu", (unsigned long long)p->id, p->v.n);
@@ -493,6 +514,7 @@ void form_pics_load(form_pics_t *p, const hf_block_t *blk) {
     media_job_t *j = xcalloc(1, sizeof *j);
     j->owner = p->id;
     j->slot = p->v.n;
+    j->want_pixels = pixels;
     j->src = xstrdup(blk->src);
     j->cwd = xstrdup(p->cwd ? p->cwd : ".");
     j->tui = p->tui;
@@ -525,6 +547,7 @@ void form_pics_close(form_pics_t *p) {
         /* the picture's id'd Kitty placement outlives a repaint: it leaves with the form */
         if (m->state == MEDIA_READY) tui_image_release(m->key);
         free(m->reason), free(m->b64), free(m->mime), free(m->key), free(m->svg);
+        img_free(&m->pixels);
     }
     vec_free(&p->v);
 }
@@ -2369,18 +2392,24 @@ static char *hidden_summary(fd_t *v) {
     return r;
 }
 
-/* #renderHidden: one row, the title, the question clipped to fit, and how to bring it back */
-static void render_hidden(fd_t *v, int width, strvec_t *out) {
+char *form_hidden_row(const char *title, const char *summary, int width) {
     char *hide = ui_editor_key("app.ask.hide"), *enter = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     char *show = *hide ? xasprintf("%s/%s", hide, enter) : xstrdup(enter);
     char *ht = xasprintf(" \xc2\xb7 %s show \xc2\xb7 %s composer", show, esc), *hint = fg(TUI_TC_DIM, ht);
-    char *tt = title_text(v), *lt = xasprintf("%s hidden:", tt), *label = fg(TUI_TC_ACCENT, lt);
+    char *lt = xasprintf("%s hidden:", title), *label = fg(TUI_TC_ACCENT, lt);
     int room = MAX(1, width - tui_visible_width(label) - tui_visible_width(hint) - 1);
-    char *sum = hidden_summary(v), *clip = trunc_to(sum, room), *cm = fg(TUI_TC_MUTED, clip);
-    char *line = xasprintf("%s %s%s", label, cm, hint);
-    strvec_push_own(out, tui_truncate_to_width(line, width, NULL));
-    free(line), free(cm), free(clip), free(sum), free(label), free(lt), free(tt), free(hint), free(ht);
+    char *clip = trunc_to(summary, room), *cm = fg(TUI_TC_MUTED, clip);
+    char *line = xasprintf("%s %s%s", label, cm, hint), *row = tui_truncate_to_width(line, width, NULL);
+    free(line), free(cm), free(clip), free(label), free(lt), free(hint), free(ht);
     free(show), free(hide), free(enter), free(esc);
+    return row;
+}
+
+/* #renderHidden */
+static void render_hidden(fd_t *v, int width, strvec_t *out) {
+    char *title = title_text(v), *summary = hidden_summary(v);
+    strvec_push_own(out, form_hidden_row(title, summary, width));
+    free(title), free(summary);
 }
 
 static void fd_render(tui_component_t *c, int width, strvec_t *out) {
@@ -2511,7 +2540,7 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
         const hf_section_t *sec = &v->form->sections.v[si];
         for (size_t bi = 0; bi < sec->blocks.n; bi++) {
             const hf_block_t *blk = &sec->blocks.v[bi];
-            form_pics_load(&v->pics, blk);
+            form_pics_load(&v->pics, blk, false);
             if (blk->kind != HF_B_FIELD) continue;
             hf_field_t *f = blk->field;
             size_t i = fd_idx(f);
@@ -2668,6 +2697,12 @@ static void slot_render(tui_component_t *c, int width, strvec_t *out) {
     if (g_slot.ask) tui_component_render(g_slot.ask, width, out);
 }
 
+/* a form keeps the rows it reserves (ASK_RESERVED_ROWS) */
+static bool slot_fit(tui_component_t *c, int rows) {
+    UNUSED(c);
+    return deck_is_dialog(g_slot.ask) && deck_fit((deck_t *)g_slot.ask, rows);
+}
+
 static void slot_invalidate(tui_component_t *c) {
     UNUSED(c);
     if (g_slot.ask) tui_component_invalidate(g_slot.ask);
@@ -2691,6 +2726,7 @@ tui_component_t *ui_ask_slot_new(ui_t *u) {
     tui_component_t *c = xcalloc(1, sizeof *c);
     tui_component_init(c, &SLOT_VT);
     c->describe = slot_describe;
+    c->fit = slot_fit;
     g_slot_comp = c;
     return c;
 }
@@ -2774,6 +2810,13 @@ void ask_unmount(ui_t *u, tui_component_t *ask) {
 
 json_t *ui_ask_given(tui_component_t *ask) { return deck_is_dialog(ask) ? deck_given(ask) : ui_form_dialog_given(ask); }
 
+char *ui_ask_key_hints(tui_component_t *ask) {
+    if (!deck_is_dialog(ask)) return ui_form_dialog_key_hints(ask);
+    char *t = deck_key_hints((const deck_t *)ask), *r = fg(TUI_TC_DIM, t);
+    free(t);
+    return r;
+}
+
 void ui_ask_close(ui_t *u, json_t **given) {
     if (given) *given = NULL;
     if (!g_slot.ask) return;
@@ -2784,10 +2827,8 @@ void ui_ask_close(ui_t *u, json_t **given) {
 void ui_form_dialog_show(ui_t *u, const char *html, int64_t timeout_ms, const char *cwd, ui_form_done_fn done, void *ud) {
     ui_form_opts_t o = {.ui = u, .tui = u->tui, .draft = u->editor, .timeout_ms = timeout_ms, .cwd = (char *)cwd,
                         .done = done, .ud = ud, .skip_notice = skip_notice, .release_keys = focus_composer, .hook_ud = u};
-    hf_form_t *form = hf_parse_deck(html);
-    size_t named = 0;
-    for (size_t i = 0; i < form->fields.n; i++) named += *form->fields.v[i]->name != 0;
-    if (form->cards.n && !named) { /* the tool asks a deck only where one can be shown (ui.decks) */
+    hf_form_t *form = hf_parse(html);
+    if (form->cards.n) {
         if (g_slot.ask) ui_ask_close(u, NULL);
         ask_mount(u, deck_new(form, &o));
         return;

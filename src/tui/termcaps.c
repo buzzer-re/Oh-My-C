@@ -938,7 +938,9 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
     double lw, lh;
     tui_cell_dims(&cw, &ch);
     tui_layout_cell(&lw, &lh);
-    tui_image_box_t box = tui_image_fit(iw, ih, max_w, o ? o->max_rows : 0, lw, lh, cw, ch);
+    tui_image_box_t box = {0};
+    if (o && o->natural) box = tui_image_fit(iw, ih, 0, 0, lw, lh, cw, ch);
+    if (!box.cols || box.cols > max_w || (o->max_rows > 0 && box.rows > o->max_rows)) box = tui_image_fit(iw, ih, max_w, o ? o->max_rows : 0, lw, lh, cw, ch);
     int cols = box.cols, rows = box.rows;
     char *seq = NULL;
     if (p == TUI_IMG_KITTY) {

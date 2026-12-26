@@ -133,6 +133,18 @@ static const fold_ent_t FOLDS[] = {
     {0xFF21, 0xFF3A, 32, 0},   {0x10400, 0x10427, 40, 0}, {0x1E900, 0x1E921, 34, 0},
 };
 
+uint32_t rx_to_upper(uint32_t cp) {
+    if (cp == 0xB5) return 0x39C;  /* micro sign */
+    if (cp == 0x3C2) return 0x3A3; /* final sigma */
+    for (size_t i = 0; i < ARRAY_LEN(FOLDS); i++) {
+        const fold_ent_t *e = &FOLDS[i];
+        if (e->alt) {
+            if (cp > e->lo && cp <= e->hi && ((cp - e->lo) & 1)) return cp - 1;
+        } else if ((int64_t)cp >= (int64_t)e->lo + e->delta && (int64_t)cp <= (int64_t)e->hi + e->delta) return (uint32_t)((int64_t)cp - e->delta);
+    }
+    return cp;
+}
+
 static const uint32_t FOLD_ORBITS[][4] = {
     {0x4B, 0x6B, 0x212A, 0},     {0x53, 0x73, 0x17F, 0},      {0xC5, 0xE5, 0x212B, 0},   {0xB5, 0x39C, 0x3BC, 0},
     {0x3A3, 0x3C2, 0x3C3, 0},    {0xDF, 0x1E9E, 0, 0},        {0x398, 0x3B8, 0x3D1, 0x3F4},

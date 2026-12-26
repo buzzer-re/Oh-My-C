@@ -942,10 +942,25 @@ static void draw_regions(tui_t *t, int width, strvec_t *out) {
     if (stripped >= TRIM_AFTER_BLOCKS) malloc_trim(0); /* a long session was just drawn: its descriptions lie between what stays */
 #endif
     if (t->flow) tui_mark_dock(t, out->n);
+    size_t dock_at = out->n, fit_at = 0, fit_n = 0;
+    tui_component_t *fits = NULL;
     for (size_t i = 0; i < tui_node_count(dock); i++) {
-        const strvec_t *rows = mount_rows(t, mount_of(tui_node_at(dock, i))->comp, width, out->n);
+        tui_component_t *c = mount_of(tui_node_at(dock, i))->comp;
+        if (c->fit) c->fit(c, INT_MAX);
+        const strvec_t *rows = mount_rows(t, c, width, out->n);
+        if (c->fit) fits = c, fit_at = out->n, fit_n = rows->n;
         for (size_t r = 0; r < rows->n; r++) strvec_push(out, rows->v[r]);
     }
+    size_t dock_n = out->n - dock_at, height = (size_t)MAX(1, t->term->rows);
+    if (!fits || dock_n <= height || !fits->fit(fits, (int)(height - MIN(height, dock_n - fit_n)))) return;
+    strvec_t tail = {0};
+    for (size_t r = fit_at + fit_n; r < out->n; r++) vec_push(&tail, out->v[r]);
+    for (size_t r = fit_at; r < fit_at + fit_n; r++) free(out->v[r]);
+    out->n = fit_at;
+    const strvec_t *rows = mount_rows(t, fits, width, fit_at);
+    for (size_t r = 0; r < rows->n; r++) strvec_push(out, rows->v[r]);
+    for (size_t r = 0; r < tail.n; r++) strvec_push_own(out, tail.v[r]);
+    vec_free(&tail);
 }
 
 /* ---------- the surface as a Tern terminal gets it ---------- */

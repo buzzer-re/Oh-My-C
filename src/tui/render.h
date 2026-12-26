@@ -71,6 +71,9 @@ struct tui_component {
     /* Optional: the node below its own that has the keys while the component does (a composer's `editor`), borrowed; NULL: its
      * own. Asked again after every description. */
     tui_node_t *(*focus_node)(tui_component_t *c);
+    /* Optional, in cells: the rows a component of the dock may take, before it is drawn. INT_MAX first; when the dock then outgrows
+     * the terminal, what the rest of it leaves, and the component is drawn again if it returns true (omp's `fittable`). */
+    bool (*fit)(tui_component_t *c, int rows);
 };
 
 void tui_component_init(tui_component_t *c, const tui_component_vt *vt);

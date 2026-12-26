@@ -333,8 +333,26 @@ static void draft_field_lines(const hf_field_t *f, int width, strvec_t *out) {
     }
 }
 
-/* blockLines without media: a context block's rows; a picture stays its loading stand-in */
-static void draft_block_lines(const hf_block_t *b, int width, strvec_t *out) {
+void tc_form_title(const hf_spans_t *title, int width, strvec_t *out) { push_bold_wrapped(out, title, TUI_TC_TEXT, width); }
+
+/* codeLines: indented two cells; a line wider than the room wraps under the indent, or is `cut` */
+static void code_lines(const char *text, int width, bool cut, strvec_t *out) {
+    char *s = sanitize(text);
+    strvec_t ls = str_split(s, "\n");
+    for (size_t i = 0; i < ls.n; i++) {
+        char *c = tc_fg(TUI_TC_MD_CODE_BLOCK, ls.v[i]);
+        strvec_t rows = {0};
+        if (cut) strvec_push_own(&rows, tui_truncate_to_width(c, MAX(1, width - 2), "\xe2\x80\xa6"));
+        else tc_push_wrapped(&rows, c, width - 2);
+        for (size_t r = 0; r < rows.n; r++) strvec_push_own(out, xasprintf("  %s", rows.v[r]));
+        strvec_free(&rows);
+        free(c);
+    }
+    strvec_free(&ls);
+    free(s);
+}
+
+void tc_form_block_lines(const hf_block_t *b, int width, strvec_t *out) {
     switch (b->kind) {
     case HF_B_TEXT:
         if (b->heading) push_bold_wrapped(out, &b->spans, TUI_TC_TEXT, width);
@@ -356,18 +374,7 @@ static void draft_block_lines(const hf_block_t *b, int width, strvec_t *out) {
             free(bullet), free(s), free(lead);
         }
         break;
-    case HF_B_PRE: { /* codeLines */
-        char *s = sanitize(b->text);
-        strvec_t ls = str_split(s, "\n");
-        for (size_t i = 0; i < ls.n; i++) {
-            char *c = tc_fg(TUI_TC_MD_CODE_BLOCK, ls.v[i]), *t = tui_truncate_to_width(c, MAX(1, width - 2), "\xe2\x80\xa6");
-            strvec_push_own(out, xasprintf("  %s", t));
-            free(c), free(t);
-        }
-        strvec_free(&ls);
-        free(s);
-        break;
-    }
+    case HF_B_PRE: code_lines(b->text, width, false, out); break;
     case HF_B_TABLE: tc_form_table(b, width, out); break;
     case HF_B_IMAGE:
     case HF_B_SVG: {
@@ -393,7 +400,7 @@ static void draft_rows(const hf_form_t *form, int width, strvec_t *lines) {
         keep = KEEP_NONE;
         if (sec->title.n) {
             PART(false);
-            push_bold_wrapped(lines, &sec->title, TUI_TC_TEXT, width);
+            tc_form_title(&sec->title, width, lines);
             keep = KEEP_TITLE;
         }
         for (size_t b = 0; b < sec->blocks.n; b++) {
@@ -406,9 +413,19 @@ static void draft_rows(const hf_form_t *form, int width, strvec_t *lines) {
             }
             PART(keep == KEEP_TITLE);
             size_t before = lines->n;
-            draft_block_lines(blk, width, lines);
+            if (blk->kind == HF_B_PRE && !form->cards.n) code_lines(blk->text, width, true, lines);
+            else tc_form_block_lines(blk, width, lines);
             keep = blk->kind == HF_B_TEXT && lines->n - before <= CAPTION_MAX_ROWS ? KEEP_CAPTION : KEEP_NONE;
         }
+    }
+    for (size_t k = 0; k < form->cards.n; k++) { /* a deck's cards: their content over what the sides mean */
+        const hf_card_t *c = &form->cards.v[k];
+        PART(false);
+        for (size_t b = 0; b < c->blocks.n; b++) tc_form_block_lines(&c->blocks.v[b], width, lines);
+        char *no = sanitize(c->no), *yes = sanitize(c->yes), *left = xasprintf("\xe2\x86\x90 %s", no), *right = xasprintf("%s \xe2\x86\x92", yes),
+             *red = tc_fg(TUI_TC_ERROR, left), *green = tc_fg(TUI_TC_SUCCESS, right);
+        strvec_push_own(lines, xasprintf("%s   %s", red, green));
+        free(no), free(yes), free(left), free(right), free(red), free(green);
     }
 #undef PART
 }
@@ -661,9 +678,6 @@ static tui_node_t *draft_block(const hf_block_t *b, bool open) {
 
 tui_node_t *tc_form_block(const hf_block_t *b) { return draft_block(b, false); }
 
-/* only a Tern terminal is asked decks: elsewhere their text shows as before */
-static hf_form_t *parse_form(const char *html) { return !html ? NULL : tui_native_rendering() ? hf_parse_deck(html) : hf_parse(html); }
-
 /* a draft deck card: its content over its swipe directions */
 static tui_node_t *draft_card(const hf_card_t *c, size_t k, const hf_block_t *open) {
     char *id = xasprintf("k%zu", k);
@@ -734,7 +748,7 @@ static bool deck_head(tc_view_t *v, const hf_form_t *form) {
 
 static void call_view(const tc_call_t *c, tc_view_t *v) {
     char *html = args_html(c->args, !c->args_complete);
-    hf_form_t *form = parse_form(html);
+    hf_form_t *form = html ? hf_parse(html) : NULL;
     size_t n;
     const char *question = first_question(form, &n);
     if (!deck_head(v, form)) ask_head(v, question, n, "field");
@@ -773,14 +787,13 @@ static tui_node_t *answer_section(size_t index, const char *question, const char
     return sec;
 }
 
-/* `option: note` of the notes on the options of answer `name` to `question` (detailsNotes, notesForAnswer). A Tern terminal shows
- * those on options left unchosen too, and a note's line breaks. */
-static json_t *answer_notes(const json_t *notes, const char *name, const char *question) {
+/* `option: note` of the notes on the options of answer `name` to `question` (detailsNotes, notesForAnswer). `all`: those without a
+ * chosen option's value too (a card's, an option left unchosen), and a note's line breaks. */
+static json_t *answer_notes(const json_t *notes, const char *name, const char *question, bool all) {
     json_t *out = json_arr();
     const json_t *n;
     json_arr_foreach(notes, i, n) {
         const char *nn = json_get_str(n, "name"), *nq = json_get_str(n, "question"), *option = json_get_str(n, "option"), *text = json_get_str(n, "text");
-        bool all = tui_native_rendering();
         if (!nn || !nq || !option || !text || (!all && !json_is_str(json_get(n, "value"))) || !str_eq(nn, name) || !str_eq(nq, question)) continue;
         char *o = one_line(option), *t = all ? clean(text) : one_line(text);
         json_push(out, json_str_own(xasprintf("%s: %s", o, t)));
@@ -791,7 +804,8 @@ static json_t *answer_notes(const json_t *notes, const char *name, const char *q
 
 static void result_view(const tc_call_t *c, tc_view_t *v) {
     char *html = args_html(c->args, false);
-    hf_form_t *form = parse_form(html);
+    hf_form_t *form = html ? hf_parse(html) : NULL;
+    bool all_notes = tui_native_rendering() || (form && form->cards.n);
     const json_t *answers = json_get_arr(c->details, "answers"), *a;
     json_t *term = tc_view_term(v);
     if (!answers) {
@@ -815,7 +829,7 @@ static void result_view(const tc_call_t *c, tc_view_t *v) {
             if (!question || !answer) continue;
             if (!first) first = question;
             char *q = one_line(question), *shown = is_password(form, name ? name : "") ? bullets(answer, 12) : clean(answer);
-            json_t *o = json_obj(), *notes = answer_notes(json_get_arr(c->details, "notes"), name ? name : "", question);
+            json_t *o = json_obj(), *notes = answer_notes(json_get_arr(c->details, "notes"), name ? name : "", question, all_notes);
             tc_view_add(v, answer_section(json_len(shown_answers), q, shown, notes));
             json_set_str(o, "question", q);
             json_set_str(o, "shown", shown);

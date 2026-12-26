@@ -4,72 +4,64 @@
  * on it, which goes along with whatever verdict the card gets. Down steps back a card and a pip brings any card on top: a card
  * revisited keeps its verdict and note until changed. Once every card is decided the deck shows its tally and Enter sends it.
  *
- * Only a Tern terminal is asked a deck (ui.decks): there the pointer throws the top card, and one that a key or a button decided
- * flies off as `omp.swipe.gone`. omp's drawing of a deck in cells is not ported; render() is what is left of one when the program
- * loses its Tern surface while it is open. */
+ * In a Tern terminal the pointer throws the top card, and one that a key or a button decided flies off as `omp.swipe.gone`. Any
+ * other terminal draws the same state in cells (swipe_look.c). */
 #include "ui/forms/swipe_deck.h"
 
+#include "tui/motion.h"
+#include "ui/forms/swipe_faces.h"
 #include "ui/overlays/common.h"
 #include "ui/signals.h"
 #include "ui/tools/tc.h"
 
 #include <ctype.h>
+#include <limits.h>
 
 #define PEN "\xe2\x9c\x8e"
 #define NOTE_ROWS 3
 #define PREVIEW_CONTEXT 160 /* cells of a card's text its pip shows */
 
-typedef enum { UNDECIDED, YES, NO, SKIP } verdict_t;
-static const char *const TONE[] = {[YES] = "success", [NO] = "error", [SKIP] = "muted"};
-
-typedef struct {
-    tui_component_t base;
-    ui_form_opts_t o;
-    hf_form_t *form;
-    strvec_t questions;  /* per card */
-    verdict_t *verdicts;
-    char **notes;        /* saved ones; a blank note is never kept */
-    int current;         /* the top card; the number of cards while the tally shows */
-    int leaving;         /* the card a key or button just decided, -1: none */
-    verdict_t left_with;
-    bool noting;         /* the top card's note is open */
-    ui_input_t note;
-    form_pics_t pics;
-    int64_t deadline;
-    int remaining, timer; /* seconds left, -1: no countdown */
-    int hold;
-    bool closed;
-} deck_t;
+static const char *const TONE[] = {[DECK_YES] = "success", [DECK_NO] = "error", [DECK_SKIP] = "muted"};
 
 static const tui_component_vt DECK_VT;
 
-static int count(const deck_t *d) { return (int)d->form->cards.n; }
+int deck_count(const deck_t *d) { return (int)d->form->cards.n; }
 static const hf_card_t *card_at(const deck_t *d, int i) { return &d->form->cards.v[i]; }
 
 /* ---------- state ---------- */
 
 /* the first undecided card after `card`, wrapping around; the number of cards when there is none */
 static int next_after(const deck_t *d, int card) {
-    int n = count(d);
+    int n = deck_count(d);
     for (int step = 1; step < n; step++)
         if (!d->verdicts[(card + step) % n]) return (card + step) % n;
     return n;
 }
 
 static bool finished(const deck_t *d) {
-    for (int i = 0; i < count(d); i++)
+    for (int i = 0; i < deck_count(d); i++)
         if (!d->verdicts[i]) return false;
     return true;
 }
 
-static const char *card_label(const deck_t *d, int i, verdict_t v) { return v == YES ? card_at(d, i)->yes : v == NO ? card_at(d, i)->no : "Skip"; }
+const char *deck_card_label(const deck_t *d, int card, deck_verdict_t v) {
+    return v == DECK_YES ? card_at(d, card)->yes : v == DECK_NO ? card_at(d, card)->no : "Skip";
+}
 
-/* what a verdict reads as across the deck: the side label every card shares, else Yes or No */
-static const char *deck_label(const deck_t *d, verdict_t v) {
-    if (v == SKIP) return "skipped";
-    for (int i = 1; i < count(d); i++)
-        if (strcmp(card_label(d, i, v), card_label(d, 0, v))) return v == YES ? "Yes" : "No";
-    return card_label(d, 0, v);
+char *deck_progress(const deck_t *d) { return xasprintf("%d of %d", MIN(d->current + 1, deck_count(d)), deck_count(d)); }
+
+int deck_tally(const deck_t *d, deck_verdict_t v) {
+    int n = 0;
+    for (int i = 0; i < deck_count(d); i++) n += d->verdicts[i] == v;
+    return n;
+}
+
+/* the side label every card shares, else Yes or No */
+const char *deck_label(const deck_t *d, deck_verdict_t v) {
+    if (v == DECK_SKIP) return "skipped";
+    for (int i = 1; i < deck_count(d); i++)
+        if (strcmp(deck_card_label(d, i, v), deck_card_label(d, 0, v))) return v == DECK_YES ? "Yes" : "No";
+    return deck_card_label(d, 0, v);
 }
 
 static void save_note(deck_t *d) {
@@ -82,48 +74,52 @@ static void save_note(deck_t *d) {
 }
 
 static void start_note(deck_t *d) {
-    if (d->current >= count(d)) return;
+    if (d->current >= deck_count(d)) return;
     ui_input_set(&d->note, d->notes[d->current] ? d->notes[d->current] : "");
     d->noting = true;
 }
 
 /* `thrown`: the pointer threw the card, which already flew off */
-static void decide(deck_t *d, verdict_t v, bool thrown) {
+static void decide(deck_t *d, deck_verdict_t v, bool thrown) {
     int card = d->current;
-    if (card >= count(d)) return;
+    if (card >= deck_count(d)) return;
     save_note(d);
     d->verdicts[card] = v;
     d->current = next_after(d, card);
     d->leaving = thrown ? -1 : card;
     d->left_with = v;
+    d->arriving = -1;
+    d->leave = (deck_motion_t){0};
 }
 
 static void go(deck_t *d, int card) {
-    if (card == d->current || card < 0 || card >= count(d)) return;
+    if (card == d->current || card < 0 || card >= deck_count(d)) return;
     save_note(d);
-    d->current = card;
+    d->over = d->current;
+    d->current = d->arriving = card;
     d->leaving = -1;
+    d->arrive = (deck_motion_t){0};
 }
 
 /* hidden inputs and field defaults, then each named card swiped right (true) or left (false) */
 static json_t *deck_data(const deck_t *d) {
     json_t *data = hf_default_data(d->form);
-    for (int i = 0; i < count(d); i++)
-        if (*card_at(d, i)->name && (d->verdicts[i] == YES || d->verdicts[i] == NO)) json_set_bool(data, card_at(d, i)->name, d->verdicts[i] == YES);
+    for (int i = 0; i < deck_count(d); i++)
+        if (*card_at(d, i)->name && (d->verdicts[i] == DECK_YES || d->verdicts[i] == DECK_NO)) json_set_bool(data, card_at(d, i)->name, d->verdicts[i] == DECK_YES);
     return data;
 }
 
 /* each saved note under its card's verdict, without a value for one skipped or undecided; NULL when there are none */
 static json_t *deck_notes(const deck_t *d) {
     json_t *notes = NULL;
-    for (int i = 0; i < count(d); i++) {
+    for (int i = 0; i < deck_count(d); i++) {
         if (!d->notes[i]) continue;
-        verdict_t v = d->verdicts[i] ? d->verdicts[i] : SKIP;
+        deck_verdict_t v = d->verdicts[i] ? d->verdicts[i] : DECK_SKIP;
         json_t *n = json_obj();
         json_set_str(n, "name", card_at(d, i)->name);
         json_set_str(n, "question", d->questions.v[i]);
-        json_set_str(n, "option", card_label(d, i, v));
-        if (v != SKIP) json_set_bool(n, "value", v == YES);
+        json_set_str(n, "option", deck_card_label(d, i, v));
+        if (v != DECK_SKIP) json_set_bool(n, "value", v == DECK_YES);
         json_set_str(n, "text", d->notes[i]);
         if (!notes) notes = json_arr();
         json_push(notes, n);
@@ -136,8 +132,8 @@ bool deck_is_dialog(const tui_component_t *c) { return c && c->vt == &DECK_VT; }
 json_t *deck_given(tui_component_t *c) {
     const deck_t *d = (const deck_t *)c;
     json_t *data = json_obj(), *notes = deck_notes(d), *given;
-    for (int i = 0; i < count(d); i++)
-        if (*card_at(d, i)->name && (d->verdicts[i] == YES || d->verdicts[i] == NO)) json_set_bool(data, card_at(d, i)->name, d->verdicts[i] == YES);
+    for (int i = 0; i < deck_count(d); i++)
+        if (*card_at(d, i)->name && (d->verdicts[i] == DECK_YES || d->verdicts[i] == DECK_NO)) json_set_bool(data, card_at(d, i)->name, d->verdicts[i] == DECK_YES);
     if (!json_len(data) && !notes) {
         json_free(data);
         return NULL;
@@ -196,38 +192,50 @@ static void note_key(deck_t *d, const tui_key_t *k) {
     if (k->kind == TUI_KEY_PASTE || !tui_kb(k, "tui.input.submit")) {
         if (k->kind != TUI_KEY_PASTE && tui_kb(k, "tui.select.cancel")) d->noting = false; /* the saved one stays */
         else ui_input_key(&d->note, k);
-    } else save_note(d);
+    } else if (!k->repeat) save_note(d);
 }
 
+/* A held key decides, notes or steps back once. Keys the deck does not bind go on to the app's shortcuts. */
 static bool deck_key(tui_component_t *c, const tui_key_t *k) {
     deck_t *d = (deck_t *)c;
     if (d->closed) return true;
     restart_countdown(d);
-    bool taken = true;
-    if (tui_kb(k, "app.ask.hide")) return true; /* it sits in the transcript, hiding nothing */
-    if (d->noting) note_key(d, k);
+    bool taken = true, first = !k->repeat;
+    if (tui_kb(k, "app.ask.hide")) {
+        if (tui_native_rendering()) return true; /* it sits in the transcript, hiding nothing */
+        d->hidden = !d->hidden;
+    } else if (!d->hidden && d->noting) note_key(d, k);
     else if (k->kind == TUI_KEY_PASTE) taken = false;
-    else if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "tab")) d->o.release_keys(d->o.hook_ud);
+    else if (tui_kb(k, "tui.select.cancel")) d->o.release_keys(d->o.hook_ud);
+    else if (d->hidden) {
+        taken = tui_kb(k, "tui.select.confirm");
+        d->hidden = !taken;
+    } else if (tui_key_matches(k, "tab")) d->o.release_keys(d->o.hook_ud);
     else if (tui_kb(k, "tui.select.confirm")) {
         if (finished(d)) {
             finish(d, deck_data(d), deck_notes(d), false);
             return true;
         }
         taken = false;
-    } else if (tui_key_matches(k, "right") || letter(k, "ly")) decide(d, YES, false);
-    else if (tui_key_matches(k, "left") || letter(k, "hn")) decide(d, NO, false);
-    else if (letter(k, "s")) decide(d, SKIP, false);
-    else if (tui_kb(k, "tui.select.up") || letter(k, "k")) start_note(d);
-    else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "backspace") || letter(k, "ju")) go(d, d->current - 1);
-    else taken = false;
-    if (taken) tui_request_render(d->o.tui);
+    } else if (tui_key_matches(k, "right") || letter(k, "ly")) {
+        if (first) decide(d, DECK_YES, false);
+    } else if (tui_key_matches(k, "left") || letter(k, "hn")) {
+        if (first) decide(d, DECK_NO, false);
+    } else if (letter(k, "s")) {
+        if (first) decide(d, DECK_SKIP, false);
+    } else if (tui_kb(k, "tui.select.up") || letter(k, "k")) {
+        if (first) start_note(d);
+    } else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "backspace") || letter(k, "ju")) {
+        if (first) go(d, d->current - 1);
+    } else taken = false;
+    if (taken && d->o.tui) tui_request_render(d->o.tui);
     return taken;
 }
 
 /* ---------- nodes ---------- */
 
 static json_t *verdict_spans(const deck_t *d, int i) {
-    return msg_span(msg_span(NULL, "Answered ", "muted"), card_label(d, i, d->verdicts[i]), TONE[d->verdicts[i]]);
+    return msg_span(msg_span(NULL, "Answered ", "muted"), deck_card_label(d, i, d->verdicts[i]), TONE[d->verdicts[i]]);
 }
 
 static json_t *note_spans(const deck_t *d, int i) {
@@ -301,9 +309,8 @@ static void add_tally(deck_t *d, tui_node_t *deck) {
     tui_node_set_str(done, "align", "center");
     msg_text(done, NULL, "omp.swipe.done.title", "That's every card");
     json_t *spans = json_arr();
-    for (verdict_t v = YES; v <= SKIP; v++) {
-        int n = 0;
-        for (int i = 0; i < count(d); i++) n += d->verdicts[i] == v;
+    for (deck_verdict_t v = DECK_YES; v <= DECK_SKIP; v++) {
+        int n = deck_tally(d, v);
         if (!n) continue;
         char *t = xasprintf("%d %s", n, deck_label(d, v));
         if (json_len(spans)) msg_span(spans, " \xc2\xb7 ", "muted");
@@ -350,7 +357,7 @@ static void add_pips(deck_t *d, tui_node_t *body) {
     tui_node_set_str(pips, "align", "center");
     tui_node_set_str(row, "align", "center");
     tui_node_set_str(row, "gap", "sm");
-    for (int i = 0; i < count(d); i++) {
+    for (int i = 0; i < deck_count(d); i++) {
         char key[24], act[24], *title = xasprintf("%d. %s", i + 1, d->questions.v[i]);
         snprintf(key, sizeof key, "p%d", i);
         snprintf(act, sizeof act, "go:%d", i);
@@ -371,7 +378,7 @@ static void round_button(tui_node_t *row, const char *act, const char *label, co
 }
 
 static void add_buttons(deck_t *d, tui_node_t *body) {
-    const hf_card_t *top = d->current < count(d) ? card_at(d, d->current) : NULL;
+    const hf_card_t *top = d->current < deck_count(d) ? card_at(d, d->current) : NULL;
     const char *done = top ? NULL : "Every card is decided";
     tui_node_t *row = msg_node(body, "row", "buttons", "omp.swipe.buttons");
     tui_node_set_str(row, "align", "center");
@@ -416,7 +423,7 @@ static int thrown_card(const char *path) {
 
 static void action(deck_t *d, const tui_event_t *ev) {
     const char *act = ev->act ? ev->act : "";
-    verdict_t v = !strcmp(act, "yes") ? YES : !strcmp(act, "no") ? NO : !strcmp(act, "skip") ? SKIP : UNDECIDED;
+    deck_verdict_t v = !strcmp(act, "yes") ? DECK_YES : !strcmp(act, "no") ? DECK_NO : !strcmp(act, "skip") ? DECK_SKIP : DECK_UNDECIDED;
     if (v) {
         int thrown = thrown_card(ev->key);
         if (thrown < 0 || thrown == d->current) decide(d, v, thrown >= 0); /* else keys decided it meanwhile */
@@ -448,7 +455,8 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
 
 tui_node_t *deck_describe(tui_component_t *c, tui_component_t *slot) {
     deck_t *d = (deck_t *)c;
-    char *progress = xasprintf("%d of %d", MIN(d->current + 1, count(d)), count(d)), *notice = d->o.skip_notice(d->o.hook_ud);
+    d->hidden = false; /* only cells hide it */
+    char *progress = deck_progress(d), *notice = d->o.skip_notice(d->o.hook_ud);
     tui_node_t *root = form_card(progress, false), *body = msg_node(root, "col", "body", "omp.ask.card.body"), *intro = NULL, *deck, *n;
     ov_handle(root, slot, on_event);
     tui_node_set_str(body, "gap", "lg");
@@ -471,9 +479,9 @@ tui_node_t *deck_describe(tui_component_t *c, tui_component_t *slot) {
         }
     }
     deck = msg_node(body, "col", "deck", "omp.swipe.deck");
-    if (d->current < count(d)) {
+    if (d->current < deck_count(d)) {
         int next = next_after(d, d->current);
-        if (next < count(d)) add_card(d, deck, next, UNDER);
+        if (next < deck_count(d)) add_card(d, deck, next, UNDER);
         add_card(d, deck, d->current, TOP);
     } else add_tally(d, deck);
     if (d->leaving >= 0) add_card(d, deck, d->leaving, GONE);
@@ -494,34 +502,41 @@ tui_node_t *deck_describe(tui_component_t *c, tui_component_t *slot) {
 
 /* ---------- the component ---------- */
 
+static void on_frame(void *ud) {
+    deck_t *d = ud;
+    d->frame_timer = 0;
+    tui_request_render(d->o.tui);
+}
+
+/* the frame a motion wants after `ms`, unless one is due sooner */
+static void want_frame(deck_t *d, int ms) {
+    if (!d->o.tui || (d->frame_timer && ms && d->frame_ms <= ms)) return;
+    if (d->frame_timer) tui_remove_timer(d->o.tui, d->frame_timer);
+    d->frame_timer = ms ? tui_add_timer(d->o.tui, ms, false, on_frame, d) : 0;
+    d->frame_ms = ms;
+}
+
 static void deck_render(tui_component_t *c, int width, strvec_t *out) {
     deck_t *d = (deck_t *)c;
-    bool open = d->current < count(d);
-    char *title = xasprintf("Ask \xc2\xb7 %d of %d", MIN(d->current + 1, count(d)), count(d)), *text = NULL, *hint;
-    strvec_t rows = {0};
-    if (open) {
-        const hf_card_t *top = card_at(d, d->current);
-        char *context = hf_card_context(top);
-        text = xasprintf("%s%s%s", d->questions.v[d->current], *context ? "\n\n" : "", context);
-        free(context);
-        hint = d->noting ? xasprintf(PEN " %s", ui_input_value(&d->note))
-                         : xasprintf("\xe2\x86\x90 %s \xc2\xb7 %s \xe2\x86\x92 \xc2\xb7 s skip \xc2\xb7 \xe2\x86\x91 note \xc2\xb7 \xe2\x86\x93 back", top->no, top->yes);
-    } else hint = xstrdup("enter sends your answers \xc2\xb7 \xe2\x86\x93 back");
-    ui_push_text(&rows, text, MAX(1, width - 4));
-    ui_push_text(&rows, hint, MAX(1, width - 4));
-    strvec_push_own(out, ui_box_top(width, title));
-    for (size_t i = 0; i < rows.n; i++) strvec_push_own(out, ui_box_row(rows.v[i], width));
-    strvec_push_own(out, ui_box_bottom(width));
-    strvec_free(&rows);
-    free(title), free(text), free(hint);
+    want_frame(d, deck_paint(d, width, now_ms(), !tui_motion_effects_enabled(), out));
 }
+
+bool deck_fit(deck_t *d, int rows) {
+    bool other = d->room != rows;
+    d->room = rows;
+    return other;
+}
+
+static void deck_invalidate(tui_component_t *c) { deck_faces_free((deck_t *)c); /* their colors are the theme's */ }
 
 static void deck_destroy(tui_component_t *c) {
     deck_t *d = (deck_t *)c;
     stop_countdown(d);
+    want_frame(d, 0);
+    deck_faces_free(d);
     if (d->hold) ui_signals_release_blocked(d->hold);
     form_pics_close(&d->pics);
-    for (int i = 0; i < count(d); i++) free(d->notes[i]);
+    for (int i = 0; i < deck_count(d); i++) free(d->notes[i]);
     free(d->notes), free(d->verdicts);
     strvec_free(&d->questions);
     ui_input_free(&d->note);
@@ -533,7 +548,7 @@ static void deck_destroy(tui_component_t *c) {
     if (done) done(ud, NULL, NULL, false); /* torn down from outside: cancelled */
 }
 
-static const tui_component_vt DECK_VT = {"swipe-deck", deck_render, deck_key, NULL, deck_destroy};
+static const tui_component_vt DECK_VT = {"swipe-deck", deck_render, deck_key, deck_invalidate, deck_destroy};
 
 tui_component_t *deck_new(hf_form_t *form, const ui_form_opts_t *o) {
     deck_t *d = xcalloc(1, sizeof *d);
@@ -543,18 +558,19 @@ tui_component_t *deck_new(hf_form_t *form, const ui_form_opts_t *o) {
     d->form = form;
     d->verdicts = xcalloc(form->cards.n, sizeof *d->verdicts);
     d->notes = xcalloc(form->cards.n, sizeof *d->notes);
-    d->leaving = d->remaining = -1;
+    d->leaving = d->arriving = d->remaining = -1;
+    d->room = INT_MAX;
     form_pics_open(&d->pics, o->tui, d->o.cwd);
     for (size_t s = 0; s < form->sections.n; s++)
-        for (size_t b = 0; b < form->sections.v[s].blocks.n; b++) form_pics_load(&d->pics, &form->sections.v[s].blocks.v[b]);
+        for (size_t b = 0; b < form->sections.v[s].blocks.n; b++) form_pics_load(&d->pics, &form->sections.v[s].blocks.v[b], false);
     for (size_t i = 0; i < form->cards.n; i++) {
         strvec_push_own(&d->questions, hf_card_question(&form->cards.v[i]));
-        for (size_t b = 0; b < form->cards.v[i].blocks.n; b++) form_pics_load(&d->pics, &form->cards.v[i].blocks.v[b]);
+        for (size_t b = 0; b < form->cards.v[i].blocks.n; b++) form_pics_load(&d->pics, &form->cards.v[i].blocks.v[b], true);
     }
     if (o->timeout_ms > 0) {
         d->deadline = mono_ms() + o->timeout_ms;
         d->remaining = (int)((o->timeout_ms + 999) / 1000);
-        d->timer = tui_add_timer(o->tui, 1000, true, on_tick, d);
+        if (o->tui) d->timer = tui_add_timer(o->tui, 1000, true, on_tick, d);
     }
     d->hold = ui_signals_hold_blocked("question", d->questions.v[0]);
     return &d->base;
