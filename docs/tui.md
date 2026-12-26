@@ -70,13 +70,34 @@ other terminal. What a look needs beyond omp's props is in the node's `term` pro
 escapes, and `msg_ansi_spans()` keeps a styled text's attributes but not its colors. A look reports the rows that can no longer
 change (`tui_component_stable()`), which is how a streaming reply reaches the scrollback early. An event a node names is handled
 by the node's `on_event`; a turn's Edit, Retry, Rewind and Fork go to `ui_transcript_action()`. The welcome (`welcome.c`), the
-release notes and `/debug` output describe themselves the same way. Still canvases: the output of `/mcp` and `/ssh`, which omp also sends as drawn rows.
+release notes and `/debug` output describe themselves the same way. The text of `/mcp` and `/ssh`
+output stays a canvas, as omp sends it; only its rules, spinner and sign-in links are nodes. A `/btw` topic is a note in the transcript
+(below); a note stays live, and `ui_btw_place_notes()` puts it back after a rebuild.
 
 **Sheets, pickers and pages.** A screen shown with `tui_overlay_show()` keeps its component: state, keys and, in cells, its rows. In a Tern
 terminal its `describe` returns omp's nodes, and they stand in the `layer` region as they are: a `picker`, or an `overlay` with its own
 role, size, anchor and, for a page, `page`. `ui/overlays/common.h` has what they share (omp's `panels/common.tsx`, `select-sheet.tsx`,
 `sheet.tsx`): `ov_handle()` sends raw keys to the component before any widget and clicks and edits to its `on_event`. `ui/pause.c` is
 the shortest complete example, with its test (`native_tui.py pause`) and its comparison with omp (`tsp_diff.sh layer layer-pause`).
+
+**Panels** (omp's `ui/overlays/panels`, `pickers/jobs-panel.tsx`, `overlays/settings`, `ui/setup`). State, keys and the terminal's rows stay
+where they were; what a Tern terminal shows is in a file of its own:
+
+| Screen | State, keys, rows | Native description |
+|---|---|---|
+| `/settings` | `settings.c` | `overlays/settings.c`, `provider_limits.c`: a `prefs` window beside the session (`tui_overlay_aside()`), which stays usable |
+| `/usage` | `usage.c` | `overlays/usage_dashboard.c` |
+| `/context` | `context.c` | `overlays/context_viewer.c`; instruction files and skills are categories here only |
+| `/session` | `panels.c` | `overlays/session_info.c` |
+| `/tools`, `/hotkeys`, `/jobs full` and other reports | `report.c` | the same file, `overlays/hotkeys_sheet.c` |
+| `/jobs`, a click on a job line or the pill | `panels.c` (a report) | `overlays/jobs_panel.c` over `jobs_inspect()`; `job_tree.c` orders the jobs for both |
+| sign-in | `login.c` | the same file (`ui_login_describe()`), also in setup |
+| `/mcp add` | `mcpwizard.c` | the same file |
+| `/btw` | `btw.c` | `overlays/btw_note.c` (a note per topic, no inline panel), `overlays/btw_history_panel.c` |
+| setup | `setup.c` | `ui/setup/pages.c`, `model_scene.c`; glyphs, composer shape and theme are not asked |
+
+Where an answer can be followed up, a click on its note hands it the composer (`ui_btw_focused()`): plain drafts are its follow-ups until
+Escape, a click elsewhere or the chip in the composer leads back to the chat.
 
 **Status line** (`ui/status/`, omp's `ui/status`): `status_facts()` gathers what the status line shows as plain data, `status_segment()`
 turns it into a segment's view (spans, icon, tone, title, motion for a Tern terminal; pieces for any other), and `status_look()` draws
