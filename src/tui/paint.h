@@ -73,6 +73,12 @@ void tui_paint_env_set_motion(tui_paint_env_t *env, bool reduce, int spinner_int
 void tui_paint_env_bump(tui_paint_env_t *env); /* theme, symbols, images or cell size changed: nothing cached holds */
 /* A node of a kind without a painter is a programming error and aborts: every kind has one. */
 const tui_block_t *tui_paint_node(tui_paint_env_t *env, tui_node_t *n, int width, int height);
+/* `n`'s block at a size is in the cache and still right */
+bool tui_paint_holds(const tui_paint_env_t *env, const tui_node_t *n, int width, int height);
+/* Keeps that block and lets go of what it was painted from, the node's props and children: for a block that is final. Does
+ * nothing for one that follows the clock, the focus or the pointer. Once tui_paint_holds() says no, the node has to be described
+ * again before it is painted. False: the node is as it was. */
+bool tui_paint_strip(tui_paint_env_t *env, tui_node_t *n, int width, int height);
 /* the tick the blocks of the last frame asked for, in ms (0: nothing drawn is animated) */
 int tui_paint_env_tick(const tui_paint_env_t *env);
 

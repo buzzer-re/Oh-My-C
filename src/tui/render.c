@@ -16,6 +16,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #define LINE_TERMINATOR "\x1b[0m\x1b]8;;\x07"
 
@@ -475,6 +478,7 @@ typedef struct mount {
     bool kept;        /* natively: `rows` are those of `width` */
     bool moving;      /* its node is being replaced */
     bool described;   /* the node is the component's own description */
+    bool stripped;    /* in cells: a final block whose node has only its drawn rows left (tui_paint_strip) */
     bool nothing;     /* its description says that nothing shows (tui_describe_nothing) */
     bool stays;       /* natively: shown although hidden, since what replaces it in cells stands over it (TUI_SLOT_COMPOSER) */
     int stable;       /* rows of its block that can no longer change, as last drawn */
@@ -805,7 +809,9 @@ static void mount_refresh(tui_component_t *c, int width) {
     if (c->hidden) return;
     width = MAX(1, width);
     uint64_t v = c->version ? c->version(c, width) : 0;
-    if (v && v == m->version && (m->described || m->width == width)) return;
+    bool gone = m->stripped && !tui_paint_holds(m->tui->paint, c->node, width, -1); /* another width or theme */
+    if (v && v == m->version && (m->described || m->width == width) && !gone) return;
+    m->stripped = false;
     if (mount_describe(m)) {
         m->version = c->version ? c->version(c, width) : 0;
         return;
@@ -883,10 +889,13 @@ static void tick_schedule(tui_t *t) {
     if (tick && !t->tick_timer) t->tick_timer = tui_add_timer(t, tui_spinner_tick_delay(tick), false, tick_render, t);
 }
 
+/* blocks stripped in one frame that are worth giving memory back for */
+#define TRIM_AFTER_BLOCKS 200
+
 /* appends every row of the main and dock regions */
 static void draw_regions(tui_t *t, int width, strvec_t *out) {
     tui_node_t *main_ = tui_surface_region(t->surface, TUI_REGION_MAIN), *dock = tui_surface_region(t->surface, TUI_REGION_DOCK);
-    size_t n = tui_node_count(main_), flow_n = t->flow ? t->flow->children.n : 0;
+    size_t n = tui_node_count(main_), flow_n = t->flow ? t->flow->children.n : 0, stripped = 0;
     for (size_t i = 0; i < n; i++) {
         tui_node_t *node = tui_node_at(main_, i);
         mount_t *m = mount_of(node);
@@ -902,7 +911,15 @@ static void draw_regions(tui_t *t, int width, strvec_t *out) {
             for (size_t r = 0; r < rows->n; r++) strvec_push(out, rows->v[r]);
         }
         if (!m->held && out->n > from) tui_node_settle(m->comp->node); /* a description may have replaced `node` */
+        /* a long session is mostly blocks nobody will change: their rows are enough */
+        if (m->flow && m->described && !m->stripped && !m->held && tui_node_settled(m->comp->node)) {
+            m->stripped = tui_paint_strip(t->paint, m->comp->node, MAX(1, tui_main_width(t, width)), -1);
+            stripped += m->stripped;
+        }
     }
+#ifdef __GLIBC__
+    if (stripped >= TRIM_AFTER_BLOCKS) malloc_trim(0); /* a long session was just drawn: its descriptions lie between what stays */
+#endif
     if (t->flow) tui_mark_dock(t, out->n);
     for (size_t i = 0; i < tui_node_count(dock); i++) {
         const strvec_t *rows = mount_rows(t, mount_of(tui_node_at(dock, i))->comp, width, out->n);

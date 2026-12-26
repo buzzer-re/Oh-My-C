@@ -182,7 +182,7 @@ void json_set(json_t *o, const char *key, json_t *val) {
         return;
     }
     if (o->u.obj.n == o->u.obj.cap) {
-        o->u.obj.cap = o->u.obj.cap ? o->u.obj.cap * 2 : 8;
+        o->u.obj.cap = o->u.obj.cap ? o->u.obj.cap * 2 : 4;
         o->u.obj.keys = xrealloc(o->u.obj.keys, o->u.obj.cap * sizeof(char *));
         o->u.obj.vals = xrealloc(o->u.obj.vals, o->u.obj.cap * sizeof(json_t *));
     }
@@ -201,7 +201,7 @@ static void obj_append(json_t *o, char *key, json_t *val) {
         return;
     }
     if (o->u.obj.n == o->u.obj.cap) {
-        o->u.obj.cap = o->u.obj.cap ? o->u.obj.cap * 2 : 8;
+        o->u.obj.cap = o->u.obj.cap ? o->u.obj.cap * 2 : 4;
         o->u.obj.keys = xrealloc(o->u.obj.keys, o->u.obj.cap * sizeof(char *));
         o->u.obj.vals = xrealloc(o->u.obj.vals, o->u.obj.cap * sizeof(json_t *));
     }
@@ -251,7 +251,7 @@ void json_push(json_t *a, json_t *v) {
     }
     if (!v) v = json_null();
     if (a->u.arr.n == a->u.arr.cap) {
-        a->u.arr.cap = a->u.arr.cap ? a->u.arr.cap * 2 : 8;
+        a->u.arr.cap = a->u.arr.cap ? a->u.arr.cap * 2 : 4;
         a->u.arr.items = xrealloc(a->u.arr.items, a->u.arr.cap * sizeof(json_t *));
     }
     a->u.arr.items[a->u.arr.n++] = v;

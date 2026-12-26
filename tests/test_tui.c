@@ -1978,6 +1978,53 @@ static void test_describe(void) {
     close(pfd[1]);
 }
 
+static bool g_flow_held;
+static void flow_lay(tui_container_t *c, tui_component_t *child, const strvec_t *rows, strvec_t *out) {
+    if (!child) return;
+    if (g_flow_held) tui_hold_history(c->base.tui ? c->base.tui : child->tui, 0);
+    for (size_t i = 0; i < rows->n; i++) strvec_push(out, rows->v[i]);
+}
+
+/* a final block of the transcript keeps its rows only; it is described again for another width, another theme or a new version,
+ * and one that may still change keeps its description */
+static void test_describe_final(void) {
+    static const tui_component_vt VT = {"selfdesc", selfdesc_render, NULL, NULL, NULL};
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    vt_t v;
+    tui_t *t = ledger_tui(pfd[1], &v);
+    tui_container_t *flow = tui_container_new();
+    selfdesc_t *s = xcalloc(1, sizeof *s);
+    tui_component_init(&s->base, &VT);
+    s->base.version = selfdesc_version;
+    s->base.describe = selfdesc_describe;
+    s->text = "one two three four", s->kind = "col", s->seq = 1;
+    tui_attach(t, &s->base);
+    tui_container_add(flow, &s->base);
+    tui_container_add(tui_root(t), &flow->base);
+    tui_set_transcript(t, flow, flow_lay);
+    g_flow_held = true;
+    CHECK(drew(t, "one two three four") && tui_node_count(s->base.node) == 1); /* it may still change */
+    g_flow_held = false;
+    CHECK(drew(t, "one two three four") && tui_node_count(s->base.node) == 0 && s->calls == 1);
+    CHECK(drew(t, "one two three four") && s->calls == 1);
+    tui_term_set_size(tui_term(t), 12, VT_ROWS);
+    CHECK(drew(t, "three four") && !drew(t, "two three") && s->calls == 2 && tui_node_count(s->base.node) == 0);
+    tui_component_invalidate(&tui_root(t)->base);
+    tui_theme_set(tui_theme_builtin("light", TUI_COLOR_TRUECOLOR));
+    CHECK(drew(t, "three four"));
+    tui_theme_set(tui_theme_builtin("dark", TUI_COLOR_TRUECOLOR));
+    int calls = s->calls;
+    s->text = "changed", s->seq++;
+    CHECK(drew(t, "changed") && !drew(t, "three four") && s->calls == calls + 1);
+    tui_free(t);
+    strvec_free(&v.scrollback);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    close(pfd[1]);
+}
+
 /* A seeded model session (streaming replies whose held rows re-lay out and settle, settled blocks above changing
  * height or rows, the dock growing and shrinking and held or not): whatever changes, every row of the last frame that
  * scrollback did not already hold in an older form reaches the terminal exactly once. */
@@ -3781,6 +3828,7 @@ int main(void) {
     test_renderer_keep_dock();
     test_renderer_ledger();
     test_describe();
+    test_describe_final();
     test_renderer_ledger_model();
     test_renderer_release_dock();
     test_renderer_hold_dock();

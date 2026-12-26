@@ -313,6 +313,37 @@ const tui_block_t *tui_paint_node(tui_paint_env_t *env, tui_node_t *n, int width
     return e ? &e->block : &EMPTY;
 }
 
+static entry_t *held_entry(const tui_paint_env_t *env, const tui_node_t *n, int width, int height) {
+    const cache_t *c = tui_node_slot(n, &g_slot);
+    for (size_t i = 0; c && c->env == env && i < c->entries.n; i++) {
+        entry_t *e = c->entries.v[i];
+        if (e->width == width && e->height == height) return entry_holds(env, e, n) ? e : NULL;
+    }
+    return NULL;
+}
+
+bool tui_paint_holds(const tui_paint_env_t *env, const tui_node_t *n, int width, int height) {
+    return held_entry(env, n, width, height) != NULL;
+}
+
+bool tui_paint_strip(tui_paint_env_t *env, tui_node_t *n, int width, int height) {
+    entry_t *e = held_entry(env, n, width, height);
+    if (!e || (e->reads & (READ_CLOCK | READ_SMOOTH | READ_FOCUS | READ_HOVER))) return false;
+    cache_t *c = tui_node_slot(n, &g_slot);
+    for (size_t i = 0; i < c->entries.n; i++)
+        if (c->entries.v[i] != e) entry_free(c->entries.v[i]);
+    c->entries.v[0] = e;
+    c->entries.n = 1;
+    for (size_t i = 0; i < e->block.hits.n; i++) free(e->block.hits.v[i].item), free(e->block.hits.v[i].act);
+    vec_free(&e->block.hits); /* they name the children */
+    bool hidden = tui_node_hidden(n);
+    tui_node_clear(n);
+    tui_node_set_props(n, json_obj());
+    if (hidden) tui_node_set_bool(n, "hidden", true);
+    e->rev = tui_node_tree_rev(n);
+    return true;
+}
+
 const tui_block_t *tui_paint_child(tui_paint_t *cx, tui_node_t *child, int width, int height) {
     const entry_t *e = paint_cached(cx->env, child, width, height);
     if (!e) return &EMPTY;

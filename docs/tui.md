@@ -56,6 +56,9 @@ converted one by one; a converted component has no second implementation in `ren
 again on the next tick by the renderer; such components need no timer. Tool cards split into presenters and looks
 (`ui/tools/tc_view.h`), like omp's `ui/tools` and `ui/styles/tools`.
 
+In cells a transcript block that is final keeps only its drawn rows: `tui_paint_strip()` lets go of its node's props and children, and
+the component is asked for its description again when the width, the theme or its version changes. In a Tern terminal the nodes stay.
+
 A text that only grew goes to a Tern terminal as an append, an edited field or a streaming Markdown answer as a splice. A
 command's output past its limit (a head that stays, a line that counts what is left out, a sliding tail) goes out as a splice
 and an append too, where omp sends all of it with every update.

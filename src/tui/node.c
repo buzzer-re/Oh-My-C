@@ -386,7 +386,14 @@ void tui_node_set_slot(tui_node_t *n, const void *slot, void *val, void (*free_v
         n->slots.v[i] = vec_last(&n->slots);
         n->slots.n--;
     }
-    if (val) vec_push(&n->slots, ((node_slot_t){slot, val, free_val}));
+    if (!val) {
+        /* removed */
+    } else if (n->slots.n < n->slots.cap) {
+        n->slots.v[n->slots.n++] = (node_slot_t){slot, val, free_val};
+    } else { /* there are as many nodes as words on the screen, and seldom more than two owners */
+        n->slots.v = xrealloc(n->slots.v, ++n->slots.cap * sizeof *n->slots.v);
+        n->slots.v[n->slots.n++] = (node_slot_t){slot, val, free_val};
+    }
     if (old.free_val && old.val != val) old.free_val(old.val);
 }
 

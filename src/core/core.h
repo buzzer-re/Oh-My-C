@@ -93,7 +93,7 @@ void sb_repeat(sb_t *b, const char *s, int n);
 #define vec_push(vec, x)                                                         \
     do {                                                                         \
         if ((vec)->n == (vec)->cap) {                                            \
-            (vec)->cap = (vec)->cap ? (vec)->cap * 2 : 8;                        \
+            (vec)->cap = (vec)->cap ? (vec)->cap * 2 : 4;                        \
             (vec)->v = xrealloc((vec)->v, (vec)->cap * sizeof(*(vec)->v));       \
         }                                                                        \
         (vec)->v[(vec)->n++] = (x);                                              \
