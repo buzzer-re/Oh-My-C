@@ -16,7 +16,7 @@ typedef enum {
     TERN_REFUSED,    /* nothing was opened: *why (owned) says why */
     TERN_UNCONFIRMED /* no answer in time: it may still open, so nothing else must fork as well; *why as above */
 } tern_fork_t;
-/* runs `argv` in directory `cwd` in a new tab, else beside this pane; blocks for at most 10 s */
+/* runs `argv` in directory `cwd` in a new tab, else beside this pane; blocks until `tern` ended, 10 s at the longest: not for the UI thread */
 tern_fork_t tern_fork(const strvec_t *argv, const char *cwd, bool tab, char **why);
 
 #endif
