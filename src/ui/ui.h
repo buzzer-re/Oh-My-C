@@ -205,6 +205,7 @@ struct ui {
     bool async_wait;
     bool async_hold;                /* agent_end kept the status-line activity window open for that wait */
     int async_wait_timer;
+    struct tray_feed *tray;         /* the agents' cards of a Tern terminal (modes/tray.h), created on first use */
     bool wake_suppressed;           /* Esc ended that wait: settled results fold into context without a turn */
 };
 
@@ -305,6 +306,10 @@ char *ui_segment_track(const char *const *labels, size_t n, int active);
 size_t ui_segment_palette(size_t n, int *out);
 /* `• Background job completed …` rows for a delivered async-result prompt (no-op for other messages) */
 void ui_async_result(ui_t *u, const json_t *msg);
+/* a finished background agent's receipt at the end of the main transcript, kept in the session for display only; `agent`: its row
+ * of agents_fleet() (messages/fleet.c) */
+void ui_fleet_receipt(ui_t *u, const json_t *agent);
+void ui_fleet_sent(ui_t *u, const char *id, const char *text); /* likewise what was sent to an addressed agent */
 void ui_async_delivered(ui_t *u, const json_t *msg); /* the same as it arrives: finished tasks are a toast in a Tern terminal */
 void ui_retry_recovered(ui_t *u, const char *notes); /* "\n"-separated notes for the failed attempts */
 void ui_retry_failed(ui_t *u, int attempts, const char *final_error, const char *error);
@@ -328,6 +333,7 @@ void ui_agent_start(ui_t *u);                 /* agent_start: unpin/clear the ba
 /* mounts every dock slot around the composer, whose editor exists, and names their order in a Tern terminal */
 void ui_dock_mount(ui_t *u);
 void ui_dock_free(ui_t *u);
+void ui_tape_sheet(ui_t *u, bool open); /* the Tape's sheet over the session (dock/tape.c) */
 /* the error pinned over the composer until the next message */
 void ui_error_banner_show(ui_t *u, const char *message);
 void ui_error_banner_clear(ui_t *u);
@@ -516,6 +522,7 @@ const char *ui_hud_agent_at(int frame_row); /* agent id drawn on a frame row of 
 /* open the hub (Agents, or the Activity tab); `require_content`: stay closed without subagents (←←);
  * `arm_close`: the opening ←← also arms the hub's own ←← close */
 void ui_agent_hub_open(ui_t *u, bool activity, bool require_content, bool arm_close);
+void ui_agent_hub_key(ui_t *u, bool require_content, bool arm_close); /* the hub's keys: into the tray where there is one */
 bool ui_focus_agent(ui_t *u, const char *id, char **err); /* view a subagent's live session (revives it) */
 void ui_unfocus(ui_t *u, const char *status);              /* back to main; `status` (may be NULL) is shown */
 void ui_left_tap(ui_t *u);                                 /* ← on an empty composer (double tap gesture) */

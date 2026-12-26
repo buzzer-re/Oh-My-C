@@ -1,0 +1,366 @@
+== one failed, one finished
+  col omp.fleet.receipt {"aria":"▲ Broke failed · <duration>, [mock/mock-1] 500 invalid request: no such model","gap":"xs","ref":"Broke","status":"failed"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"▲","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Broke","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"failed","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"[mock/mock-1] 500 invalid request: no such model","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Broke"},"size":"sm","text":"Show"}
+      button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+  col omp.fleet.receipt {"aria":"✓ Quick finished · <duration>, All good","gap":"xs","ref":"Quick","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Quick","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"All good","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Quick"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"working"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Broke","label":"Switch model"}]},"aria":"Broke, task, failed, <task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…, 0 tools","item":"agent","ref":"Broke","status":"failed","switchModel":true,"tone":"error"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"error","t":"▲"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Broke","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"0"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm","tone":"error"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"<task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+      text omp.tray.why {"text":"<task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…","tone":"error","truncate":"end","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+        button {"actions":{"click":"tray.thread=Broke"},"size":"sm","text":"Log","variant":"default"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Later","label":"Switch model"},{"danger":false,"id":"agent.steer=Later","label":"Steer"},{"danger":false,"id":"tray.stop=Later","label":"Stop turn"},{"danger":true,"id":"tray.kill=Later","label":"Kill"}]},"aria":"Later, task, running, Bash sleep 41, 2 tools","item":"agent","ref":"Later","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Later","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 41"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Slow","label":"Switch model"},{"danger":false,"id":"agent.steer=Slow","label":"Steer"},{"danger":false,"id":"tray.stop=Slow","label":"Stop turn"},{"danger":true,"id":"tray.kill=Slow","label":"Kill"}]},"aria":"Slow, task, running, Bash sleep 40, 1 tool","item":"agent","ref":"Slow","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Slow","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"1"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 40"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Quick","label":"Switch model"}]},"aria":"Quick, task, done, All good, 0 tools","item":"agent","ref":"Quick","status":"done","switchModel":true,"tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Quick","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"0"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"All good"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.thread=Quick"},"size":"sm","text":"Result","variant":"default"}
+== failure peeked
+  col omp.fleet.receipt {"aria":"▲ Broke failed · <duration>, [mock/mock-1] 500 invalid request: no such model","gap":"xs","ref":"Broke","status":"failed"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"▲","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Broke","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"failed","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"[mock/mock-1] 500 invalid request: no such model","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Broke"},"size":"sm","text":"Show"}
+      button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+  col omp.fleet.receipt {"aria":"✓ Quick finished · <duration>, All good","gap":"xs","ref":"Quick","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Quick","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"All good","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Quick"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"working","peek":"Broke"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Broke","label":"Switch model"}]},"aria":"Broke, task, failed, <task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…, 0 tools","item":"agent","ref":"Broke","status":"failed","switchModel":true,"tone":"error"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"error","t":"▲"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Broke","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"0"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm","tone":"error"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"<task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+      text omp.tray.why {"text":"<task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…","tone":"error","truncate":"end","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+        button {"actions":{"click":"tray.thread=Broke"},"size":"sm","text":"Log","variant":"default"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Later","label":"Switch model"},{"danger":false,"id":"agent.steer=Later","label":"Steer"},{"danger":false,"id":"tray.stop=Later","label":"Stop turn"},{"danger":true,"id":"tray.kill=Later","label":"Kill"}]},"aria":"Later, task, running, Bash sleep 41, 2 tools","item":"agent","ref":"Later","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Later","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 41"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Slow","label":"Switch model"},{"danger":false,"id":"agent.steer=Slow","label":"Steer"},{"danger":false,"id":"tray.stop=Slow","label":"Stop turn"},{"danger":true,"id":"tray.kill=Slow","label":"Kill"}]},"aria":"Slow, task, running, Bash sleep 40, 1 tool","item":"agent","ref":"Slow","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Slow","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"1"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 40"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Quick","label":"Switch model"}]},"aria":"Quick, task, done, All good, 0 tools","item":"agent","ref":"Quick","status":"done","switchModel":true,"tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Quick","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"0"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"All good"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.thread=Quick"},"size":"sm","text":"Result","variant":"default"}
+    col omp.tray.peek {"ref":"Broke"}
+      row omp.tray.peek.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"error","t":"▲"}],"wrap":"none"}
+        text omp.tray.name {"shrink":1,"text":"Broke","truncate":"end","wrap":"none"}
+        text omp.tray.peek.meta {"grow":1,"shrink":1,"text":"task · mock-1 · <level> · 0 tools","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        button {"actions":{"click":"tray.open=Broke"},"keys":["enter"],"size":"sm","text":"Open"}
+        button {"actions":{"click":"tray.dismiss=Broke"},"size":"sm","text":"Dismiss"}
+        button {"actions":{"click":"tray.peek="},"aria":"Close","icon":"x","size":"sm","text":"","title":"Close"}
+      text omp.tray.peek.task {"text":"streamerr:invalid request: no such model|On it","truncate":"end","wrap":"none"}
+== one stopped
+  col omp.fleet.receipt {"aria":"▲ Broke failed · <duration>, [mock/mock-1] 500 invalid request: no such model","gap":"xs","ref":"Broke","status":"failed"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"▲","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Broke","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"failed","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"[mock/mock-1] 500 invalid request: no such model","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Broke"},"size":"sm","text":"Show"}
+      button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+  col omp.fleet.receipt {"aria":"✓ Quick finished · <duration>, All good","gap":"xs","ref":"Quick","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Quick","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"All good","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Quick"},"size":"sm","text":"Show"}
+  col omp.fleet.receipt {"aria":"■ Slow stopped · <duration>, (no output) after 2 req","gap":"xs","ref":"Slow","status":"stopped"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"■","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Slow","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"stopped","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"(no output) after 2 req","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Slow"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"working","peek":"Broke"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Broke","label":"Switch model"}]},"aria":"Broke, task, failed, <task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…, 0 tools","item":"agent","ref":"Broke","status":"failed","switchModel":true,"tone":"error"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"error","t":"▲"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Broke","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"0"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm","tone":"error"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"<task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+      text omp.tray.why {"text":"<task-result id=\"Broke\" agent=\"task\" status=\"failed (exit 1)\" model=\"mock/mock-…","tone":"error","truncate":"end","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+        button {"actions":{"click":"tray.thread=Broke"},"size":"sm","text":"Log","variant":"default"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Later","label":"Switch model"},{"danger":false,"id":"agent.steer=Later","label":"Steer"},{"danger":false,"id":"tray.stop=Later","label":"Stop turn"},{"danger":true,"id":"tray.kill=Later","label":"Kill"}]},"aria":"Later, task, running, Bash sleep 41, 2 tools","item":"agent","ref":"Later","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Later","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 41"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Quick","label":"Switch model"}]},"aria":"Quick, task, done, All good, 0 tools","item":"agent","ref":"Quick","status":"done","switchModel":true,"tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Quick","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"0"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"All good"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.thread=Quick"},"size":"sm","text":"Result","variant":"default"}
+    col omp.tray.card {"acted":"<n>","aria":"Slow, task, stopped, Stopped, 1 tool","item":"agent","ref":"Slow","status":"stopped","tone":"muted"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"muted","t":"■"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Slow","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"1"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"Stopped"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.peek {"ref":"Broke"}
+      row omp.tray.peek.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"error","t":"▲"}],"wrap":"none"}
+        text omp.tray.name {"shrink":1,"text":"Broke","truncate":"end","wrap":"none"}
+        text omp.tray.peek.meta {"grow":1,"shrink":1,"text":"task · mock-1 · <level> · 0 tools","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        button {"actions":{"click":"tray.open=Broke"},"keys":["enter"],"size":"sm","text":"Open"}
+        button {"actions":{"click":"tray.dismiss=Broke"},"size":"sm","text":"Dismiss"}
+        button {"actions":{"click":"tray.peek="},"aria":"Close","icon":"x","size":"sm","text":"","title":"Close"}
+      text omp.tray.peek.task {"text":"streamerr:invalid request: no such model|On it","truncate":"end","wrap":"none"}
+== settled dismissed
+  col omp.fleet.receipt {"aria":"▲ Broke failed · <duration>, [mock/mock-1] 500 invalid request: no such model","gap":"xs","ref":"Broke","status":"failed"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"▲","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Broke","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"failed","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"[mock/mock-1] 500 invalid request: no such model","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Broke"},"size":"sm","text":"Show"}
+      button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+  col omp.fleet.receipt {"aria":"✓ Quick finished · <duration>, All good","gap":"xs","ref":"Quick","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Quick","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"All good","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Quick"},"size":"sm","text":"Show"}
+  col omp.fleet.receipt {"aria":"■ Slow stopped · <duration>, (no output) after 2 req","gap":"xs","ref":"Slow","status":"stopped"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"■","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Slow","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"stopped","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"(no output) after 2 req","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Slow"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"working"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Later","label":"Switch model"},{"danger":false,"id":"agent.steer=Later","label":"Steer"},{"danger":false,"id":"tray.stop=Later","label":"Stop turn"},{"danger":true,"id":"tray.kill=Later","label":"Kill"}]},"aria":"Later, task, running, Bash sleep 41, 2 tools","item":"agent","ref":"Later","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Later","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 41"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"aria":"3 done, finished and delivered, Broke, Quick, Slow","count":3,"item":"done","ref":"done","status":"done","tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"3 done","truncate":"end","wrap":"none"}
+      text omp.tray.doing {"spans":[{"t":"Broke, Quick, Slow"}],"truncate":"end","wrap":"none"}
+== killed
+  col omp.fleet.receipt {"aria":"▲ Broke failed · <duration>, [mock/mock-1] 500 invalid request: no such model","gap":"xs","ref":"Broke","status":"failed"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"▲","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Broke","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"failed","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"[mock/mock-1] 500 invalid request: no such model","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Broke"},"size":"sm","text":"Show"}
+      button {"actions":{"click":"tray.retry=Broke"},"size":"sm","text":"Retry","variant":"primary"}
+  col omp.fleet.receipt {"aria":"✓ Quick finished · <duration>, All good","gap":"xs","ref":"Quick","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Quick","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"All good","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Quick"},"size":"sm","text":"Show"}
+  col omp.fleet.receipt {"aria":"■ Slow stopped · <duration>, (no output) after 2 req","gap":"xs","ref":"Slow","status":"stopped"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"■","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Slow","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"stopped","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"(no output) after 2 req","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Slow"},"size":"sm","text":"Show"}
+  col omp.fleet.receipt {"aria":"■ Later stopped","gap":"xs","ref":"Later","status":"stopped"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"■","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Later","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"stopped","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Later"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"working","quiet":true}
+    col omp.tray.card {"acted":"<n>","aria":"Later, task, stopped, seq:[[\"edit\", {\"input\": \"@@:open notes.txt\\n@@:find\\none\\n@@:rep\\nzero\\none\"}],…, 2 tools","item":"agent","ref":"Later","status":"stopped","tone":"muted"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"muted","t":"■"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Later","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"seq:[[\"edit\", {\"input\": \"@@:open notes.txt\\n@@:find\\none\\n@@:rep\\nzero\\none\"}],…"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.card {"aria":"3 more done, finished and delivered, Broke, Quick, Slow","count":3,"item":"done","ref":"done","status":"done","tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"3 more done","truncate":"end","wrap":"none"}
+      text omp.tray.doing {"spans":[{"t":"Broke, Quick, Slow"}],"truncate":"end","wrap":"none"}

@@ -25,6 +25,10 @@ tui_node_t *msg_rules(msgview_t *v);       /* rules a stream rewind injected: v-
 tui_node_t *msg_todo_reminder(msgview_t *v);
 tui_node_t *msg_summary(msgview_t *v);
 tui_node_t *msg_custom(msgview_t *v);
+tui_node_t *msg_fleet_row(msgview_t *v); /* fleet.c: a recorded receipt or addressed draft; NULL: `v` is neither */
+/* a receipt of {ref, kind: agent|job, name, status: done|failed|stopped, added?, removed?, durationMs?, cost?, exitCode?, summary} */
+void msg_fleet_receipt(tui_node_t *parent, const json_t *details);
+char *msg_receipt_line(const char *text); /* one line, capped; owned */
 
 /* registers the looks; called before the first message is described */
 void msg_looks_init(void);

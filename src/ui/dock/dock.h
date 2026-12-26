@@ -19,6 +19,7 @@ tui_component_t *dock_error_banner_new(ui_t *u);
 tui_component_t *dock_model_cycle_new(ui_t *u);
 tui_component_t *dock_progress_new(ui_t *u);
 tui_component_t *dock_pills_new(ui_t *u);
+tui_component_t *dock_tray_new(ui_t *u);
 
 /* registers the looks; called before the first slot is described */
 void dock_looks_init(void);
@@ -59,6 +60,12 @@ tui_node_t *dock_todo_checklist(void); /* the plan as Tern's HUD pill; NULL with
 /* ---------- jobs.c ---------- */
 
 void dock_stable_key(const char *id, char out[16]); /* trayKey, stableKey: Bun.hash(id).toString(36) */
+
+/* ---------- tray.c ---------- */
+
+const char *dock_tray_glyph(const char *status); /* TRAY_GLYPHS: failed, queued, running, done, stopped */
+/* on_event of what sends the tray's acts (the tray, the Tape, receipts, wait tiles); ud: the ui_t */
+bool dock_tray_event(tui_node_t *n, const tui_event_t *ev, void *ud);
 
 /* ---------- shared (dock.c) ---------- */
 

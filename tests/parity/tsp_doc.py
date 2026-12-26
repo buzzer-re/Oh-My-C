@@ -8,6 +8,8 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
                                             without what omc leaves out on purpose
   tsp_doc.py <dump.json> --dock [--strip DIR]...  the `dock` region only, without what is in the composer and the tray
   tsp_doc.py <dump.json> --layer [--strip DIR]...  the overlays, and all of a page
+  tsp_doc.py <dump.json> --tray [--strip DIR]...  the tray with the row over it, the fleet's receipts in `main`, the Tape's sheet and the
+                                            composer's address
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -271,6 +273,24 @@ def layer_region(s, strip, out):
         for n in region.get("c") or []: lines(both_have(n), ids, strip, 1 + page, out)
 
 
+def tray_region(s, strip, out):
+    """what shows the subagents: the tray, its caption in the row over it, their receipts, the Tape, and whom a draft goes to"""
+    ids = {}
+    names(s["doc"], ids)
+    ids = {k: v for k, v in ids.items() if "/" in k}
+    if s["mode"] == "screen": return
+
+    def find(n):
+        p = n.get("p") or {}
+        if p.get("role") in ("omp.tray", "omp.tray.caption", "omp.fleet.receipt", "omp.fleet.sent", "omp.overlay.tape", "omp.composer.to"):
+            found = []
+            lines(n, ids, strip, 1, found)
+            out.extend(re.sub(r"(?<=mock-1 · )\w+", "<level>", x) for x in found)  # omp picks the task agent's effort with a request of its own
+        else:
+            for c in n.get("c") or []: find(c)
+    find(s["doc"])
+
+
 def words(v):
     """every letter and digit a node or prop shows"""
     if isinstance(v, str): return re.sub(r"\W|_", "", re.sub(r"\x1b\[[0-9;:]*m", "", v))
@@ -309,7 +329,7 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
-    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--layer": layer_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
+    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--layer": layer_region, "--tray": tray_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
     region = next((only[a] for a in args if a in only), None)
     args = [a for a in args if a not in only]
     while "--strip" in args:

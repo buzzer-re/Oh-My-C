@@ -1,0 +1,16 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "batch:[[\"task\", {\"i\": \"Working\", \"context\": \"A test\", \"tasks\": [{\"name\": \"Asker\", \"task\": \"seq:[[\\\"bash\\\", {\\\"i\\\": \\\"Removing things\\\", \\\"command\\\": \\\"touch gone.txt\\\"}], [\\\"bash\\\", {\\\"command\\\": \\\"sleep 12\\\"}]]\", \"solutionSpace\": \"any\"}]}]]"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"wait": {"node": {"role": "omp.tray.card"}}, "timeout": 30},
+ {"sleep": 4},
+ {"snapshot": "asked"},
+ {"key": "enter"},
+ {"sleep": 3},
+ {"snapshot": "answered"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

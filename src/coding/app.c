@@ -311,6 +311,7 @@ static void maybe_title(app_t *a);
 /* a background job settled: running sessions pick it up at the next turn boundary, idle ones are woken */
 static void app_job_settled(void *ud) {
     app_t *a = ud;
+    agents_touch();
     if (!agent_is_running(a->agent) && a->wake) a->wake(a->wake_ud);
 }
 

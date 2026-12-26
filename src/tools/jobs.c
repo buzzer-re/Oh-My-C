@@ -1487,6 +1487,21 @@ static char *last_line(const char *text, size_t n) {
     return xstrdup("");
 }
 
+const char *jobs_outcome(jobs_t *j, const char *id, bool *consumed, char **error) {
+    *error = NULL;
+    pthread_mutex_lock(&j->mu);
+    const bgjob_t *x = find_locked(j, id);
+    if (x && (x->hidden || x->attached)) x = NULL;
+    const char *status = !x ? NULL : x->cancelled ? "cancelled" : job_status(x); /* at once, though its work may still unwind */
+    *consumed = x && x->delivered;
+    if (x && x->done && x->failed && !x->cancelled && x->result) {
+        const char *p = x->result + strspn(x->result, "\n\r\t ");
+        *error = xstrndup(p, strcspn(p, "\n"));
+    }
+    pthread_mutex_unlock(&j->mu);
+    return status;
+}
+
 json_t *jobs_lines(jobs_t *j) {
     json_t *arr = json_arr();
     if (!j) return arr;

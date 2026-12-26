@@ -242,6 +242,7 @@ void ui_overlay_model(ui_t *u); /* modelhub.c: the Models hub */
 void ui_agents_hub_open(ui_t *u); /* agentshub.c: the /agents hub (agent definitions) */
 /* modelpicker.c: the session-only model picker (Alt+P, `/switch`) */
 void ui_overlay_model_picker(ui_t *u);
+void ui_agent_model_picker(ui_t *u, const strvec_t *ids); /* the same for these live subagents only; Tern's tray */
 /* the loop ended: a picker-triggered discovery pass still running posts nothing any more */
 void ui_model_picker_shutdown(void);
 /* refreshIfStale's discovery for a model view just opened: the full pass past the TTL, else the lists due for a refetch;

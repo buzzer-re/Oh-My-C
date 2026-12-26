@@ -14,6 +14,8 @@ tui_node_t *composer_chip_preview(ui_t *u, const char *text, const tui_editor_at
 bool composer_close_preview(ui_t *u); /* false: none was open */
 json_t *composer_atom_decor(ui_t *u, const char *text, const tui_editor_atom_t *atom); /* nativeAtomDecoration */
 
+void composer_address(tui_node_t *col, ui_t *u); /* address.c: `omp.composer.to`, while the draft addresses somebody */
+
 /* popup.c (completion-popup.tsx and the mention picker of composer.tsx): the open completion, NULL when none is */
 tui_node_t *composer_popup(ui_t *u);
 /* the open completion list of any editor: `field` is the keypath of its field from the popup's parent; NULL when none is open */

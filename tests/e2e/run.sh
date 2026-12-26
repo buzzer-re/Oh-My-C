@@ -1998,6 +1998,11 @@ for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approv
     CHECK_TIMEOUT=280 check "native $tsp" "docks: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done
+# the subagents' tray, their receipts and the Tape
+for tsp in agents states; do
+    CHECK_TIMEOUT=280 check "native tray $tsp" "trays: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
+        TSPD_DIR="$T/tspd-t-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" tray tray-$tsp
+done
 # the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
 # a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
 for tsp in resumed messages retry-cancel handoff-prompt main-ask-form main-ask-more main-ask-timeout main-ask-draft main-ask-deck main-ask-deck-draft; do

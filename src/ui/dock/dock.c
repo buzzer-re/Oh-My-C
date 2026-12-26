@@ -148,9 +148,10 @@ tui_component_t *ui_editor_gap_new(ui_t *u) {
 
 /* ---------- the order ---------- */
 
-/* omp's tray lists the agents (omc has none yet: its list of them stands there); without it the pills count them */
+/* a text terminal's list of agents: Tern has the tray, or the pills count them */
 static tui_node_t *subagents_describe(tui_component_t *c) {
-    return tui_native_rendering() && !tui_native_feature("tray") ? tui_describe_nothing() : NULL;
+    (void)c;
+    return tui_native_rendering() ? tui_describe_nothing() : NULL;
 }
 
 void ui_dock_mount(ui_t *u) {
@@ -160,21 +161,23 @@ void ui_dock_mount(ui_t *u) {
     tui_component_t *error = dock_error_banner_new(u), *cycle = dock_model_cycle_new(u), *progress = dock_progress_new(u);
     tui_component_t *ask = ui_ask_slot_new(u), *chips = ui_attach_band_new(u), *status = ui_status_row_new(u);
     tui_component_t *jobs = ui_job_lines_new(u), *gap = ui_editor_gap_new(u), *pills = dock_pills_new(u);
+    tui_component_t *tray = dock_tray_new(u);
     u->status = ui_status_new(u);
     agents->describe = subagents_describe;
     /* TERMINAL_DOCK; the attachment chips go above the status row, so the working row stays put as cards come and go (omp
      * d9940e8351) */
     tui_component_t *const cells[] = {shell, todo,  agents, btw,    report, queue, error,           cycle,    progress,
-                                      ask,   chips, status, jobs, gap,    &u->editor->base, u->status, pills};
+                                      ask,   chips, status, jobs, gap,    &u->editor->base, u->status, pills, tray};
     tui_container_t *root = tui_root(u->tui);
     for (size_t i = 0; i < ARRAY_LEN(cells); i++) tui_container_add(root, cells[i]);
     /* NATIVE_DOCK and NATIVE_TAIL. A report has no place in omp's: it is a sheet there. */
     const tui_slot_t native[] = {
         {pills, TUI_SLOT_DOCK},     {btw, TUI_SLOT_DOCK},      {report, TUI_SLOT_DOCK}, {error, TUI_SLOT_DOCK},
         {cycle, TUI_SLOT_DOCK},     {queue, TUI_SLOT_DOCK},    {progress, TUI_SLOT_DOCK}, {status, TUI_SLOT_DOCK},
-        {jobs, TUI_SLOT_DOCK},      {agents, TUI_SLOT_DOCK},   {&u->editor->base, TUI_SLOT_COMPOSER},
+        {jobs, TUI_SLOT_DOCK},      {tray, TUI_SLOT_DOCK},     {&u->editor->base, TUI_SLOT_COMPOSER},
         {shell, TUI_SLOT_TAIL},     {ask, TUI_SLOT_TAIL},
         {todo, TUI_SLOT_NONE},      /* in the status row */
+        {agents, TUI_SLOT_NONE},    /* the tray's or the pills' */
         {chips, TUI_SLOT_NONE},     /* the composer's own */
         {gap, TUI_SLOT_NONE},       {u->status, TUI_SLOT_NONE}, /* the composer's bar has its facts */
     };

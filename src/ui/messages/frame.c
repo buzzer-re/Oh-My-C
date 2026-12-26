@@ -39,6 +39,8 @@ static tui_node_t *btw_to_main(msgview_t *v) {
 tui_node_t *msg_custom(msgview_t *v) {
     const char *type = json_get_str(v->msg, "customType");
     if (str_eq(type, "btw-inject")) return btw_to_main(v);
+    tui_node_t *fleet = msg_fleet_row(v);
+    if (fleet) return fleet;
     bool hook = str_eq(json_get_str(v->msg, "role"), "hookMessage");
     if (!type) type = "custom-message";
     tui_node_t *card = msg_node(NULL, "card", NULL, hook ? "omp.hook" : "omp.custom");

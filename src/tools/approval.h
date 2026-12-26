@@ -151,6 +151,9 @@ bool approval_can_allow_avoid_prompt(const char *tool, approval_tier_t tier);
 /* bash.patterns (merged layers) has an `allow` rule */
 bool approval_bash_has_allow_rule(void);
 
+/* getEditInputPaths: the files an edit call names in `mode` (tool_env_t.edit_mode), rename targets after their file */
+void edit_input_paths(const char *mode, const json_t *args, strvec_t *out);
+
 /* ---------- ACP permission gate (session/acp-permission-gate.ts) ---------- */
 
 /* getPermissionIntent: title, cache key and paths of a gated call; false when the call needs no permission */

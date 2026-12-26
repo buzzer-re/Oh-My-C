@@ -11,6 +11,7 @@
 #   tests/parity/tsp_diff.sh dock [script]     the same, but only the `dock` region without the insides of the composer and the tray
 #                                              (the scripts dock-*)
 #   tests/parity/tsp_diff.sh layer [script]    the same, but only the overlays, and pages as a whole (the scripts layer-*)
+#   tests/parity/tsp_diff.sh tray [script]     the same, but only the subagents' tray, receipts and Tape (the scripts tray-*)
 #   tests/parity/tsp_diff.sh outline [script]  the same, but only what surrounds the contents: surfaces, regions, the order of
 #                                              the blocks and when they settle (the capture's .outline.txt)
 #   tests/parity/tsp_diff.sh facts [script]    the same, but only the composer's facts: the context meter, the model, effort and rate
@@ -29,7 +30,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
 mode=both
-case "${1:-}" in check | main | composer | dock | layer | outline | facts | record) mode=$1; shift ;; esac
+case "${1:-}" in check | main | composer | dock | layer | tray | outline | facts | record) mode=$1; shift ;; esac
 name=${1:-session}
 script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
 [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
@@ -101,6 +102,7 @@ YML
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --facts --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.facts.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --dock --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.dock.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --layer --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.layer.txt" || return 1
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --tray --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.tray.txt" || return 1
     return $rc
 }
 
@@ -122,6 +124,7 @@ both)
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.facts.txt" "$D/omc.facts.txt" facts || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.dock.txt" "$D/omc.dock.txt" docks || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.layer.txt" "$D/omc.layer.txt" layers || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.tray.txt" "$D/omc.tray.txt" trays || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
 check)
     run omc omc "$OMC" || bad=1
@@ -141,12 +144,15 @@ dock)
 layer)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.layer.txt" ] && compare "${saved%.txt}.layer.txt" "$D/omc.layer.txt" layers || bad=1 ;;
+tray)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.tray.txt" ] && compare "${saved%.txt}.tray.txt" "$D/omc.tray.txt" trays || bad=1 ;;
 outline)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
     part=
-    for p in composer dock layer main; do [[ $name == $p-* ]] && part=.$p; done
+    for p in composer dock layer main tray; do [[ $name == $p-* ]] && part=.$p; done
     run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp$part.txt" "$D/again$part.txt" || exit 1
     if [ -n "$part" ]; then cp "$D/omp$part.txt" "${saved%.txt}$part.txt" && echo "wrote $name.omp$part.txt"; exit; fi
     cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" &&

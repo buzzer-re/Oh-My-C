@@ -5,6 +5,7 @@
  *     framed custom messages, compaction/branch summary dividers, TTSR rule notices
  *   - transcript replay from the session tree on resume/branch */
 #include "tui/motion.h"
+#include "modes/tray.h"
 #include "ui/messages/messages.h"
 #include "ui/ui.h"
 #include "tui/mention.h"
@@ -981,7 +982,7 @@ static bool task_job_toast(ui_t *u, const json_t *m) {
         free(name);
         free(took);
     }
-    add_notice(u, "hint", t);
+    if (!tray_shown()) add_notice(u, "hint", t); /* there each agent left a receipt */
     free(t);
     return true;
 }

@@ -9,6 +9,7 @@
  *
  * The registry (coding/agents.c) is process-global; its change listener posts one coalesced refresh to the UI loop. */
 #include "ui/ui.h"
+#include "modes/tray.h"
 #include "ui/tools/tc.h"
 
 #include "coding/agents.h"
@@ -2481,6 +2482,12 @@ void ui_unfocus(ui_t *u, const char *status) {
     tui_request_render(u->tui);
 }
 
+/* showAgentHub({trayFirst}): where a tray shows the agents the key goes into it (or nowhere without cards) */
+void ui_agent_hub_key(ui_t *u, bool require_content, bool arm_close) {
+    if (tray_shown() && (tray_focus(u) || !str_eq(settings_str("display.pinnedAgents", "collapsed"), "off"))) return;
+    ui_agent_hub_open(u, false, require_content, arm_close);
+}
+
 /* ←← on an empty composer: from main open the hub (when there is something to show); focused: back to main */
 void ui_left_tap(ui_t *u) {
     int64_t now = now_ms(), since = now - u->last_left_tap;
@@ -2496,7 +2503,7 @@ void ui_left_tap(ui_t *u) {
         if (u->focus_id) ui_unfocus(u, "Returned to main session");
         else {
             ui_hint_record("agents");
-            ui_agent_hub_open(u, false, true, true);
+            ui_agent_hub_key(u, true, true);
         }
     }
 }
@@ -2541,6 +2548,8 @@ static void agents_sync(void *ud) {
         json_free(ref);
     }
     if (u->hub) refresh_rows(u->hub);
+    tray_receipts(u);
+    tray_schedule(u);
     if (u->subagent_hud) tui_component_invalidate(u->subagent_hud);
     tui_request_render(u->tui);
 }

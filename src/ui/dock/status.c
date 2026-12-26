@@ -4,6 +4,7 @@
  * One row at most: a turn's or a maintenance run's working row, a compaction in the background while nothing else runs, or the
  * idle `F5 to retry`. Natively the todo's pill follows it in one node that stays while the row comes and goes. In a text
  * terminal the idle row keeps the trailer (tok/s, the band's title), and under 18 rows the todo folds into it. */
+#include "modes/tray.h"
 #include "ui/dock/dock.h"
 
 #include "config/settings.h"
@@ -230,12 +231,14 @@ static tui_node_t *status_describe(tui_component_t *c) {
         free(line);
         free(trailer);
     }
-    /* nothing to show is the same row emptied: Tern keeps the element, and what it drew into it */
-    tui_node_t *n = msg_node(NULL, "row", NULL, row || todo || term ? "omp.hud.activity" : NULL);
+    /* nothing to show is the same row emptied: Tern keeps the element, and what it drew into it (a tray's dots) */
+    const tray_model_t *tray = native ? tray_model(u) : NULL;
+    tui_node_t *n = msg_node(NULL, "row", NULL, row || todo || term || (tray && tray->cards.n) ? "omp.hud.activity" : NULL);
     tui_node_set_str(n, "align", "center");
     tui_node_set_str(n, "gap", "sm");
     tui_node_set(n, "term", term);
     if (row) tui_node_add(msg_node(n, "col", "status", "omp.hud.status"), row);
+    else if (tray && tray->caption) dock_line(msg_text(n, "caption", "omp.tray.caption", tray->caption), 0, 0);
     if (todo) tui_node_add(n, todo);
     return n;
 }

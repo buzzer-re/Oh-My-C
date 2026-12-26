@@ -1,6 +1,8 @@
 /* interactive mode: TUI chat (port of omp's InteractiveMode, core feature set). */
 #include "tools/toolcmd.h"
 #include "modes.h"
+#include "modes/tray.h"
+#include "ui/composer/composer.h"
 #include "modes/interactive.h"
 #include "tools/jobtext.h"
 #include "coding/schedule.h"
@@ -520,24 +522,33 @@ static char *result_display(const char *tool, const tool_result_t *r) {
 /* event-controller.ts #dispatchMainEvent (omp 955aaf7e29): the program's run status (terminal title state, OSC 7501)
  * follows the main session's run, whichever session the view shows, on a subscription that survives focus changes */
 typedef struct {
-    bool start;
+    agent_event_type_t type;
     json_t *messages; /* agent_end's run messages (owned) */
+    char *id, *tool;  /* a call's, for the tray */
 } main_run_ev_t;
 
 static void main_run_apply(void *p) {
     main_run_ev_t *e = p;
-    if (e->start) ui_signals_agent_start();
-    else ui_signals_agent_end(e->messages); /* settled when the worker ends (worker_done) */
+    if (e->type == AGENT_EV_AGENT_START) ui_signals_agent_start();
+    else if (e->type == AGENT_EV_AGENT_END) ui_signals_agent_end(e->messages); /* settled when the worker ends (worker_done) */
+    if (g_ui) tray_follow_main(g_ui, e->type, e->id, e->tool);
     json_free(e->messages);
+    free(e->id);
+    free(e->tool);
     free(e);
 }
 
 static void main_run_listener(void *ud, const agent_event_t *ev) {
     ui_t *u = ud;
-    if (ev->type != AGENT_EV_AGENT_START && ev->type != AGENT_EV_AGENT_END) return;
+    bool run = ev->type == AGENT_EV_AGENT_START || ev->type == AGENT_EV_AGENT_END;
+    if (!run && ev->type != AGENT_EV_TOOL_START && ev->type != AGENT_EV_TOOL_END) return;
     main_run_ev_t *e = xcalloc(1, sizeof *e);
-    e->start = ev->type == AGENT_EV_AGENT_START;
-    if (!e->start && ev->messages) e->messages = json_clone(ev->messages);
+    e->type = ev->type;
+    if (ev->type == AGENT_EV_AGENT_END && ev->messages) e->messages = json_clone(ev->messages);
+    if (!run) {
+        e->id = xstrdup(ev->tool_call_id ? ev->tool_call_id : "");
+        e->tool = xstrdup(ev->tool_name ? ev->tool_name : "");
+    }
     tui_post(u->tui, main_run_apply, e);
 }
 
@@ -1248,6 +1259,8 @@ static void job_wake_flush(void *ud) {
 
 static void job_wake_schedule(void *ud) {
     ui_t *u = ud;
+    tray_receipts(u);
+    tray_schedule(u);
     if (!g_wake_timer) g_wake_timer = tui_add_timer(u->tui, IDLE_DELIVERY_WINDOW_MS, false, job_wake_flush, u);
 }
 
@@ -3798,7 +3811,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "agents")) { /* builtin-session.ts agents: the agent-definitions hub */
         ui_agents_hub_open(u);
     } else if (!strcmp(cmd, "hub")) { /* builtin-session.ts hub: the live Agent Hub on its Activity tab */
-        ui_agent_hub_open(u, true, false, false);
+        if (!tray_open_tape(u)) ui_agent_hub_open(u, true, false, false);
     } else if (!strcmp(cmd, "advisor")) { /* builtin-collaboration.ts advisor handleTui */
         char *verb, *rest;
         slash_subcommand(arg, &verb, &rest);
@@ -4273,7 +4286,8 @@ static char *expand_key_label(void) {
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
-        focused_submit(u, ed, text);
+        if (composer_send_addressed(u, text)) tui_editor_add_history(ed, text);
+        else focused_submit(u, ed, text);
         return;
     }
     char *t = str_trim(text);
@@ -4321,7 +4335,8 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
         }
         free(q);
     }
-    iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
+    if (composer_send_addressed(u, t)) json_free(attachments); /* the address wins over the view, and takes text only */
+    else iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
     free(t);
     tui_request_render(u->tui);
 }
@@ -4832,7 +4847,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
 
     /* the hub keys (app.agents.hub, app.session.observe) open the Agent Hub */
     if (tui_kb(k, "app.agents.hub") || tui_kb(k, "app.session.observe")) {
-        ui_agent_hub_open(u, false, false, false);
+        ui_agent_hub_key(u, false, false);
         return true;
     }
     /* onLeftAtStart: plain ← on an empty composer feeds the ←← gesture (hub from main, back to main when focused) */
@@ -4887,6 +4902,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         return true;
     }
     if (tui_kb(k, "app.interrupt") && !tui_editor_autocomplete_open(u->editor)) {
+        if (composer_clear_address(u)) return true;
         on_escape(u);
         return true;
     }
@@ -5336,6 +5352,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (u.picker && tui_overlay_visible(u.tui)) tui_overlay_hide(u.tui, &u.picker->base);
     ui_mentions_free(mentions);
     tui_free(u.tui);
+    tray_free(&u);
     ui_dock_free(&u);
     tui_ac_default_free(ac);
     hmap_free(&u.tools, NULL);
