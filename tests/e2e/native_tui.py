@@ -1711,7 +1711,7 @@ def standing(r):
             r.expect(mac == hashlib.sha256((body + ":" + TOKEN).encode()).hexdigest(), "the signature of %s" % text)
             f = dict(x.split("=", 1) for x in body.split(":"))
             argv, cwd = (None, None) if "clear" in f else ([plain(w) for w in f["argv"].split(",")], plain(f["cwd"]))
-        elif code == "1337":
+        elif code == "1337" and text.startswith("SetUserVar="):  # iTerm is asked for other things with it
             name, _, value = text[len("SetUserVar="):].partition("=")
             r.expect(name == "omp_session_file", "a variable %s" % name)
             file = plain(value) if value else None
@@ -1722,7 +1722,7 @@ def standing(r):
 
 def told(r):
     """the reports among OSC 7577, 1337, 7 and 9;4 (progress; other OSC 9 are notifications)"""
-    return {c for c, t in reported(r) if c in ("7577", "1337", "7") or c == "9" and t.startswith("4;")}
+    return {c for c, t in reported(r) if c in ("7577", "7") or c == "1337" and t.startswith("SetUserVar=") or c == "9" and t.startswith("4;")}
 
 
 @case
