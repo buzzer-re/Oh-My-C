@@ -85,6 +85,7 @@ typedef struct {
     char *here_dir;   /* switch mode: this folder's session dir */
     strvec_t pins; /* pinned session ids */
     int mode;      /* 0 list, 1 delete confirmation, 2 rename */
+    char *asked, *asked_link; /* path and link of the session the question or the form is about: the selection may move under it */
     int choice;    /* delete dialog: 0 Yes, 1 No */
     ui_input_t rename;
     char *error;
@@ -102,7 +103,7 @@ typedef struct {
     bool standalone;    /* the picker is the whole program so far: it fills the screen */
     bool error_open;    /* `error` shows until the next key or click */
     bool best;          /* a search's best match is selected, whatever that becomes */
-    bool picked;        /* a row was picked: guesses that come later stay out of the list */
+    bool picked;        /* the user picked a row or did something to one: the selection stays there when the listing completes */
     bool fuzzy;         /* the list has the guesses */
     int settle_timer;
     sess_listing_t other; /* of the scope that does not show: switching back does not read it again */
@@ -120,6 +121,7 @@ char *sess_family_passage(const sess_view_t *v, size_t s, size_t hidden);
 /* what a fork was asked last (NULL: nothing to say) and what it answered; both borrowed. Asked what its parent was, only the answer. */
 bool sess_exchange(const sess_view_t *v, size_t s, const char **prompt, const char **reply);
 size_t sess_index_of(const sess_view_t *v, const char *path); /* SESS_NONE: not listed */
+size_t sess_asked(const sess_view_t *v); /* while `mode` is not 0: the session the question or the form is about */
 
 /* acts of both renderers; the picker is gone after sess_close(), sess_pick() and sess_cancel() */
 void sess_pick(sess_view_t *v, const char *path);

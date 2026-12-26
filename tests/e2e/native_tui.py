@@ -1835,18 +1835,42 @@ def sessions():
     r.quit()
 
 
+@case
+def session_asked():
+    """the question and the rename form stay on the session they were opened for when late matches put another one first"""
+    def more(r):  # "parsr" is a word of this one alone; the pinned one is a guess and stands before it once it comes
+        path = os.path.join(r.path("agent/sessions"), next(x for x in os.listdir(r.path("agent/sessions")) if x != "--srv-alpha--"), "2026-01-01T00-00-00-000Z_0190a0a1-0000-7000-8000-000000000001.jsonl")
+        with open(path, "w") as f:
+            f.write(json.dumps({"type": "session", "version": 3, "id": "0190a0a1-0000-7000-8000-000000000001", "timestamp": "2026-01-01T00:00:00.000Z", "cwd": r.path("work"), "title": "Parsr typo"}) + "\n" +
+                    json.dumps({"type": "message", "id": "00000001", "parentId": None, "timestamp": "2026-01-01T00:00:00.000Z", "message": {"role": "user", "content": "hello", "timestamp": 1}}) + "\n")
+    r = with_sessions("session_asked", more=more)
+    r.ready()
+    command(r, "/resume")
+    typo, pinned = named(r, "Parsr typo"), named(r, "Reading list")
+    late = {"wait": {"node": PICKER, "idle": 0.5}}
+    r.do({"paste": "parsr"}, {"key": "f2"}, {"sleep": 0.5}, {"wait": {"node": {"k": "input", "text": "Parsr typo"}}}, {"keys": "s"}, {"key": "enter"}, late)
+    r.expect(listed(r)[0] == pinned and named(r, "Parsr typos") == typo and named(r, "Reading list") == pinned, "renamed another: %s" % picker_of(r)["items"][:2])
+    r.do(act("clear", PICKER), {"wait": {"idle": 0.3}}, {"paste": "parsr"}, {"key": "delete"}, late)
+    r.expect(listed(r)[0] == pinned and "Parsr typos" in picker_of(r)["confirm"]["text"], "asks about %s" % picker_of(r)["confirm"])
+    r.do({"key": "enter"}, late)
+    r.expect(os.path.exists(pinned) and not os.path.exists(typo) and typo not in listed(r) and pinned in listed(r), "deleted another")
+    r.do({"key": "escape"}, GONE)
+    r.quit()
+
+
 BRANCHES = [{"user": "Write the parser"}, {"say": "A parser is there.\n\n```c\nint parse(void);\n```\n\nSee https://example.com/spec"},
             {"user": "Add tests for it"}, {"tool": "bash", "args": {"command": "make test"}, "text": "ok 3\n", "details": {}}, {"say": "Three tests."},
             {"user": "Now the docs"}, {"say": "Documented."}, {"parent": "00001006"}, {"user": "Benchmark it instead"}, {"say": "Fast enough."},
             {"parent": "00001003"}, {"user": "Add a fuzzer"}, {"say": "> It found\n> a bug."}, {"user": "Fix the bug"}, {"say": "Fixed."}]
 
 
-def with_history(name, turns=BRANCHES, **kw):
+def with_history(name, turns=BRANCHES, more=None, **kw):
     """a run that resumes a saved conversation (tests/tui/mksession.py's spec)"""
     r = Run(name)
     r.t.finish()
     with open(r.path("spec.json"), "w") as f: json.dump(turns, f)
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "../tui/mksession.py"), r.path("spec.json"), r.path("work"), r.path("session.jsonl")], check=True, timeout=20)
+    if more: more(r)
     r = Run(name, "--resume", r.path("session.jsonl"), again=True, **kw)
     r.ready()
     return r
@@ -1884,6 +1908,115 @@ def tree():
     r.quit()
 
 
+DRAFT = "kept \U0001f600 draft\nof two lines"
+
+
+def screen_keys(r):
+    """keys for the screens that have none by default: a command typed would take the draft's place"""
+    with open(r.path("agent/keybindings.yml"), "w") as f: f.write("app.session.resume: f3\napp.session.tree: f4\napp.session.fork: f5\n")
+
+
+def drafted(r):
+    r.do({"paste": DRAFT}, {"wait": {"node": dict(FIELD, text=DRAFT), "idle": 0.2}})
+    def same(what): r.expect(r.draft() == DRAFT, "%s: the draft is %r" % (what, r.draft()))
+    return same
+
+
+def session_acts(by_keys):
+    """what the session picker does to a session, by keys or by clicks alone: nothing goes without its question, the draft stays"""
+    name = "session_" + ("keys" if by_keys else "clicks")
+    r = with_sessions(name, more=screen_keys)
+    r.ready()
+    same, bar = drafted(r), lambda a: act(a, PICKER)
+    still, asks = {"wait": {"node": PICKER, "idle": 0.3}}, lambda: picker_of(r).get("confirm") is not None
+    r.do({"key": "f3"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    stars, plan = named(r, "Stars"), named(r, "Plan the release with a second line")
+    if by_keys: r.do({"keys": "stars"}, {"wait": {"node": dict(PICKER, query="stars"), "idle": 0.4}})
+    else: r.do(click(stars, "select"), still)
+    r.expect(picker_of(r)["selected"] == stars, "selected %s" % picker_of(r)["selected"])
+    # every way to say no, and what must not answer
+    ask = {"key": "delete"} if by_keys else bar("delete")
+    for no in (({"key": "escape"},), ({"key": "down"}, {"key": "enter"})) if by_keys else ((bar("cancel"),), (bar("close"),)):
+        r.do(ask, still)
+        r.expect(asks() and "Stars" in picker_of(r)["confirm"]["text"], "no question")
+        r.do(*(({"keys": "xyn"}, {"key": "delete"}, {"key": "tab"}, {"key": "f2"}) if by_keys else (click(plan), click(plan, "select"), bar("pin"), bar("rename"), bar("scope"), bar("resume"), bar("delete"))), still)
+        r.expect(asks() and os.path.exists(stars) and os.path.exists(plan), "answered by something else")
+        r.do(*no, still)
+        r.expect(not asks() and os.path.exists(stars) and picker_of(r)["selected"] == stars, "gone without a yes")
+    if not by_keys:
+        r.do(bar("delete-confirm"), still)
+        r.expect(os.path.exists(stars) and os.path.exists(plan), "a yes without a question")
+    # renamed, then deleted, by its new name
+    r.do({"key": "f2"} if by_keys else bar("rename"), {"wait": {"node": {"k": "input", "text": "Stars"}}},
+         *(({"keys": "hip"},) if by_keys else ({"event": {"ev": "edit", "from": 5, "to": 5, "text": "hip", "cursor": 8, "len": 5}, "node": {"k": "input"}},)), {"wait": {"node": {"k": "input", "text": "Starship"}}}, {"key": "enter"}, still)
+    r.expect(named(r, "Starship") == stars, "not renamed")
+    r.do(ask, still)
+    r.expect("Starship" in picker_of(r)["confirm"]["text"], "asks for %s" % picker_of(r)["confirm"])
+    r.do({"key": "enter"} if by_keys else bar("delete-confirm"), still)
+    r.expect(not os.path.exists(stars) and stars not in listed(r) and os.path.exists(plan), "not deleted, or more than that")
+    r.do(*({"key": "escape"},) if by_keys else (bar("close"),), GONE)
+    same("closed")
+    # another session opened, then deleted while it is the one in use
+    r.do({"key": "f3"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    if by_keys: r.do({"keys": "plan the release"}, {"wait": {"node": dict(PICKER, query="plan the release"), "idle": 0.4}}, {"key": "home"}, {"wait": {"idle": 0.2}})
+    if by_keys and picker_of(r)["selected"] != plan: r.do({"key": "down"}, still)
+    r.do({"key": "enter"} if by_keys else click(plan), GONE, {"wait": {"text": "Here is the plan.", "idle": 0.4}})
+    same("picked")
+    r.do({"key": "f3"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    r.expect(picker_of(r)["selected"] == plan, "the current session is not selected")
+    r.do(ask, still, {"key": "enter"} if by_keys else bar("delete-confirm"), still)
+    r.expect(not os.path.exists(plan), "not deleted")
+    r.do({"key": "escape"} if by_keys else bar("close"), GONE)
+    r.expect(not r.t.holds({"text": "Here is the plan."}), "the deleted session still shows")
+    same("deleted")
+    r.quit()
+
+
+@case
+def session_keys(): session_acts(True)
+
+
+@case
+def session_clicks(): session_acts(False)
+
+
+def history_moves(by_keys):
+    """a jump in the tree and a rewind, by keys or by clicks alone, end in the same place and leave the draft"""
+    r = with_history("history_" + ("keys" if by_keys else "clicks"), more=screen_keys)
+    same, bar = drafted(r), {"role": "omp.rewind.bar"}
+    gone = {"wait": {"no_node": bar, "surface": "s:1", "idle": 0.4}}
+    for leave in ({"key": "escape"}, act("close", PICKER)):
+        r.do({"key": "f4"}, {"wait": {"node": PICKER, "idle": 0.4}}, leave, GONE)
+        same("/tree left")
+    for leave in ({"key": "escape"}, act("cancel", {"k": "button", "text": "Cancel"})):
+        r.do({"key": "f5"}, {"wait": {"node": bar, "idle": 0.4}}, leave, gone)
+        same("rewind left")
+    r.expect(r.t.holds({"text": "Fixed."}), "looking moved the session")
+    # the reply before the last prompt
+    r.do({"key": "f5"}, {"wait": {"node": bar, "idle": 0.4}})
+    if by_keys: r.do({"key": "up"}, {"key": "up"}, {"wait": {"node": {"mark": "pick", "text": "> It found\n> a bug."}}}, {"key": "enter"}, gone)
+    else: r.do(act("rewind-pick", {"text": "> It found\n> a bug."}), {"wait": {"node": {"mark": "pick", "text": "> It found\n> a bug."}}}, act("rewind", {"k": "button", "text": "Rewind here"}), gone)
+    r.expect(r.t.holds({"text": "a bug."}) and not r.t.holds({"text": "Fix the bug"}), "the rewind left %s" % roles(r))
+    same("rewound")
+    # and on to a reply of another branch
+    r.do({"key": "f4"}, {"wait": {"node": PICKER, "idle": 0.4}}, {"key": "alt+a"} if by_keys else act("tab", PICKER, value="all"), {"wait": {"node": dict(PICKER, tab="all"), "idle": 0.3}})
+    if by_keys: r.do({"keys": "documented"}, {"wait": {"node": dict(PICKER, query="documented"), "idle": 0.3}}, {"key": "enter"}, GONE)
+    else: r.do(click("00001009", "select"), {"wait": {"node": dict(PICKER, selected="00001009")}}, act("switch", PICKER), GONE)
+    r.do({"wait": {"text": "Documented.", "idle": 0.4}})
+    r.expect(not r.t.holds({"text": "Add a fuzzer"}) and r.t.holds({"text": "Three tests."}), "the jump left %s" % roles(r))
+    same("jumped")
+    with open(r.path("session.jsonl")) as f: r.expect("Fixed." in f.read(), "the branch left is not in the file")
+    r.quit()
+
+
+@case
+def history_keys(): history_moves(True)
+
+
+@case
+def history_clicks(): history_moves(False)
+
+
 def spawned(name, *tasks):
     """a run in which main has started agents: (name, script) each"""
     r = Run(name, config="setupVersion: 3\ntask:\n  maxRecursionDepth: 3\n")
@@ -1912,7 +2045,7 @@ def agent_hub():
          {"event": {"ev": "edit", "from": 1, "to": 1, "text": "e", "cursor": 2, "len": 2}, "node": PICKER}, {"wait": {"node": dict(PICKER, query="bet"), "idle": 0.2}})
     r.expect(rows() == ["Beta"], "the filter left %s" % rows())
     r.do(act("clear", PICKER), {"wait": {"no_node": dict(PICKER, query="bet"), "idle": 0.2}}, {"key": "escape"}, {"wait": {"idle": 0.2}}, click("Slow", "select"), act("kill", PICKER), {"wait": {"idle": 1}})
-    r.expect(dot("Slow") == "error", "not killed: %s" % picker_of(r)["items"])
+    r.expect(dot("Slow") == "error" and dot("Alpha") != "error" and dot("Beta") != "error", "not killed, or more than that: %s" % picker_of(r)["items"])
     r.do({"keys": "r"}, {"wait": {"idle": 0.5}})
     r.expect(dot("Slow") == "success" and not r.t.holds({"text": "shutting down"}), "not revived: %s" % picker_of(r)["items"])
     r.do({"keys": "r"}, {"wait": {"text": "only parked or killed agents can be revived."}}, act("view", PICKER), {"wait": {"node": dict(PICKER, layout="tree")}}, {"keys": "t"}, {"wait": {"node": dict(PICKER, layout="rows")}})
@@ -1926,6 +2059,35 @@ def agent_hub():
     r.do({"key": "ctrl+u"}, {"key": "left"}, {"sleep": 0.1}, {"key": "left"}, {"wait": {"node": PICKER, "idle": 0.4}}, click("Beta"), GONE, {"wait": {"text": "Complete assignment thoroughly", "idle": 0.4}},
          {"key": "escape"}, {"wait": {"no_text": "Complete assignment thoroughly", "idle": 0.4}})
     r.quit()
+
+
+def hub_kills(by_keys):
+    """one agent ends, by key or by click: the others and the draft stay"""
+    r = spawned("hub_" + ("keys" if by_keys else "clicks"), ("Alpha", "say:alpha done"), ("Slow", "slow:60:slow done"), ("Later", "slow:60:later done"))
+    same = drafted(r)
+    dots = lambda: {x["id"]: x["dot"] for x in picker_of(r)["items"]}
+    r.do({"key": "alt+a"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    to = lambda who: ({"key": "home"}, *[{"key": "down"}] * [x["id"] for x in picker_of(r)["items"]].index(who), {"wait": {"node": dict(PICKER, selected=who)}})
+    if by_keys: r.do(*to("Slow"), {"keys": "x"}, {"wait": {"idle": 1}})
+    else: r.do(click("Slow", "select"), {"wait": {"node": dict(PICKER, selected="Slow")}}, act("kill", PICKER), {"wait": {"idle": 1}})
+    r.expect(dots() == {"Alpha": "success", "Slow": "error", "Later": "pending"}, "left %s" % dots())
+    r.do({"key": "escape"} if by_keys else act("close", PICKER), GONE)
+    same("the hub closed")
+    # an agent's session in the main view and back
+    r.do({"key": "alt+a"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    if by_keys: r.do(*to("Alpha"), {"key": "enter"}, GONE)
+    else: r.do(click("Alpha"), GONE)
+    r.do({"wait": {"text": "alpha done", "idle": 0.4}})
+    same("an agent is shown")
+    r.quit()
+
+
+@case
+def hub_keys(): hub_kills(True)
+
+
+@case
+def hub_clicks(): hub_kills(False)
 
 
 @case

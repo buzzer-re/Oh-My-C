@@ -51,6 +51,12 @@ size_t sess_index_of(const sess_view_t *v, const char *path) {
     return SESS_NONE;
 }
 
+size_t sess_asked(const sess_view_t *v) {
+    for (size_t i = 0; v->asked && i < v->all.n; i++)
+        if (str_eq(v->all.v[i].path, v->asked) && str_eq(v->all.v[i].link, v->asked_link)) return i;
+    return SESS_NONE;
+}
+
 static char *pins_save(sess_view_t *v) {
     char *p = omc_agent_path("session-pins.json");
     sb_t b = SB_INIT;
@@ -519,12 +525,15 @@ static void sess_complete(void *p) {
         return;
     }
     char *selected = v->vis.n && v->sel < v->vis.n ? xstrdup(v->all.v[v->vis.v[v->sel]].path) : NULL;
+    const char *current = v->u->app->session ? v->u->app->session->file : NULL;
+    bool listed = sess_index_of(v, current) != SESS_NONE;
     apply_edits(v, &j->list, j->meta);
     sess_set_rows(v, j->list, j->meta);
     memset(&j->list, 0, sizeof j->list);
     j->meta = NULL;
     sess_job_free(j);
     sess_refilter(v);
+    if (v->mode && sess_asked(v) == SESS_NONE) v->mode = 0; /* it is gone */
     for (size_t i = 0; selected && !v->best && i < v->vis.n; i++) {
         if (str_eq(v->all.v[v->vis.v[i]].path, selected)) {
             v->sel = i;
@@ -532,6 +541,8 @@ static void sess_complete(void *p) {
         }
     }
     free(selected);
+    /* a session without a title comes with this listing only: as the current one it is where the picker opens */
+    if (v->native && !listed && !v->picked && !v->mode && !v->tokens.n && sess_index_of(v, current) != SESS_NONE) sess_native_open(v);
     tui_request_render(v->u->tui);
 }
 
@@ -1061,7 +1072,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
 
 /* HookSelectorComponent("Delete session?\n<name>", ["Yes", "No"]) in the list's place */
 static void delete_dialog_lines(sess_view_t *v, int width, strvec_t *out) {
-    const session_info_t *s = &v->all.v[v->vis.v[v->sel]];
+    const session_info_t *s = &v->all.v[sess_asked(v)];
     char *name;
     if (s->title && *s->title) name = xstrdup(s->title);
     else if (s->first_message && *s->first_message) {
@@ -1222,13 +1233,23 @@ void sess_cancel(sess_view_t *v) {
     ix_startup_picker_closed(u, false); /* `omc --resume` with no session chosen quits */
 }
 
+static void ask(sess_view_t *v, int mode) {
+    const session_info_t *s = sess_selected(v);
+    free(v->asked), free(v->asked_link);
+    v->asked = xstrdup(s->path);
+    v->asked_link = s->link ? xstrdup(s->link) : NULL;
+    v->mode = mode;
+}
+
 void sess_ask_delete(sess_view_t *v) {
-    v->mode = 1;
+    ask(v, 1);
     v->choice = 0;
 }
 
 void sess_delete(sess_view_t *v) {
-    const session_info_t *s = &v->all.v[v->vis.v[v->sel]];
+    size_t row = sess_asked(v);
+    if (row == SESS_NONE) return;
+    const session_info_t *s = &v->all.v[row];
     char *path = xstrdup(s->path), *link = s->link ? xstrdup(s->link) : NULL;
     ui_t *u = v->u;
     const char *cur = u->app->session ? u->app->session->file : NULL;
@@ -1248,7 +1269,6 @@ void sess_delete(sess_view_t *v) {
         }
         size_t keep = v->sel;
         strvec_push(&v->deleted, path);
-        size_t row = v->vis.v[v->sel];
         session_list_remove(&v->all, row);
         meta_clear(&v->meta[row]);
         memmove(&v->meta[row], &v->meta[row + 1], (v->all.n - row) * sizeof v->meta[0]);
@@ -1262,17 +1282,18 @@ void sess_delete(sess_view_t *v) {
 void sess_ask_rename(sess_view_t *v) {
     const session_info_t *s = sess_selected(v);
     ui_input_set(&v->rename, s->title ? s->title : "");
-    v->mode = 2;
+    ask(v, 2);
 }
 
 void sess_rename(sess_view_t *v) {
     char *title = str_trim(ui_input_value(&v->rename));
+    size_t row = sess_asked(v);
     v->mode = 0;
-    if (!*title) { /* empty submit: cancel */
+    if (!*title || row == SESS_NONE) { /* empty submit: cancel */
         free(title);
         return;
     }
-    const session_info_t *s = &v->all.v[v->vis.v[v->sel]];
+    const session_info_t *s = &v->all.v[row];
     ui_t *u = v->u;
     const char *cur = u->app->session ? u->app->session->file : NULL;
     bool ok = false;
@@ -1293,12 +1314,12 @@ void sess_rename(sess_view_t *v) {
         free(v->error);
         v->error = xstrdup("Failed to rename session: it is currently in use or no longer available");
     } else {
-        session_info_t *e = &v->all.v[v->vis.v[v->sel]];
+        session_info_t *e = &v->all.v[row];
         free(e->title);
         e->title = xstrdup(title);
         if (!v->renamed) v->renamed = json_obj();
         json_set_str(v->renamed, e->path, title);
-        meta_forget(&v->meta[v->vis.v[v->sel]]);
+        meta_forget(&v->meta[row]);
         sess_native_listed(v);
     }
     free(title);
@@ -1475,6 +1496,7 @@ static void sess_destroy(tui_component_t *c) {
     sess_native_free(v);
     strvec_free(&v->deleted);
     free(v->here_dir);
+    free(v->asked), free(v->asked_link);
     json_free(v->renamed);
     meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
