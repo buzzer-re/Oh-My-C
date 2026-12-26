@@ -434,7 +434,7 @@ void ui_plan_save_set_suggested(ui_plan_save_t *s, const char *path);
 enum { UI_SEL_IGNORED, UI_SEL_HANDLED, UI_SEL_PICK, UI_SEL_CANCEL };
 enum { UI_LOGIN_SUCCESS, UI_LOGIN_ERROR, UI_LOGIN_CANCELLED };
 
-/* provider list in a "Select provider to login/logout" panel (overlays/oauth-selector.ts) */
+/* overlays/oauth_selector.c: provider list in a "Select provider to login/logout" panel (overlays/oauth-selector.ts) */
 typedef struct ui_oauth_sel ui_oauth_sel_t;
 ui_oauth_sel_t *ui_oauth_sel_new(bool logout);
 void ui_oauth_sel_free(ui_oauth_sel_t *s);
@@ -442,6 +442,9 @@ void ui_oauth_sel_refresh(ui_oauth_sel_t *s); /* after a credential change */
 void ui_oauth_sel_set_max_height(ui_oauth_sel_t *s, int lines);
 void ui_oauth_sel_render(ui_oauth_sel_t *s, int width, strvec_t *out);
 int ui_oauth_sel_key(ui_oauth_sel_t *s, const tui_key_t *k, const char **picked); /* UI_SEL_*; picked borrowed */
+int ui_oauth_sel_event(ui_oauth_sel_t *s, const tui_event_t *ev, const char **picked); /* the same for what its picker sent */
+/* natively: the picker in its column, whose events go to `on_event` and keys to `c` */
+tui_node_t *ui_oauth_sel_describe(ui_oauth_sel_t *s, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
 
 /* "Login to <provider>" dialog running the flow on a worker (overlays/login-dialog.ts). `done` runs on
  * the UI thread once: success / error (err) / cancelled (Esc). */

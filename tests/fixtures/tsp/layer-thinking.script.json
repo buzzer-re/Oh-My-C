@@ -1,0 +1,15 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "/effort"}, {"wait": {"idle": 0.4}}, {"key": "enter"},
+ {"wait": {"node": {"k": "picker"}, "idle": 1.0}, "timeout": 20},
+ {"snapshot": "opened"},
+ {"key": "down"}, {"wait": {"idle": 0.6}},
+ {"snapshot": "moved"},
+ {"event": {"ev": "select", "item": "low"}, "node": {"k": "picker"}}, {"wait": {"idle": 0.6}},
+ {"snapshot": "selected"},
+ {"event": {"ev": "action", "act": "close"}, "node": {"k": "picker"}},
+ {"wait": {"no_node": {"k": "picker"}, "idle": 0.8}, "timeout": 20},
+ {"snapshot": "closed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

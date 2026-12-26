@@ -3,13 +3,13 @@
  * "Select provider to login" panel, then a "Login to <provider>" dialog that shows the authorize URL,
  * instructions (device codes: "Enter code: XXXX-XXXX"), progress, and the flow's prompts (API keys, enterprise
  * domains, regions, OTP codes) while a worker thread runs the provider's login from src/config/auth.c. */
+#include "tui/native/backend.h"
 #include "ui/overlays.h"
 #include "ui/ui.h"
 
 #include "config/auth.h"
 #include "config/settings.h"
 #include "core/fs.h"
-#include "tui/fuzzy.h"
 
 #include <ctype.h>
 #include <fcntl.h>
@@ -18,246 +18,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define OAUTH_MAX_VISIBLE 10
-
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
-
-/* ======================================================================================= */
-/* provider selector                                                                        */
-/* ======================================================================================= */
-
-struct ui_oauth_sel {
-    json_t *providers; /* borrowed array */
-    VEC(size_t) items; /* provider indices after filters */
-    VEC(size_t) vis;   /* indices into items */
-    size_t sel;
-    char *query;
-    int max_visible;
-    char *status_message;
-    bool logout;
-};
-
-static const json_t *sel_prov(const ui_oauth_sel_t *s, size_t item) { return json_at(s->providers, s->items.v[item]); }
-
-static char *prov_source(const char *id) {
-    json_t *list = auth_list(), *e;
-    char *src = NULL;
-    json_arr_foreach(list, i, e) if (!src && str_eq(json_get_str(e, "provider"), id)) src =
-        xstrdup(str_eq(json_get_str(e, "type"), "oauth") ? "login" : "api key");
-    json_free(list);
-    if (!src && auth_has_credentials(id)) src = xstrdup("env");
-    return src;
-}
-
-static void sel_refilter(ui_oauth_sel_t *s) {
-    s->vis.n = 0;
-    size_t n = s->items.n;
-    char **texts = xcalloc(n ? n : 1, sizeof *texts);
-    for (size_t i = 0; i < n; i++) {
-        const json_t *p = sel_prov(s, i);
-        sb_t b = SB_INIT;
-        char *nm = auth_login_name(p);
-        sb_appendf(&b, "%s %s", nm, json_get_str(p, "id"));
-        free(nm);
-        char *src = prov_source(json_get_str(p, "id"));
-        if (src) sb_appendf(&b, " logged in authenticated %s", src);
-        free(src);
-        texts[i] = sb_detach(&b);
-    }
-    size_t *idx = xmalloc((n ? n : 1) * sizeof *idx);
-    size_t m = tui_fuzzy_rank(s->query ? s->query : "", (const char *const *)texts, n, idx);
-    for (size_t i = 0; i < m; i++) vec_push(&s->vis, idx[i]);
-    free(idx);
-    for (size_t i = 0; i < n; i++) free(texts[i]);
-    free(texts);
-    s->sel = 0; /* upstream setQuery(value, false): selection resets */
-}
-
-ui_oauth_sel_t *ui_oauth_sel_new(bool logout) {
-    ui_oauth_sel_t *s = xcalloc(1, sizeof *s);
-    s->logout = logout;
-    s->max_visible = OAUTH_MAX_VISIBLE;
-    s->providers = auth_oauth_providers();
-    json_t *disabled = settings_get("disabledProviders"), *p;
-    json_arr_foreach(s->providers, i, p) {
-        const char *id = json_get_str(p, "id");
-        bool off = !auth_login_listed(p); /* not a login provider (openai, azure), or paused by its auth rules */
-        if (logout) {
-            off = off || !auth_has_credentials(id);
-        } else {
-            json_t *d;
-            json_arr_foreach(disabled, k, d) if (str_eq(json_sv(d), id) || str_eq(json_sv(d), json_get_str(p, "storeAs"))) off =
-                true;
-        }
-        if (!off) vec_push(&s->items, i);
-    }
-    sel_refilter(s);
-    return s;
-}
-
-void ui_oauth_sel_free(ui_oauth_sel_t *s) {
-    if (!s) return;
-    vec_free(&s->items);
-    vec_free(&s->vis);
-    free(s->query);
-    free(s->status_message);
-    free(s);
-}
-
-void ui_oauth_sel_refresh(ui_oauth_sel_t *s) {
-    size_t keep = s->sel;
-    sel_refilter(s);
-    if (keep < s->vis.n) s->sel = keep;
-}
-
-void ui_oauth_sel_set_max_height(ui_oauth_sel_t *s, int lines) {
-    int strict = lines - 1 - 2, relaxed = lines - 1 - 1;
-    s->max_visible = MIN(OAUTH_MAX_VISIBLE, MAX(1, MAX(strict, MIN(relaxed, 3))));
-}
-
-static bool sel_search_enabled(const ui_oauth_sel_t *s) { return (int)s->items.n > s->max_visible; }
-
-void ui_oauth_sel_render(ui_oauth_sel_t *s, int width, strvec_t *out) {
-    int inner = MAX(1, width - 4);
-    strvec_t body = {0};
-    int total = (int)s->vis.n, maxv = s->max_visible;
-    int start = 0;
-    if (total > 0 && maxv > 0) start = MAX(0, MIN((int)s->sel - maxv / 2, MAX(0, total - maxv)));
-    int end = MIN(total, start + maxv);
-    strvec_t rows = {0};
-    for (int i = start; i < end; i++) {
-        const json_t *p = sel_prov(s, s->vis.v[i]);
-        bool selected = (size_t)i == s->sel;
-        sb_t l = SB_INIT;
-        char *name = auth_login_name(p);
-        if (selected) {
-            char *cur = xasprintf("%s ", tui_sym("nav.cursor"));
-            tui_fg(&l, NULL, TUI_TC_ACCENT, cur);
-            free(cur);
-            tui_fg(&l, NULL, TUI_TC_ACCENT, name);
-        } else {
-            sb_appendf(&l, "  %s", name);
-        }
-        free(name);
-        char *src = prov_source(json_get_str(p, "id"));
-        if (src) {
-            char *st = xasprintf(" %s logged in", tui_sym("status.enabled"));
-            tui_fg(&l, NULL, TUI_TC_SUCCESS, st);
-            free(st);
-            char *s2 = xasprintf(" (%s)", src);
-            tui_fg(&l, NULL, TUI_TC_MUTED, s2);
-            free(s2);
-            free(src);
-        }
-        strvec_push_own(&rows, sb_detach(&l));
-    }
-    int h = (int)rows.n;
-    bool bar = h > 0 && total > h;
-    int cw = MAX(0, inner - (bar ? 1 : 0));
-    int ts = 0, te = h;
-    if (bar) {
-        int size = MAX(1, MIN((h * h) / total, h));
-        int maxoff = MAX(0, total - h);
-        ts = maxoff == 0 ? 0 : (int)lround((double)MIN(start, maxoff) / maxoff * (h - size));
-        te = ts + size;
-    }
-    for (int r = 0; r < h; r++) {
-        char *tr = tui_truncate_to_width(rows.v[r], cw, NULL);
-        if (!bar) {
-            strvec_push_own(&body, tr);
-            continue;
-        }
-        sb_t b = SB_INIT;
-        sb_append(&b, tr);
-        tui_sb_spaces(&b, cw - tui_visible_width(tr));
-        free(tr);
-        bool thumb = r >= ts && r < te;
-        tui_fg(&b, NULL, thumb ? TUI_TC_ACCENT : TUI_TC_MUTED, thumb ? "\xe2\x96\x88" : "\xe2\x94\x82");
-        strvec_push_own(&body, sb_detach(&b));
-    }
-    strvec_free(&rows);
-    if (sel_search_enabled(s) || (s->query && *s->query)) {
-        char *t = str_trim(s->query ? s->query : "");
-        char *line;
-        if (!*t) {
-            line = S(TUI_TC_MUTED, "Type to search");
-        } else {
-            char *lab = S(TUI_TC_MUTED, "Search: ");
-            line = xasprintf("%s%s\x1b[7m \x1b[27m", lab, s->query);
-            free(lab);
-        }
-        strvec_push_own(&body, tui_truncate_to_width(line, inner, NULL));
-        free(line);
-        free(t);
-    }
-    if (total == 0) {
-        const char *m = s->items.n ? "No matching providers"
-                        : s->logout ? "No stored provider credentials to log out"
-                                    : "No OAuth providers available";
-        strvec_push_own(&body, S(TUI_TC_MUTED, m));
-    }
-    if (s->status_message) {
-        strvec_push(&body, "");
-        strvec_push_own(&body, S(TUI_TC_WARNING, s->status_message));
-    }
-    strvec_push_own(out, ui_box_top(width, s->logout ? "Select provider to logout" : "Select provider to login"));
-    for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
-    strvec_push_own(out, ui_box_bottom(width));
-    strvec_free(&body);
-}
-
-int ui_oauth_sel_key(ui_oauth_sel_t *s, const tui_key_t *k, const char **picked) {
-    *picked = NULL;
-    if (tui_kb(k, "tui.select.cancel")) return UI_SEL_CANCEL;
-    long n = (long)s->vis.n;
-    bool moved = true;
-    if (tui_kb(k, "tui.select.up") && n) s->sel = (size_t)(((long)s->sel - 1 + n) % n);
-    else if (tui_kb(k, "tui.select.down") && n) s->sel = (size_t)(((long)s->sel + 1) % n);
-    else if (tui_key_matches(k, "pageup") && n) s->sel = (size_t)MAX(0, (long)s->sel - s->max_visible);
-    else if (tui_key_matches(k, "pagedown") && n) s->sel = (size_t)MIN(n - 1, (long)s->sel + s->max_visible);
-    else moved = false;
-    if (moved) {
-        free(s->status_message);
-        s->status_message = NULL;
-        return UI_SEL_HANDLED;
-    }
-    if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j")) {
-        if (!n) return UI_SEL_HANDLED;
-        *picked = json_get_str(sel_prov(s, s->vis.v[s->sel]), "id");
-        return UI_SEL_PICK;
-    }
-    if (!sel_search_enabled(s)) return UI_SEL_IGNORED;
-    const char *before = s->query ? s->query : "";
-    const char *txt = tui_key_text(k);
-    bool printable = k->kind == TUI_KEY_CHAR && txt && *txt;
-    if (!*before && (tui_kb(k, "tui.editor.deleteCharBackward") || (printable && isspace((unsigned char)txt[0]))))
-        return UI_SEL_IGNORED;
-    char *next = NULL;
-    if (printable) next = xasprintf("%s%s", before, txt);
-    else if (tui_kb(k, "tui.editor.deleteCharBackward") && *before) {
-        size_t i = strlen(before) - 1;
-        while (i > 0 && ((unsigned char)before[i] & 0xC0) == 0x80) i--;
-        next = xstrndup(before, i);
-    } else if (tui_kb(k, "tui.editor.deleteWordBackward")) {
-        size_t i = strlen(before);
-        while (i > 0 && before[i - 1] == ' ') i--;
-        while (i > 0 && before[i - 1] != ' ') i--;
-        next = xstrndup(before, i);
-    } else if (tui_kb(k, "tui.editor.deleteToLineStart")) {
-        next = xstrdup("");
-    }
-    if (!next) return UI_SEL_IGNORED;
-    if (strcmp(next, before)) {
-        free(s->query);
-        s->query = next;
-        free(s->status_message);
-        s->status_message = NULL;
-        sel_refilter(s);
-    } else {
-        free(next);
-    }
-    return UI_SEL_HANDLED;
-}
 
 /* ======================================================================================= */
 /* login dialog + worker                                                                     */
@@ -798,18 +559,11 @@ static void login_view_done(void *ud, int outcome, const char *name, const char 
     tui_post(u->tui, login_view_close_cb, c);
 }
 
-static bool login_view_key(tui_component_t *c, const tui_key_t *k) {
-    login_view_t *v = (login_view_t *)c;
-    if (v->login) {
-        ui_login_key(v->login, k);
-        tui_component_request_render(c);
-        return true;
-    }
-    const char *picked = NULL;
-    int r = ui_oauth_sel_key(v->sel, k, &picked);
+/* what the provider list came to (UI_SEL_*); may destroy the view */
+static void login_selected(login_view_t *v, int r, const char *picked) {
     if (r == UI_SEL_CANCEL) {
         ui_close_selector(v->u);
-        return true;
+        return;
     }
     if (r == UI_SEL_PICK && picked) {
         if (v->logout) {
@@ -824,15 +578,44 @@ static bool login_view_key(tui_component_t *c, const tui_key_t *k) {
                 add_notice(u, "error", "Logout failed");
             }
             free(id);
-            return true;
+            return;
         }
         char *st = xasprintf("Logging in to %s\xe2\x80\xa6", picked); /* omp showStatus before the dialog */
         add_notice(v->u, "info", st);
         free(st);
         v->login = ui_login_start(v->u, picked, login_view_done, v);
     }
-    tui_component_request_render(c);
+    tui_component_request_render(&v->base);
+}
+
+static bool login_view_key(tui_component_t *c, const tui_key_t *k) {
+    login_view_t *v = (login_view_t *)c;
+    if (v->login) {
+        ui_login_key(v->login, k);
+        tui_component_request_render(c);
+        return true;
+    }
+    const char *picked = NULL;
+    int r = ui_oauth_sel_key(v->sel, k, &picked);
+    login_selected(v, r, picked);
     return true;
+}
+
+static bool login_view_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    login_view_t *v = ud;
+    const char *picked = NULL;
+    (void)n;
+    if (v->login) return false;
+    int r = ui_oauth_sel_event(v->sel, ev, &picked);
+    if (r == UI_SEL_IGNORED) return false;
+    login_selected(v, r, picked);
+    return true;
+}
+
+/* natively the provider list is a sheet */
+static tui_node_t *login_view_describe(tui_component_t *c) {
+    login_view_t *v = (login_view_t *)c;
+    return v->login || !tui_native_rendering() ? NULL : ui_oauth_sel_describe(v->sel, c, login_view_event);
 }
 
 static void login_view_destroy(tui_component_t *c) {
@@ -853,6 +636,7 @@ void ui_overlay_login(ui_t *u, bool logout) {
     tui_component_init(&v->base, &LOGIN_VIEW_VT);
     v->u = u;
     v->logout = logout;
+    v->base.describe = login_view_describe;
     v->sel = ui_oauth_sel_new(logout);
     ui_show_selector(u, &v->base, &v->base);
 }
