@@ -1,7 +1,8 @@
 /* move.c - the `/move` overlay (port of omp packages/tui/src/overlays/move-overlay.ts with the filesystem source of
  * coding-agent/src/modes/move-directory-source.ts): a `Path: ` input over a live list of matching directories.
  * Tab fills the input with the highlighted directory, Enter confirms the highlighted one (else the typed path),
- * Esc cancels. */
+ * Esc cancels. In a Tern terminal it is omp's card (panels/move-overlay.tsx) in a sheet at the foot of the pane. */
+#include "ui/overlays/common.h"
 #include "ui/ui.h"
 
 #include "core/fs.h"
@@ -11,6 +12,7 @@
 #include <sys/stat.h>
 
 #define MOVE_MAX_RESULTS 15
+#define MOVE_NATIVE_RESULTS 8
 
 typedef struct {
     tui_component_t base;
@@ -110,7 +112,7 @@ static void update_results(move_ov_t *m) {
     memset(&m->values, 0, sizeof m->values);
     memset(&m->labels, 0, sizeof m->labels);
     const char *prefix = ui_input_value(&m->in);
-    size_t max = MOVE_MAX_RESULTS + 5;
+    size_t max = tui_native_rendering() ? MOVE_NATIVE_RESULTS : MOVE_MAX_RESULTS + 5;
     if (!*prefix) list_children(m, m->cwd, max, NULL, false, true);
     else {
         const char *slash = strrchr(prefix, '/');
@@ -176,6 +178,26 @@ static void move_finish(move_ov_t *m, const char *dir) {
     m->done(m->ud, dir);
 }
 
+static void move_confirm(move_ov_t *m) {
+    if (m->values.n) {
+        move_finish(m, m->values.v[m->sel]);
+        return;
+    }
+    char *t = str_trim(ui_input_value(&m->in));
+    move_finish(m, *t ? t : NULL);
+    free(t);
+}
+
+/* the highlighted directory into the field */
+static void move_accept(move_ov_t *m) {
+    if (!m->values.n) return;
+    char *v = xstrdup(m->values.v[m->sel]);
+    ui_input_set(&m->in, v);
+    free(v);
+    m->sel = 0;
+    update_results(m);
+}
+
 static bool move_key(tui_component_t *c, const tui_key_t *k) {
     move_ov_t *m = (move_ov_t *)c;
     if (m->finished) return true;
@@ -184,12 +206,7 @@ static bool move_key(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (tui_key_matches(k, "enter") || tui_key_matches(k, "return")) { /* #confirm */
-        if (m->values.n) move_finish(m, m->values.v[m->sel]);
-        else {
-            char *t = str_trim(ui_input_value(&m->in));
-            move_finish(m, *t ? t : NULL);
-            free(t);
-        }
+        move_confirm(m);
         return true;
     }
     if (tui_kb(k, "tui.select.up") || tui_key_matches(k, "up")) {
@@ -197,13 +214,7 @@ static bool move_key(tui_component_t *c, const tui_key_t *k) {
     } else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "down")) {
         if (m->values.n && m->sel + 1 < (int)m->values.n) m->sel++;
     } else if (tui_key_matches(k, "tab")) { /* #accept */
-        if (m->values.n) {
-            char *v = xstrdup(m->values.v[m->sel]);
-            ui_input_set(&m->in, v);
-            free(v);
-            m->sel = 0;
-            update_results(m);
-        }
+        move_accept(m);
     } else {
         char *before = xstrdup(ui_input_value(&m->in));
         ui_input_key(&m->in, k);
@@ -216,6 +227,94 @@ static bool move_key(tui_component_t *c, const tui_key_t *k) {
     tui_component_request_render(c);
     return true;
 }
+
+/* ---------- the sheet in a Tern terminal ---------- */
+
+static bool move_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    move_ov_t *m = ud;
+    (void)n;
+    if (m->finished) return true;
+    if (ev->type == TUI_EV_EDIT) {
+        char *before = xstrdup(ui_input_value(&m->in));
+        if (ov_input_event(&m->in, ev, false) && strcmp(before, ui_input_value(&m->in))) {
+            m->sel = 0;
+            update_results(m);
+        }
+        free(before);
+    } else if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) {
+        size_t at = 0;
+        while (at < m->values.n && !str_eq(m->values.v[at], ev->item)) at++;
+        if (at == m->values.n) return true;
+        m->sel = (int)at;
+        if (ev->type == TUI_EV_ACTIVATE) {
+            move_confirm(m); /* m is gone */
+            return true;
+        }
+    } else if (dock_click(ev, "accept")) move_accept(m);
+    else {
+        bool confirm = dock_click(ev, "confirm");
+        if (!confirm && !dock_click(ev, "cancel")) return false;
+        if (confirm) move_confirm(m);
+        else move_finish(m, NULL);
+        return true;
+    }
+    tui_component_request_render(&m->base);
+    return true;
+}
+
+static void move_button(tui_node_t *row, const char *act, const char *label, const char *tone, const char *key) {
+    char *title = dock_tooltip(label, key);
+    ov_button(row, act, label, &(ov_button_t){.title = title, .tone = tone, .keycap = key});
+    free(title);
+}
+
+static tui_node_t *move_describe(tui_component_t *c) {
+    move_ov_t *m = (move_ov_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *sheet = ov_sheet(NULL, NULL), *card = msg_node(sheet, "card", NULL, "omp.dialog.move");
+    tui_node_set_str(sheet, "anchor", "bottom");
+    tui_node_set_str(sheet, "size", "lg");
+    tui_node_set_str(card, "head", "Move to directory");
+    ov_handle(card, c, move_event);
+
+    tui_node_t *field = msg_node(card, "col", NULL, "omp.form.field"), *input = ov_input(field, NULL, &m->in, NULL, false);
+    tui_node_set_str(field, "gap", "sm");
+    tui_node_set_str(input, "prompt", "Path: ");
+    tui_node_set_bool(input, "sendable", false);
+    tui_node_set_bool(msg_text(field, NULL, NULL, ""), "hidden", true);
+
+    tui_node_t *list = msg_node(card, "list", "results", NULL);
+    for (size_t i = 0; i < m->values.n; i++) {
+        tui_node_t *item = msg_node(list, "item", m->values.v[i], NULL);
+        tui_node_set(item, "label", msg_str(m->labels.v[i]));
+        tui_node_set(item, "detail", msg_span(NULL, m->values.v[i], "path"));
+    }
+    if (m->values.n) tui_node_set_str(list, "selected", m->values.v[m->sel]);
+    if (*ui_input_value(&m->in)) tui_node_set(list, "empty", msg_span(NULL, "No matching directories", "dim"));
+
+    tui_node_t *foot = msg_node(card, "row", NULL, NULL);
+    tui_node_set_str(foot, "align", "center");
+    tui_node_set_str(foot, "gap", "md");
+    tui_node_set_bool(foot, "wrap", true);
+    msg_spans(foot, NULL, NULL, msg_span(NULL, "Type to filter", "dim"));
+    tui_node_t *hint = msg_node(ov_hints(foot, NULL), "row", NULL, NULL);
+    tui_node_set_str(hint, "align", "center");
+    tui_node_set_str(hint, "gap", "xs");
+    dock_kbd(hint, NULL, dock_key("tui.select.up", "up"));
+    dock_kbd(hint, NULL, dock_key("tui.select.down", "down"));
+    msg_spans(hint, NULL, NULL, msg_span(NULL, "navigate", "muted"));
+
+    tui_node_t *actions = msg_node(card, "row", "actions", "omp.actions");
+    tui_node_set_str(actions, "align", "center");
+    tui_node_set_str(actions, "gap", "sm");
+    move_button(actions, "accept", "Accept", NULL, "tab");
+    tui_node_set_int(msg_node(actions, "spacer", NULL, NULL), "grow", 1);
+    move_button(actions, "cancel", "Cancel", NULL, dock_key("tui.select.cancel", "escape"));
+    move_button(actions, "confirm", "Confirm", "accent", dock_key("tui.select.confirm", "enter"));
+    return sheet;
+}
+
+static tui_node_t *move_focus(tui_component_t *c) { return tui_node_at(c->node, 0); }
 
 static void move_destroy(tui_component_t *c) {
     move_ov_t *m = (move_ov_t *)c;
@@ -231,6 +330,8 @@ static const tui_component_vt MOVE_VT = {"move-overlay", move_render, move_key, 
 tui_component_t *ui_move_overlay_new(const char *cwd, void (*done)(void *ud, const char *dir), void *ud) {
     move_ov_t *m = xcalloc(1, sizeof *m);
     tui_component_init(&m->base, &MOVE_VT);
+    m->base.describe = move_describe;
+    m->base.focus_node = move_focus;
     m->cwd = xstrdup(cwd);
     m->done = done;
     m->ud = ud;

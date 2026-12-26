@@ -165,7 +165,9 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     case TUI_EV_UNDO:
     case TUI_EV_SEND: tui_editor_field_event(u->editor, ev); return true;
     case TUI_EV_FOCUS: /* a click on the composer while an ask has the keys; a dialog over it keeps them: it could not get them back */
-        if (!tui_overlay_visible(u->tui) && !ui_selector_open(u)) tui_set_focus(u->tui, &u->editor->base);
+        if (tui_overlay_visible(u->tui)) break;
+        if (ui_selector_open(u) && tui_component_floats(ui_selector_top(u))) ui_close_selector(u); /* a menu closes on a click outside */
+        if (!ui_selector_open(u)) tui_set_focus(u->tui, &u->editor->base);
         break;
     case TUI_EV_ACTION:
         if (str_eq(ev->act, "submit")) tui_editor_submit(u->editor);
@@ -212,7 +214,7 @@ static tui_node_t *describe(tui_component_t *c) {
     snprintf(role, sizeof role, "omp.editor%s%s", mode ? "." : "", mode == UI_DRAFT_BTW ? "btw-ask" : mode ? SHELL_KIND[mode] : "");
     tui_node_t *col = msg_node(NULL, "col", "composer", role);
     if (running) tui_node_set_str(col, "tone", "pending");
-    if (ui_ask_holds_keys(u) || (ui_selector_open(u) && !c->focused)) tui_node_set_bool(col, "folded", true);
+    if (ui_ask_holds_keys(u) || (ui_selector_open(u) && !c->focused && !tui_component_floats(ui_selector_top(u)))) tui_node_set_bool(col, "folded", true);
     tui_node_set_handlers(col, &(tui_handlers_t){.on_event = on_event, .ud = u});
 
     slot(col, slots.context);

@@ -6,7 +6,9 @@
 #include "config/auth.h"
 #include "config/settings.h"
 #include "tui/fuzzy.h"
-#include "ui/overlays.h"
+#include "tui/native/backend.h"
+#include "ui/modelrank.h"
+#include "ui/overlays/select_sheet.h"
 
 #include "tui/symbols.h"
 
@@ -55,7 +57,7 @@ bool ui_model_is_free(const ai_model_t *m) {
 
 static bool is_free(const ai_model_t *m) { return ui_model_is_free(m); }
 
-static char *cost_leg(double n) {
+char *ui_model_cost_leg(double n) {
     if (!isfinite(n) || n < 0) return xstrdup("?");
     char buf[64];
     if (n > 0 && n < 0.01) snprintf(buf, sizeof buf, "%.10g", n);
@@ -75,7 +77,7 @@ static char *cost_pair(const ai_model_t *m) {
     const char *d = declared_pricing(m);
     if (d) return xstrdup(pricing_label(d, false));
     if (has_free_rates(m)) return xstrdup("free");
-    char *a = cost_leg(m->cost_input), *b = cost_leg(m->cost_output);
+    char *a = ui_model_cost_leg(m->cost_input), *b = ui_model_cost_leg(m->cost_output);
     char *r = xasprintf("$%s/%s", a, b);
     free(a);
     free(b);
@@ -90,10 +92,10 @@ static bool null_field(const ai_model_t *m, const char *key) {
 
 static bool null_window(const ai_model_t *m) { return null_field(m, "contextWindow"); }
 
-static char *context_cell(const ai_model_t *m) {
+static char *context_cell_in(const ai_model_t *m, const char *symbol) {
     if (m->context_window <= 0 || null_window(m)) return xstrdup("");
     char *n = lower_num((double)m->context_window);
-    char *icon = xstrdup(tui_sym("icon.context"));
+    char *icon = xstrdup(symbol);
     size_t il = strlen(icon);
     if (il && icon[il - 1] == ':') icon[il - 1] = 0;
     char *r = xasprintf("%s %s", n, icon);
@@ -103,11 +105,14 @@ static char *context_cell(const ai_model_t *m) {
 }
 
 /* brain-icon intelligence score delivered with the catalog (raw "int") */
-static char *intelligence_cell(const ai_model_t *m) {
+static char *intelligence_cell_in(const ai_model_t *m, const char *symbol) {
     json_t *v = m && m->raw ? json_get(m->raw, "int") : NULL;
     if (!json_is_num(v) || !isfinite(v->u.num.d)) return xstrdup("");
-    return xasprintf("%s %.0f", tui_sym("icon.intelligence"), round(v->u.num.d));
+    return xasprintf("%s %.0f", symbol, round(v->u.num.d));
 }
+
+static char *context_cell(const ai_model_t *m) { return context_cell_in(m, tui_sym("icon.context")); }
+static char *intelligence_cell(const ai_model_t *m) { return intelligence_cell_in(m, tui_sym("icon.intelligence")); }
 
 /* metaColumnsWidth */
 static int meta_width(const int *w) {
@@ -133,7 +138,7 @@ ui_model_browser_t *ui_model_browser_new(void) {
 
 void ui_model_browser_free(ui_model_browser_t *b) {
     if (!b) return;
-    ui_model_browser_clear_items(b);
+    ui_model_browser_clear_items(b); /* and the ranker */
     vec_free(&b->items);
     vec_free(&b->visible);
     free(b->query);
@@ -159,11 +164,17 @@ void ui_model_browser_add_labeled(ui_model_browser_t *b, const ai_model_t *m, co
     vec_push(&b->items, it);
 }
 
+static void drop_rank(ui_model_browser_t *b) {
+    ui_model_rank_free(b->rank);
+    b->rank = NULL;
+}
+
 void ui_model_browser_clear_items(ui_model_browser_t *b) {
     for (size_t i = 0; i < b->items.n; i++) {
         free(b->items.v[i].selector);
         free(b->items.v[i].label);
     }
+    drop_rank(b);
     b->items.n = 0;
     b->visible.n = 0;
     b->selected = 0;
@@ -271,8 +282,8 @@ static scoped_row_t *rank_scoped(const ui_model_browser_t *b, const char *query,
     return rows;
 }
 
-static void refilter(ui_model_browser_t *b, const char *keep) {
-    b->visible.n = 0;
+/* the items the query finds in a text terminal: the whole-text matches by relevance, those of a `provider/model` query first */
+static size_t *rank_rows(const ui_model_browser_t *b, size_t *found) {
     size_t n = b->items.n;
     char **texts = xcalloc(n ? n : 1, sizeof *texts);
     for (size_t i = 0; i < n; i++)
@@ -284,9 +295,9 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
         free(label);
     }
     size_t *idx = xmalloc((n ? n : 1) * sizeof *idx);
-    size_t m = tui_fuzzy_rank(b->query ? b->query : "", (const char *const *)texts, n, idx);
+    size_t m = tui_fuzzy_rank(b->query, (const char *const *)texts, n, idx);
     size_t nscoped = 0;
-    scoped_row_t *scoped = b->query ? rank_scoped(b, b->query, &nscoped) : NULL;
+    scoped_row_t *scoped = rank_scoped(b, b->query, &nscoped);
     if (nscoped) { /* scoped rows, then the whole-text matches not among them (ids holding `/` stay reachable) */
         bool *seen = xcalloc(n ? n : 1, sizeof *seen);
         size_t *all = xmalloc((n ? n : 1) * sizeof *all), k = 0;
@@ -299,6 +310,25 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
         m = k;
     }
     free(scoped);
+    for (size_t i = 0; i < n; i++) free(texts[i]);
+    free(texts);
+    *found = m;
+    return idx;
+}
+
+static void refilter(ui_model_browser_t *b, const char *keep) {
+    static uint64_t revs;
+    b->visible.n = 0;
+    b->rev = ++revs;
+    size_t m = b->items.n, *idx;
+    if (!b->query || !b->query[strspn(b->query, " \t\r\n")]) {
+        idx = xmalloc((m ? m : 1) * sizeof *idx);
+        for (size_t i = 0; i < m; i++) idx[i] = i;
+    } else if (tui_native_rendering() && m && !b->items.v[0].label) {
+        /* omp's ranking, which knows the user's models. In cells the list keeps the order it has had. */
+        if (!b->rank) b->rank = ui_model_rank_new(b, true);
+        idx = ui_model_rank_query(b->rank, b->query, &m);
+    } else idx = rank_rows(b, &m);
     /* #insertSeparator: a rule after the leading recent/role-assigned rows */
     size_t first_other = m;
     if (b->hub)
@@ -309,8 +339,6 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
         vec_push(&b->visible, idx[i]);
     }
     free(idx);
-    for (size_t i = 0; i < n; i++) free(texts[i]);
-    free(texts);
     b->selected = 0;
     if (keep)
         for (size_t i = 0; i < b->visible.n; i++)
@@ -331,6 +359,7 @@ static void ensure_visible(ui_model_browser_t *b) {
 }
 
 void ui_model_browser_done_adding(ui_model_browser_t *b) {
+    drop_rank(b);
     refilter(b, b->current);
     ensure_visible(b);
 }
@@ -356,12 +385,36 @@ bool ui_model_browser_select(ui_model_browser_t *b, const char *selector) {
 void ui_model_browser_set_query(ui_model_browser_t *b, const char *q) {
     free(b->query);
     b->query = q && *q ? xstrdup(q) : NULL;
+    b->caret = b->query ? strlen(b->query) : 0;
     refilter(b, NULL);
     b->window = 0;
     ensure_visible(b);
 }
 
+/* the next model at or after `*at` of `rows`; SIZE_MAX: none is left */
+static size_t next_model(const size_t *rows, size_t n, size_t *at) {
+    while (*at < n && rows[*at] == UI_MB_SEPARATOR) (*at)++;
+    return *at < n ? rows[(*at)++] : SIZE_MAX;
+}
+
+void ui_model_browser_edit_query(ui_model_browser_t *b, const char *q, size_t caret) {
+    bool same = !strcmp(q, b->query ? b->query : "");
+    if (!same) {
+        size_t n = b->visible.n, from = 0, to = 0, *before = xmalloc((n ? n : 1) * sizeof *before);
+        if (n) memcpy(before, b->visible.v, n * sizeof *before);
+        size_t chosen = b->selected < n ? before[b->selected] : SIZE_MAX, a = SIZE_MAX;
+        ui_model_browser_set_query(b, q);
+        do a = next_model(before, n, &from);
+        while (a != SIZE_MAX && a == next_model(b->visible.v, b->visible.n, &to) && a != chosen);
+        if (a != SIZE_MAX && a == chosen && to && b->visible.v[to - 1] == chosen) b->selected = to - 1;
+        ensure_visible(b);
+        free(before);
+    }
+    b->caret = caret;
+}
+
 void ui_model_browser_set_roles(ui_model_browser_t *b, const ui_role_assign_t *roles, size_t n, const strvec_t *mru) {
+    drop_rank(b);
     b->hub = true;
     b->roles = xcalloc(n ? n : 1, sizeof *b->roles);
     b->nroles = n;
@@ -383,7 +436,28 @@ const ui_model_item_t *ui_model_browser_selected(const ui_model_browser_t *b) {
     return &b->items.v[b->visible.v[b->selected]];
 }
 
+/* moveSelection: `delta` models on, the rule skipped */
+static void step_models(ui_model_browser_t *b, int delta, bool wrap) {
+    long n = (long)b->visible.n, at = (long)b->selected;
+    int left = abs(delta), d = delta < 0 ? -1 : 1;
+    for (long tries = 0; tries < n && left > 0; tries++) {
+        long next = at + d;
+        if (next < 0 || next >= n) {
+            if (!wrap) break;
+            next = d > 0 ? 0 : n - 1;
+        }
+        at = next;
+        left -= b->visible.v[at] != UI_MB_SEPARATOR;
+    }
+    if (n) b->selected = (size_t)at;
+    ensure_visible(b);
+}
+
 static void move_sel(ui_model_browser_t *b, int delta, bool wrap) {
+    if (tui_native_rendering()) {
+        step_models(b, delta, wrap);
+        return;
+    }
     long n = (long)b->visible.n;
     if (!n) return;
     long s = (long)b->selected + delta;
@@ -400,16 +474,24 @@ static void move_sel(ui_model_browser_t *b, int delta, bool wrap) {
     ensure_visible(b);
 }
 
+void ui_model_browser_clear_query(ui_model_browser_t *b) {
+    if (tui_native_rendering()) {
+        ui_model_browser_edit_query(b, "", 0);
+        return;
+    }
+    free(b->query);
+    b->query = NULL;
+    const ui_model_item_t *cur = ui_model_browser_selected(b);
+    char *keep = cur ? xstrdup(cur->selector) : NULL;
+    refilter(b, keep);
+    free(keep);
+    ensure_visible(b);
+}
+
 int ui_model_browser_key(ui_model_browser_t *b, const tui_key_t *k) {
     if (tui_kb(k, "tui.select.cancel")) {
         if (b->query && *b->query) {
-            free(b->query);
-            b->query = NULL;
-            const ui_model_item_t *cur = ui_model_browser_selected(b);
-            char *keep = cur ? xstrdup(cur->selector) : NULL;
-            refilter(b, keep);
-            free(keep);
-            ensure_visible(b);
+            ui_model_browser_clear_query(b);
             return UI_MB_HANDLED;
         }
         return UI_MB_CANCEL;
@@ -422,7 +504,15 @@ int ui_model_browser_key(ui_model_browser_t *b, const tui_key_t *k) {
     else if (tui_key_matches(k, "end")) move_sel(b, (int)b->visible.n, false);
     else if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j"))
         return ui_model_browser_selected(b) ? UI_MB_ACTIVATE : UI_MB_HANDLED;
-    else {
+    else if (tui_native_rendering()) {
+        ui_input_t line = {0};
+        ui_input_set(&line, b->query);
+        line.cur = MIN(b->caret, line.v.len);
+        bool taken = sheet_line_key(&line, k);
+        if (taken) ui_model_browser_edit_query(b, ui_input_value(&line), line.cur);
+        ui_input_free(&line);
+        return taken ? UI_MB_HANDLED : UI_MB_IGNORED;
+    } else {
         const char *before = b->query ? b->query : "";
         char *next = NULL;
         const char *txt = tui_key_text(k);
@@ -465,6 +555,68 @@ static char *thinking_glyph(const char *level) {
     return xstrndup(sym, strcspn(sym, " "));
 }
 
+/* detailFacts: what the detail says after the name */
+static void detail_facts(const ai_model_t *m, const char *intelligence, strvec_t *facts) {
+    if (m->context_window > 0 && !null_window(m)) {
+        char *n = lower_num((double)m->context_window);
+        strvec_push_own(facts, xasprintf("%s ctx", n));
+        free(n);
+    }
+    if (m->max_tokens > 0 && !null_field(m, "maxTokens")) {
+        char *n = lower_num((double)m->max_tokens);
+        strvec_push_own(facts, xasprintf("%s out", n));
+        free(n);
+    }
+    /* formatCostDetail: a declared pricing state in words, else the per-million price */
+    if (declared_pricing(m)) {
+        strvec_push(facts, pricing_label(declared_pricing(m), true));
+    } else {
+        char *cp = cost_pair(m);
+        strvec_push_own(facts, xasprintf("%s per M", cp));
+        free(cp);
+    }
+    if (m->reasoning) strvec_push(facts, "reasoning");
+    if (m->input_image) strvec_push(facts, "vision");
+    char *iq = intelligence_cell_in(m, intelligence);
+    if (*iq) strvec_push(facts, iq);
+    free(iq);
+    {
+        char *key = xasprintf("%s/%s", m->provider, m->id);
+        double tps, ttft;
+        if (model_perf_get(key, &tps, &ttft, NULL)) {
+            strvec_push_own(facts, tps >= 10 ? xasprintf("~%.0ft/s", round(tps)) : xasprintf("~%.1ft/s", tps));
+            if (ttft >= 0)
+                strvec_push_own(facts, ttft >= 10000 ? xasprintf("%.0fs ttft", round(ttft / 1000)) : xasprintf("%.1fs ttft", ttft / 1000));
+        } else {
+            json_t *ct = json_get(m->raw, "tps");
+            if (json_is_num(ct) && ct->u.num.d > 0 && isfinite(ct->u.num.d))
+                strvec_push_own(facts, ct->u.num.d >= 10 ? xasprintf("~%.0ft/s", round(ct->u.num.d)) : xasprintf("~%.1ft/s", ct->u.num.d));
+        }
+        free(key);
+    }
+}
+
+char *ui_model_facts(const ai_model_t *m) {
+    strvec_t facts = {0};
+    detail_facts(m, tui_sym_in("unicode", "icon.intelligence"), &facts);
+    char *r = strvec_join(&facts, " \xc2\xb7 ");
+    strvec_free(&facts);
+    return r;
+}
+
+char *ui_model_metrics(const ai_model_t *m) {
+    char *cells[] = {intelligence_cell_in(m, tui_sym_in("unicode", "icon.intelligence")), model_perf_cell(m, true),
+                     context_cell_in(m, tui_sym_in("unicode", "icon.context")), cost_pair(m)};
+    strvec_t shown = {0};
+    for (size_t i = 0; i < ARRAY_LEN(cells); i++) {
+        if (*cells[i]) strvec_push(&shown, cells[i]);
+        free(cells[i]);
+    }
+    char *r = strvec_join(&shown, "  ");
+    strvec_free(&shown);
+    return r;
+}
+
 static void detail_lines(const ui_model_browser_t *b, int width, strvec_t *out) {
     const ui_model_item_t *sel = ui_model_browser_selected(b);
     if (!sel) {
@@ -479,43 +631,7 @@ static void detail_lines(const ui_model_browser_t *b, int width, strvec_t *out) 
     if (json_get_bool(m->raw, "isNew", false)) strvec_push(&facts, "new");
     if (json_get_bool(m->raw, "isBeta", false)) strvec_push(&facts, "beta");
     if (json_get_bool(m->raw, "isRecommended", false)) strvec_push(&facts, "recommended");
-    if (m->context_window > 0 && !null_window(m)) {
-        char *n = lower_num((double)m->context_window);
-        strvec_push_own(&facts, xasprintf("%s ctx", n));
-        free(n);
-    }
-    if (m->max_tokens > 0 && !null_field(m, "maxTokens")) {
-        char *n = lower_num((double)m->max_tokens);
-        strvec_push_own(&facts, xasprintf("%s out", n));
-        free(n);
-    }
-    /* formatCostDetail: a declared pricing state in words, else the per-million price */
-    if (declared_pricing(m)) {
-        strvec_push(&facts, pricing_label(declared_pricing(m), true));
-    } else {
-        char *cp = cost_pair(m);
-        strvec_push_own(&facts, xasprintf("%s per M", cp));
-        free(cp);
-    }
-    if (m->reasoning) strvec_push(&facts, "reasoning");
-    if (m->input_image) strvec_push(&facts, "vision");
-    char *iq = intelligence_cell(m);
-    if (*iq) strvec_push(&facts, iq);
-    free(iq);
-    {
-        char *key = xasprintf("%s/%s", m->provider, m->id);
-        double tps, ttft;
-        if (model_perf_get(key, &tps, &ttft, NULL)) {
-            strvec_push_own(&facts, tps >= 10 ? xasprintf("~%.0ft/s", round(tps)) : xasprintf("~%.1ft/s", tps));
-            if (ttft >= 0)
-                strvec_push_own(&facts, ttft >= 10000 ? xasprintf("%.0fs ttft", round(ttft / 1000)) : xasprintf("%.1fs ttft", ttft / 1000));
-        } else {
-            json_t *ct = json_get(m->raw, "tps");
-            if (json_is_num(ct) && ct->u.num.d > 0 && isfinite(ct->u.num.d))
-                strvec_push_own(&facts, ct->u.num.d >= 10 ? xasprintf("~%.0ft/s", round(ct->u.num.d)) : xasprintf("~%.1ft/s", ct->u.num.d));
-        }
-        free(key);
-    }
+    detail_facts(m, tui_sym("icon.intelligence"), &facts);
     {
         const char *desc = json_get_str(m->raw, "description");
         if (desc && *desc) {
@@ -904,35 +1020,6 @@ static const char *date_suffix(const char *id) {
     return id + n - 8;
 }
 
-static const ui_role_assign_t *g_sort_roles;
-static size_t g_sort_nroles;
-static const strvec_t *g_sort_mru;
-static bool g_skip_role;
-
-static int role_rank(const ai_model_t *m) {
-    /* SESSION_ROLE_IDS: only the roles the session runs pin a row above recent use; background roles (tiny, memory,
-     * commit, vision, …) sort by recency like any other model (omp 12cd4a6d01) */
-    static const char *const IDS[] = {"default", "smol", "slow", "plan"};
-    size_t i = 0;
-    for (; i < ARRAY_LEN(IDS); i++) {
-        for (size_t k = 0; k < g_sort_nroles; k++)
-            if (!strcmp(g_sort_roles[k].role, IDS[i]) && g_sort_roles[k].model == m) return (int)i;
-    }
-    return (int)i;
-}
-
-static long mru_index(const ai_model_t *m) {
-    char *k = xasprintf("%s/%s", m->provider, m->id);
-    long r = LONG_MAX;
-    for (size_t i = 0; g_sort_mru && i < g_sort_mru->n; i++)
-        if (!strcmp(g_sort_mru->v[i], k)) {
-            r = (long)i;
-            break;
-        }
-    free(k);
-    return r;
-}
-
 /* String.localeCompare approximation: case-insensitive first, then lowercase before uppercase */
 static int locale_cmp(const char *a, const char *b) {
     int c = strcasecmp(a, b);
@@ -940,34 +1027,86 @@ static int locale_cmp(const char *a, const char *b) {
     return -strcmp(a, b);
 }
 
-static int item_cmp(const void *pa, const void *pb) {
-    const ai_model_t *a = *(const ai_model_t *const *)pa, *b = *(const ai_model_t *const *)pb;
-    int ra = g_skip_role ? 0 : role_rank(a), rb = g_skip_role ? 0 : role_rank(b);
-    if (ra != rb) return ra - rb;
-    long ma = mru_index(a), mb = mru_index(b);
-    if (ma != mb) return ma < mb ? -1 : 1;
-    int pc = locale_cmp(a->provider, b->provider);
-    if (pc) return pc;
-    double pa_ = json_get_num(a->raw, "priority", 9007199254740991.0), pb_ = json_get_num(b->raw, "priority", 9007199254740991.0);
-    if (pa_ != pb_) return pa_ < pb_ ? -1 : 1;
-    double va = version_number(a->id), vb = version_number(b->id);
-    if (va != vb) return vb < va ? -1 : 1;
-    bool la = str_ends(a->id, "-latest"), lb = str_ends(b->id, "-latest");
-    const char *da = date_suffix(a->id), *db = date_suffix(b->id);
-    bool ra_ = la || *da, rb_ = lb || *db;
-    if (ra_ != rb_) return ra_ ? -1 : 1;
-    if (!ra_) return locale_cmp(a->id, b->id);
-    if (la != lb) return la ? -1 : 1;
-    if (*da && *db) return strcmp(db, da);
-    return locale_cmp(a->id, b->id);
+/* what the display order looks at, once per model */
+typedef struct {
+    const ai_model_t *m;
+    size_t at; /* insertion order breaks the remaining ties */
+    int role;
+    size_t mru;
+    double priority, version;
+    const char *date;
+    bool latest;
+} order_key_t;
+
+static int role_rank(const ai_model_t *m, const ui_role_assign_t *roles, size_t nroles) {
+    /* SESSION_ROLE_IDS: only the roles the session runs pin a row above recent use; background roles (tiny, memory,
+     * commit, vision, …) sort by recency like any other model (omp 12cd4a6d01) */
+    static const char *const IDS[] = {"default", "smol", "slow", "plan"};
+    size_t i = 0;
+    for (; i < ARRAY_LEN(IDS); i++)
+        for (size_t k = 0; k < nroles; k++)
+            if (!strcmp(roles[k].role, IDS[i]) && roles[k].model == m) return (int)i;
+    return (int)i;
 }
 
-int ui_model_order_cmp(const ai_model_t *a, const ai_model_t *b, const strvec_t *mru) {
-    g_sort_mru = mru;
-    g_skip_role = true;
-    int c = item_cmp(&a, &b);
-    g_skip_role = false;
-    return c;
+static int order_cmp(const order_key_t *a, const order_key_t *b) {
+    if (a->role != b->role) return a->role - b->role;
+    if (a->mru != b->mru) return a->mru < b->mru ? -1 : 1;
+    int c = locale_cmp(a->m->provider, b->m->provider);
+    if (c) return c;
+    if (a->priority != b->priority) return a->priority < b->priority ? -1 : 1;
+    if (a->version != b->version) return b->version < a->version ? -1 : 1;
+    bool dated = a->latest || *a->date, dated_b = b->latest || *b->date;
+    if (dated != dated_b) return dated ? -1 : 1;
+    if (!dated) return locale_cmp(a->m->id, b->m->id);
+    if (a->latest != b->latest) return a->latest ? -1 : 1;
+    if (*a->date && *b->date) return strcmp(b->date, a->date);
+    return locale_cmp(a->m->id, b->m->id);
+}
+
+static int order_key_cmp(const void *pa, const void *pb) {
+    const order_key_t *a = pa, *b = pb;
+    int c = order_cmp(a, b);
+    return c ? c : a->at < b->at ? -1 : a->at > b->at;
+}
+
+/* the models in display order (owned); without roles none leads by its role */
+static order_key_t *ordered(const ai_model_t *const *models, size_t n, const ui_role_assign_t *roles, size_t nroles, const strvec_t *mru) {
+    hmap_t used;
+    hmap_init(&used);
+    for (size_t i = mru ? mru->n : 0; i-- > 0;) hmap_put(&used, mru->v[i], (void *)(uintptr_t)(i + 1));
+    order_key_t *keys = xcalloc(n ? n : 1, sizeof *keys);
+    for (size_t i = 0; i < n; i++) {
+        const ai_model_t *m = models[i];
+        size_t at = 0;
+        if (used.n) {
+            char *selector = xasprintf("%s/%s", m->provider, m->id);
+            at = (size_t)(uintptr_t)hmap_get(&used, selector);
+            free(selector);
+        }
+        keys[i] = (order_key_t){.m = m, .at = i, .role = role_rank(m, roles, nroles), .mru = at ? at : SIZE_MAX,
+                                .priority = json_get_num(m->raw, "priority", 9007199254740991.0), .version = version_number(m->id),
+                                .date = date_suffix(m->id), .latest = str_ends(m->id, "-latest")};
+    }
+    xqsort(keys, n, sizeof *keys, order_key_cmp);
+    hmap_free(&used, NULL);
+    return keys;
+}
+
+void ui_model_order_groups(const ai_model_t *const *models, size_t n, const strvec_t *mru, long *groups) {
+    order_key_t *keys = ordered(models, n, NULL, 0, mru);
+    long g = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (i > 0 && order_cmp(&keys[i - 1], &keys[i]) != 0) g++;
+        groups[keys[i].at] = g;
+    }
+    free(keys);
+}
+
+void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles, const strvec_t *mru) {
+    order_key_t *keys = ordered(models, n, roles, nroles, mru);
+    for (size_t i = 0; i < n; i++) models[i] = keys[i].m;
+    free(keys);
 }
 
 char *ui_model_price(const ai_model_t *m, const char *sep) {
@@ -981,21 +1120,4 @@ char *ui_model_price(const ai_model_t *m, const char *sep) {
         }
     }
     return pair;
-}
-
-void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles,
-                         const strvec_t *mru) {
-    g_sort_roles = roles;
-    g_sort_nroles = nroles;
-    g_sort_mru = mru;
-    /* stable: insertion order breaks remaining ties */
-    for (size_t i = 1; i < n; i++) {
-        const ai_model_t *x = models[i];
-        size_t j = i;
-        while (j > 0 && item_cmp(&models[j - 1], &x) > 0) {
-            models[j] = models[j - 1];
-            j--;
-        }
-        models[j] = x;
-    }
 }

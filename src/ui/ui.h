@@ -243,6 +243,7 @@ typedef struct {
     char *prompt;
     int64_t created_at; /* unix seconds of the latest submission */
     char *cwd;
+    size_t id;          /* 1 for the prompt submitted first */
 } ui_hist_entry_t;
 typedef VEC(ui_hist_entry_t) ui_hist_list_t;
 /* HistoryStorage over the jsonl lines: unique normalized prompts, latest submission first. `query` NULL/blank:

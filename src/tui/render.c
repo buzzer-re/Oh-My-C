@@ -2,6 +2,7 @@
 #include "tui/render.h"
 #include "tui/fsview.h"
 #include "tui/motion.h"
+#include "tui/native/backend.h"
 #include "tui/native/rows.h"
 #include "tui/notify.h"
 #include "tui/paint.h"
@@ -45,10 +46,13 @@ bool tui_component_handle_key(tui_component_t *c, const tui_key_t *k) {
     return c->vt->handle_key(c, k);
 }
 
+static void mount_leave(tui_component_t *c);
+
 void tui_component_destroy(tui_component_t *c) {
     if (!c) return;
     if (c->node && tui_node_parent(c->node)) tui_node_remove(tui_node_parent(c->node), c->node);
     else if (c->node) tui_node_unref(c->node);
+    mount_leave(c);
     if (c->tui && tui_focus(c->tui) == c) tui_set_focus(c->tui, NULL);
     if (c->vt && c->vt->destroy) c->vt->destroy(c);
     else free(c);
@@ -493,10 +497,18 @@ static mount_t *mount_of(const tui_node_t *n) { return tui_node_slot(n, &MOUNT_S
 static void mount_free(void *ud) {
     mount_t *m = ud;
     if (m->moving) return;
-    m->comp->node = NULL;
+    if (m->comp) m->comp->node = NULL;
     if (m->run) tui_node_unref(m->run);
     strvec_free(&m->rows);
     free(m);
+}
+
+/* The component is off the surface. An event on its node may be what took it off: the node then lives until the event is
+ * done with it, and is no longer the component's. */
+static void mount_leave(tui_component_t *c) {
+    if (!c->node) return;
+    mount_of(c->node)->comp = NULL;
+    c->node = NULL;
 }
 
 static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out);
@@ -692,6 +704,10 @@ static tui_slot_at_t slot_of(const tui_t *t, const tui_component_t *c, bool *dia
     return TUI_SLOT_COMPOSER;
 }
 
+bool tui_component_floats(const tui_component_t *c) {
+    return c->node && mount_of(c->node) && mount_of(c->node)->described && tui_native_floats(c->node);
+}
+
 static bool has_child(const tui_container_t *c, const tui_component_t *child) {
     for (size_t i = 0; i < c->children.n; i++)
         if (c->children.v[i] == child) return true;
@@ -745,7 +761,9 @@ static void slots_place(tui_t *t, tui_component_t *const *after, size_t n, size_
     for (size_t i = 0; i < n; i++) {
         bool dialog = false;
         slot_of(t, after[i], &dialog);
-        if (dialog) over = slot_put(t->dialog, over, after[i], false);
+        if (!dialog) continue;
+        if (tui_component_floats(after[i])) at = slot_put(t->composer, at, after[i], false);
+        else over = slot_put(t->dialog, over, after[i], false);
     }
     slots_cut(t->dialog, over);
     if (over) node_put(t->composer, at++, t->dialog, true);
@@ -1038,13 +1056,14 @@ static void native_sync(tui_t *t) {
     while (at < n && !(t->flow && root[at] == &t->flow->base)) native_mount(t, root[at++], main_cols);
     for (size_t i = 0; t->flow && i < t->flow->children.n; i++) native_mount(t, t->flow->children.v[i], main_cols);
     size_t after = at < n ? at + 1 : n;
-    for (size_t i = after; i < n; i++) {
-        bool dialog = false;
-        tui_slot_at_t slot = t->slots.n ? slot_of(t, root[i], &dialog) : TUI_SLOT_DOCK;
-        if (slot == TUI_SLOT_NONE) continue;
-        mount_of(root[i]->node)->stays = slot == TUI_SLOT_COMPOSER && !dialog;
-        native_mount(t, root[i], slot == TUI_SLOT_TAIL ? main_cols : dock_cols);
-    }
+    for (int dialogs = 1; dialogs >= 0; dialogs--) /* the dialogs first: the composer folds under one that is no sheet */
+        for (size_t i = after; i < n; i++) {
+            bool dialog = false;
+            tui_slot_at_t slot = t->slots.n ? slot_of(t, root[i], &dialog) : TUI_SLOT_DOCK;
+            if (slot == TUI_SLOT_NONE || dialog != dialogs) continue;
+            mount_of(root[i]->node)->stays = slot == TUI_SLOT_COMPOSER && !dialog;
+            native_mount(t, root[i], slot == TUI_SLOT_TAIL ? main_cols : dock_cols);
+        }
     if (t->slots.n) {
         size_t main_at = tui_node_count(tui_surface_region(t->surface, TUI_REGION_MAIN));
         for (size_t i = after; i < n; i++) /* what the tail holds already is placed again */
@@ -1155,6 +1174,7 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
         tui_node_t *layer = tui_surface_region(t->surface, TUI_REGION_LAYER), *sheet = t->overlays.v[i].node;
         tui_node_remove(layer, tui_node_parent(sheet) == layer ? sheet : c->node);
         tui_node_unref(sheet);
+        mount_leave(c);
         memmove(t->overlays.v + i, t->overlays.v + i + 1, (t->overlays.n - i - 1) * sizeof(overlay_t));
         t->overlays.n--;
         /* fix up later overlays that remembered c as their previous focus */

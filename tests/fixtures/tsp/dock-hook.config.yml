@@ -1,0 +1,9 @@
+input:
+  confirmClear: confirm
+modelPresets:
+  daily:
+    modelRoles:
+      default: mock/mock-1
+  weekly:
+    modelRoles:
+      default: mock/mock-1:low

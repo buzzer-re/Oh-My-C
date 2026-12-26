@@ -10,6 +10,7 @@ typedef struct json json_t;
 struct json {
     json_type_t type;
     bool is_int;    /* for numbers: integral and representable in int64 */
+    uint16_t refs;  /* holders besides the first (json_ref) */
     union {
         bool b;
         struct {
@@ -53,6 +54,10 @@ json_t *json_arr(void);
 json_t *json_obj(void);
 json_t *json_clone(const json_t *j);
 void json_free(json_t *j);
+/* One more holder of `j`, each of whom frees it: for a large value several places keep as it is (the rows of a list in a
+ * node, in what was sent of it and at the program). Nobody may change it any more; its clones are holders, too. Not for
+ * values more than one thread uses. */
+json_t *json_ref(json_t *j);
 
 /* object access */
 json_t *json_get(const json_t *obj, const char *key);

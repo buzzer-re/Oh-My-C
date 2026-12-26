@@ -1,0 +1,125 @@
+== confirm
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-confirm
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Clear the prompt?"}],"wrap":"word"}
+          text omp.hook-select.detail {"spans":[{"t":"This discards the current draft."}],"wrap":"word"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"pick:1"},"text":"No","title":"No"}
+          button omp.btn {"actions":{"click":"pick:0"},"text":"Yes","title":"Yes  ⏎","tone":"accent","variant":"primary"}
+== confirm-moved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-confirm
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Clear the prompt?"}],"wrap":"word"}
+          text omp.hook-select.detail {"spans":[{"t":"This discards the current draft."}],"wrap":"word"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"pick:1"},"text":"No","title":"No  ⏎","tone":"accent","variant":"primary"}
+          button omp.btn {"actions":{"click":"pick:0"},"text":"Yes","title":"Yes"}
+== kept
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== menu
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Debug Tools"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","max":{"lines":12},"selected":"@item"}
+          item {"detail":[{"s":"muted","t":"Open session artifacts in file manager"}],"icon":"folder","label":[{"t":"Open: artifact folder"}]}
+          item {"detail":[{"s":"muted","t":"Create report bundle immediately"}],"icon":"package","label":[{"t":"Report: dump session"}]}
+          item {"detail":[{"s":"muted","t":"Memory statistics + bundle"}],"icon":"ram","label":[{"t":"Report: memory issue"}]}
+          item {"detail":[{"s":"muted","t":"Show environment details"}],"icon":"computer","label":[{"t":"View: system info"}]}
+          item {"detail":[{"s":"muted","t":"Subprotocols, geometry, scrollback strategy"}],"icon":"terminal","label":[{"t":"View: terminal state"}]}
+          item {"detail":[{"s":"muted","t":"Every agent's current request: phase, timing, retries and headers"}],"icon":"broadcast","label":[{"t":"View: live provider requests"}]}
+          item {"detail":[{"s":"muted","t":"Write visible TUI conversation to a temp txt"}],"icon":"export","label":[{"t":"Export: TUI transcript"}]}
+          item {"detail":[{"s":"muted","t":"Remove saved tool outputs from sessions unused for 30 days"}],"icon":"eraser","label":[{"t":"Clear: artifact cache"}]}
+== menu-moved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Debug Tools"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","max":{"lines":12},"selected":"@item"}
+          item {"detail":[{"s":"muted","t":"Open session artifacts in file manager"}],"icon":"folder","label":[{"t":"Open: artifact folder"}]}
+          item {"detail":[{"s":"muted","t":"Create report bundle immediately"}],"icon":"package","label":[{"t":"Report: dump session"}]}
+          item {"detail":[{"s":"muted","t":"Memory statistics + bundle"}],"icon":"ram","label":[{"t":"Report: memory issue"}]}
+          item {"detail":[{"s":"muted","t":"Show environment details"}],"icon":"computer","label":[{"t":"View: system info"}]}
+          item {"detail":[{"s":"muted","t":"Subprotocols, geometry, scrollback strategy"}],"icon":"terminal","label":[{"t":"View: terminal state"}]}
+          item {"detail":[{"s":"muted","t":"Every agent's current request: phase, timing, retries and headers"}],"icon":"broadcast","label":[{"t":"View: live provider requests"}]}
+          item {"detail":[{"s":"muted","t":"Write visible TUI conversation to a temp txt"}],"icon":"export","label":[{"t":"Export: TUI transcript"}]}
+          item {"detail":[{"s":"muted","t":"Remove saved tool outputs from sessions unused for 30 days"}],"icon":"eraser","label":[{"t":"Clear: artifact cache"}]}
+== closed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== presets
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Switch to model preset"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","max":{"lines":15},"selected":"@item"}
+          item {"label":[{"t":"daily"}]}
+          item {"label":[{"t":"weekly"}]}
+== presets-filtered
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Switch to model preset"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","filter":"week","max":{"lines":15},"selected":"@item"}
+          item {"label":[{"t":"weekly"}]}
+        text {"spans":[{"s":"dim","t":"Search: "},{"t":"week"}],"wrap":"none"}
+== presets-empty
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Switch to model preset"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","filter":"weekzz","max":{"lines":15}}
+        text {"spans":[{"s":"dim","t":"Search: "},{"t":"weekzz"}],"wrap":"none"}

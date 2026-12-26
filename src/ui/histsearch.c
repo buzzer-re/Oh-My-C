@@ -12,8 +12,11 @@
  *
  * The overlay replaces the composer: an OverlayPanel "History" with the search Input, up to 10 result rows
  * (selection-centered window, scrollbar column when they overflow, query tokens in the accent color, the
- * age flush right) and the key hints. Enter puts the selected prompt in the composer; Esc cancels.
+ * age flush right) and the key hints. Enter puts the selected prompt in the composer; Esc cancels. In a Tern terminal it is a
+ * `picker` (hs_describe).
  */
+#include "ui/overlays/select_sheet.h"
+#include "ui/tools/tc.h"
 #include "ui/ui.h"
 
 #include <ctype.h>
@@ -160,7 +163,7 @@ void ui_hist_load(const char *jsonl, ui_hist_store_t *out) {
     strvec_free(&lines);
     if (rows.n) xqsort(rows.v, rows.n, sizeof(row_t), row_cmp);
     for (size_t i = 0; i < rows.n; i++) {
-        ui_hist_entry_t e = {rows.v[i].prompt, rows.v[i].created_at, rows.v[i].cwd};
+        ui_hist_entry_t e = {rows.v[i].prompt, rows.v[i].created_at, rows.v[i].cwd, rows.v[i].id + 1};
         vec_push(out, e);
     }
     vec_free(&rows);
@@ -188,7 +191,7 @@ void ui_hist_filter(const ui_hist_store_t *store, const char *query, int limit, 
             }
         }
         if (keep) {
-            ui_hist_entry_t e = {xstrdup(r->prompt), r->created_at, r->cwd ? xstrdup(r->cwd) : NULL};
+            ui_hist_entry_t e = {xstrdup(r->prompt), r->created_at, r->cwd ? xstrdup(r->cwd) : NULL, r->id};
             vec_push(out, e);
         }
     }
@@ -502,6 +505,88 @@ static bool hs_key(tui_component_t *c, const tui_key_t *k) {
     return true;
 }
 
+/* ---------- the picker in a Tern terminal ---------- */
+
+#define SHOWN_CHARS 1024 /* of a prompt: the rest never reaches the screen */
+
+/* pickerDate: `28 Sep 2026, 18:02`, local (owned) */
+static char *picker_date(int64_t at) {
+    static const char *const MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    time_t t = (time_t)at;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    return xasprintf("%d %s %d, %02d:%02d", tm.tm_mday, MONTHS[tm.tm_mon], tm.tm_year + 1900, tm.tm_hour, tm.tm_min);
+}
+
+/* the first line of a prompt, whitespace collapsed (owned) */
+static char *row_label(const char *prompt) {
+    char *head = xstrndup(prompt, pt_byte_at(prompt, SHOWN_CHARS)), *t = str_trim(head);
+    t[strcspn(t, "\n")] = 0;
+    char *label = flatten(t);
+    free(head), free(t);
+    return label;
+}
+
+static bool hs_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    hs_t *h = ((tui_component_t *)ud)->user;
+    (void)n;
+    ov_pick_t did = ov_picker_event(ev);
+    if (did == OV_CLOSE) {
+        ui_close_selector(h->u);
+        return true;
+    }
+    if (did == OV_SELECT || did == OV_PICK) {
+        char id[24];
+        for (size_t i = 0; i < h->items.n; i++) {
+            snprintf(id, sizeof id, "%zu", h->items.v[i].id);
+            if (!str_eq(id, ev->item)) continue;
+            h->sel = (int)i;
+            if (did == OV_PICK) hs_pick(h);
+            else tui_component_request_render(&h->base);
+            break;
+        }
+        return true;
+    }
+    if (did == OV_ACT && !strcmp(ev->act, "insert")) hs_pick(h);
+    else if (did == OV_ACT && !strcmp(ev->act, "clear")) {
+        ui_input_set(&h->input, "");
+        hs_schedule(h);
+        tui_component_request_render(&h->base);
+    } else return false;
+    return true;
+}
+
+static tui_node_t *hs_describe(tui_component_t *c) {
+    hs_t *h = c->user;
+    if (!tui_native_rendering()) return NULL;
+    json_t *actions = json_arr(), *columns = json_arr(), *items = json_arr();
+    json_push(actions, ov_action("insert", "Insert", dock_key("tui.select.confirm", "enter")));
+    json_set_bool(json_at(actions, 0), "primary", true);
+    json_push(actions, ov_close_action(NULL));
+    tui_node_t *n, *col = sheet_select(c, hs_event, "History", "prompts", actions, &n);
+    tui_node_set_str(n, "icon", "history");
+    ov_input_props(n, "query", &h->input);
+    tui_node_set_str(n, "placeholder", "Search prompts\xe2\x80\xa6");
+    sheet_column(columns, "when", NULL, "time", 0);
+    tui_node_set(n, "columns", columns);
+    for (size_t i = 0; i < h->items.n; i++) {
+        const ui_hist_entry_t *e = &h->items.v[i];
+        char id[24], age[16], *label = row_label(e->prompt), *cwd = e->cwd ? tc_shorten_path(e->cwd) : NULL;
+        snprintf(id, sizeof id, "%zu", e->id);
+        ui_picker_age(e->created_at * 1000, age, sizeof age);
+        json_t *it = sheet_item(items, id, label, cwd), *facts = json_obj(), *hits = sheet_token_hits(label, &h->tokens);
+        json_set_str(facts, "when", age);
+        json_set(it, "facts", facts);
+        if (hits) json_set(it, "hits", hits);
+        json_set(it, "title", json_str_own(picker_date(e->created_at)));
+        if ((int)i == h->sel) tui_node_set_str(n, "selected", id);
+        free(label), free(cwd);
+    }
+    tui_node_set(n, "items", items);
+    tui_node_set_str(n, "empty", "No history yet");
+    return col;
+}
+
 static void hs_destroy(tui_component_t *c) {
     hs_t *h = (hs_t *)c;
     ui_input_free(&h->input);
@@ -531,5 +616,7 @@ void ui_history_search(ui_t *u) {
     hs_update(h);
     ui_panel_t *panel = ui_panel_new("History");
     tui_container_add(&panel->c, &h->base);
+    panel->c.base.user = h;
+    panel->c.base.describe = hs_describe;
     ui_show_selector(u, &panel->c.base, &h->base);
 }

@@ -354,6 +354,28 @@ bool tui_fuzzy_query_match(const tui_fuzzy_query_t *q, const char *text, double 
     return m.matches;
 }
 
+struct tui_fuzzy_text {
+    sindex_t x;
+};
+
+tui_fuzzy_text_t *tui_fuzzy_text_new(const char *text) {
+    tui_fuzzy_text_t *t = xmalloc(sizeof *t);
+    index_build(&t->x, text);
+    return t;
+}
+
+void tui_fuzzy_text_free(tui_fuzzy_text_t *t) {
+    if (!t) return;
+    index_free(&t->x);
+    free(t);
+}
+
+bool tui_fuzzy_query_match_text(const tui_fuzzy_query_t *q, const tui_fuzzy_text_t *t, double *score) {
+    fm_t m = match_core(q, &t->x);
+    if (score) *score = m.score;
+    return m.matches;
+}
+
 typedef struct {
     size_t idx;
     double score;

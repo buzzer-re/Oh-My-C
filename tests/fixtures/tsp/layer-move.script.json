@@ -1,0 +1,19 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "/move"}, {"wait": {"idle": 0.4}}, {"key": "enter"},
+ {"wait": {"node": {"role": "omp.dialog.move"}, "idle": 1.0}, "timeout": 20},
+ {"snapshot": "opened"},
+ {"key": "down"}, {"wait": {"idle": 0.6}},
+ {"snapshot": "moved"},
+ {"event": {"ev": "action", "act": "accept"}, "node": {"k": "button", "text": "Accept"}}, {"wait": {"idle": 0.6}},
+ {"snapshot": "accepted"},
+ {"key": "ctrl+u"}, {"keys": "al"}, {"wait": {"idle": 0.6}},
+ {"snapshot": "filtered"},
+ {"keys": "zz"}, {"wait": {"idle": 0.6}},
+ {"snapshot": "empty"},
+ {"key": "escape"},
+ {"wait": {"no_node": {"role": "omp.dialog.move"}, "idle": 0.8}, "timeout": 20},
+ {"snapshot": "closed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

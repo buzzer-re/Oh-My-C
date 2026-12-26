@@ -172,13 +172,13 @@ def session():
     r.do({"keys": "draft"}, {"wait": {"node": {"k": "editor", "text": "draft", "cursor": 5}}})
     r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
     r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
-    # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
+    # a page is a screen surface of its own, a picker a sheet in the layer; both close again
     r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
     r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the settings page: %s" % r.t.live().dump())
     r.do({"key": "escape"}, {"wait": {"surface": "s:1", "no_text": "Appearance", "idle": 0.3}})
     r.expect(r.t.live().mode == "inline", "the page is still up")
-    r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "overlay", "anchor": "bottom", "modal": True, "role": "omp.app.screen"}}})
-    r.do({"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
+    r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "picker", "anchor": "composer"}}})
+    r.do({"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.3}})
     # a width change is the terminal's affair: the transcript has no rows cut to a width, and is not sent again
     r.expect(not [n for n in r.region("main") if n["k"] == "rows"], "a canvas in main: %s" % r.region("main"))
     frames = len(r.sent("f"))
@@ -488,8 +488,8 @@ def replies():
     asked = r.requests()
     r.do(act("retry", {"k": "row", "role": "omp.error.action", "title": "Retry the failed turn"}), {"sleep": 1.5})
     r.expect(r.requests() > asked, "retry sent nothing")
-    r.do(act("switch-model", {"k": "row", "role": "omp.error.action", "title": "Pick another model for this session"}), {"wait": {"node": {"k": "overlay"}, "text": "mock-2"}},
-         {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}}})
+    r.do(act("switch-model", {"k": "row", "role": "omp.error.action", "title": "Pick another model for this session"}), {"wait": {"node": {"k": "picker"}, "text": "mock-2"}},
+         {"key": "escape"}, {"wait": {"no_node": {"k": "picker"}}})
     r.quit()
 
 
@@ -603,10 +603,8 @@ def reports():
              [nodes[i]["p"]["head"][0]["t"] for i in notes["c"]] == ["Added", "Changed", "Fixed"] and all(nodes[i]["p"]["collapsed"] for i in notes["c"]),
              "release notes %s" % notes)
     r.do({"paste": "/debug"}, {"wait": {"text": "/debug"}}, {"key": "enter"}, {"wait": {"text": "View: system info", "idle": 0.3}})
-    tools = [l for l in map(plain, lines(r, "dock")) if ": " in l]
-    at = [next(i for i, l in enumerate(tools) if name in l) for name in ("Open: artifact folder", "View: system info")]
-    for _ in range(at[1] - at[0]): r.do({"key": "down"}, {"sleep": 0.1})
-    r.do({"key": "enter"}, {"wait": {"text": "System Information", "idle": 0.4}})
+    tool = next(n for n in r.inside("dock") if n["k"] == "item" and "View: system info" in json.dumps(n["p"]["label"]))
+    r.do({"event": {"ev": "activate", "item": tool["id"], "id": tool["parent"]}}, {"wait": {"text": "System Information", "idle": 0.4}})
     block = r.region("main")[-1]
     kids = [nodes[i] for i in block["c"]] if block["id"] in nodes else []
     r.expect(block["k"] == "col" and [k["p"].get("hidden", False) for k in kids] == [True, False, True], "system info: %s %s" % (block, kids))
@@ -933,7 +931,7 @@ def facts():
     r.expect(level() != was, "the level is still %s" % was)
     r.do(act("thinking.set", {"k": "effort"}, value="low"), {"wait": {"node": {"k": "effort", "level": "low"}}})
     # what each control opens
-    r.do(act("status.model", model), {"wait": {"text": "mock-2", "node": {"k": "overlay"}}}, {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
+    r.do(act("status.model", model), {"wait": {"text": "mock-2", "node": {"k": "picker"}}}, {"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.3}})
     r.do(act("status.context", {"role": "omp.composer.context"}), {"wait": {"text": "Context \u00b7 mock-1", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Context \u00b7 mock-1", "idle": 0.3}})
     r.do(act("status.cost", {"role": "omp.composer.usage"}), {"wait": {"text": "sage", "idle": 0.5}}, {"key": "escape"}, {"wait": {"idle": 0.3}})
     # Tern's clock runs on its own: the bar is not described again for it
@@ -1177,6 +1175,218 @@ def pause():
         r.do(leave, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
         r.do({"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}})
     r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+PICKER = {"k": "picker"}
+GONE = {"wait": {"no_node": PICKER, "idle": 0.3}}
+
+
+def picker_of(r):
+    found = r.t.find(PICKER)
+    r.expect(found, "no picker")
+    return found[1]["p"]
+
+
+def listed(r):
+    """the rows a filter leaves"""
+    p = picker_of(r)
+    return p["items"] if p.get("order") is None else [x for x in p["order"] if isinstance(x, str)]
+
+
+def click(item, what="activate"): return {"event": {"ev": what, "item": item}, "node": PICKER}
+
+
+def model_fact(r, part):
+    """the model button in the prompt's bar: its `name` or `effort`"""
+    found = r.t.find({"id": "dock/composer/composer/bar/model/" + part})
+    return json.dumps(found and found[1]["p"])
+
+
+def typed(r, text="typed"):
+    """the prompt has the keys again: what is typed lands behind its draft"""
+    before = r.draft()
+    r.do({"keys": text}, {"wait": {"node": dict(FIELD, text=before + text)}}, *[{"key": "backspace"}] * len(text), {"wait": {"node": dict(FIELD, text=before)}})
+
+
+def command(r, text, node=None):
+    r.do({"key": "ctrl+u"}, {"paste": text}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": node or PICKER, "idle": 0.4}, "timeout": 20})
+
+
+@case
+def selectors():
+    """the small sheets: a click picks, keys move and filter, Escape and Close leave; then the prompt has the keys and its draft"""
+    r = with_catalog("selectors", args=["--model", "alpha-lab/alpha-large-2"])
+    r.ready()
+    effort = lambda: model_fact(r, "effort")
+    command(r, "/effort")
+    r.do(click("low", "select"), {"wait": {"node": dict(PICKER, selected="low")}}, act("close", PICKER), GONE)
+    typed(r)
+    command(r, "/effort")
+    r.do(click("low"), GONE)
+    r.expect('"level": "low"' in effort(), "the click set no level: %s" % effort())
+    command(r, "/effort")
+    r.do({"key": "up"}, {"key": "enter"}, GONE)
+    r.expect('"level": "low"' not in effort(), "Enter set no level: %s" % effort())
+    command(r, "/effort")
+    r.do({"event": {"ev": "focus"}, "node": FIELD}, GONE)  # a click beside it
+    typed(r)
+    r.quit()
+
+    r = Run("selectors")
+    r.ready()
+    os.makedirs(r.path("work/alpha"))
+    command(r, "/login")
+    all_of = len(listed(r))
+    r.do({"keys": "openro"}, {"wait": {"node": dict(PICKER, query="openro")}})
+    r.expect(0 < len(listed(r)) < all_of, "the filter left %d of %d" % (len(listed(r)), all_of))
+    r.do({"key": "escape"}, {"wait": {"idle": 0.3}}, *[{"key": "escape"}] * r.t.holds({"node": PICKER}), GONE)
+    typed(r)
+
+    r.say("say:first words", "first words")
+    r.say("say:other words", "other words")
+    r.do({"keys": "kept "}, {"key": "ctrl+r"}, {"wait": {"node": PICKER, "idle": 0.5}}, {"keys": "first"}, {"wait": {"node": dict(PICKER, query="first"), "idle": 0.4}})
+    items = picker_of(r)["items"]
+    r.expect(len(items) == 1, "found %s" % items)
+    r.do({"key": "escape"}, {"wait": {"idle": 0.3}}, *[{"key": "escape"}] * r.t.holds({"node": PICKER}), GONE)
+    r.expect(r.draft() == "kept ", "the draft is %r" % r.draft())
+    r.do({"key": "ctrl+r"}, {"wait": {"node": PICKER, "idle": 0.5}}, click(items[0]["id"]), GONE)
+    r.expect(r.draft() == "say:first words", "the click left %r" % r.draft())
+
+    move = {"role": "omp.dialog.move"}
+    command(r, "/move", move)
+    field = {"k": "input"}
+    now = u16(r.t.find(field)[1]["p"]["text"])
+    r.do({"event": {"ev": "edit", "from": 0, "to": now, "text": "alp", "cursor": 3, "len": now}, "node": field}, {"wait": {"node": dict(field, text="alp"), "idle": 0.3}})
+    r.expect("alpha" in json.dumps(r.t.live().dump()), "no such directory listed")
+    r.do({"key": "escape"}, {"wait": {"no_node": move, "idle": 0.3}})
+    typed(r)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+CATALOG = """  alpha-lab:
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: MOCK_KEY
+    api: openai-completions
+    models:
+      - {id: alpha-large-2, name: Alpha Large 2, reasoning: true, contextWindow: 200000, maxTokens: 32000, cost: {input: 3, output: 15}}
+      - {id: alpha-small-2, name: Alpha Small 2, contextWindow: 128000, maxTokens: 8192, cost: {input: 1, output: 2}}
+"""
+
+
+def with_catalog(name, args=(), **more):
+    """a run with models of a second provider"""
+    r = Run.__new__(Run)
+    global MODELS
+    kept, extra = MODELS, os.path.join(SCRATCH, name + ".models.yml")
+    os.makedirs(SCRATCH, exist_ok=True)
+    with open(MODELS) as f, open(extra, "w") as g: g.write(f.read().rstrip("\n") + "\n" + CATALOG)
+    MODELS = extra
+    try: r.__init__(name, *args, **more)
+    finally: MODELS = kept
+    return r
+
+
+def config(r):
+    with open(r.path("agent/config.yml")) as f: return f.read()
+
+
+@case
+def model_picker():
+    """Alt+P: a click switches the model, Escape clears the query first; the draft stays"""
+    r = with_catalog("model_picker")
+    r.ready()
+    shown = lambda: model_fact(r, "name")
+    r.do({"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft")}}, {"key": "alt+p"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    r.expect(r.t.live().mode == "inline" and not r.t.holds({"node": {"k": "rows"}}), "not a sheet")
+    r.do({"keys": "smalll"}, {"key": "backspace"}, {"wait": {"node": dict(PICKER, query="small", cursor=5), "idle": 0.3}})
+    r.expect(picker_of(r)["selected"] == "alpha-lab/alpha-small-2" and picker_of(r)["hits"], "found %s" % picker_of(r).get("selected"))
+    r.do({"key": "escape"}, {"wait": {"node": dict(PICKER, query="")}}, {"key": "escape"}, GONE)
+    r.expect(r.draft() == "a draft" and "mock-1" in shown(), "Escape switched: %s" % shown())
+    r.do({"key": "alt+p"}, {"wait": {"node": PICKER, "idle": 0.4}}, act("close", PICKER), GONE)
+    typed(r)
+    r.do({"key": "alt+p"}, {"wait": {"node": PICKER, "idle": 0.4}}, click("alpha-lab/alpha-large-2"), GONE)
+    r.expect("Alpha Large 2" in shown(), "the click switched nothing: %s" % shown())
+    typed(r)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+@case
+def model_hub():
+    """Alt+M by clicks alone: a provider, a model, its role; then a role's own row and the way out by keys"""
+    r = with_catalog("model_hub")
+    r.ready()
+    r.do({"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft")}}, {"key": "alt+m"}, {"wait": {"node": dict(PICKER, title="Models"), "idle": 0.4}})
+    r.do(act("scope", PICKER, value="provider:alpha-lab"), {"wait": {"node": dict(PICKER, scope="provider:alpha-lab"), "idle": 0.3}})
+    r.do(click("alpha-lab/alpha-small-2"), {"wait": {"node": dict(PICKER, focus="strip"), "idle": 0.3}})
+    chips = picker_of(r)["strip"]["items"]
+    smol = next(c["id"] for c in chips if "smol" in json.dumps(c).lower() or "fast" in json.dumps(c).lower())
+    r.do(act("strip", PICKER, value=smol), {"wait": {"idle": 0.4}})
+    if picker_of(r)["focus"] == "strip": r.do(act("stripApply", PICKER), {"wait": {"idle": 0.4}})  # its thinking level
+    r.expect("smol: alpha-lab/alpha-small-2" in config(r), "the role is not saved: %s" % config(r))
+    r.do({"wait": {"idle": 0.3}}, *[{"key": "escape"}] * (picker_of(r)["focus"] == "strip"), act("scope", PICKER, value="roles"))
+    r.do({"wait": {"node": dict(PICKER, scope="roles", noun="roles"), "idle": 0.3}}, {"keys": "n"}, {"keys": "docs"}, {"wait": {"idle": 0.3}})
+    r.expect("docs" in json.dumps(picker_of(r)["strip"]), "no field for a name: %s" % picker_of(r).get("strip"))
+    r.do({"key": "escape"}, {"wait": {"node": dict(PICKER, title="Models"), "idle": 0.3}}, {"key": "escape"}, GONE)
+    r.expect(r.draft() == "a draft", "the draft is %r" % r.draft())
+    r.do({"key": "alt+m"}, {"wait": {"node": PICKER, "idle": 0.4}}, act("close", PICKER), GONE)
+    typed(r)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+@case
+def agents_hub():
+    """/agents: switched off by a click, a pattern typed into its field, a model picked in the browser, a new agent drafted and saved;
+    the card is a page and the picker a sheet again after it"""
+    r = with_catalog("agents_hub")
+    r.ready()
+    hub, card = dict(PICKER, title="Agents"), {"k": "card", "role": "omp.hub.agents"}
+    command(r, "/agents", hub)
+    r.do(click("agent:bundled:scout", "select"), {"wait": {"node": dict(PICKER, selected="agent:bundled:scout")}}, act("toggle", PICKER), {"wait": {"node": dict(PICKER, subtitle="scout disabled")}})
+    r.expect("disabledAgents" in config(r) and "scout" in config(r), "not saved: %s" % config(r))
+    r.do(act("toggle", PICKER), {"wait": {"node": dict(PICKER, subtitle="scout enabled")}})
+
+    r.do(act("model", PICKER), {"wait": {"node": dict(PICKER, focus="strip")}}, act("strip", PICKER, value="1"), {"wait": {"node": card, "idle": 0.3}})
+    r.expect(r.t.live().mode == "screen", "the card is no page")
+    r.do({"event": {"ev": "edit", "from": 0, "to": 0, "text": "@smol", "cursor": 5, "len": 0}, "node": {"k": "input"}}, {"wait": {"node": {"k": "input", "text": "@smol"}}})
+    r.do({"key": "enter"}, {"wait": {"surface": "s:1", "node": hub, "idle": 0.3}})
+    r.expect(r.t.live().mode == "inline" and "scout: \"@smol\"" in config(r).replace("'", '"'), "the pattern is not saved: %s" % config(r))
+
+    r.do(click("agent:bundled:scout"), {"wait": {"node": dict(PICKER, focus="strip")}}, {"key": "right"}, {"key": "right"}, {"key": "enter"}, {"wait": {"idle": 0.3}})
+    r.do(act("strip", PICKER, value="3"), {"wait": {"node": {"role": "omp.model-browser.list"}, "idle": 0.3}}, {"keys": "large"}, {"wait": {"node": {"k": "input", "text": "large"}, "idle": 0.3}})
+    models = r.t.find({"role": "omp.model-browser.list"})[1]
+    r.do({"event": {"ev": "activate", "item": models["c"][0]}, "node": {"role": "omp.model-browser.list"}}, {"wait": {"surface": "s:1", "node": hub, "idle": 0.3}})
+    r.expect("scout: alpha-lab/alpha-large-2" in config(r), "the model is not saved: %s" % config(r))
+
+    r.do(act("new", PICKER), {"wait": {"node": FIELD, "idle": 0.3}}, {"paste": "AGENTSPEC docs"}, {"key": "enter"}, {"keys": "more"}, {"wait": {"node": dict(FIELD, text="AGENTSPEC docs\nmore")}})
+    r.do({"event": {"ev": "edit", "from": 0, "to": 0, "text": "An ", "cursor": 3, "len": 19}, "node": FIELD}, {"wait": {"node": dict(FIELD, text="An AGENTSPEC docs\nmore")}})
+    r.do({"key": "ctrl+enter"}, {"wait": {"text": "Review generated agent", "idle": 0.3}, "timeout": 20})
+    fold = {"k": "card", "collapsible": True}
+    r.do({"event": {"ev": "toggle", "collapsed": False}, "node": fold}, {"key": "tab"}, {"wait": {"node": dict(fold, collapsed=False), "idle": 0.3}})
+    r.do({"key": "enter"}, {"wait": {"surface": "s:1", "node": hub, "idle": 0.4}})
+    r.expect(os.path.exists(r.path("agent/agents/docs-writer.md")), "the agent is not saved")
+    r.do(act("close", PICKER), {"wait": {"no_node": PICKER, "node": dict(FIELD, text=""), "idle": 0.3}})
+    typed(r)
+    r.quit()
+
+
+@case
+def hook_cards():
+    """a question over the composer: its buttons and its rows take clicks"""
+    r = Run("hook_cards", config="setupVersion: 3\ninput:\n  confirmClear: confirm\n")
+    r.ready()
+    ask, menu = {"role": "omp.overlay.hook-confirm"}, {"role": "omp.overlay.hook-select"}
+    r.do({"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft")}}, {"key": "ctrl+c"}, {"wait": {"node": ask, "idle": 0.3}})
+    r.do(act("pick:1", {"k": "button", "text": "No"}), {"wait": {"no_node": ask, "idle": 0.3}})
+    r.expect(r.draft() == "a draft", "No cleared the prompt")
+    typed(r)
+    r.do({"key": "ctrl+c"}, {"wait": {"node": ask, "idle": 0.3}}, act("pick:0", {"k": "button", "text": "Yes"}), {"wait": {"no_node": ask, "node": dict(FIELD, text=""), "idle": 0.3}})
+    command(r, "/debug", menu)
+    r.do({"key": "escape"}, {"wait": {"no_node": menu, "idle": 0.3}})
+    typed(r)
     r.quit()
 
 

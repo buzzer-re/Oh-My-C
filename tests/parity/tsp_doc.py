@@ -15,6 +15,7 @@ import json, re, sys
 DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
+    (re.compile(r"\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}(?=, \d\d:)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
     (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP equivalent\))?"), "<version>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
@@ -44,10 +45,25 @@ def names(n, ids):
     for c in n.get("c") or []: names(c, ids)
 
 
+def joined(spans):
+    """a price as one span with its neighbours of the same style, which newer versions of omp split it off"""
+    out = []
+    for x in spans:
+        if out and "$" in out[-1]["t"] + x["t"] and set(x) | set(out[-1]) <= {"s", "t"} and x.get("s") == out[-1].get("s"):
+            out[-1] = dict(x, t=out[-1]["t"] + x["t"])
+        else: out.append(x)
+    return out
+
+
 def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
+    if n["k"] == "text" and isinstance(p.get("spans"), list): p["spans"] = joined(p["spans"])
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
+    if n["k"] == "input" and any(d in p.get("text", "") for d in strip):  # the caret counts the scratch directory's name
+        text = p["text"]
+        for d in strip: text = text.replace(d, "<dir>")
+        p["cursor"] += len(text) - len(p["text"])
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
         p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]
@@ -82,13 +98,18 @@ COMMANDS = set("""vibe precise text-tools dose browser live autoresearch securit
 annotate import-transcript switch-folder ultrafast""".split())
 
 
+# debug tools of omp's runtime, which omc does not have
+DEBUG_TOOLS = {"Report: performance issue", "Profile: work scheduling", "View: recent logs", "Test: terminal protocols", "View: raw SSE stream",
+               "Start: JS remote debugger"}
+
+
 def composer(s, strip, out):
     """the prompt field with its bar, cards and popups; a spacer stands where the facts leave the bar empty"""
     def common(n):
         p = dict(n.get("p") or {})
-        if n["k"] == "picker":
+        if n["k"] == "picker" and "scopes" in p:
             p["scopes"] = [{k: v for k, v in x.items() if (x["id"], k) != ("integrations", "count")} for x in p["scopes"] if x["id"] != "secrets"]
-        kept = lambda x: x["k"] != "item" or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
+        kept = lambda x: x["k"] != "item" or not isinstance(x["p"].get("label"), list) or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
         return dict(n, p=p, c=[common(x) for x in n.get("c") or [] if kept(x)])
     ids = {}
     names(s["doc"], ids)
@@ -128,6 +149,19 @@ def facts(n, ids, strip, out):
     for c in n.get("c") or []: facts(c, ids, strip, out)
 
 
+# buttons of the model hub: omc has no provider icons to choose, and asks only local servers for their models
+OMP_ACTIONS = ("icon", "refresh")
+
+
+def both_have(n):
+    """`n` without the debug tools and picker buttons only omp has"""
+    p = n.get("p") or {}
+    label = p.get("label")
+    if n["k"] == "item" and isinstance(label, list) and "".join(t["t"] for t in label) in DEBUG_TOOLS: return None
+    if n["k"] == "picker" and p.get("actions"): n = dict(n, p=dict(p, actions=[a for a in p["actions"] if a["id"] not in OMP_ACTIONS]))
+    return dict(n, c=[c for c in map(both_have, n.get("c") or []) if c])
+
+
 def dock_region(s, strip, out):
     """the live rows over the composer: where that is, not what is in it. Left out: a tray and omc's list of agents in its place,
     and the progress of judgment batches and downloads, which omc does not run"""
@@ -137,6 +171,7 @@ def dock_region(s, strip, out):
     for n in next((c for c in s["doc"].get("c") or [] if c["id"] == "dock"), {}).get("c") or []:
         p = n.get("p") or {}
         if p.get("role") == "omp.tray" or n["k"] == "rows": continue
+        n = both_have(n)
         if not p: n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") not in ("omp.hud.judge", "omp.hud.downloads")])
         if p.get("transition"): n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") == "omp.dock.dialog"])
         lines(n, ids, strip, 1, out)
@@ -152,7 +187,7 @@ def layer_region(s, strip, out):
     for region in s["doc"].get("c") or []:
         if region["id"] != "layer" and not page: continue
         if page: out.append("  " + region["id"])
-        for n in region.get("c") or []: lines(n, ids, strip, 1 + page, out)
+        for n in region.get("c") or []: lines(both_have(n), ids, strip, 1 + page, out)
 
 
 def words(v):

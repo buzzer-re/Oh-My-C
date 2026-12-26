@@ -4,6 +4,7 @@
  * The Models hub (/model, alt+m) lives in modelhub.c. */
 #include "ui/overlays.h"
 #include "ui/modelbrowser.h"
+#include "ui/overlays/select_sheet.h"
 #include "ui/ui.h"
 
 #include "config/settings.h"
@@ -111,6 +112,12 @@ static const struct {
     {"persistent", "persistent", "Sustained reasoning for long-running tasks"},
 };
 
+const char *ui_thinking_label(const char *level) {
+    for (size_t k = 0; k < ARRAY_LEN(THINKING_META); k++)
+        if (str_eq(THINKING_META[k].value, level)) return THINKING_META[k].label;
+    return level;
+}
+
 static void thinking_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud) {
     ui_t *u = ud;
     char *level = xstrdup(it->value);
@@ -121,6 +128,38 @@ static void thinking_pick(tui_select_list_t *l, const tui_select_item_t *it, voi
 }
 
 static void selector_cancel(tui_select_list_t *l, void *ud) { ui_close_selector((ui_t *)ud); }
+
+static bool thinking_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    (void)n;
+    return sheet_list_event(((tui_component_t *)ud)->user, ev);
+}
+
+/* pickers/thinking-selector.tsx: each level with a meter of its depth */
+static tui_node_t *thinking_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    const tui_select_list_t *l = c->user;
+    const app_t *a = ((ui_t *)l->ud)->app;
+    const tui_select_item_t *sel = tui_select_list_selected(l);
+    json_t *items = json_arr(), *current = json_arr(), *columns = json_arr();
+    for (size_t i = 0; i < l->items.n; i++) {
+        const tui_select_item_t *it = &l->items.v[i];
+        json_t *item = sheet_item(items, it->value, it->label, it->description), *facts;
+        ai_effort_t e;
+        if (str_eq(it->value, "auto") || effort_parse(it->value, &e) != 0 || e == EFFORT_PERSISTENT) continue;
+        facts = json_obj();
+        json_set_num(facts, "depth", (double)(e - EFFORT_OFF) / (EFFORT_MAX - EFFORT_OFF));
+        json_set(item, "facts", facts);
+    }
+    json_push_str(current, a->auto_thinking ? "auto" : effort_name(a->thinking));
+    sheet_column(columns, "depth", NULL, "bar", 0);
+    tui_node_t *picker, *col = sheet_select(c, thinking_event, "Thinking level", "levels", NULL, &picker);
+    tui_node_set_str(picker, "icon", "brain");
+    tui_node_set(picker, "items", items);
+    if (sel) tui_node_set_str(picker, "selected", sel->value);
+    tui_node_set(picker, "current", current);
+    tui_node_set(picker, "columns", columns);
+    return col;
+}
 
 void ui_overlay_thinking(ui_t *u) {
     app_t *a = u->app;
@@ -149,6 +188,8 @@ void ui_overlay_thinking(ui_t *u) {
     l->on_cancel = selector_cancel;
     l->ud = u;
     tui_container_add(&p->c, &l->base);
+    p->c.base.user = l;
+    p->c.base.describe = thinking_describe;
     ui_show_selector(u, &p->c.base, &l->base);
 }
 

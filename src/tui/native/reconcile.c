@@ -544,6 +544,14 @@ static bool hoisted_kind(const tui_node_t *n) {
     return strcmp(kind, "picker") == 0 && !str_eq(json_get_str(tui_node_props(n), "size"), "screen");
 }
 
+bool tui_native_floats(const tui_node_t *n) {
+    if (hoisted_kind(n)) return true;
+    size_t count = tui_node_count(n);
+    for (size_t i = 0; i < count; i++)
+        if (!tui_native_floats(tui_node_at(n, i))) return false;
+    return count > 0;
+}
+
 static const char *wire_kind(const tui_node_t *n) { return tui_node_canvas_of(n) ? "rows" : tui_node_kind(n); }
 
 static char *escape_segment(const char *s) {

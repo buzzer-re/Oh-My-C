@@ -14,6 +14,7 @@
 #include "config/settings.h"
 #include "tui/ansi.h"
 #include "ui/messages/messages.h"
+#include "ui/overlays/hook_selector.h"
 #include "tui/notify.h"
 #include "tui/termcaps.h"
 #include "tools/outsink.h"
@@ -447,6 +448,28 @@ static void on_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud)
 
 static void on_cancel(tui_select_list_t *l, void *ud) { ui_close_selector((ui_t *)ud); }
 
+/* DebugSelector: in a Tern terminal the tools are a hook card's options, not a sheet */
+static bool debug_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    tui_select_list_t *l = ((tui_component_t *)ud)->user;
+    int option = -1;
+    (void)n;
+    hook_did_t did = hook_card_event(ev, &option);
+    if (did == HOOK_IGNORED) return false;
+    if (did == HOOK_PICK && option < (int)l->items.n) tui_select_list_set_selected(l, (size_t)option);
+    if (did == HOOK_CANCEL) l->on_cancel(l, l->ud);
+    else l->on_select(l, tui_select_list_selected(l), l->ud);
+    return true;
+}
+
+static tui_node_t *debug_describe(tui_component_t *c) {
+    const tui_select_list_t *l = c->user;
+    const char *labels[32], *descs[32], *icons[32];
+    if (!tui_native_rendering()) return NULL;
+    for (size_t i = 0; i < MIN(DEBUG_TOOLS_N, 32); i++) labels[i] = DEBUG_TOOLS[i].label, descs[i] = DEBUG_TOOLS[i].detail, icons[i] = DEBUG_TOOLS[i].icon;
+    return hook_card(l->ud, &(hook_card_t){.title = "Debug Tools", .labels = labels, .descs = descs, .icons = icons, .n = DEBUG_TOOLS_N,
+                                           .nshown = DEBUG_TOOLS_N, .sel = (int)l->selected, .lines = 12}, c, debug_event);
+}
+
 void dc_debug_open(ui_t *u) {
     /* SelectSheet (maxRows 7, no search): the rows, then the action hint (confirm, close) */
     ui_panel_t *p = ui_panel_new("Debug Tools");
@@ -467,6 +490,8 @@ void dc_debug_open(ui_t *u) {
     char *hint = xasprintf("%s select \xc2\xb7 %s close", en, esc), *muted = tui_fgs(NULL, TUI_TC_MUTED, hint);
     tui_container_add(&p->c, &tui_text_new(muted, 0, 0)->base);
     free(en), free(esc), free(hint), free(muted);
+    p->c.base.user = l;
+    p->c.base.describe = debug_describe;
     ui_show_selector(u, &p->c.base, &l->base);
 }
 
