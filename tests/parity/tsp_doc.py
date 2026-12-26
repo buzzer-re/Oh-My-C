@@ -14,6 +14,8 @@ import json, re, sys
 
 DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
+    (re.compile(r"/sessions/[^/\s]+/[^/\s]+?(\.jsonl|/local|$)"), r"/sessions/<session>\1"),
+    (re.compile(r"\b127\.0\.0\.1:\d+"), "localhost:<port>"),
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
     (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP equivalent\))?"), "<version>"),
@@ -21,7 +23,6 @@ STRINGS = [
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b(?: \d+s\b)?"), "<duration>"),
     (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
     (re.compile(r"\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?\b"), "<day>"),
-    (re.compile(r"\b127\.0\.0\.1:\d+"), "127.0.0.1:<port>"),
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
@@ -109,6 +110,7 @@ def lines(n, ids, strip, depth, out):
             seg["p"].pop("actions", None)
             for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
     if n["k"] == "chart": p = calendar(p)
+    if role == "omp.info.names": p["items"] = [x for x in p["items"] if not str(x["k"]).startswith("Computer ")]  # omc has no computer use
     if role == "omp.hotkeys.table": p["rows"] = shortcuts(p["rows"])
     if str(p.get("text")).startswith("| Tool | Description |"): p["text"] = "<each program's tools>"
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
