@@ -14,6 +14,8 @@
 
 /* A described screen's root: `on_event` gets what its nodes do (ud: `c`), `c` every key and paste before any widget does. */
 void ov_handle(tui_node_t *root, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
+/* the same, but a key `c` returns false for goes on to the widget of the focused node, which sends the events Tern would */
+void ov_handle_first(tui_node_t *root, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
 
 /* sheetView: an `overlay`, centred, medium and modal until the caller sets otherwise. `role` may be NULL. */
 tui_node_t *ov_sheet(const char *role, const char *title);

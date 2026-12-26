@@ -12,6 +12,12 @@ static bool on_key(tui_node_t *n, const tui_key_t *k, void *ud) {
     return true;
 }
 
+static bool on_key_first(tui_node_t *n, const tui_key_t *k, void *ud) {
+    UNUSED(n);
+    tui_component_t *c = ud;
+    return c->tui && tui_component_key(c->tui, k);
+}
+
 static bool on_paste(tui_node_t *n, const char *text, size_t len, void *ud) {
     char *s = xstrndup(text, len);
     tui_key_t k = {.kind = TUI_KEY_PASTE, .text = s, .text_len = len};
@@ -22,6 +28,10 @@ static bool on_paste(tui_node_t *n, const char *text, size_t len, void *ud) {
 
 void ov_handle(tui_node_t *root, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud)) {
     tui_node_set_handlers(root, &(tui_handlers_t){.on_event = on_event, .on_key = on_key, .on_paste = on_paste, .ud = c});
+}
+
+void ov_handle_first(tui_node_t *root, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud)) {
+    tui_node_set_handlers(root, &(tui_handlers_t){.on_event = on_event, .on_key = on_key_first, .on_paste = on_paste, .ud = c});
 }
 
 tui_node_t *ov_sheet(const char *role, const char *title) {
