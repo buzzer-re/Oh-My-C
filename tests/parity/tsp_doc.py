@@ -138,10 +138,16 @@ def facts(n, ids, strip, out):
     for c in n.get("c") or []: facts(c, ids, strip, out)
 
 
+# buttons of the model hub: omc has no provider icons to choose, and asks only local servers for their models
+OMP_ACTIONS = ("icon", "refresh")
+
+
 def both_have(n):
-    """`n` without the debug tools only omp has"""
-    label = (n.get("p") or {}).get("label")
+    """`n` without the debug tools and picker buttons only omp has"""
+    p = n.get("p") or {}
+    label = p.get("label")
     if n["k"] == "item" and isinstance(label, list) and "".join(t["t"] for t in label) in DEBUG_TOOLS: return None
+    if n["k"] == "picker" and p.get("actions"): n = dict(n, p=dict(p, actions=[a for a in p["actions"] if a["id"] not in OMP_ACTIONS]))
     return dict(n, c=[c for c in map(both_have, n.get("c") or []) if c])
 
 
@@ -170,7 +176,7 @@ def layer_region(s, strip, out):
     for region in s["doc"].get("c") or []:
         if region["id"] != "layer" and not page: continue
         if page: out.append("  " + region["id"])
-        for n in region.get("c") or []: lines(n, ids, strip, 1 + page, out)
+        for n in region.get("c") or []: lines(both_have(n), ids, strip, 1 + page, out)
 
 
 def words(v):
