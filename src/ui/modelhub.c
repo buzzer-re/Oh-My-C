@@ -299,6 +299,12 @@ static bool hop_skipped(const hub_t *h, const entry_t *e) {
 
 static const char *const LOCAL_PROVIDERS[] = {"ollama", "llama.cpp", "lm-studio"};
 
+static size_t count_provider(hmap_t *counts, const char *provider) {
+    size_t n = (uintptr_t)hmap_get(counts, provider) + 1;
+    hmap_put(counts, provider, (void *)(uintptr_t)n);
+    return n;
+}
+
 static void build_sidebar(hub_t *h) {
     char *keep = h->entries.n ? xstrdup(h->entries.v[h->active].label) : NULL;
     int keep_kind = h->entries.n ? h->entries.v[h->active].kind : E_ALL;
@@ -315,14 +321,15 @@ static void build_sidebar(hub_t *h) {
     strvec_free(&vis);
     push_entry(h, E_ALL, "All models", NULL, xasprintf("%zu", h->available.n), false);
     strvec_t unlocked = {0}, locked = {0};
+    hmap_t usable, listed; /* a provider -> its available models, those of the catalog */
+    hmap_init(&usable);
+    hmap_init(&listed);
     for (size_t i = 0; i < h->available.n; i++)
-        if (!strvec_contains(&unlocked, h->available.v[i]->provider)) strvec_push(&unlocked, h->available.v[i]->provider);
+        if (count_provider(&usable, h->available.v[i]->provider) == 1) strvec_push(&unlocked, h->available.v[i]->provider);
     for (size_t i = 0; i < catalog_count(); i++) {
         const ai_model_t *m = catalog_at(i);
-        if (json_get_bool(m->raw, "gone", false) || strvec_contains(&unlocked, m->provider) ||
-            strvec_contains(&locked, m->provider) || mr_provider_disabled(m->provider))
-            continue;
-        strvec_push(&locked, m->provider);
+        if (hmap_get(&usable, m->provider) || json_get_bool(m->raw, "gone", false)) continue;
+        if (count_provider(&listed, m->provider) == 1 && !mr_provider_disabled(m->provider)) strvec_push(&locked, m->provider);
     }
     /* discoverable local endpoints: hidden until discovery reaches a server */
     for (size_t i = 0; i < ARRAY_LEN(LOCAL_PROVIDERS); i++) {
@@ -348,10 +355,8 @@ static void build_sidebar(hub_t *h) {
     if (unlocked.n) {
         push_entry(h, E_SEP, "", NULL, NULL, false);
         for (size_t i = 0; i < unlocked.n; i++) {
-            int n = 0;
-            for (size_t k = 0; k < h->available.n; k++)
-                if (!strcmp(h->available.v[k]->provider, unlocked.v[i])) n++;
-            push_entry(h, E_PROVIDER, catalog_provider_display_name(unlocked.v[i]), unlocked.v[i], xasprintf("%d", n), false);
+            size_t n = (uintptr_t)hmap_get(&usable, unlocked.v[i]);
+            push_entry(h, E_PROVIDER, catalog_provider_display_name(unlocked.v[i]), unlocked.v[i], xasprintf("%zu", n), false);
         }
     }
     if (locked.n) {
@@ -362,11 +367,11 @@ static void build_sidebar(hub_t *h) {
             json_t *o;
             json_arr_foreach(oauth, k, o) if (str_eq(json_get_str(o, "id"), locked.v[i])) e->oauth =
                 !tui_native_rendering() || (json_get_obj(o, "login") && !catalog_provider_pause_reason(locked.v[i]));
-            for (size_t c = 0; c < catalog_count(); c++)
-                if (!strcmp(catalog_at(c)->provider, locked.v[i]) && !json_get_bool(catalog_at(c)->raw, "gone", false))
-                    e->catalog_count++;
+            e->catalog_count = (int)(uintptr_t)hmap_get(&listed, locked.v[i]);
         }
     }
+    hmap_free(&usable, NULL);
+    hmap_free(&listed, NULL);
     strvec_free(&unlocked);
     strvec_free(&locked);
     h->active = 1;
