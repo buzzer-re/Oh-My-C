@@ -471,20 +471,24 @@ static void move_sel(ui_model_browser_t *b, int delta, bool wrap) {
     ensure_visible(b);
 }
 
+void ui_model_browser_clear_query(ui_model_browser_t *b) {
+    if (tui_native_rendering()) {
+        ui_model_browser_edit_query(b, "", 0);
+        return;
+    }
+    free(b->query);
+    b->query = NULL;
+    const ui_model_item_t *cur = ui_model_browser_selected(b);
+    char *keep = cur ? xstrdup(cur->selector) : NULL;
+    refilter(b, keep);
+    free(keep);
+    ensure_visible(b);
+}
+
 int ui_model_browser_key(ui_model_browser_t *b, const tui_key_t *k) {
     if (tui_kb(k, "tui.select.cancel")) {
         if (b->query && *b->query) {
-            if (tui_native_rendering()) {
-                ui_model_browser_edit_query(b, "", 0);
-                return UI_MB_HANDLED;
-            }
-            free(b->query);
-            b->query = NULL;
-            const ui_model_item_t *cur = ui_model_browser_selected(b);
-            char *keep = cur ? xstrdup(cur->selector) : NULL;
-            refilter(b, keep);
-            free(keep);
-            ensure_visible(b);
+            ui_model_browser_clear_query(b);
             return UI_MB_HANDLED;
         }
         return UI_MB_CANCEL;

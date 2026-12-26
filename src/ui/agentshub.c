@@ -8,6 +8,7 @@
  * definition with the agent-creation architect prompt on the session model and saves it to the project or user
  * agents directory. Settings: task.disabledAgents, task.agentModelOverrides, task.agentPrewalk, task.agentAdvisor
  * (global config.yml). */
+#include "tui/native/backend.h"
 #include "ui/modelbrowser.h"
 #include "ui/overlays.h"
 #include "ui/tools/tc.h"
@@ -1242,7 +1243,7 @@ static const char *const MOUSE_OFF = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
 static void close_hub(hub_t *h) {
     ui_t *u = h->u;
     tui_overlay_hide(u->tui, &h->base);
-    tui_term_puts(tui_term(u->tui), MOUSE_OFF);
+    if (!tui_native_rendering()) tui_term_puts(tui_term(u->tui), MOUSE_OFF);
     tui_alt_screen(u->tui, false);
     /* a prompt that asked for the keys while the page was open has them now */
     if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
@@ -1566,7 +1567,7 @@ void ui_agents_hub_open(ui_t *u) {
     h->content_rows = 10;
     reload(h);
     tui_alt_screen(u->tui, true);
-    tui_term_puts(tui_term(u->tui), MOUSE_ON);
+    if (!tui_native_rendering()) tui_term_puts(tui_term(u->tui), MOUSE_ON);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &h->base, &o);
     tui_overlay_block_under(u->tui, &h->base); /* blockUnderlyingFocus (omp 61384081d3) */

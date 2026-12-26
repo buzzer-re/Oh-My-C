@@ -12,11 +12,12 @@
  * [/] reorder, n new role, t thinking, k compaction limit, s save preset, p/P and Ctrl+←/→ presets.
  * Role assignments persist to modelRoles.<role> in config.yml, or to the project config when
  * modelRoleStorage is "project" (a project/global scope strip asks first). F5 re-probes local servers;
- * SGR mouse: sidebar clicks/wheel, row hover, click-to-select / click-again-to-activate, footer chips. */
+ * SGR mouse: sidebar clicks/wheel, row hover, click-to-select / click-again-to-activate, footer chips.
+ * In a Tern terminal the same state is a large picker (overlays/model_hub.c). */
 #include "ai/kiro.h"
-#include "ui/modelbrowser.h"
+#include "tui/native/backend.h"
+#include "ui/modelhub.h"
 #include "ui/overlays.h"
-#include "ui/ui.h"
 
 #include "coding/modelpreset.h"
 #include "config/auth.h"
@@ -57,14 +58,6 @@ static const brole_t BUILTIN[] = {
     {"judge", "JUDGE", "Judge", TUI_TC_MUTED, true},
 };
 
-typedef struct {
-    const char *tag; /* NULL for custom roles */
-    char *name;      /* owned */
-    tui_tc_t color;
-    bool hidden, kind_section;
-    const char *label; /* tag ?? name ?? role */
-} rinfo_t;
-
 static const brole_t *builtin_role(const char *role) {
     for (size_t i = 0; role && i < ARRAY_LEN(BUILTIN); i++)
         if (!strcmp(BUILTIN[i].id, role)) return &BUILTIN[i];
@@ -72,7 +65,7 @@ static const brole_t *builtin_role(const char *role) {
 }
 
 /* getRoleInfo: modelTags.<role> {name, color, hidden} over the built-in metadata */
-static rinfo_t role_info(const char *role) {
+rinfo_t mhub_role_info(const char *role) {
     rinfo_t r = {0};
     const brole_t *b = builtin_role(role);
     json_t *tags = settings_get("modelTags");
@@ -94,19 +87,19 @@ static rinfo_t role_info(const char *role) {
     return r;
 }
 
-static void rinfo_free(rinfo_t *r) { free(r->name); }
+void mhub_role_info_free(rinfo_t *r) { free(r->name); }
 
 char *ui_model_role_tag(const char *role, bool *hidden) {
-    rinfo_t ri = role_info(role);
+    rinfo_t ri = mhub_role_info(role);
     char *t = xstrdup(ri.tag ? ri.tag : role);
     if (hidden) *hidden = ri.hidden;
-    rinfo_free(&ri);
+    mhub_role_info_free(&ri);
     return t;
 }
 
-char *ui_model_role_name(const char *role) { return role_info(role).name; }
+char *ui_model_role_name(const char *role) { return mhub_role_info(role).name; }
 
-static const char *const KINDS[] = {"all", "chat", "tiny", "image", "tts", "stt", "search", "judge", "embedding", "rerank", "video"};
+const char *const MHUB_KINDS[11] = {"all", "chat", "tiny", "image", "tts", "stt", "search", "judge", "embedding", "rerank", "video"};
 
 static const char *model_kind(const ai_model_t *m) { return catalog_model_kind(m); }
 
@@ -128,7 +121,7 @@ static char *layer_role(json_t *layer, const char *role) {
     return sb_detach(&b);
 }
 
-static bool project_storage(void) { return str_eq(settings_str("modelRoleStorage", "global"), "project"); }
+bool mhub_project_storage(void) { return str_eq(settings_str("modelRoleStorage", "global"), "project"); }
 
 /* getModelRoleSource */
 static const char *role_source(const char *role) {
@@ -139,112 +132,12 @@ static const char *role_source(const char *role) {
     return r;
 }
 
-/* ---------- state ---------- */
-
-enum { E_ROLES, E_ALL, E_SEP, E_PROVIDER };
-
-typedef struct {
-    int kind;
-    char *provider;
-    char *label;
-    char *annotation;
-    bool locked;
-    bool oauth;
-    int catalog_count;
-} entry_t;
-
-enum { R_ROLE, R_CHAINKEY, R_FALLBACK, R_SEP, R_NEWROLE, R_NEWFALLBACK };
-typedef struct {
-    int kind;
-    char *role; /* role or chain key */
-    int chain_index;
-    char *selector;
-} rrow_t;
-
-enum { A_NONE, A_ROLE, A_FALLBACK, A_FALLBACKKEY };
-enum { SC_NONE, SC_GLOBAL, SC_PROJECT };
-enum { CH_ASSIGN, CH_UNASSIGN, CH_FALLBACK, CH_FALLBACK_MODEL, CH_FALLBACK_PROVIDER, CH_SCOPE, CH_THINKING };
-enum { S_NONE, S_ROLE, S_SCOPE, S_THINKING, S_NAME };
-enum { N_ROLE, N_PRESET, N_COMPACTION };
-
-typedef struct {
-    char *label, *styled;
-    int action;
-    char *role;
-    int scope;
-    const char *level;
-} chip_t;
-
-typedef struct {
-    int start, end, index;
-} chip_range_t;
-
-typedef struct {
-    char *role;
-    const ai_model_t *model;
-    const char *level;
-    bool auto_selected;
-} assign_t;
-
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    VEC(entry_t) entries;
-    size_t active;
-    int sidebar_scroll;
-    bool follow;
-    bool focus_list;
-    int sidebar_hover;
-    ui_model_browser_t *b;
-    VEC(const ai_model_t *) available; /* sorted like sortModelItems */
-    strvec_t mru;
-    int kind_tab;
-    int role_tab; /* 0 all, 1 chat, 2 kinds */
-    VEC(rrow_t) rrows;
-    int role_index, role_scroll, role_hover, roles_visible, roles_row_start;
-    VEC(assign_t) roles; /* every known role with a model */
-    strvec_t known;      /* knownRoleIds */
-    /* assign mode */
-    int assigning;
-    char *assign_role;
-    int assign_index; /* fallback slot, -1 = append */
-    /* strip */
-    int strip;
-    VEC(chip_t) chips;
-    size_t chip_index;
-    VEC(chip_range_t) chip_ranges;
-    const ai_model_t *strip_model;
-    char *strip_role;
-    int strip_scope;
-    int strip_fallback_index; /* thinking strip on a fallback entry, else -1 */
-    bool strip_return;
-    const char *strip_initial;
-    /* name strip */
-    int name_purpose;
-    sb_t name_input;
-    char *name_error, *name_confirm, *name_preview_value, *name_preview_text;
-    /* presets */
-    char *preset_cursor;
-    int64_t preset_cursor_rev;
-    int64_t revision;
-    /* layout (mouse hit-testing) */
-    int sidebar_w, body_w, content_rows, locked_login_line;
-    char *config_error;
-    /* #committed: the role the last hub assign wrote and the row it was made on. That row's chip now reads as assigned,
-     * so Enter there would toggle the role off; a repeat Enter must not. Cleared when the cursor moves to another row,
-     * the view changes, the strip selection moves or a chip is clicked (omp bb6d78c023, 29c9405e86) */
-    const ai_model_t *committed_model;
-    char *committed_role;
-    int committed_scope;
-    unsigned serial; /* this hub's number: g_open_hub says whether it is still open (hub_key) */
-} hub_t;
-
 /* the serial of the open hub, 0 when none: a key that closed the hub destroyed (freed) it, so hub_key checks this
  * before touching the hub again (a serial, not the pointer: a reopened hub may land on the same address) */
 static unsigned g_open_hub, g_hub_serial;
 static hub_t *g_hub; /* the open hub (NULL when none) */
 
-static void committed_clear(hub_t *h) {
+void mhub_committed_clear(hub_t *h) {
     free(h->committed_role);
     h->committed_role = NULL;
     h->committed_model = NULL;
@@ -252,7 +145,7 @@ static void committed_clear(hub_t *h) {
 
 /* ---------- role assignments (model-browser.ts resolveRoleAssignments) ---------- */
 
-static const ai_model_t *assigned(const hub_t *h, const char *role, assign_t **out) {
+const ai_model_t *mhub_assigned(const hub_t *h, const char *role, assign_t **out) {
     for (size_t i = 0; i < h->roles.n; i++)
         if (!strcmp(h->roles.v[i].role, role)) {
             if (out) *out = &h->roles.v[i];
@@ -315,17 +208,17 @@ static void reload_roles(hub_t *h) {
     mr_pool_free(&all);
 }
 
-static strvec_t visible_roles(const hub_t *h) {
+strvec_t mhub_visible_roles(const hub_t *h) {
     strvec_t v = {0};
     for (size_t i = 0; i < h->known.n; i++) {
-        rinfo_t ri = role_info(h->known.v[i]);
+        rinfo_t ri = mhub_role_info(h->known.v[i]);
         if (!ri.hidden) strvec_push(&v, h->known.v[i]);
-        rinfo_free(&ri);
+        mhub_role_info_free(&ri);
     }
     return v;
 }
 
-static strvec_t cycle_order(void) {
+strvec_t mhub_cycle_order(void) {
     strvec_t v = {0};
     json_t *c = settings_get("cycleOrder");
     if (json_is_arr(c)) {
@@ -339,15 +232,15 @@ static strvec_t cycle_order(void) {
     return v;
 }
 
-static json_t *fallback_chains(void) {
+json_t *mhub_chains(void) {
     json_t *c = settings_get("retry.fallbackChains");
     return json_is_obj(c) ? c : NULL;
 }
 
 /* one chain with non-string entries dropped */
-static strvec_t chain_of(const char *key) {
+strvec_t mhub_chain(const char *key) {
     strvec_t v = {0};
-    json_t *arr = json_get(fallback_chains(), key), *x;
+    json_t *arr = json_get(mhub_chains(), key), *x;
     if (json_is_arr(arr)) json_arr_foreach(arr, i, x) if (json_is_str(x)) strvec_push(&v, json_sv(x));
     return v;
 }
@@ -378,10 +271,11 @@ static void push_entry(hub_t *h, int kind, const char *label, const char *provid
     vec_push(&h->entries, e);
 }
 
-static const char *hub_query(const hub_t *h) { return h->b && h->b->query && *h->b->query ? h->b->query : NULL; }
+const char *mhub_query(const hub_t *h) { return h->b && h->b->query && *h->b->query ? h->b->query : NULL; }
 
-static int match_count(const hub_t *h, const char *provider) {
-    tui_fuzzy_query_t *q = tui_fuzzy_query_new(hub_query(h));
+int mhub_match_count(const hub_t *h, const char *provider) {
+    if (tui_native_rendering()) return mhub_view_matches(h, provider);
+    tui_fuzzy_query_t *q = tui_fuzzy_query_new(mhub_query(h));
     int n = 0;
     for (size_t i = 0; i < h->available.n; i++) {
         const ai_model_t *m = h->available.v[i];
@@ -397,9 +291,9 @@ static int match_count(const hub_t *h, const char *provider) {
 
 static bool hop_skipped(const hub_t *h, const entry_t *e) {
     if (e->kind == E_SEP) return true;
-    if (!hub_query(h)) return false;
+    if (!mhub_query(h)) return false;
     if (e->kind == E_ROLES) return true;
-    if (e->kind == E_PROVIDER) return e->locked || match_count(h, e->provider) == 0;
+    if (e->kind == E_PROVIDER) return e->locked || mhub_match_count(h, e->provider) == 0;
     return false;
 }
 
@@ -411,11 +305,11 @@ static void build_sidebar(hub_t *h) {
     int keep_offset = (int)h->active - h->sidebar_scroll;
     bool had = h->entries.n > 0;
     entries_free(h);
-    strvec_t vis = visible_roles(h);
+    strvec_t vis = mhub_visible_roles(h);
     int assigned_n = 0;
     for (size_t r = 0; r < vis.n; r++) {
         assign_t *a;
-        if (assigned(h, vis.v[r], &a) && !a->auto_selected) assigned_n++;
+        if (mhub_assigned(h, vis.v[r], &a) && !a->auto_selected) assigned_n++;
     }
     push_entry(h, E_ROLES, "Roles", NULL, xasprintf("%d/%zu", assigned_n, vis.n), false);
     strvec_free(&vis);
@@ -441,9 +335,9 @@ static void build_sidebar(hub_t *h) {
         if (show) strvec_push(&unlocked, p);
     }
     xqsort(unlocked.v, unlocked.n, sizeof *unlocked.v, cmp_locale);
-    if (hub_query(h)) {
+    if (mhub_query(h)) {
         strvec_t matched = {0}, rest = {0};
-        for (size_t i = 0; i < unlocked.n; i++) strvec_push(match_count(h, unlocked.v[i]) > 0 ? &matched : &rest, unlocked.v[i]);
+        for (size_t i = 0; i < unlocked.n; i++) strvec_push(mhub_match_count(h, unlocked.v[i]) > 0 ? &matched : &rest, unlocked.v[i]);
         for (size_t i = 0; i < rest.n; i++) strvec_push(&matched, rest.v[i]);
         strvec_free(&unlocked);
         unlocked = matched;
@@ -466,7 +360,8 @@ static void build_sidebar(hub_t *h) {
             push_entry(h, E_PROVIDER, catalog_provider_display_name(locked.v[i]), locked.v[i], NULL, true);
             entry_t *e = &h->entries.v[h->entries.n - 1];
             json_t *o;
-            json_arr_foreach(oauth, k, o) if (str_eq(json_get_str(o, "id"), locked.v[i])) e->oauth = true;
+            json_arr_foreach(oauth, k, o) if (str_eq(json_get_str(o, "id"), locked.v[i])) e->oauth =
+                !tui_native_rendering() || (json_get_obj(o, "login") && !catalog_provider_pause_reason(locked.v[i]));
             for (size_t c = 0; c < catalog_count(); c++)
                 if (!strcmp(catalog_at(c)->provider, locked.v[i]) && !json_get_bool(catalog_at(c)->raw, "gone", false))
                     e->catalog_count++;
@@ -512,11 +407,11 @@ static void render_sidebar(hub_t *h, int width, int rows, strvec_t *out) {
             continue;
         }
         bool active = (size_t)i == h->active;
-        bool searching = hub_query(h) != NULL;
+        bool searching = mhub_query(h) != NULL;
         int mc = -1;
         if (searching) {
-            if (e->kind == E_PROVIDER && !e->locked) mc = match_count(h, e->provider);
-            else if (e->kind == E_ALL) mc = match_count(h, NULL);
+            if (e->kind == E_PROVIDER && !e->locked) mc = mhub_match_count(h, e->provider);
+            else if (e->kind == E_ALL) mc = mhub_match_count(h, NULL);
         }
         bool muted = e->locked || mc == 0 || (searching && e->kind == E_ROLES);
         const char *iconsym = e->kind == E_ROLES ? tui_sym("icon.extensionSkill")
@@ -561,17 +456,17 @@ static void render_sidebar(hub_t *h, int width, int rows, strvec_t *out) {
 
 /* ---------- body ---------- */
 
-static bool is_browser_view(const hub_t *h) {
+bool mhub_lists_models(const hub_t *h) {
     const entry_t *e = &h->entries.v[h->active];
     return h->assigning != A_NONE || e->kind == E_ALL || (e->kind == E_PROVIDER && !e->locked);
 }
 
 /* #emptyStateMessage (owned or NULL) */
-static char *empty_state(const hub_t *h) {
+char *mhub_empty_state(const hub_t *h) {
     if (h->config_error) return xasprintf("  %s", h->config_error);
     const entry_t *e = &h->entries.v[h->active];
     if (e->kind != E_PROVIDER || e->locked || h->assigning != A_NONE) return NULL;
-    if (hub_query(h))
+    if (mhub_query(h))
         return xasprintf("  No matching models in %s. Switch to All models to search every provider.", e->label);
     json_t *st = catalog_local_discovery_state(e->provider);
     const char *s = json_get_str(st, "status");
@@ -608,7 +503,7 @@ static char *empty_state(const hub_t *h) {
 static void browser_roles(hub_t *h, ui_model_browser_t *b) {
     ui_role_assign_t *ra = xcalloc(h->roles.n + 1, sizeof *ra);
     for (size_t i = 0; i < h->roles.n; i++) {
-        rinfo_t ri = role_info(h->roles.v[i].role);
+        rinfo_t ri = mhub_role_info(h->roles.v[i].role);
         ra[i].role = h->roles.v[i].role;
         ra[i].model = h->roles.v[i].model;
         ra[i].level = h->roles.v[i].level;
@@ -616,7 +511,7 @@ static void browser_roles(hub_t *h, ui_model_browser_t *b) {
         ra[i].label = str_lower(ri.label);
         ra[i].color = (int)ri.color;
         ra[i].hidden = ri.hidden;
-        rinfo_free(&ri);
+        mhub_role_info_free(&ri);
     }
     ui_model_browser_set_roles(b, ra, h->roles.n, &h->mru);
     for (size_t i = 0; i < h->roles.n; i++) free(ra[i].label);
@@ -634,7 +529,7 @@ static bool chat_section_accepts(const ai_model_t *m) {
 /* #setCandidateItems: assigning a role or a role-keyed fallback re-applies the role's accepts predicate; model-keyed
  * chains (`provider/model-id`, `provider/<any>`) have no single role predicate: a model any chat-section role accepts
  * is eligible, kind-section models (image, judge, …) are not (omp 1888b4b595, 004fe1436d) */
-static bool assign_accepts(const hub_t *h, const ai_model_t *m) {
+bool mhub_accepts(const hub_t *h, const ai_model_t *m) {
     bool role = h->assigning == A_ROLE || (h->assigning == A_FALLBACK && h->assign_role && !strchr(h->assign_role, '/'));
     if (role) return mr_role_accepts(h->assign_role, m);
     return h->assigning == A_FALLBACK || h->assigning == A_FALLBACKKEY ? chat_section_accepts(m) : true;
@@ -646,6 +541,7 @@ static void rebuild_browser(hub_t *h) {
     char *keep = cur ? xstrdup(cur->selector) : NULL;
     bool focused = h->b ? h->b->focused : false;
     int hovered = h->b ? h->b->hovered : -1;
+    size_t caret = h->b ? h->b->caret : 0;
     ui_model_browser_free(h->b);
     h->b = ui_model_browser_new();
     h->b->focused = focused;
@@ -658,17 +554,19 @@ static void rebuild_browser(hub_t *h) {
     for (size_t i = 0; i < h->available.n && !locked; i++) {
         const ai_model_t *m = h->available.v[i];
         if (prov && strcmp(m->provider, prov)) continue;
-        if (!assign_accepts(h, m)) continue;
-        if (h->kind_tab > 0 && strcmp(model_kind(m), KINDS[h->kind_tab])) continue;
+        if (!mhub_accepts(h, m)) continue;
+        if (h->kind_tab > 0 && strcmp(model_kind(m), MHUB_KINDS[h->kind_tab])) continue;
         ui_model_browser_add(h->b, m);
     }
     h->b->query = query;
-    h->b->empty_text = empty_state(h);
+    h->b->caret = caret;
+    h->b->empty_text = mhub_empty_state(h);
     ui_model_browser_done_adding(h->b);
     if (keep) ui_model_browser_set_current(h->b, keep);
     free(h->b->current); /* the hub marks no current model */
     h->b->current = NULL;
     free(keep);
+    mhub_view_drop_listed(h);
 }
 
 static void rrows_free(hub_t *h) {
@@ -687,7 +585,7 @@ static void push_rrow(hub_t *h, int kind, const char *role, int idx, const char 
 static void append_roles(hub_t *h, const strvec_t *roles) {
     for (size_t i = 0; i < roles->n; i++) {
         push_rrow(h, R_ROLE, roles->v[i], 0, NULL);
-        strvec_t ch = chain_of(roles->v[i]);
+        strvec_t ch = mhub_chain(roles->v[i]);
         for (size_t k = 0; k < ch.n; k++) push_rrow(h, R_FALLBACK, roles->v[i], (int)k, ch.v[k]);
         strvec_free(&ch);
     }
@@ -696,11 +594,11 @@ static void append_roles(hub_t *h, const strvec_t *roles) {
 /* #buildRolesRows */
 static void build_role_rows(hub_t *h) {
     rrows_free(h);
-    strvec_t vis = visible_roles(h), chat = {0}, kind = {0};
+    strvec_t vis = mhub_visible_roles(h), chat = {0}, kind = {0};
     for (size_t i = 0; i < vis.n; i++) {
-        rinfo_t ri = role_info(vis.v[i]);
+        rinfo_t ri = mhub_role_info(vis.v[i]);
         strvec_push(ri.kind_section ? &kind : &chat, vis.v[i]);
-        rinfo_free(&ri);
+        mhub_role_info_free(&ri);
     }
     if (h->role_tab == 0) {
         append_roles(h, &chat);
@@ -710,14 +608,14 @@ static void build_role_rows(hub_t *h) {
     push_rrow(h, R_NEWROLE, NULL, 0, NULL);
     push_rrow(h, R_SEP, NULL, 0, NULL);
     strvec_t keys = {0};
-    json_t *chains = fallback_chains(), *v;
+    json_t *chains = mhub_chains(), *v;
     const char *k;
     json_obj_foreach(chains, i, k, v) if (strchr(k, '/') && json_is_arr(v)) strvec_push(&keys, k);
     /* Object.keys(...).sort(): code-unit order */
     xqsort(keys.v, keys.n, sizeof *keys.v, cmp_code_unit);
     for (size_t i = 0; i < keys.n; i++) {
         push_rrow(h, R_CHAINKEY, keys.v[i], 0, NULL);
-        strvec_t ch = chain_of(keys.v[i]);
+        strvec_t ch = mhub_chain(keys.v[i]);
         for (size_t c = 0; c < ch.n; c++) push_rrow(h, R_FALLBACK, keys.v[i], (int)c, ch.v[c]);
         strvec_free(&ch);
     }
@@ -800,7 +698,7 @@ static void status_row(hub_t *h, int width, strvec_t *out) {
         if (h->assigning == A_FALLBACKKEY) {
             t = xasprintf(" New fallback chain \xe2\x80\x94 %s picks the model it protects, %s cancels", enter, cancel);
         } else {
-            rinfo_t ri = role_info(h->assign_role);
+            rinfo_t ri = mhub_role_info(h->assign_role);
             char *lab = tui_bold(ri.label);
             if (h->assigning == A_FALLBACK)
                 t = xasprintf(" %s %s \xe2\x80\x94 %s picks the fallback model, %s cancels",
@@ -808,7 +706,7 @@ static void status_row(hub_t *h, int width, strvec_t *out) {
             else
                 t = xasprintf(" Assigning %s \xe2\x80\x94 %s assigns, %s cancels", lab, enter, cancel);
             free(lab);
-            rinfo_free(&ri);
+            mhub_role_info_free(&ri);
         }
         push_trunc(out, S(TUI_TC_ACCENT, t), width);
         free(t);
@@ -860,7 +758,7 @@ static void render_role_tabs(hub_t *h, int width, strvec_t *out) {
         char *active = mp_active();
         char *cl = hints2("ctrl+left", "ctrl+right");
         char *keys;
-        if (hub_query(h)) keys = xstrdup(cl);
+        if (mhub_query(h)) keys = xstrdup(cl);
         else {
             char *pp = hints2("p", "shift+p");
             keys = xasprintf("%s \xc2\xb7 %s", cl, pp);
@@ -904,11 +802,11 @@ static void render_roles(hub_t *h, int width, int rows, strvec_t *out) {
     int tagw = 0;
     for (size_t i = 0; i < h->rrows.n; i++)
         if (h->rrows.v[i].kind == R_ROLE) {
-            rinfo_t ri = role_info(h->rrows.v[i].role);
+            rinfo_t ri = mhub_role_info(h->rrows.v[i].role);
             tagw = MAX(tagw, tui_visible_width(ri.label));
-            rinfo_free(&ri);
+            mhub_role_info_free(&ri);
         }
-    strvec_t order = cycle_order();
+    strvec_t order = mhub_cycle_order();
     int total = (int)h->rrows.n;
     int capacity = MAX(0, rows - 2 - h->roles_row_start);
     bool overflow = total > capacity;
@@ -953,9 +851,9 @@ static void render_roles(hub_t *h, int width, int rows, strvec_t *out) {
             free(br);
             free(s);
         } else {
-            rinfo_t ri = role_info(r->role);
+            rinfo_t ri = mhub_role_info(r->role);
             assign_t *a;
-            assigned(h, r->role, &a);
+            mhub_assigned(h, r->role, &a);
             char *tag = tui_pad_to_width(ri.label, tagw);
             char *dot, *tags, *value, *level = xstrdup("");
             if (a && !a->auto_selected) {
@@ -1014,7 +912,7 @@ static void render_roles(hub_t *h, int width, int rows, strvec_t *out) {
             free(tags);
             free(value);
             free(tag);
-            rinfo_free(&ri);
+            mhub_role_info_free(&ri);
         }
         free(cursor);
     }
@@ -1113,7 +1011,7 @@ static void render_body(hub_t *h, int width, int rows, strvec_t *out) {
     } else if (e->kind == E_PROVIDER && e->locked && h->assigning == A_NONE) {
         render_locked(h, e, width, rows - 1, out);
     } else {
-        char *track = segment_track(KINDS, ARRAY_LEN(KINDS), h->kind_tab), *ak = hints2("alt+left", "alt+right");
+        char *track = segment_track(MHUB_KINDS, ARRAY_LEN(MHUB_KINDS), h->kind_tab), *ak = hints2("alt+left", "alt+right");
         char *kl = S(TUI_TC_DIM, "Kind:"), *akd = S(TUI_TC_DIM, ak);
         push_trunc(out, xasprintf(" %s %s  %s", kl, track, akd), width);
         free(track);
@@ -1135,7 +1033,7 @@ static const rrow_t *cur_row(const hub_t *h) {
 }
 
 /* #parseFallbackEntry + #resolveFallbackEntry: the model a ↳ row names (wildcards, unknown ids: NULL) */
-static const ai_model_t *fallback_entry_model(const char *raw, const char **level, char **upstream) {
+const ai_model_t *mhub_fallback_model(const char *raw, const char **level, char **upstream) {
     if (level) *level = NULL;
     if (upstream) *upstream = NULL;
     if (!raw || str_ends(raw, "/*")) return NULL;
@@ -1168,10 +1066,10 @@ static const ai_model_t *fallback_entry_model(const char *raw, const char **leve
 }
 
 /* #roleRowModel */
-static const ai_model_t *role_row_model(const hub_t *h) {
+const ai_model_t *mhub_row_model(const hub_t *h) {
     const rrow_t *r = cur_row(h);
-    if (r && r->kind == R_ROLE) return assigned(h, r->role, NULL);
-    if (r && r->kind == R_FALLBACK) return fallback_entry_model(r->selector, NULL, NULL);
+    if (r && r->kind == R_ROLE) return mhub_assigned(h, r->role, NULL);
+    if (r && r->kind == R_FALLBACK) return mhub_fallback_model(r->selector, NULL, NULL);
     return NULL;
 }
 
@@ -1207,11 +1105,11 @@ static const ai_model_t *role_for_scope(const char *role, int scope, const char 
 }
 
 /* #roleThinkingTarget */
-static const ai_model_t *role_thinking_target(const hub_t *h, const char *role, int *scope) {
+const ai_model_t *mhub_thinking_target(const hub_t *h, const char *role, int *scope) {
     *scope = SC_NONE;
     assign_t *a;
-    if (!assigned(h, role, &a)) return NULL;
-    const char *src = project_storage() ? role_source(role) : "default";
+    if (!mhub_assigned(h, role, &a)) return NULL;
+    const char *src = mhub_project_storage() ? role_source(role) : "default";
     const ai_model_t *m = a->model;
     if (!strcmp(src, "project") || !strcmp(src, "global")) {
         *scope = !strcmp(src, "project") ? SC_PROJECT : SC_GLOBAL;
@@ -1260,15 +1158,15 @@ static char *footer_hint(hub_t *h) {
             r = xasprintf("%s providers \xc2\xb7 %s roles \xc2\xb7 %s tabs%s \xc2\xb7 %s close", ud, er, alr, pr, cancel);
             free(pr);
             free(cl);
-        } else if (hub_query(h)) {
+        } else if (mhub_query(h)) {
             r = xasprintf("%s rows \xc2\xb7 %s pick \xc2\xb7 type to search \xc2\xb7 %s providers \xc2\xb7 %s close", ud, enter, left, cancel);
         } else {
             char *f = tui_key_hint("f"), *x = tui_key_hint("x"), *k = tui_key_hint("k"), *c = tui_key_hint("c"), *n = tui_key_hint("n"),
                  *s = tui_key_hint("s"), *t = tui_key_hint("t"), *ef = hints2("enter", "f"), *pp = hints2("p", "shift+p");
             const rrow_t *row = cur_row(h);
-            char *compaction = role_row_model(h) ? xasprintf(" \xc2\xb7 %s compaction limit", k) : xstrdup("");
+            char *compaction = mhub_row_model(h) ? xasprintf(" \xc2\xb7 %s compaction limit", k) : xstrdup("");
             if (row && row->kind == R_FALLBACK) {
-                bool editable = fallback_entry_model(row->selector, NULL, NULL) != NULL;
+                bool editable = mhub_fallback_model(row->selector, NULL, NULL) != NULL;
                 char *th = editable ? xasprintf(" \xc2\xb7 %s thinking", t) : xstrdup("");
                 r = xasprintf("%s rows \xc2\xb7 %s replace \xc2\xb7 %s add another \xc2\xb7 %s remove%s%s \xc2\xb7 [/] reorder \xc2\xb7 %s providers", ud, enter, f,
                               x, th, compaction, left);
@@ -1279,7 +1177,7 @@ static char *footer_hint(hub_t *h) {
                 r = xasprintf("%s rows \xc2\xb7 %s new model/provider fallback chain \xc2\xb7 %s providers", ud, enter, left);
             } else {
                 int sc;
-                bool editable = row && row->kind == R_ROLE && role_thinking_target(h, row->role, &sc);
+                bool editable = row && row->kind == R_ROLE && mhub_thinking_target(h, row->role, &sc);
                 char *th = editable ? xasprintf(" \xc2\xb7 %s thinking", t) : xstrdup("");
                 char *sp = presets.n ? xasprintf(" \xc2\xb7 %s preset", pp) : xstrdup("");
                 r = xasprintf("%s rows \xc2\xb7 %s pick \xc2\xb7 %s fallback \xc2\xb7 %s clear%s%s \xc2\xb7 %s cycle \xc2\xb7 [/] reorder \xc2\xb7 %s new \xc2\xb7 %s save preset%s",
@@ -1336,6 +1234,28 @@ static char *render_input(const char *text, int width) {
 static const char *const COMPACTION_INPUT_HINT = "400k base \xc2\xb7 f400k fixed \xc2\xb7 80% \xc2\xb7 empty resets";
 static const char *const NAME_INPUT_HINT = "letters, digits, - and _"; /* accepted role/preset names */
 
+/* nameNotice, compactionNotice: why the last name was refused, what the limit would do, or what may be typed */
+char *mhub_name_notice(hub_t *h, const char **style) {
+    const char *value = sb_cstr(&h->name_input);
+    *style = "dim";
+    if (h->name_error) {
+        *style = "error";
+        return xstrdup(h->name_error);
+    }
+    if (h->name_purpose != N_COMPACTION) return xstrdup(NAME_INPUT_HINT);
+    if (h->name_confirm && !strcmp(h->name_confirm, value)) {
+        *style = "warning";
+        return xstrdup(h->name_confirm);
+    }
+    if (value[strspn(value, " \t")] && (!h->name_preview_value || strcmp(h->name_preview_value, value))) {
+        free(h->name_preview_value);
+        free(h->name_preview_text);
+        h->name_preview_value = xstrdup(value);
+        h->name_preview_text = cp_preview(h->strip_model, value);
+    }
+    return xstrdup(value[strspn(value, " \t")] && h->name_preview_text ? h->name_preview_text : COMPACTION_INPUT_HINT);
+}
+
 static char *render_name_strip(hub_t *h, int width) {
     char *label_text = h->name_purpose == N_COMPACTION ? xasprintf("%s limit:", h->strip_model->id)
                        : h->name_purpose == N_PRESET   ? xstrdup("Preset name:")
@@ -1344,27 +1264,10 @@ static char *render_name_strip(hub_t *h, int width) {
     int maxw = h->name_purpose == N_COMPACTION ? 10 : 32;
     int iw = MAX(8, MIN(maxw, width - tui_visible_width(label_text) - 24));
     char *input = render_input(sb_cstr(&h->name_input), iw);
-    char *hint;
-    if (h->name_purpose == N_COMPACTION) {
-        const char *value = sb_cstr(&h->name_input);
-        if (h->name_error) hint = S(TUI_TC_ERROR, h->name_error);
-        else if (h->name_confirm && !strcmp(h->name_confirm, value)) hint = S(TUI_TC_WARNING, h->name_confirm);
-        else {
-            char *t = str_trim(value);
-            hint = NULL;
-            if (*t) {
-                if (!h->name_preview_value || strcmp(h->name_preview_value, value)) {
-                    free(h->name_preview_value);
-                    free(h->name_preview_text);
-                    h->name_preview_value = xstrdup(value);
-                    h->name_preview_text = cp_preview(h->strip_model, value);
-                }
-                if (h->name_preview_text) hint = S(TUI_TC_DIM, h->name_preview_text);
-            }
-            free(t);
-            if (!hint) hint = S(TUI_TC_DIM, COMPACTION_INPUT_HINT);
-        }
-    } else hint = h->name_error ? S(TUI_TC_ERROR, h->name_error) : S(TUI_TC_DIM, NAME_INPUT_HINT); /* nameNotice */
+    const char *style;
+    char *notice = mhub_name_notice(h, &style);
+    char *hint = S(*style == 'e' ? TUI_TC_ERROR : *style == 'w' ? TUI_TC_WARNING : TUI_TC_DIM, notice);
+    free(notice);
     char *line = xasprintf("%s %s %s", label, input, hint);
     char *r = tui_truncate_to_width(line, width, NULL);
     free(line);
@@ -1385,7 +1288,7 @@ static char *render_strip(hub_t *h, int width) {
         free(a);
         free(d);
     } else {
-        rinfo_t ri = role_info(h->strip_role ? h->strip_role : "");
+        rinfo_t ri = mhub_role_info(h->strip_role ? h->strip_role : "");
         char *low = str_lower(ri.label);
         char *a = S(ri.color, low), *t = xasprintf(" \xc2\xb7 %s \xe2\x86\x92", h->strip_model->id), *d = S(TUI_TC_DIM, t);
         prefix = xasprintf("%s%s ", a, d);
@@ -1393,7 +1296,7 @@ static char *render_strip(hub_t *h, int width) {
         free(a);
         free(t);
         free(d);
-        rinfo_free(&ri);
+        mhub_role_info_free(&ri);
     }
     int avail = MAX(1, width - tui_visible_width(prefix));
     size_t n = h->chips.n;
@@ -1535,7 +1438,7 @@ static const char *const MOUSE_OFF = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
 static void close_hub(hub_t *h) {
     ui_t *u = h->u;
     tui_overlay_hide(u->tui, &h->base);
-    if (!tui_term(u->tui)->mouse_capture) tui_term_puts(tui_term(u->tui), MOUSE_OFF); /* tui.mouse keeps it */
+    if (!tui_term(u->tui)->mouse_capture && !tui_native_rendering()) tui_term_puts(tui_term(u->tui), MOUSE_OFF); /* tui.mouse keeps it */
     tui_alt_screen(u->tui, false);
     /* a prompt that asked for the keys while the page was open has them now */
     if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
@@ -1564,10 +1467,10 @@ static void select_roles_entry(hub_t *h) {
     for (size_t i = 0; i < h->entries.n; i++)
         if (h->entries.v[i].kind == E_ROLES) h->active = i;
     h->follow = true;
-    committed_clear(h);
+    mhub_committed_clear(h);
 }
 
-static void close_strip(hub_t *h) {
+void mhub_close_strip(hub_t *h) {
     bool back = (h->strip == S_SCOPE || h->strip == S_THINKING) && h->strip_return;
     h->strip = S_NONE;
     chips_free(h);
@@ -1598,6 +1501,7 @@ static void load_available(hub_t *h) {
 /* #syncFromRegistryState */
 static void sync_state(hub_t *h) {
     h->revision++;
+    mhub_view_drop(h);
     load_available(h);
     strvec_free(&h->mru);
     h->mru = mr_usage_order();
@@ -1617,9 +1521,9 @@ static void sync_state(hub_t *h) {
 static void refresh_after_mutation(hub_t *h) { sync_state(h); }
 
 static char *role_label_of(const char *role) {
-    rinfo_t ri = role_info(role);
+    rinfo_t ri = mhub_role_info(role);
     char *r = xstrdup(ri.label);
-    rinfo_free(&ri);
+    mhub_role_info_free(&ri);
     return r;
 }
 
@@ -1628,7 +1532,7 @@ static char *role_label_of(const char *role) {
 static void assign_role(hub_t *h, const ai_model_t *m, const char *role, const char *level, int scope) {
     ui_t *u = h->u;
     char *sel = mr_model_key(m);
-    bool proj_storage = project_storage();
+    bool proj_storage = mhub_project_storage();
     int target = proj_storage ? (scope == SC_NONE ? SC_PROJECT : scope) : SC_GLOBAL;
     const char *scope_label = !proj_storage ? "" : target == SC_PROJECT ? "Project " : "Global ";
     bool is_default = !strcmp(role, "default");
@@ -1665,7 +1569,7 @@ static void assign_role(hub_t *h, const ai_model_t *m, const char *role, const c
 
 static void unassign_role(hub_t *h, const char *role, int scope) {
     ui_t *u = h->u;
-    bool proj_storage = project_storage();
+    bool proj_storage = mhub_project_storage();
     int target = proj_storage ? (scope == SC_NONE ? SC_PROJECT : scope) : SC_GLOBAL;
     const char *scope_label = !proj_storage ? "" : target == SC_PROJECT ? "Project " : "Global ";
     char *prev = mr_role_get("default") ? xstrdup(mr_role_get("default")) : NULL;
@@ -1794,21 +1698,21 @@ static void open_scope_strip(hub_t *h, const ai_model_t *m, const char *role, bo
 /* #assignRole */
 static void do_assign(hub_t *h, const ai_model_t *m, const char *role_in, bool back, int scope) {
     char *role = xstrdup(role_in);
-    if (project_storage() && scope == SC_NONE) {
+    if (mhub_project_storage() && scope == SC_NONE) {
         open_scope_strip(h, m, role, back);
         free(role);
         return;
     }
     assign_t *cur;
-    assigned(h, role, &cur);
+    mhub_assigned(h, role, &cur);
     const char *level = "inherit";
-    if (project_storage() && scope != SC_NONE) level = thinking_for_scope(role, scope);
+    if (mhub_project_storage() && scope != SC_NONE) level = thinking_for_scope(role, scope);
     else if (cur && !cur->auto_selected && cur->level) level = cur->level;
     strvec_t opts = {0};
     thinking_options(m, &opts, true);
     if (!strvec_contains(&opts, level)) level = "inherit";
     assign_role(h, m, role, level, scope);
-    committed_clear(h);
+    mhub_committed_clear(h);
     h->committed_model = m;
     h->committed_role = xstrdup(role);
     h->committed_scope = scope;
@@ -1827,14 +1731,14 @@ static void do_assign(hub_t *h, const ai_model_t *m, const char *role_in, bool b
 /* #openRoleStrip: only the roles this model can fill */
 static void open_role_strip(hub_t *h, const ai_model_t *m) {
     chips_free(h);
-    bool scoped = project_storage();
-    strvec_t vis = visible_roles(h);
+    bool scoped = mhub_project_storage();
+    strvec_t vis = mhub_visible_roles(h);
     for (size_t r = 0; r < vis.n; r++) {
         const char *role = vis.v[r];
         if (!mr_role_accepts(role, m)) continue;
-        rinfo_t ri = role_info(role);
+        rinfo_t ri = mhub_role_info(role);
         assign_t *a;
-        assigned(h, role, &a);
+        mhub_assigned(h, role, &a);
         int scopes[2] = {scoped ? SC_PROJECT : SC_GLOBAL, SC_GLOBAL};
         for (int si = 0; si < (scoped ? 2 : 1); si++) {
             int sc = scopes[si];
@@ -1856,7 +1760,7 @@ static void open_role_strip(hub_t *h, const ai_model_t *m) {
             push_chip(h, label, styled, here ? CH_UNASSIGN : CH_ASSIGN, role, scoped ? sc : SC_NONE, NULL);
             free(label);
         }
-        rinfo_free(&ri);
+        mhub_role_info_free(&ri);
     }
     strvec_free(&vis);
     /* `fallbacks:*` chains only for a model a chat-section role accepts: a non-chat model never keys a chain */
@@ -1907,7 +1811,7 @@ static void start_assign_kind(hub_t *h, int kind, const char *role, int index) {
 
 static void start_assign(hub_t *h, const char *role) {
     start_assign_kind(h, A_ROLE, role, -1);
-    const ai_model_t *m = assigned(h, h->assign_role, NULL);
+    const ai_model_t *m = mhub_assigned(h, h->assign_role, NULL);
     if (m) {
         char *s = mr_model_key(m);
         ui_model_browser_select(h->b, s);
@@ -1918,9 +1822,9 @@ static void start_assign(hub_t *h, const char *role) {
 static void start_assign_fallback(hub_t *h, const char *key, int index) {
     start_assign_kind(h, A_FALLBACK, key, index);
     if (index >= 0) {
-        strvec_t ch = chain_of(h->assign_role);
+        strvec_t ch = mhub_chain(h->assign_role);
         if (index < (int)ch.n) {
-            const ai_model_t *m = fallback_entry_model(ch.v[index], NULL, NULL);
+            const ai_model_t *m = mhub_fallback_model(ch.v[index], NULL, NULL);
             if (m) {
                 char *s = mr_model_key(m);
                 ui_model_browser_select(h->b, s);
@@ -1947,7 +1851,7 @@ static void strvec_remove_at(strvec_t *v, size_t i) {
 /* #commitFallback: write the pick into the slot, dedupe, land back on its Roles row */
 static void commit_fallback(hub_t *h, const ai_model_t *m, const char *key_in, int index) {
     char *key = xstrdup(key_in);
-    strvec_t ch = chain_of(key);
+    strvec_t ch = mhub_chain(key);
     char *sel = mr_model_key(m);
     if (index >= 0 && index < (int)ch.n) {
         free(ch.v[index]);
@@ -1970,7 +1874,7 @@ static void commit_fallback(hub_t *h, const ai_model_t *m, const char *key_in, i
 }
 
 static void append_fallback(hub_t *h, const ai_model_t *m, const char *key) {
-    strvec_t ch = chain_of(key);
+    strvec_t ch = mhub_chain(key);
     char *sel = mr_model_key(m);
     if (!strvec_contains(&ch, sel)) {
         strvec_push(&ch, sel);
@@ -1983,11 +1887,11 @@ static void append_fallback(hub_t *h, const ai_model_t *m, const char *key) {
 /* #setFallbackThinking: an explicit effort is suffixed, inherit is stored bare */
 static void set_fallback_thinking(hub_t *h, const char *key_in, int index, const char *level) {
     char *key = xstrdup(key_in);
-    strvec_t ch = chain_of(key);
+    strvec_t ch = mhub_chain(key);
     if (index < (int)ch.n) {
         const char *lv;
         char *up = NULL;
-        const ai_model_t *m = fallback_entry_model(ch.v[index], &lv, &up);
+        const ai_model_t *m = mhub_fallback_model(ch.v[index], &lv, &up);
         if (m) {
             char *base = mr_model_key(m);
             char *routed = up ? xasprintf("%s@%s", base, up) : xstrdup(base);
@@ -2012,7 +1916,7 @@ static void set_fallback_thinking(hub_t *h, const char *key_in, int index, const
 /* #openFallbackThinkingStrip: no `auto` chip */
 static void open_fallback_thinking_strip(hub_t *h, const char *key, int idx, const char *selector) {
     const char *lv;
-    const ai_model_t *m = fallback_entry_model(selector, &lv, NULL);
+    const ai_model_t *m = mhub_fallback_model(selector, &lv, NULL);
     if (!m) return;
     strvec_t opts = {0};
     strvec_push(&opts, "inherit");
@@ -2078,7 +1982,7 @@ static void switch_preset(hub_t *h, int delta) {
 
 /* ---------- strip activation ---------- */
 
-static void activate_chip(hub_t *h) {
+void mhub_activate_chip(hub_t *h) {
     if (h->chip_index >= h->chips.n) return;
     chip_t *c = &h->chips.v[h->chip_index];
     const ai_model_t *m = h->strip_model;
@@ -2094,25 +1998,25 @@ static void activate_chip(hub_t *h) {
     case CH_UNASSIGN:
         /* a repeat Enter on the row just committed is not a toggle back; moving the cursor re-arms it */
         if (!(h->committed_role && h->committed_model == m && str_eq(h->committed_role, role) && h->committed_scope == scope)) {
-            unassign_role(h, role, project_storage() ? scope : SC_NONE);
+            unassign_role(h, role, mhub_project_storage() ? scope : SC_NONE);
             refresh_after_mutation(h);
         }
-        close_strip(h);
+        mhub_close_strip(h);
         break;
     case CH_FALLBACK:
         append_fallback(h, m, "default");
-        close_strip(h);
+        mhub_close_strip(h);
         break;
     case CH_FALLBACK_MODEL: {
         char *k = mr_model_key(m);
-        close_strip(h);
+        mhub_close_strip(h);
         start_assign_fallback(h, k, -1);
         free(k);
         break;
     }
     case CH_FALLBACK_PROVIDER: {
         char *k = xasprintf("%s/*", m->provider);
-        close_strip(h);
+        mhub_close_strip(h);
         start_assign_fallback(h, k, -1);
         free(k);
         break;
@@ -2137,7 +2041,7 @@ static void activate_chip(hub_t *h) {
         } else {
             bool changed = strcmp(level, h->strip_initial ? h->strip_initial : "inherit") != 0;
             int sc = h->strip_scope;
-            close_strip(h);
+            mhub_close_strip(h);
             if (changed) {
                 assign_role(h, m, role, level, sc);
                 refresh_after_mutation(h);
@@ -2153,7 +2057,7 @@ static char *name_refusal(hub_t *h, const char *name) {
     if (!*name) return xstrdup("Enter a name");
     if (mp_valid_name(name)) {
         if (h->name_purpose != N_ROLE) return NULL;
-        strvec_t vis = visible_roles(h);
+        strvec_t vis = mhub_visible_roles(h);
         bool taken = strvec_contains(&vis, name);
         strvec_free(&vis);
         return taken ? xasprintf("Role \"%s\" already exists", name) : NULL;
@@ -2164,7 +2068,7 @@ static char *name_refusal(hub_t *h, const char *name) {
     return xasprintf("Use only %s", NAME_INPUT_HINT);
 }
 
-static void submit_name(hub_t *h) {
+void mhub_submit_name(hub_t *h) {
     char *v = str_trim(sb_cstr(&h->name_input));
     if (h->name_purpose == N_COMPACTION) {
         char *status = NULL, *err = NULL;
@@ -2176,14 +2080,14 @@ static void submit_name(hub_t *h) {
         } else {
             add_notice(h->u, "info", status);
             free(status);
-            close_strip(h);
+            mhub_close_strip(h);
             refresh_after_mutation(h);
         }
     } else {
         free(h->name_error);
         h->name_error = name_refusal(h, v); /* the prompt stays open, saying why */
         if (!h->name_error) {
-            close_strip(h);
+            mhub_close_strip(h);
             if (h->name_purpose == N_PRESET) {
                 save_preset(h, v);
                 refresh_after_mutation(h);
@@ -2194,14 +2098,14 @@ static void submit_name(hub_t *h) {
 }
 
 static void open_name_strip(hub_t *h, int purpose) {
-    close_strip(h);
+    mhub_close_strip(h);
     h->strip = S_NAME;
     h->name_purpose = purpose;
 }
 
 /* #openCompactionStrip: prefilled with the model's own entry */
 static void open_compaction_strip(hub_t *h) {
-    const ai_model_t *m = role_row_model(h);
+    const ai_model_t *m = mhub_row_model(h);
     if (!m) return;
     open_name_strip(h, N_COMPACTION);
     h->strip_model = m;
@@ -2246,7 +2150,7 @@ static void move_sidebar(hub_t *h, int delta) {
         h->active = i;
         h->follow = true;
         h->focus_list = false;
-        committed_clear(h);
+        mhub_committed_clear(h);
         rebuild_browser(h);
         return;
     }
@@ -2256,7 +2160,7 @@ static void select_all_entry(hub_t *h) {
     for (size_t i = 0; i < h->entries.n; i++)
         if (h->entries.v[i].kind == E_ALL) h->active = i;
     h->follow = true;
-    committed_clear(h);
+    mhub_committed_clear(h);
     rebuild_browser(h);
 }
 
@@ -2291,7 +2195,7 @@ static void cancel_assign(hub_t *h) {
     build_sidebar(h);
 }
 
-static void activate_role_row(hub_t *h, int index) {
+void mhub_activate_row(hub_t *h, int index) {
     if (index < 0 || index >= (int)h->rrows.n) return;
     int kind = h->rrows.v[index].kind, ci = h->rrows.v[index].chain_index;
     char *role = h->rrows.v[index].role ? xstrdup(h->rrows.v[index].role) : NULL;
@@ -2307,7 +2211,7 @@ static void activate_role_row(hub_t *h, int index) {
 }
 
 /* #requestLogin: that provider's login dialog; a successful login reopens the hub on it */
-static void login_request(hub_t *h, const entry_t *e) {
+void mhub_login(hub_t *h, const entry_t *e) {
     if (!e->provider || !e->oauth) return;
     char *prov = xstrdup(e->provider);
     ui_t *u = h->u;
@@ -2317,7 +2221,7 @@ static void login_request(hub_t *h, const entry_t *e) {
 }
 
 /* #runRolesAction */
-static void roles_action(hub_t *h, char action) {
+void mhub_roles_action(hub_t *h, char action) {
     const rrow_t *row = cur_row(h);
     int kind = row ? row->kind : -1;
     char *key = row && row->role ? xstrdup(row->role) : NULL;
@@ -2326,14 +2230,14 @@ static void roles_action(hub_t *h, char action) {
     const char *role = kind == R_ROLE ? key : NULL;
     switch (action) {
     case 'e':
-        activate_role_row(h, h->role_index);
+        mhub_activate_row(h, h->role_index);
         break;
     case 'x':
         if (role) {
             assign_t *a;
-            if (assigned(h, role, &a) && !a->auto_selected) {
+            if (mhub_assigned(h, role, &a) && !a->auto_selected) {
                 int sc = SC_NONE;
-                if (project_storage()) {
+                if (mhub_project_storage()) {
                     const char *src = role_source(role);
                     sc = !strcmp(src, "project") ? SC_PROJECT : !strcmp(src, "global") ? SC_GLOBAL : SC_NONE;
                 }
@@ -2341,7 +2245,7 @@ static void roles_action(hub_t *h, char action) {
                 refresh_after_mutation(h);
             }
         } else if (kind == R_FALLBACK) {
-            strvec_t ch = chain_of(key);
+            strvec_t ch = mhub_chain(key);
             if (ci < (int)ch.n) {
                 strvec_remove_at(&ch, (size_t)ci);
                 set_fallback_chain(h, key, &ch);
@@ -2359,7 +2263,7 @@ static void roles_action(hub_t *h, char action) {
         break;
     case 'c':
         if (role) {
-            strvec_t order = cycle_order();
+            strvec_t order = mhub_cycle_order();
             long idx = -1;
             for (size_t i = 0; i < order.n; i++)
                 if (!strcmp(order.v[i], role)) idx = (long)i;
@@ -2373,7 +2277,7 @@ static void roles_action(hub_t *h, char action) {
     case ']': {
         int delta = action == '[' ? -1 : 1;
         if (role) {
-            strvec_t order = cycle_order();
+            strvec_t order = mhub_cycle_order();
             long idx = -1;
             for (size_t i = 0; i < order.n; i++)
                 if (!strcmp(order.v[i], role)) idx = (long)i;
@@ -2386,7 +2290,7 @@ static void roles_action(hub_t *h, char action) {
             }
             strvec_free(&order);
         } else if (kind == R_FALLBACK) {
-            strvec_t ch = chain_of(key);
+            strvec_t ch = mhub_chain(key);
             int t = ci + delta;
             if (ci < (int)ch.n && t >= 0 && t < (int)ch.n) {
                 char *tmp = ch.v[ci];
@@ -2407,13 +2311,13 @@ static void roles_action(hub_t *h, char action) {
     case 't':
         if (role) {
             int sc;
-            const ai_model_t *m = role_thinking_target(h, role, &sc);
+            const ai_model_t *m = mhub_thinking_target(h, role, &sc);
             if (m) {
                 const char *committed;
-                if (project_storage() && sc != SC_NONE) committed = thinking_for_scope(role, sc);
+                if (mhub_project_storage() && sc != SC_NONE) committed = thinking_for_scope(role, sc);
                 else {
                     assign_t *a;
-                    assigned(h, role, &a);
+                    mhub_assigned(h, role, &a);
                     committed = a && a->level ? a->level : "inherit";
                 }
                 open_thinking_strip(h, m, role, true, sc, committed);
@@ -2435,13 +2339,13 @@ static void roles_input(hub_t *h, const tui_key_t *k) {
         h->role_index = step_role(h, h->role_index, tui_kb(k, "tui.select.up") ? -1 : 1, true);
         return;
     }
-    if (tui_key_matches(k, "enter")) roles_action(h, 'e');
-    else if (tui_key_matches(k, "backspace") || tui_key_matches(k, "delete")) roles_action(h, 'x');
-    else if (tui_key_matches(k, "shift+up")) roles_action(h, '[');
-    else if (tui_key_matches(k, "shift+down")) roles_action(h, ']');
+    if (tui_key_matches(k, "enter")) mhub_roles_action(h, 'e');
+    else if (tui_key_matches(k, "backspace") || tui_key_matches(k, "delete")) mhub_roles_action(h, 'x');
+    else if (tui_key_matches(k, "shift+up")) mhub_roles_action(h, '[');
+    else if (tui_key_matches(k, "shift+down")) mhub_roles_action(h, ']');
     else {
         const char *txt = tui_key_text(k);
-        if (k->kind == TUI_KEY_CHAR && txt && strlen(txt) == 1 && strchr("xfc[]ntksPp", txt[0])) roles_action(h, txt[0]);
+        if (k->kind == TUI_KEY_CHAR && txt && strlen(txt) == 1 && strchr("xfc[]ntksPp", txt[0])) mhub_roles_action(h, txt[0]);
     }
 }
 
@@ -2457,7 +2361,7 @@ static bool parse_sgr(const char *s, int *button, int *col, int *row, bool *rele
     return true;
 }
 
-static void activate_item(hub_t *h, const ai_model_t *m) {
+void mhub_activate_model(hub_t *h, const ai_model_t *m) {
     if (h->assigning == A_ROLE) {
         char *r = xstrdup(h->assign_role);
         h->assigning = A_NONE;
@@ -2474,6 +2378,19 @@ static void activate_item(hub_t *h, const ai_model_t *m) {
         open_role_strip(h, m);
 }
 
+void mhub_select_entry(hub_t *h, size_t i) {
+    int kind = h->entries.v[i].kind;
+    if (kind == E_SEP) return;
+    bool already = i == h->active;
+    if (kind == E_ROLES) h->assigning = A_NONE;
+    if (!already) mhub_committed_clear(h);
+    h->active = i;
+    h->follow = true;
+    h->focus_list = kind == E_ROLES;
+    rebuild_browser(h);
+    if (already && kind == E_PROVIDER && h->entries.v[i].locked) mhub_login(h, &h->entries.v[i]);
+}
+
 static void hub_mouse(hub_t *h, const tui_key_t *k) {
     int button, col, row;
     bool release;
@@ -2487,8 +2404,8 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
             for (size_t i = 0; i < h->chip_ranges.n; i++)
                 if (col >= h->chip_ranges.v[i].start && col < h->chip_ranges.v[i].end) {
                     h->chip_index = (size_t)h->chip_ranges.v[i].index;
-                    committed_clear(h); /* a pointer activation is deliberate */
-                    activate_chip(h);
+                    mhub_committed_clear(h); /* a pointer activation is deliberate */
+                    mhub_activate_chip(h);
                     return;
                 }
         return;
@@ -2509,7 +2426,7 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
             h->sidebar_hover = h->sidebar_scroll + line < (int)h->entries.n ? h->sidebar_scroll + line : -1;
         } else if (over_body) {
             if (roles_view) h->role_index = step_role(h, h->role_index, wheel > 0 ? 1 : -1, false);
-            else if (is_browser_view(h) && body_line > 0) ui_model_browser_mouse(h->b, body_line - 1, wheel, false, false);
+            else if (mhub_lists_models(h) && body_line > 0) ui_model_browser_mouse(h->b, body_line - 1, wheel, false, false);
         }
         return;
     }
@@ -2520,23 +2437,14 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
             h->role_hover = rl >= 0 && rl < h->roles_visible ? rl + h->role_scroll : -1;
         } else {
             h->role_hover = -1;
-            if (over_body && is_browser_view(h) && body_line > 0) ui_model_browser_mouse(h->b, body_line - 1, 0, true, false);
+            if (over_body && mhub_lists_models(h) && body_line > 0) ui_model_browser_mouse(h->b, body_line - 1, 0, true, false);
             else h->b->hovered = -1;
         }
         return;
     }
     if (!click) return;
     if (over_side) {
-        if (side_idx < 0 || h->entries.v[side_idx].kind == E_SEP) return;
-        bool already = (size_t)side_idx == h->active;
-        int kind = h->entries.v[side_idx].kind;
-        if (kind == E_ROLES) h->assigning = A_NONE;
-        if (!already) committed_clear(h);
-        h->active = (size_t)side_idx;
-        h->follow = true;
-        h->focus_list = kind == E_ROLES;
-        rebuild_browser(h);
-        if (already && kind == E_PROVIDER && h->entries.v[side_idx].locked) login_request(h, &h->entries.v[side_idx]);
+        if (side_idx >= 0) mhub_select_entry(h, (size_t)side_idx);
         return;
     }
     if (!over_body) return;
@@ -2546,32 +2454,85 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
         if (rl >= 0 && rl < h->roles_visible) {
             int ri = rl + h->role_scroll;
             if (ri < (int)h->rrows.n && h->rrows.v[ri].kind != R_SEP) {
-                if (ri == h->role_index) activate_role_row(h, ri);
+                if (ri == h->role_index) mhub_activate_row(h, ri);
                 else h->role_index = ri;
             }
         }
     } else if (e->kind == E_PROVIDER && e->locked && h->assigning == A_NONE) {
-        if (h->locked_login_line >= 0 && body_line == h->locked_login_line) login_request(h, e);
-    } else if (is_browser_view(h) && body_line > 0) {
+        if (h->locked_login_line >= 0 && body_line == h->locked_login_line) mhub_login(h, e);
+    } else if (mhub_lists_models(h) && body_line > 0) {
         if (ui_model_browser_mouse(h->b, body_line - 1, 0, false, true) == UI_MB_ACTIVATE) {
             const ui_model_item_t *it = ui_model_browser_selected(h->b);
-            if (it) activate_item(h, it->model);
+            if (it) mhub_activate_model(h, it->model);
         }
     }
 }
 
 /* ---------- keys ---------- */
 
+static bool local_server(const char *provider) {
+    for (size_t i = 0; i < ARRAY_LEN(LOCAL_PROVIDERS); i++)
+        if (!strcmp(LOCAL_PROVIDERS[i], provider)) return true;
+    return catalog_provider_keyless(provider);
+}
+
+bool mhub_can_refresh(const entry_t *e) {
+    return e->kind == E_PROVIDER && !e->locked && (local_server(e->provider) || !strcmp(e->provider, "kiro"));
+}
+
 /* F5: re-probe the provider's model list (local servers and Kiro; other remote catalogs are bundled) */
-static void f5_refresh(hub_t *h) {
+void mhub_refresh(hub_t *h) {
     const entry_t *e = &h->entries.v[h->active];
     if (e->kind != E_PROVIDER || e->locked) return;
-    bool local = false;
-    for (size_t i = 0; i < ARRAY_LEN(LOCAL_PROVIDERS); i++)
-        if (!strcmp(LOCAL_PROVIDERS[i], e->provider)) local = true;
-    if (local || catalog_provider_keyless(e->provider)) catalog_discover_local(true);
+    if (local_server(e->provider)) catalog_discover_local(true);
     else if (!strcmp(e->provider, "kiro")) kiro_discover(true); /* the credential's roster (kiroModelManagerOptions) */
     refresh_after_mutation(h);
+}
+
+/* the page where the user turns the open provider's access on or off, NULL: it has none */
+const char *mhub_manage_url(const hub_t *h) {
+    const entry_t *e = &h->entries.v[h->active];
+    return e->kind == E_PROVIDER && !e->locked ? catalog_provider_auth_text(e->provider, "manageUrl") : NULL;
+}
+
+void mhub_set_kind(hub_t *h, int tab) {
+    h->kind_tab = tab;
+    rebuild_browser(h);
+}
+
+void mhub_set_role_tab(hub_t *h, int tab) {
+    h->role_tab = tab;
+    h->role_index = 0;
+    h->role_scroll = 0;
+    build_role_rows(h);
+}
+
+/* #onQueryChanged: the sidebar counts its matches, and a provider scope that just lost its last one falls back to All models */
+void mhub_query_changed(hub_t *h) {
+    build_sidebar(h);
+    const entry_t *ce = &h->entries.v[h->active];
+    if (mhub_query(h) && h->assigning == A_NONE && ce->kind == E_PROVIDER && (ce->locked || mhub_match_count(h, ce->provider) == 0))
+        select_all_entry(h);
+    free(h->b->empty_text);
+    h->b->empty_text = mhub_empty_state(h);
+}
+
+bool mhub_cancel(hub_t *h) {
+    if (h->strip) mhub_close_strip(h);
+    else if (h->assigning != A_NONE) cancel_assign(h);
+    else if (mhub_lists_models(h) && h->b->query && *h->b->query) {
+        ui_model_browser_clear_query(h->b);
+        if (tui_native_rendering()) {
+            mhub_query_changed(h);
+        } else {
+            build_sidebar(h);
+            rebuild_browser(h);
+        }
+    } else {
+        close_hub(h);
+        return true;
+    }
+    return false;
 }
 
 static bool hub_key_inner(tui_component_t *c, const tui_key_t *k);
@@ -2582,9 +2543,9 @@ static bool hub_key(tui_component_t *c, const tui_key_t *k) {
     unsigned serial = h->serial;
     bool r = hub_key_inner(c, k);
     if (g_open_hub != serial) return r; /* the key closed the hub: h is freed */
-    if (h->committed_role && !h->strip && is_browser_view(h)) {
+    if (h->committed_role && !h->strip && mhub_lists_models(h)) {
         const ui_model_item_t *it = ui_model_browser_selected(h->b);
-        if (!it || it->model != h->committed_model) committed_clear(h);
+        if (!it || it->model != h->committed_model) mhub_committed_clear(h);
     }
     return r;
 }
@@ -2597,29 +2558,24 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (h->strip) {
-        if (tui_kb(k, "tui.select.cancel")) close_strip(h);
+        if (tui_kb(k, "tui.select.cancel")) mhub_close_strip(h);
         else if (h->strip == S_NAME) {
-            if (tui_key_matches(k, "enter")) submit_name(h);
+            if (tui_key_matches(k, "enter")) mhub_submit_name(h);
             else name_key(h, k);
         } else if (tui_key_matches(k, "left") || tui_key_matches(k, "shift+tab") || tui_key_matches(k, "right") ||
-                   tui_key_matches(k, "tab")) {
+                   tui_key_matches(k, "tab") || (tui_native_rendering() && (tui_kb(k, "tui.select.up") || tui_kb(k, "tui.select.down")))) {
             size_t prev = h->chip_index, n = MAX(1, h->chips.n);
-            bool back = tui_key_matches(k, "left") || tui_key_matches(k, "shift+tab");
+            bool back = tui_key_matches(k, "left") || tui_key_matches(k, "shift+tab") || tui_kb(k, "tui.select.up");
             h->chip_index = (h->chip_index + (back ? n - 1 : 1)) % n;
-            if (h->chip_index != prev) committed_clear(h); /* navigating within the strip re-arms the guard */
-        } else if (tui_key_matches(k, "enter")) activate_chip(h);
+            if (h->chip_index != prev) mhub_committed_clear(h); /* navigating within the strip re-arms the guard */
+        } else if (tui_key_matches(k, "enter")) mhub_activate_chip(h);
         return true;
     }
     entry_t *e = &h->entries.v[h->active];
     bool roles_view = e->kind == E_ROLES && h->assigning == A_NONE;
     bool locked_view = e->kind == E_PROVIDER && e->locked && h->assigning == A_NONE;
     if (tui_kb(k, "tui.select.cancel")) {
-        if (h->assigning != A_NONE) cancel_assign(h);
-        else if (is_browser_view(h) && h->b->query && *h->b->query) {
-            ui_model_browser_key(h->b, k);
-            build_sidebar(h);
-            rebuild_browser(h);
-        } else close_hub(h);
+        mhub_cancel(h);
         return true;
     }
     if (tui_key_matches(k, "tab") || tui_key_matches(k, "shift+tab")) {
@@ -2627,7 +2583,11 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (tui_key_matches(k, "f5")) {
-        f5_refresh(h);
+        mhub_refresh(h);
+        return true;
+    }
+    if (tui_native_rendering() && tui_key_matches(k, "f6")) { /* only the picker says so */
+        if (mhub_manage_url(h)) ui_open_in_browser(mhub_manage_url(h));
         return true;
     }
     if (roles_view && (tui_key_matches(k, "ctrl+left") || tui_key_matches(k, "ctrl+right"))) {
@@ -2636,16 +2596,9 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
     }
     if (tui_key_matches(k, "alt+left") || tui_key_matches(k, "alt+b") || tui_key_matches(k, "alt+right") || tui_key_matches(k, "alt+f")) {
         int d = tui_key_matches(k, "alt+left") || tui_key_matches(k, "alt+b") ? -1 : 1;
-        if (roles_view) {
-            h->role_tab = (h->role_tab + 3 + d) % 3;
-            h->role_index = 0;
-            h->role_scroll = 0;
-            build_role_rows(h);
-        } else {
-            int n = (int)ARRAY_LEN(KINDS);
-            h->kind_tab = (h->kind_tab + n + d) % n;
-            rebuild_browser(h);
-        }
+        int n = (int)ARRAY_LEN(MHUB_KINDS);
+        if (roles_view) mhub_set_role_tab(h, (h->role_tab + 3 + d) % 3);
+        else mhub_set_kind(h, (h->kind_tab + n + d) % n);
         return true;
     }
     if (tui_key_matches(k, "left")) {
@@ -2653,7 +2606,7 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (tui_key_matches(k, "right")) {
-        if (roles_view || is_browser_view(h)) h->focus_list = true;
+        if (roles_view || mhub_lists_models(h)) h->focus_list = true;
         return true;
     }
     if (!h->focus_list) {
@@ -2687,7 +2640,7 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
             build_sidebar(h);
             rebuild_browser(h);
         } else if (tui_key_matches(k, "enter"))
-            login_request(h, e);
+            mhub_login(h, e);
         return true;
     }
     if (!h->focus_list && tui_key_matches(k, "enter")) {
@@ -2698,19 +2651,11 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
     int r = ui_model_browser_key(h->b, k);
     bool changed = strcmp(before, h->b->query ? h->b->query : "") != 0;
     if (printable(k) || changed) h->focus_list = true;
-    if (changed) {
-        build_sidebar(h);
-        /* #onQueryChanged: a provider scope that just lost its last match falls back to All models */
-        const entry_t *ce = &h->entries.v[h->active];
-        if (hub_query(h) && h->assigning == A_NONE && ce->kind == E_PROVIDER && (ce->locked || match_count(h, ce->provider) == 0))
-            select_all_entry(h);
-        free(h->b->empty_text);
-        h->b->empty_text = empty_state(h);
-    }
+    if (changed) mhub_query_changed(h);
     free(before);
     if (r == UI_MB_ACTIVATE) {
         const ui_model_item_t *it = ui_model_browser_selected(h->b);
-        if (it) activate_item(h, it->model);
+        if (it) mhub_activate_model(h, it->model);
     }
     return true;
 }
@@ -2719,6 +2664,7 @@ static void hub_destroy(tui_component_t *c) {
     hub_t *h = (hub_t *)c;
     if (g_open_hub == h->serial) g_open_hub = 0;
     if (g_hub == h) g_hub = NULL;
+    mhub_view_free(h);
     entries_free(h);
     vec_free(&h->entries);
     ui_model_browser_free(h->b);
@@ -2753,6 +2699,7 @@ void ui_overlay_model_provider(ui_t *u, const char *provider) {
     g_hub = h;
     tui_component_init(&h->base, &HUB_VT);
     h->base.wants_mouse = true;
+    h->base.describe = mhub_describe;
     h->u = u;
     h->assigning = A_NONE;
     h->assign_index = -1;
@@ -2767,7 +2714,7 @@ void ui_overlay_model_provider(ui_t *u, const char *provider) {
     rebuild_browser(h);
     h->b->focused = false;
     tui_alt_screen(u->tui, true);
-    tui_term_puts(tui_term(u->tui), MOUSE_ON);
+    if (!tui_native_rendering()) tui_term_puts(tui_term(u->tui), MOUSE_ON);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &h->base, &o);
     tui_overlay_block_under(u->tui, &h->base); /* blockUnderlyingFocus (omp 61384081d3) */

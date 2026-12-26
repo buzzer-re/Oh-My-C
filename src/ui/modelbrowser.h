@@ -75,6 +75,8 @@ const char *ui_thinking_label(const char *level);
 /* mouse (routeMouse): wheel pans, motion hovers, click selects / activates; line is browser-local */
 int ui_model_browser_mouse(ui_model_browser_t *b, int line, int wheel, bool motion, bool click);
 void ui_model_browser_set_query(ui_model_browser_t *b, const char *q);
+/* the cancel key's first step; in cells the highlighted model stays it */
+void ui_model_browser_clear_query(ui_model_browser_t *b);
 /* #applyQuery with an edited query (its caret in bytes): the selection goes back to the first row unless every row up to it is
  * the same */
 void ui_model_browser_edit_query(ui_model_browser_t *b, const char *q, size_t caret);

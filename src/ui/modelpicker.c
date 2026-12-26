@@ -627,7 +627,7 @@ static bool picker_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
         picker_leave(p);
         return true;
     } else if (!strcmp(ev->act, "close") || !strcmp(ev->act, "clear")) {
-        ui_model_browser_edit_query(p->b, "", 0);
+        ui_model_browser_clear_query(p->b);
         query_changed(p);
     } else if (!strcmp(ev->act, "task")) {
         if (!p->role_mode) toggle_task(p);
@@ -823,6 +823,8 @@ void ui_model_catalog_revalidate(ui_t *u) {
         if (due) strvec_free(due), free(due);
     }
 }
+
+bool ui_model_catalog_refreshing(void) { return g_rediscovering; }
 
 void ui_model_picker_shutdown(void) {
     pthread_mutex_lock(&g_rd_mu);
