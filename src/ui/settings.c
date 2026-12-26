@@ -62,12 +62,6 @@ static int g_sidebar_width;
 
 static int group_rank(const sv_def_t *d) {
     if (!d->group) return -1;
-    /* TAB_GROUPS of the tools page; the dumped list lacks some, which the terminal's page therefore shows last */
-    static const char *const TOOLS[] = {"Available Tools", "Todos", "Grep & Browser", "Find", "Computer", "Disassembler", "IDA Pro", "Ghidra",
-                                        "Binary Ninja", "GitHub", "Output Limits", "Execution", "Discovery & MCP", "Extensions", "Developer"};
-    if (tui_native_rendering() && str_eq(sv_tabs[d->tab].id, "tools"))
-        for (size_t i = 0; i < ARRAY_LEN(TOOLS); i++)
-            if (!strcmp(d->group, TOOLS[i])) return (int)i;
     const json_t *gs = sv_tabs[d->tab].groups;
     for (size_t i = 0; i < json_len(gs); i++)
         if (str_eq(json_sv(json_at(gs, i)), d->group)) return (int)i;
@@ -96,7 +90,6 @@ static const char *omc_description(const char *path, const char *desc) {
  * (UiArray options) that writes the global layer, hidden while a project layer supplies the list */
 static void paused_provider_choices(sv_def_t *d) {
     d->type = "multiselect";
-    d->condition = "unpausedProvidersNotProject";
     json_t *a;
     size_t n = 0;
     json_arr_foreach(catalog_auth_providers(), i, a) if (catalog_provider_disabled_reason(json_get_str(a, "id"))) n++;
@@ -106,7 +99,7 @@ static void paused_provider_choices(sv_def_t *d) {
     json_arr_foreach(catalog_auth_providers(), i, a) {
         const char *id = json_get_str(a, "id"), *reason = catalog_provider_disabled_reason(id), *name = json_get_str(a, "name");
         if (!reason || !id) continue;
-        d->opts[d->nopt++] = (sv_opt_t){xstrdup(id), xstrdup(name ? name : id), xstrdup(reason)};
+        d->opts[d->nopt++] = (sv_opt_t){xstrdup(id), xstrdup(name ? name : id), xstrdup(reason), NULL};
     }
 }
 
@@ -160,7 +153,7 @@ static void load_defs(void) {
         json_arr_foreach(opts, k, o) {
             const char *v = json_get_str(o, "value"), *l = json_get_str(o, "label"), *de = json_get_str(o, "description");
             if (omc_unoffered_option(d->path, v)) continue;
-            d->opts[d->nopt++] = (sv_opt_t){xstrdup(v ? v : ""), xstrdup(l ? l : (v ? v : "")), de ? xstrdup(de) : NULL};
+            d->opts[d->nopt++] = (sv_opt_t){xstrdup(v ? v : ""), xstrdup(l ? l : (v ? v : "")), de ? xstrdup(de) : NULL, json_get_str(o, "condition")};
         }
         if (str_eq(d->path, "auth.unpausedProviders")) paused_provider_choices(d);
         if (d->path && d->label && d->type && d->tab >= 0 && !omc_inert(d->path)) sv_ndefs++;
@@ -231,41 +224,49 @@ bool sv_condition(const char *c) {
     if (!strcmp(c, "usageLinesShown")) return get_bool("display.usage.enabled", true);
     if (!strcmp(c, "requestUsageShown")) return (ui_usage_items() & UI_USAGE_REQUEST) != 0;
     if (!strcmp(c, "planAutosaveEnabled")) return get_bool("plan.enabled", true) && get_bool("plan.autosave", false);
+    if (!strcmp(c, "spotlightEnabled")) return get_bool("spotlight.experiment.enabled", false);
     /* these editors write the global layer: hidden while a project layer supplies the list, so it is never promoted */
-    if (!strcmp(c, "contextFilesExtraNotProject")) return !str_eq(settings_provenance("contextFiles.extra"), "project");
-    if (!strcmp(c, "restrictedFoldersNotProject")) return !str_eq(settings_provenance("tools.restrictedFolders"), "project");
-    if (!strcmp(c, "perCallModelAllowNotProject")) return !str_eq(settings_provenance("task.perCallModelAllow"), "project");
-    if (!strcmp(c, "unpausedProvidersNotProject")) return !str_eq(settings_provenance("auth.unpausedProviders"), "project");
-    return true;
-}
-
-/* Conditions the dumped definitions lack; the terminal's page shows these rows always, Tern's only when they hold. */
-static bool native_condition(const char *path) {
     static const struct {
-        const char *path, *condition;
-    } MISSING[] = {
-        {"tui.vimShowCommand", "vimModeEnabled"}, {"tui.vimYankToClipboard", "vimModeEnabled"}, {"tui.vimStartMode", "vimModeEnabled"},
-        {"composer.predictionTimeoutMs", "composerPredictionsEnabled"}, {"mnemopi.recallRelevance", "mnemopiActive"},
-        {"mnemopi.embeddingQueryPrefix", "mnemopiActive"}, {"mnemopi.embeddingInputType", "mnemopiActive"},
+        const char *condition, *path;
+    } NOT_PROJECT[] = {
+        {"contextFilesExtraNotProject", "contextFiles.extra"},        {"restrictedFoldersNotProject", "tools.restrictedFolders"},
+        {"perCallModelAllowNotProject", "task.perCallModelAllow"},    {"unpausedProvidersNotProject", "auth.unpausedProviders"},
+        {"lspProjectConfigNotProject", "lsp.projectConfig"},          {"lspLocalBinariesNotProject", "lsp.localBinaries"},
+        {"lspWorkspaceDiagnosticsNotProject", "lsp.workspaceDiagnostics"},
     };
-    static const char *const GLOBAL_ONLY[] = {"lsp.projectConfig", "lsp.localBinaries", "lsp.workspaceDiagnostics"};
-    for (size_t i = 0; i < ARRAY_LEN(MISSING); i++)
-        if (!strcmp(path, MISSING[i].path)) return sv_condition(MISSING[i].condition);
-    for (size_t i = 0; i < ARRAY_LEN(GLOBAL_ONLY); i++)
-        if (!strcmp(path, GLOBAL_ONLY[i])) return !str_eq(settings_provenance(path), "project");
-    if (str_starts(path, "live.")) return false; /* omc has no live calls */
-    if (!strcmp(path, "compaction.spotlightTargetTokens")) return settings_bool("spotlight.experiment.enabled", false);
+    for (size_t i = 0; i < ARRAY_LEN(NOT_PROJECT); i++)
+        if (!strcmp(c, NOT_PROJECT[i].condition)) return !str_eq(settings_provenance(NOT_PROJECT[i].path), "project");
     return true;
 }
 
 bool sv_offered(const sv_def_t *d) {
+    if (tui_native_rendering() && str_starts(d->path, "live.")) return false; /* omc has no live calls */
     if (tui_native_rendering() && str_eq(d->condition, "hasImageProtocol")) return true; /* Tern shows images */
-    return sv_condition(d->condition) && (!tui_native_rendering() || native_condition(d->path));
+    return sv_condition(d->condition);
 }
 
 bool sv_choice_offered(const sv_def_t *d, const char *value) {
-    return !tui_native_rendering() || !str_starts(d->path, "compaction.") || strcmp(value, "spotlight") ||
-           settings_bool("spotlight.experiment.enabled", false);
+    for (size_t i = 0; i < d->nopt; i++)
+        if (!strcmp(d->opts[i].value, value)) return sv_condition(d->opts[i].condition);
+    return false;
+}
+
+/* the keys a description names as `{key:<id>}` as the terminal writes them */
+char *sv_description(const sv_def_t *d) {
+    sb_t out = SB_INIT;
+    for (const char *p = d->description ? d->description : ""; *p;) {
+        const char *at = strstr(p, "{key:"), *end = at ? strchr(at, '}') : NULL;
+        if (!end) {
+            sb_append(&out, p);
+            break;
+        }
+        char *id = xstrndup(at + 5, (size_t)(end - at - 5)), *key = tui_key_hint(id);
+        sb_appendn(&out, p, (size_t)(at - p));
+        sb_append(&out, key);
+        free(id), free(key);
+        p = end + 1;
+    }
+    return sb_detach(&out);
 }
 
 /* JavaScript String(number) */
@@ -297,7 +298,7 @@ static char *multiselect_str(const sv_def_t *d, const json_t *v) {
     json_arr_foreach(json_is_arr(v) ? v : NULL, i, e) {
         if (!json_is_str(e)) continue;
         for (size_t k = 0; k < d->nopt; k++)
-            if (!strcmp(d->opts[k].value, json_sv(e))) {
+            if (!strcmp(d->opts[k].value, json_sv(e)) && sv_condition(d->opts[k].condition)) {
                 sb_append(&b, n++ ? (d->ordered ? " \xe2\x86\x92 " : ", ") : "");
                 sb_append(&b, d->opts[k].label);
                 break;
@@ -677,9 +678,10 @@ static void render_list(sv_list_t *l, int width, const char *empty_text, strvec_
                 strvec_free(&w);
                 free(t);
             }
-            if (it->def->description && *it->def->description) {
+            char *about = sv_description(it->def);
+            if (*about) {
                 strvec_t w = {0};
-                tui_wrap_text_with_ansi(it->def->description, MAX(1, width - 4), &w);
+                tui_wrap_text_with_ansi(about, MAX(1, width - 4), &w);
                 for (size_t i = 0; i < w.n; i++) {
                     char *x = xasprintf("  %s", w.v[i]);
                     strvec_push_own(&desc, S(TUI_TC_DIM, x));
@@ -687,6 +689,7 @@ static void render_list(sv_list_t *l, int width, const char *empty_text, strvec_
                 }
                 strvec_free(&w);
             }
+            free(about);
             if (desc.n > 3) {
                 while (desc.n > 3) free(desc.v[--desc.n]);
                 char *x = xasprintf("%s\xe2\x80\xa6", desc.v[2]);
@@ -1134,7 +1137,7 @@ void sv_options(sv_view_t *v, const sv_def_t *d, sv_opts_t *out) {
     sv_opts_t o = {0};
     if (!strcmp(d->type, "enum")) {
         json_t *e;
-        json_arr_foreach(d->values, i, e) vec_push(&o, ((sv_opt_t){xstrdup(json_sv(e)), xstrdup(json_sv(e)), NULL}));
+        json_arr_foreach(d->values, i, e) vec_push(&o, ((sv_opt_t){xstrdup(json_sv(e)), xstrdup(json_sv(e)), NULL, NULL}));
     } else if (!strcmp(d->path, "defaultThinkingLevel")) {
         const char *levels[] = {"auto", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"};
         app_t *a = v->u->app;
@@ -1144,7 +1147,7 @@ void sv_options(sv_view_t *v, const sv_def_t *d, sv_opts_t *out) {
                            !model_supports_effort(a->model, e)))
                 continue;
             if (i == 1 && (tui_native_rendering() || (a->model && !a->model->reasoning))) continue;
-            sv_opt_t s = {xstrdup(levels[i]), xstrdup(levels[i]), NULL};
+            sv_opt_t s = {xstrdup(levels[i]), xstrdup(levels[i]), NULL, NULL};
             for (size_t k = 0; k < d->nopt; k++)
                 if (!strcmp(d->opts[k].value, levels[i])) {
                     free(s.label);
@@ -1157,30 +1160,24 @@ void sv_options(sv_view_t *v, const sv_def_t *d, sv_opts_t *out) {
         strvec_t names = {0};
         ui_theme_list(&names);
         for (size_t i = 0; i < names.n; i++) {
-            sv_opt_t s = {xstrdup(names.v[i]), xstrdup(names.v[i]), NULL};
+            sv_opt_t s = {xstrdup(names.v[i]), xstrdup(names.v[i]), NULL, NULL};
             vec_push(&o, s);
         }
         strvec_free(&names);
     } else if (!strcmp(d->path, "todo.backend")) {
         /* #todoBackendOptions: Native, then every backend an enabled extension registered (omc has no extensions) */
-        sv_opt_t s = {xstrdup("native"), xstrdup("Native"), xstrdup("Keep the todo list in the session only")};
+        sv_opt_t s = {xstrdup("native"), xstrdup("Native"), xstrdup("Keep the todo list in the session only"), NULL};
         vec_push(&o, s);
     } else if (!strcmp(d->path, "composer.shape")) {
         for (size_t i = 0; i < ARRAY_LEN(UI_COMPOSER_SHAPES); i++) {
             sv_opt_t s = {xstrdup(UI_COMPOSER_SHAPES[i].value), xstrdup(UI_COMPOSER_SHAPES[i].label),
-                        xstrdup(UI_COMPOSER_SHAPES[i].description)};
+                        xstrdup(UI_COMPOSER_SHAPES[i].description), NULL};
             vec_push(&o, s);
         }
-    } else if (!strcmp(d->path, "tier.devin") && tui_native_rendering()) { /* SERVICE_TIER_DEVIN_OPTIONS: the dump has none */
-        sv_opt_t none = {xstrdup("none"), xstrdup("None"), xstrdup("Standard lanes")};
-        sv_opt_t priority = {xstrdup("priority"), xstrdup("Priority"),
-                             xstrdup("Fast lanes (`-fast`/`-priority`/`-lightning`) where a model has one")};
-        vec_push(&o, none);
-        vec_push(&o, priority);
     } else {
         for (size_t k = 0; k < d->nopt; k++) {
             sv_opt_t s = {xstrdup(d->opts[k].value), xstrdup(d->opts[k].label),
-                        d->opts[k].description ? xstrdup(d->opts[k].description) : NULL};
+                        d->opts[k].description ? xstrdup(d->opts[k].description) : NULL, d->opts[k].condition};
             vec_push(&o, s);
         }
     }
@@ -1245,8 +1242,11 @@ void sv_sel_cancel(tui_select_list_t *l, void *ud) {
 static void multi_rebuild(sv_view_t *v) {
     const sv_def_t *d = v->sub_def;
     if (v->sel) tui_component_destroy(&v->sel->base);
-    v->sel = tui_select_list_new((int)MIN(d->nopt, 12));
+    size_t offered = 0;
+    for (size_t i = 0; i < d->nopt; i++) offered += sv_condition(d->opts[i].condition);
+    v->sel = tui_select_list_new((int)MIN(offered, 12));
     for (size_t i = 0; i < d->nopt; i++) {
+        if (!sv_condition(d->opts[i].condition)) continue;
         int pos = -1;
         for (size_t k = 0; k < json_len(v->multi); k++)
             if (str_eq(json_sv(json_at(v->multi, k)), d->opts[i].value)) pos = (int)k;
@@ -1262,14 +1262,39 @@ static void multi_rebuild(sv_view_t *v) {
         free(lab);
         free(mark);
     }
-    tui_select_list_set_selected(v->sel, v->multi_cursor);
+    if (v->multi_cursor < d->nopt) tui_select_list_select_value(v->sel, d->opts[v->multi_cursor].value);
     v->sel->ud = v;
+}
+
+bool sv_in_values(const json_t *values, const char *value) {
+    json_t *e;
+    json_arr_foreach(values, i, e) if (str_eq(json_sv(e), value)) return true;
+    return false;
+}
+
+json_t *sv_edited_values(const sv_def_t *d, json_t *next) {
+    json_t *e;
+    json_arr_foreach(sv_value(d), i, e) {
+        const char *value = json_sv(e);
+        bool known = false;
+        for (size_t k = 0; value && k < d->nopt; k++) known |= !strcmp(d->opts[k].value, value);
+        if (!known || sv_choice_offered(d, value) || sv_in_values(next, value)) continue;
+        json_t *with = json_arr(), *x;
+        json_arr_foreach(next, k, x) {
+            if (k == i) json_push(with, json_clone(e));
+            json_push(with, json_clone(x));
+        }
+        if (json_len(with) == json_len(next)) json_push(with, json_clone(e));
+        json_free(next);
+        next = with;
+    }
+    return next;
 }
 
 void sv_multi_apply(sv_view_t *v, json_t *next) {
     json_free(v->multi);
     v->multi = next;
-    settings_set_global(v->sub_def->path, json_clone(next));
+    settings_set_global(v->sub_def->path, sv_edited_values(v->sub_def, json_clone(next)));
     multi_rebuild(v);
 }
 
@@ -1303,9 +1328,10 @@ void sv_open(sv_view_t *v, const sv_item_t *it) {
         json_arr_foreach(json_is_arr(cur) ? (json_t *)cur : NULL, i, e) {
             if (!json_is_str(e)) continue;
             for (size_t k = 0; k < d->nopt; k++)
-                if (!strcmp(d->opts[k].value, json_sv(e))) json_push_str(v->multi, json_sv(e));
+                if (!strcmp(d->opts[k].value, json_sv(e)) && sv_condition(d->opts[k].condition)) json_push_str(v->multi, json_sv(e));
         }
         v->multi_cursor = 0;
+        while (v->multi_cursor < d->nopt && !sv_condition(d->opts[v->multi_cursor].condition)) v->multi_cursor++;
         multi_rebuild(v);
     } else { /* text / providerLimits */
         v->sub = SUB_TEXT;
@@ -1323,12 +1349,14 @@ static void render_field(sv_view_t *v, int width, strvec_t *out) {
     ui_push_text(out, lb, width);
     free(lab);
     free(lb);
-    if (d->description && *d->description) {
+    char *about = sv_description(d);
+    if (*about) {
         strvec_push(out, "");
-        char *ds = S(TUI_TC_MUTED, d->description);
+        char *ds = S(TUI_TC_MUTED, about);
         ui_push_text(out, ds, width);
         free(ds);
     }
+    free(about);
     if (v->sub == SUB_SELECT && sv_is_theme(d)) {
         strvec_push(out, "");
         char *pl = S(TUI_TC_MUTED, "Preview:");
