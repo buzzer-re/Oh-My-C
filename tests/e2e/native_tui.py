@@ -1239,7 +1239,8 @@ def sheets():
     scrolls = lambda: [o[2] for o in r.ops(0) if o[0] == "scroll"]
     for cmd, sheet, inside in (("/hotkeys", {"role": "omp.overlay.hotkeys", "head": "Keyboard shortcuts"}, "table"),
                                ("/tools", {"role": "omp.overlay.report", "head": "Available Tools"}, "md"),
-                               ("/mcp help", {"role": "omp.overlay.report", "head": "MCP Server Management"}, "text")):
+                               ("/mcp help", {"role": "omp.overlay.report", "head": "MCP Server Management"}, "text"),
+                               ("/session", {"role": "omp.overlay.sessionInfo", "head": "Session info", "size": "md"}, "kv")):
         r.do(*open_(cmd, **sheet))
         r.expect(r.t.live().mode == "inline" and inside in [n["k"] for n in r.inside("layer")] and not [n for n in r.inside("layer") if n["k"] == "rows"],
                  "%s: %s" % (cmd, r.region("layer")))

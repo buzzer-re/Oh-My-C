@@ -4,6 +4,7 @@
 #include "coding/cachewarm.h"
 #include "coding/modelctl.h"
 #include "coding/slashcmd.h"
+#include "ui/overlays/session_info.h"
 #include "ui/ui.h"
 #include "coding/agents.h"
 #include "ui/tools/tc.h"
@@ -82,6 +83,9 @@ typedef struct {
     ui_t *u;
     tui_text_t *info;
     int scroll, body_rows, total;
+    char *report;       /* what `info` shows */
+    int64_t tokens, window;
+    tui_scroll_req_t scrolled;
 } sinfo_t;
 
 static sinfo_t *g_sinfo;
@@ -153,6 +157,10 @@ static bool sinfo_key(tui_component_t *c, const tui_key_t *k) {
         sinfo_close(s->u);
         return true;
     }
+    if (tui_native_rendering()) {
+        if (ov_scroll_key(&s->scrolled, k)) tui_component_request_render(c);
+        return true;
+    }
     int page = MAX(1, s->body_rows - 1);
     if (tui_key_matches(k, "up")) s->scroll--;
     else if (tui_key_matches(k, "down")) s->scroll++;
@@ -168,7 +176,28 @@ static bool sinfo_key(tui_component_t *c, const tui_key_t *k) {
 static void sinfo_destroy(tui_component_t *c) {
     sinfo_t *s = (sinfo_t *)c;
     tui_component_destroy(&s->info->base);
+    free(s->report);
     free(s);
+}
+
+static bool sinfo_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    if (!dock_click(ev, "close")) return false; /* a field's `copy` is carried out by the terminal */
+    sinfo_close(((sinfo_t *)ud)->u);
+    return true;
+}
+
+static tui_node_t *sinfo_describe(tui_component_t *c) {
+    sinfo_t *s = (sinfo_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *sheet = session_info_sheet(s->report, s->tokens, s->window, s->scrolled);
+    ov_handle(sheet, c, sinfo_event);
+    return sheet;
+}
+
+static uint64_t sinfo_version(tui_component_t *c, int width) {
+    UNUSED(width);
+    return tui_native_rendering() ? (uint64_t)((sinfo_t *)c)->scrolled.n + 1 : 0;
 }
 
 static const tui_component_vt SINFO_VT = {"session-info", sinfo_render, sinfo_key, NULL, sinfo_destroy};
@@ -311,8 +340,12 @@ static void session_info(ui_t *u) {
     sinfo_t *s = xcalloc(1, sizeof *s);
     tui_component_init(&s->base, &SINFO_VT);
     s->u = u;
+    s->base.describe = sinfo_describe;
+    s->base.version = sinfo_version;
     s->info = tui_text_new(info, 0, 0);
-    free(info);
+    s->report = info;
+    s->window = u->app->model ? u->app->model->context_window : 0;
+    s->tokens = s->window > 0 ? ui_context_used(u->app) : 0;
     g_sinfo = s;
     tui_overlay_opts_t o = {TUI_ANCHOR_BOTTOM, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &s->base, &o);
