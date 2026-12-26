@@ -95,7 +95,16 @@ def shortcuts(rows):
     return kept
 
 
+def estimates(v):
+    """a node of /context without the small token counts: each program's own estimate of its own prompt and tools"""
+    if n := v.get("p"):
+        if n.get("parts"): n["parts"] = [dict(x, value="<n>") if x["value"] < 0.002 else x for x in n["parts"] if x["value"] >= 0.0001]
+        v["p"] = json.loads(re.sub(r"\b\d+((?: tokens)?(?: · | \())<?0(?:\.\d)?%|\b\d+(?= tokens\b)", lambda m: "<n>" + (m[1] or ""), json.dumps(n, ensure_ascii=False)))
+    for c in v.get("c") or []: estimates(c)
+
+
 def lines(n, ids, strip, depth, out):
+    if (n.get("p") or {}).get("role") == "omp.context": estimates(n)
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
     if n["k"] == "prefs":
