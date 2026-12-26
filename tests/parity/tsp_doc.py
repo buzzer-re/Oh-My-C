@@ -82,6 +82,11 @@ COMMANDS = set("""vibe precise text-tools dose browser live autoresearch securit
 annotate import-transcript switch-folder ultrafast""".split())
 
 
+# debug tools of omp's runtime, which omc does not have
+DEBUG_TOOLS = {"Report: performance issue", "Profile: work scheduling", "View: recent logs", "Test: terminal protocols", "View: raw SSE stream",
+               "Start: JS remote debugger"}
+
+
 def composer(s, strip, out):
     """the prompt field with its bar, cards and popups; a spacer stands where the facts leave the bar empty"""
     def common(n):
@@ -128,6 +133,13 @@ def facts(n, ids, strip, out):
     for c in n.get("c") or []: facts(c, ids, strip, out)
 
 
+def both_have(n):
+    """`n` without the debug tools only omp has"""
+    label = (n.get("p") or {}).get("label")
+    if n["k"] == "item" and isinstance(label, list) and "".join(t["t"] for t in label) in DEBUG_TOOLS: return None
+    return dict(n, c=[c for c in map(both_have, n.get("c") or []) if c])
+
+
 def dock_region(s, strip, out):
     """the live rows over the composer: where that is, not what is in it. Left out: a tray and omc's list of agents in its place,
     and the progress of judgment batches and downloads, which omc does not run"""
@@ -137,6 +149,7 @@ def dock_region(s, strip, out):
     for n in next((c for c in s["doc"].get("c") or [] if c["id"] == "dock"), {}).get("c") or []:
         p = n.get("p") or {}
         if p.get("role") == "omp.tray" or n["k"] == "rows": continue
+        n = both_have(n)
         if not p: n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") not in ("omp.hud.judge", "omp.hud.downloads")])
         if p.get("transition"): n = dict(n, c=[c for c in n.get("c") or [] if (c.get("p") or {}).get("role") == "omp.dock.dialog"])
         lines(n, ids, strip, 1, out)

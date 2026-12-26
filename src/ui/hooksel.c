@@ -2,15 +2,17 @@
  * menus with descriptions, shown in the composer's place (showHookSelector): an OverlayPanel titled with the
  * title's first line, the remaining title lines in the accent color, the options (cursor + label, a muted
  * description indented under it, the highlighted block on selectedBg) and the dim controls hint. The search /
- * compact mode for lists taller than 12 rows, sliders, markers and timeouts are not ported (no caller needs them).
+ * compact mode for lists taller than 12 rows, sliders, markers and timeouts are not ported (no caller needs them). In a Tern
+ * terminal it is a card over the composer (overlays/hook_selector.c).
  */
+#include "ui/overlays/hook_selector.h"
 #include "ui/ui.h"
 
 typedef struct {
     tui_component_t base;
     ui_t *u;
     char *title;
-    strvec_t detail, labels, descs, icons; /* icons: per option glyph ("" = none) */
+    strvec_t detail, labels, descs, icons, icon_names; /* icons: per option glyph ("" = none) */
     char *helptext;
     int sel;
     bool done;
@@ -126,6 +128,27 @@ static bool hook_sel_key(tui_component_t *c, const tui_key_t *k) {
     return true;
 }
 
+static bool hook_sel_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    hook_sel_t *h = ud;
+    int option = h->sel;
+    (void)n;
+    hook_did_t did = hook_card_event(ev, &option);
+    if (did == HOOK_IGNORED) return false;
+    if (option < (int)h->labels.n) hook_finish(h, did == HOOK_CANCEL ? -1 : option);
+    return true;
+}
+
+static tui_node_t *hook_sel_describe(tui_component_t *c) {
+    hook_sel_t *h = (hook_sel_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    char *detail = strvec_join(&h->detail, "\n");
+    hook_card_t card = {.title = h->title, .detail = detail, .labels = (const char *const *)h->labels.v, .descs = (const char *const *)h->descs.v,
+                        .icons = (const char *const *)h->icon_names.v, .n = h->labels.n, .nshown = h->labels.n, .sel = h->sel, .help = h->helptext};
+    tui_node_t *n = hook_card(h->u, &card, c, hook_sel_event);
+    free(detail);
+    return n;
+}
+
 static void hook_sel_destroy(tui_component_t *c) {
     hook_sel_t *h = (hook_sel_t *)c;
     free(h->title);
@@ -134,6 +157,7 @@ static void hook_sel_destroy(tui_component_t *c) {
     strvec_free(&h->labels);
     strvec_free(&h->descs);
     strvec_free(&h->icons);
+    strvec_free(&h->icon_names);
     free(h);
 }
 
@@ -143,6 +167,7 @@ void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, 
                          const char *const *icons, size_t n, const char *help, void (*cb)(void *ud, int choice), void *ud) {
     hook_sel_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HOOK_SEL_VT);
+    h->base.describe = hook_sel_describe;
     h->u = u;
     strvec_t lines = str_split_lines(title, strlen(title));
     h->title = xstrdup(lines.n ? lines.v[0] : "");
@@ -152,6 +177,7 @@ void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, 
         strvec_push(&h->labels, labels[i]);
         strvec_push(&h->descs, descs && descs[i] ? descs[i] : "");
         strvec_push(&h->icons, icons && icons[i] ? tui_sym_icon(icons[i]) : "");
+        strvec_push(&h->icon_names, icons && icons[i] ? icons[i] : "");
     }
     h->helptext = help ? xstrdup(help) : NULL;
     h->cb = cb;

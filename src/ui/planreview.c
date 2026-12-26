@@ -8,7 +8,7 @@
  * terminal a Contents sidebar tracks the scrolled section, jumps between sections, deletes sections
  * (with undo, mirrored through on_plan_edited) and annotates them (feedback for Refine). Focus
  * regions (toc / body / actions) cycle with Tab / Shift+Tab. */
-#include "ui/overlays.h"
+#include "ui/overlays/hook_selector.h"
 #include "ui/ui.h"
 #include "tui/fuzzy.h"
 #include "config/settings.h"
@@ -2122,7 +2122,8 @@ static bool hc_key(tui_component_t *c, const tui_key_t *k) {
     if (tui_kb(k, "tui.select.cancel")) hc_finish(h, -1);
     else if (tui_kb(k, "tui.select.up")) h->sel = MAX(0, h->sel - 1);
     else if (tui_kb(k, "tui.select.down")) h->sel = MAX(0, MIN(n - 1, h->sel + 1));
-    else if (tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "enter")) {
+    else if (h->yes_cb && tui_native_rendering() && hook_confirm_key(k, &h->sel, n)) { /* its options are buttons there */
+    } else if (tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "enter")) {
         if (h->sel < n) hc_finish(h, h->vis.v[h->sel]);
     } else if (h->searchable) {
         /* editSearchLine: an empty query ignores backspace and does not start with whitespace */
@@ -2140,6 +2141,25 @@ static bool hc_key(tui_component_t *c, const tui_key_t *k) {
     return true;
 }
 
+static bool hc_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    hook_confirm_t *h = ud;
+    int option = h->sel < (int)h->vis.n ? h->vis.v[h->sel] : -1;
+    (void)n;
+    hook_did_t did = hook_card_event(ev, &option);
+    if (did == HOOK_IGNORED) return false;
+    if (did == HOOK_CANCEL) hc_finish(h, -1);
+    else if (option >= 0 && option < (int)h->opts.n) hc_finish(h, option);
+    return true;
+}
+
+static tui_node_t *hc_describe(tui_component_t *c) {
+    hook_confirm_t *h = (hook_confirm_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    hook_card_t card = {.title = h->title, .detail = h->message, .labels = (const char *const *)h->opts.v, .n = h->opts.n, .shown = h->vis.v,
+                        .nshown = h->vis.n, .sel = h->sel, .query = ui_input_value(&h->query), .confirm = h->yes_cb != NULL};
+    return hook_card(h->u, &card, c, hc_event);
+}
+
 static void hc_destroy(tui_component_t *c) {
     hook_confirm_t *h = (hook_confirm_t *)c;
     free(h->title);
@@ -2155,6 +2175,7 @@ static const tui_component_vt HC_VT = {"hook-select", hc_render, hc_key, NULL, h
 static hook_confirm_t *hc_new(ui_t *u, const char *title, const char *message, const char *const *options, size_t n) {
     hook_confirm_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HC_VT);
+    h->base.describe = hc_describe;
     h->u = u;
     h->title = xstrdup(title);
     h->message = message ? xstrdup(message) : NULL;
