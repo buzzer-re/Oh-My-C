@@ -2489,7 +2489,7 @@ def hub_kills(by_keys):
     r = spawned("hub_" + ("keys" if by_keys else "clicks"), ("Alpha", "say:alpha done"), ("Slow", "slow:60:slow done"), ("Later", "slow:60:later done"))
     same = drafted(r)
     dots = lambda: {x["id"]: x["dot"] for x in picker_of(r)["items"]}
-    r.do({"key": "alt+a"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    r.do({"key": "ctrl+s"}, {"wait": {"node": PICKER, "idle": 0.4}})
     to = lambda who: ({"key": "home"}, *[{"key": "down"}] * [x["id"] for x in picker_of(r)["items"]].index(who), {"wait": {"node": dict(PICKER, selected=who)}})
     if by_keys: r.do(*to("Slow"), {"keys": "x"}, {"wait": {"idle": 1}})
     else: r.do(click("Slow", "select"), {"wait": {"node": dict(PICKER, selected="Slow")}}, act("kill", PICKER), {"wait": {"idle": 1}})
@@ -2497,7 +2497,7 @@ def hub_kills(by_keys):
     r.do({"key": "escape"} if by_keys else act("close", PICKER), GONE)
     same("the hub closed")
     # an agent's session in the main view and back
-    r.do({"key": "alt+a"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    r.do({"key": "ctrl+s"}, {"wait": {"node": PICKER, "idle": 0.4}})
     if by_keys: r.do(*to("Alpha"), {"key": "enter"}, GONE)
     else: r.do(click("Alpha"), GONE)
     r.do({"wait": {"text": "alpha done", "idle": 0.4}})
