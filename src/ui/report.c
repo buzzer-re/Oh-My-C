@@ -4,7 +4,10 @@
  * A report that fits the rows above the editor docks there (the reportContainer slot between the /btw panel
  * and the error banner): the editor keeps focus and Esc (app.interrupt) takes it away. A taller one opens as a
  * focused full-screen page on the alternate screen whose body scrolls on the arrow/page/Home/End keys. The
- * same full-screen host serves other focused pages (the /context viewer). */
+ * same full-screen host serves other focused pages (the /context viewer).
+ *
+ * In a Tern terminal every report is a sheet over the session, titled by it, whose body the terminal scrolls. */
+#include "ui/overlays/common.h"
 #include "ui/ui.h"
 
 #include <math.h>
@@ -17,6 +20,10 @@ typedef struct {
     char *title;
     tui_component_t *body;
     int scroll, body_rows, total_rows;
+    char *source;    /* natively: the text of `body` */
+    bool styled;     /* it carries escapes (reportTextView), else it is markdown */
+    ui_report_sheet_t sheet;
+    tui_scroll_req_t scrolled;
     bool fullscreen; /* holdFocus: the hint names tui.select.cancel; the cap is the terminal height */
 } report_t;
 
@@ -118,6 +125,10 @@ static bool report_key(tui_component_t *c, const tui_key_t *k) {
         ui_close_sheet(r->u);
         return true;
     }
+    if (tui_native_rendering()) {
+        if (ov_scroll_key(&r->scrolled, k)) tui_component_request_render(c);
+        return true;
+    }
     int page = MAX(1, r->body_rows - 1);
     if (tui_kb(k, "tui.select.up")) r->scroll--;
     else if (tui_kb(k, "tui.select.down")) r->scroll++;
@@ -134,7 +145,61 @@ static void report_destroy(tui_component_t *c) {
     report_t *r = (report_t *)c;
     tui_component_destroy(r->body);
     free(r->title);
+    free(r->source);
     free(r);
+}
+
+/* ---------- the sheet in a Tern terminal (panels/report-panel.tsx) ---------- */
+
+static bool report_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    if (!dock_click(ev, "close")) return false;
+    ui_close_sheet(((report_t *)ud)->u);
+    return true;
+}
+
+static void report_canvas(tui_node_t *n, int width, strvec_t *out, void *ud) {
+    UNUSED(n);
+    tui_component_render(((report_t *)ud)->body, width, out);
+}
+
+static tui_node_t *report_describe(tui_component_t *c) {
+    report_t *r = (report_t *)c;
+    if (!tui_native_rendering() || !r->fullscreen) return NULL;
+    tui_node_t *sheet = ov_sheet(r->sheet.role ? r->sheet.role : "omp.overlay.report", NULL);
+    tui_node_set_str(sheet, "size", "lg");
+    tui_node_set(sheet, "head", msg_str(r->sheet.head ? r->sheet.head : r->title));
+    ov_handle(sheet, c, report_event);
+    if (r->sheet.content) {
+        tui_node_t *content = r->sheet.content();
+        tui_node_set_scroll(content, r->scrolled);
+        tui_node_add(sheet, content);
+        return sheet;
+    }
+    tui_node_t *col = msg_node(sheet, "col", NULL, NULL), *body = msg_node(col, "col", "body", "omp.report.body");
+    tui_node_set_str(col, "gap", "md");
+    tui_node_set_scroll(body, r->scrolled);
+    if (!r->source) {
+        tui_node_add(body, tui_node_canvas(&(tui_canvas_t){.paint = report_canvas, .ud = r}));
+    } else if (r->styled) {
+        json_t *spans = ov_styled_spans(r->source);
+        if (json_len(spans)) {
+            tui_node_set_str(msg_spans(body, NULL, NULL, spans), "wrap", "word");
+        } else {
+            json_free(spans);
+            tui_node_set_bool(msg_node(body, "col", NULL, NULL), "hidden", true);
+        }
+    } else {
+        msg_md(body, NULL, r->source);
+    }
+    ov_close_button(ov_actions(col));
+    return sheet;
+}
+
+static uint64_t report_version(tui_component_t *c, int width) {
+    UNUSED(width);
+    const report_t *r = (const report_t *)c;
+    return tui_native_rendering() && (r->source || r->sheet.content) ? (uint64_t)r->scrolled.n + 1 : 0;
 }
 
 static const tui_component_vt REPORT_VT = {"report-panel", report_render, report_key, NULL, report_destroy};
@@ -211,10 +276,16 @@ void ui_report_clear(ui_t *u) {
     ui_close_sheet(u);
 }
 
-void ui_show_report(ui_t *u, const char *title, tui_component_t *body) {
+/* takes `body`; `source` is copied */
+static void show(ui_t *u, const char *title, tui_component_t *body, const char *source, bool styled, const ui_report_sheet_t *sheet) {
     ui_report_clear(u);
     report_t *r = xcalloc(1, sizeof *r);
     tui_component_init(&r->base, &REPORT_VT);
+    r->base.describe = report_describe;
+    r->base.version = report_version;
+    r->source = source ? xstrdup(source) : NULL;
+    r->styled = styled;
+    if (sheet) r->sheet = *sheet;
     r->u = u;
     char *t = xstrdup(title ? title : "");
     for (char *q = t; *q; q++)
@@ -222,6 +293,11 @@ void ui_show_report(ui_t *u, const char *title, tui_component_t *body) {
     r->title = str_trim(t);
     free(t);
     r->body = body;
+    if (tui_native_rendering()) {
+        r->fullscreen = true;
+        ui_show_sheet(u, &r->base);
+        return;
+    }
     tui_term_t *tm = tui_term(u->tui);
     int inline_rows = ui_report_rows(u);
     if (inline_rows < 0) inline_rows = tm->rows;
@@ -240,10 +316,17 @@ void ui_show_report(ui_t *u, const char *title, tui_component_t *body) {
     }
 }
 
-/* a titled markdown report (#showMarkdownPanel) */
-void ui_show_markdown_report(ui_t *u, const char *title, const char *markdown) {
-    char *t = str_trim(markdown ? markdown : "");
-    tui_markdown_t *m = tui_markdown_new(t, 0, 0);
-    free(t);
-    ui_show_report(u, title, &m->base);
+void ui_show_report(ui_t *u, const char *title, tui_component_t *body) { show(u, title, body, NULL, false, NULL); }
+
+void ui_show_text_report(ui_t *u, const char *title, const char *styled) {
+    show(u, title, &tui_text_new(styled, 0, 0)->base, styled, true, NULL);
 }
+
+void ui_show_report_as(ui_t *u, const char *title, const char *markdown, const ui_report_sheet_t *sheet) {
+    char *t = str_trim(markdown ? markdown : "");
+    show(u, title, &tui_markdown_new(t, 0, 0)->base, t, false, sheet);
+    free(t);
+}
+
+/* a titled markdown report (#showMarkdownPanel) */
+void ui_show_markdown_report(ui_t *u, const char *title, const char *markdown) { ui_show_report_as(u, title, markdown, NULL); }

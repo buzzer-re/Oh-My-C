@@ -167,6 +167,9 @@ json_t *jobs_snapshot(jobs_t *j);
 json_t *jobs_lines(jobs_t *j);
 /* one listed job: snapshot fields + result/output; NULL if unknown (owned) */
 json_t *jobs_get(jobs_t *j, const char *id);
+/* what the jobs sheet shows of one listed job (inspectAsyncJob): {command?, cwd?, pids: [], exitCode?, output, outputModified?, streams:
+ * [{id, kind: "pipe" | "file", producer, consumer, bytes, open, modified, text (its newest; absent: binary)}]}; NULL if unknown (owned) */
+json_t *jobs_inspect(jobs_t *j, const char *id);
 /* proc://<id>/streams: n < 0 lists the job's streams, else reads stream n; owned text or NULL + *err */
 char *jobs_streams(jobs_t *j, const char *id, int n, char **err);
 /* collectElapsedTails for one running job: its new complete lines as a `<tail …>` block, else a quiet line, and the

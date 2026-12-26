@@ -1,0 +1,19 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "/usage"}, {"wait": {"idle": 0.4}}, {"key": "enter"},
+ {"wait": {"node": {"role": "omp.overlay.usage"}, "idle": 1.5}, "timeout": 30},
+ {"snapshot": "overview"},
+ {"event": {"ev": "select", "item": "detail"}, "node": {"k": "tabs"}}, {"wait": {"idle": 0.4}},
+ {"snapshot": "details"},
+ {"key": "escape"}, {"wait": {"idle": 0.4}},
+ {"snapshot": "back"},
+ {"key": "enter"}, {"wait": {"idle": 0.3}},
+ {"key": "tab"}, {"wait": {"idle": 0.3}},
+ {"event": {"ev": "action", "act": "refresh"}, "node": {"text": "Refresh"}}, {"wait": {"idle": 1.5}},
+ {"snapshot": "refreshed"},
+ {"event": {"ev": "action", "act": "close"}, "node": {"text": "Close"}},
+ {"wait": {"no_node": {"k": "overlay"}, "idle": 0.8}, "timeout": 20},
+ {"snapshot": "closed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

@@ -146,6 +146,7 @@ typedef struct {
     tui_component_t *prev_focus;
     bool fill;
     bool block_under; /* tui_overlay_block_under */
+    bool aside;       /* tui_overlay_aside */
 } overlay_t;
 
 typedef struct {
@@ -1186,7 +1187,16 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
     }
 }
 
-bool tui_overlay_visible(const tui_t *t) { return t->overlays.n > 0; }
+void tui_overlay_aside(tui_t *t, tui_component_t *c) {
+    for (size_t i = 0; i < t->overlays.n; i++)
+        if (t->overlays.v[i].comp == c) t->overlays.v[i].aside = true;
+}
+
+bool tui_overlay_modal(const tui_t *t) { return t->overlays.n && !(t->native && t->overlays.v[t->overlays.n - 1].aside); }
+
+bool tui_overlay_visible(const tui_t *t) {
+    return tui_overlay_modal(t) || (t->overlays.n && t->overlays.v[t->overlays.n - 1].comp == t->focus);
+}
 
 void tui_focus_forget(tui_t *t, tui_component_t *c) {
     for (size_t i = 0; i < t->overlays.n; i++)
@@ -2852,7 +2862,7 @@ static bool component_key(tui_t *t, const tui_key_t *k) {
         tui_request_render(t);
         return true;
     }
-    tui_component_t *target = t->overlays.n ? t->overlays.v[t->overlays.n - 1].comp : t->focus;
+    tui_component_t *target = tui_overlay_visible(t) ? t->overlays.v[t->overlays.n - 1].comp : t->focus;
     if (k->kind == TUI_KEY_MOUSE && target && target->wants_mouse && t->overlays.n) {
         tui_component_handle_key(target, k);
         tui_request_render(t);

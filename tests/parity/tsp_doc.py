@@ -14,6 +14,8 @@ import json, re, sys
 
 DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
+    (re.compile(r"/sessions/[^/\s]+/[^/\s]+?(\.jsonl|/local|$)"), r"/sessions/<session>\1"),
+    (re.compile(r"\b127\.0\.0\.1:\d+"), "localhost:<port>"),
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}(?=, \d\d:)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
@@ -21,7 +23,8 @@ STRINGS = [
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b(?: \d+s\b)?"), "<duration>"),
     (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
-    (re.compile(r"\b127\.0\.0\.1:\d+"), "127.0.0.1:<port>"),
+    (re.compile(r"\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?\b"), "<day>"),
+    (re.compile(r"\b(state|code_challenge)=[\w-]+"), r"\1=<random>"),
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
@@ -55,10 +58,86 @@ def joined(spans):
     return out
 
 
+# settings, choices and pages only one has (omc has no plugins, release channels, side conversations or per-session presets, but a choice
+# of the context icon and no live calls), and rows omp 19.8.14 words otherwise than the 19.8.11 omc follows
+OWN_SETTINGS = {"update.channel", "steeringTarget", "statusLine.contextIcon",
+                "speech.speed", "speech.voice", "tts.localSpeed", "tts.localVoice", "tools.textToolCalls", "edit.recoverInlineEdits", "isolation.backend"}
+OWN_CHOICES = {"modelRoleStorage": {"session"}}
+LAST_SECTIONS = {}
+
+
+def prefs(p, ids, strip, pad, out):
+    """a settings page: its rows one by one, and only when they are not those of the snapshot before"""
+    dump = lambda v: json.dumps(normal(v, ids, strip), ensure_ascii=False, separators=(",", ":"))
+    pages, sections, rows = p.pop("pages", []), p.pop("sections", []), []
+    out.append(pad + "  pages " + dump([x for x in pages if x["id"] != "plugins"]))
+    for s in sections:
+        rows.append(pad + "  section " + dump({k: v for k, v in s.items() if k != "rows"}))
+        for r in sorted(s["rows"], key=lambda r: r["id"]):  # each version registers them in an order of its own
+            c = r["control"]
+            if r["id"] in OWN_SETTINGS or r["id"].startswith("live."): continue
+            if r["id"] in OWN_CHOICES: c = r["control"] = dict(c, options=[o for o in c["options"] if o["value"] not in OWN_CHOICES[r["id"]]])
+            if r.get("defaultLabel") == "[object Object]": r["defaultLabel"] = "Unlimited"  # what omp makes of an empty map
+            if r["id"] == "compaction.methodOrder": c["values"] = sorted(c["values"])  # 19.8.14 has another default order
+            rows.append(pad + "    " + dump(r))
+    if LAST_SECTIONS.get("rows") == rows: rows = [pad + "  sections as before"]
+    else: LAST_SECTIONS["rows"] = rows
+    out.extend(rows)
+
+
+DAY = next(pattern for pattern, to in STRINGS if to == "<day>")
+
+
+def calendar(p):
+    """a chart over days without what the day of the run decides: which column a day is in, and the months above them"""
+    if len(p.get("cells") or []) == 7:
+        days = [(c, t) for cells, tips in zip(p["cells"], p["tips"]) for c, t in zip(cells, tips)]
+        p = dict(p, cols="<months>", tips=None, cells=sorted((c, DAY.sub("<day>", t)) for c, t in days if c), quiet=sorted({DAY.sub("<day>", t) for c, t in days if c == 0}))
+    return p
+
+
+# omc has no links of extensions, dictation, live calls or asides
+OWN_SHORTCUTS = ("Pick an extension link", "Speech-to-text", "Start/stop live voice", "Minimize", "Fold")
+
+
+def shortcuts(rows):
+    """the rows of /hotkeys both have; a chord's modifiers in one order"""
+    kept = [r["cells"] for r in rows if not r["cells"]["action"][0]["t"].startswith(OWN_SHORTCUTS)]
+    for c in kept: c["keys"] = [dict(k, t="+".join(sorted(k["t"].split("+")[:-1]) + k["t"].split("+")[-1:])) if k.get("s") == "key" else k for k in c["keys"]]
+    return kept
+
+
+def estimates(v):
+    """a node of /context without the small token counts: each program's own estimate of its own prompt and tools"""
+    if n := v.get("p"):
+        if n.get("parts"): n["parts"] = [dict(x, value="<n>") if x["value"] < 0.002 else x for x in n["parts"] if x["value"] >= 0.0001]
+        v["p"] = json.loads(re.sub(r"\b\d+((?: tokens)?(?: · | \())<?0(?:\.\d)?%|\b\d+(?= tokens\b)", lambda m: "<n>" + (m[1] or ""), json.dumps(n, ensure_ascii=False)))
+    for c in v.get("c") or []: estimates(c)
+
+
 def lines(n, ids, strip, depth, out):
+    if (n.get("p") or {}).get("role") == "omp.context": estimates(n)
     p = dict(n.get("p") or {})
     if n["k"] == "text" and isinstance(p.get("spans"), list): p["spans"] = joined(p["spans"])
     role = p.pop("role", None)
+    if n["k"] == "prefs":
+        rows = []
+        prefs(p, ids, strip, "  " * depth, rows)
+        out.append("  " * depth + "prefs " + json.dumps(normal(p, ids, strip), ensure_ascii=False, separators=(",", ":")))
+        out.extend(rows)
+        for c in n.get("c") or []: lines(c, ids, strip, depth + 1, out)
+        return
+    if role == "omp.prefs.preview.status":  # clicks nothing carries out, in omp neither; what each program's prompt takes
+        for seg in (n.get("c") or [{}])[0].get("c") or []:
+            seg["p"].pop("actions", None)
+            for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
+    if role == "omp.jobs.widget": return  # omc has no job widgets and traces no shell steps
+    if role == "omp.jobs.command": n, p = dict(n, k="code"), {"text": "<command>"}
+    if role == "omp.jobs.follow": p["title"] = p["title"].split(";")[0]
+    if n["k"] == "chart": p = calendar(p)
+    if role == "omp.info.names": p["items"] = [x for x in p["items"] if not str(x["k"]).startswith("Computer ")]  # omc has no computer use
+    if role == "omp.hotkeys.table": p["rows"] = shortcuts(p["rows"])
+    if str(p.get("text")).startswith("| Tool | Description |"): p["text"] = "<each program's tools>"
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
     if n["k"] == "input" and any(d in p.get("text", "") for d in strip):  # the caret counts the scratch directory's name
         text = p["text"]

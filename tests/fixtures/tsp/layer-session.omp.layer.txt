@@ -1,0 +1,46 @@
+== after a turn
+  overlay omp.overlay.sessionInfo {"anchor":"center","head":"Session info","modal":true,"size":"md"}
+    col {"gap":"md"}
+      col omp.info.identity
+        row omp.info.field {"align":"center","gap":"md"}
+          text omp.info.label {"shrink":0,"spans":[{"t":"ID"}],"wrap":"none"}
+          row omp.info.copy {"actions":{"click":"copy"},"align":"center","gap":"sm","grow":1,"shrink":1,"title":"Copy session ID"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"mono","t":"<id>"}],"truncate":"middle"}
+            icon omp.info.copy.ic {"aria":"Copy session ID","name":"copy"}
+        row omp.info.field {"align":"center","gap":"md"}
+          text omp.info.label {"shrink":0,"spans":[{"t":"File"}],"wrap":"none"}
+          row omp.info.copy {"actions":{"click":"copy"},"align":"center","gap":"sm","grow":1,"shrink":1,"title":"Copy <dir>/agent/sessions/<session>.jsonl"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"path","t":"<dir>/agent/sessions/<session>.jsonl"}],"truncate":"middle"}
+            icon omp.info.copy.ic {"aria":"Copy <dir>/agent/sessions/<session>.jsonl","name":"copy"}
+        row omp.info.field {"align":"center","gap":"md"}
+          text omp.info.label {"shrink":0,"spans":[{"t":"Local"}],"wrap":"none"}
+          row omp.info.copy {"actions":{"click":"copy"},"align":"center","gap":"sm","grow":1,"shrink":1,"title":"Copy <dir>/agent/sessions/<session>/local"}
+            text {"grow":1,"shrink":1,"spans":[{"s":"path","t":"<dir>/agent/sessions/<session>/local"}],"truncate":"middle"}
+            icon omp.info.copy.ic {"aria":"Copy <dir>/agent/sessions/<session>/local","name":"copy"}
+      kv omp.info.kv {"items":[{"k":"Build","v":[{"t":"<version>"}]}]}
+      col omp.info.context {"title":"100 of 100,000 tokens"}
+        row omp.info.contextHead {"align":"baseline"}
+          text {"grow":1,"shrink":1,"spans":[{"t":"Context window"}],"truncate":"end"}
+          text {"shrink":0,"spans":[{"s":"mono muted","t":"100 / 100K"},{"t":"  "},{"s":"mono strong","t":"0%"}],"wrap":"none"}
+        meter {"size":"md","style":"bar","thresholds":{"bad":0.9,"warn":0.7},"title":"100 of 100,000 tokens","value":0.001}
+      section omp.info.group {"head":"Modes"}
+        kv omp.info.names {"items":[{"k":"Fast tier","v":[{"t":"off"}]},{"k":"Slow mode","v":[{"t":"off"}]}],"layout":"grid"}
+      section omp.info.group {"head":"Provider"}
+        kv omp.info.kv {"items":[{"k":"Name","v":[{"s":"mono","t":"mock"}]},{"k":"Model","v":[{"s":"mono","t":"mock-1"}]},{"k":"API","v":[{"s":"mono","t":"openai-completions"}]},{"k":"Auth","v":[{"s":"mono","t":"runtime/fallback"}]},{"k":"Endpoint","v":[{"s":"mono","t":"http://localhost:<port>/v1"}]},{"k":"Source","v":[{"s":"mono","t":"config override (models.yml)"}]}],"layout":"grid"}
+      row omp.info.stats {"align":"start","wrap":true}
+        col omp.info.column
+          section omp.info.group {"head":"Messages"}
+            kv omp.info.nums {"items":[{"k":"User","v":[{"s":"mono","t":"1"}]},{"k":"Assistant","v":[{"s":"mono","t":"2"}]},{"k":"Tool calls","v":[{"s":"mono","t":"1"}]},{"k":"Tool results","v":[{"s":"mono","t":"1"}]}],"layout":"grid"}
+            kv omp.info.total {"items":[{"k":"Total","v":[{"s":"mono","t":"4"}]}],"layout":"grid"}
+        col omp.info.column
+          section omp.info.group {"head":"Tokens"}
+            kv omp.info.nums {"items":[{"k":"Input","v":[{"s":"mono","t":"200"}]},{"k":"Output","v":[{"s":"mono","t":"40"}]}],"layout":"grid"}
+            kv omp.info.total {"items":[{"k":"Total","v":[{"s":"mono","t":"240"}]}],"layout":"grid"}
+          section omp.info.group {"head":"Cost"}
+            kv omp.info.nums {"items":[{"k":"Total","v":[{"s":"mono","t":"$0.2800"}]}],"layout":"grid"}
+      section omp.info.group {"head":"MCP servers"}
+        text omp.info.note {"spans":[{"s":"dim","t":"None connected"}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== closed

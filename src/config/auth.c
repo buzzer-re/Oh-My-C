@@ -810,6 +810,7 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
                 free(t);
                 free(pasted);
                 if (code) break;
+                if (!denied && hooks->bad_code) hooks->bad_code(hooks->ud);
             }
         }
         struct pollfd pf[2];

@@ -161,7 +161,7 @@ static void schedule_command(ui_t *u, const char *arg, const char *line) {
     if (kind == 0) {
         char *t = sched_format_list(&g_sched, now_ms());
         if (!g_sched.prompts.n) add_notice(u, "info", t);
-        else ui_show_report(u, "Scheduled prompts", &tui_text_new(t, 0, 0)->base); /* reportTextView */
+        else ui_show_text_report(u, "Scheduled prompts", t); /* reportTextView */
         free(t);
     } else if (kind == 1) {
         char *t = sched_cancel_reply(&g_sched, u->app, rest);
@@ -2666,7 +2666,7 @@ static void tui_slash_output(void *ud, const char *text) { add_notice(ud, "info"
 /* builtin-registry.ts showReport: ctx.showCommandReport with reportTextView(text.trim()) */
 static void tui_slash_report(void *ud, const char *title, const char *text) {
     char *t = str_trim(text);
-    ui_show_report(ud, title, &tui_text_new(t, 0, 0)->base);
+    ui_show_text_report(ud, title, t);
     free(t);
 }
 
@@ -2724,7 +2724,7 @@ static void advisor_status_report(ui_t *u) {
         while (b.len && b.s[b.len - 1] == '\n') b.s[--b.len] = 0;
     }
 #undef DIMS
-    ui_show_report(u, title, &tui_text_new(sb_cstr(&b), 0, 0)->base);
+    ui_show_text_report(u, title, sb_cstr(&b));
     free(title);
     sb_free(&b);
 }
@@ -3756,10 +3756,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         memory_cmd_result_t r;
         memory_command(a, arg, &r);
         if (str_eq(r.level, "panel")) {
-            char *t = str_trim(r.text);
-            tui_markdown_t *m = tui_markdown_new(t, 0, 0);
-            free(t);
-            ui_show_report(u, r.title, &m->base);
+            ui_show_markdown_report(u, r.title, r.text);
         } else {
             add_notice(u, r.level, r.text);
         }

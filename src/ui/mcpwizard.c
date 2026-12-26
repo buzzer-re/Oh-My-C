@@ -1,5 +1,5 @@
-/* mcpwizard.c - MCPAddWizard (port of omp packages/tui/src/overlays/mcp-add-wizard.ts, ANSI rendering, v18.14.2):
- * the "Add MCP Server" panel in the composer's place. Steps: name, transport, command / args or URL, the
+/* mcpwizard.c - MCPAddWizard (port of omp coding-agent/src/ui/overlays/panels/mcp-add-wizard-model.ts and mcp-add-wizard.tsx):
+ * the "Add MCP Server" panel in the composer's place, in a Tern terminal the sheet "Add MCP server". Steps: name, transport, command / args or URL, the
  * connection test with auth detection, OAuth (discovered endpoints or edited settings, the browser sign-in,
  * the health check), API key + where it goes, scope, review. Esc steps back (cancels on the first step),
  * Ctrl+C cancels, Esc / Ctrl+C during the browser wait stop the OAuth flow.
@@ -8,6 +8,7 @@
  * through tui_post and are dropped when the user stepped away meanwhile (`attempt`) or the wizard closed. */
 #include "tui/motion.h"
 #include "ui/mcpint.h"
+#include "ui/overlays/common.h"
 
 #include "core/fs.h"
 
@@ -38,6 +39,13 @@ typedef enum { K_INPUT, K_CHOICE, K_ASYNC, K_CONFIRM } kind_t;
 typedef struct {
     char *label, *desc;
 } choice_t;
+
+/* one line of an async step in the sheet (WizardStatus); `mono` stands between `before` and `after`, NULL: `before` is all */
+typedef struct {
+    const char *key;
+    enum { SS_BUSY, SS_OK, SS_WARN, SS_ERROR } state;
+    char *before, *mono, *after;
+} wstatus_t;
 
 typedef struct wiz {
     tui_component_t base;
@@ -82,6 +90,12 @@ typedef struct wiz {
     char *footer;        /* async / confirm footer (styled) */
     int health_row;      /* body row of the animated health line, -1 none */
     int spin_frame, spin_timer, step_timer;
+    /* the mounted step's words for the sheet, where they differ from the box's */
+    const char *placeholder, *note;
+    char *about, *error;
+    wstatus_t status[2];
+    int nstatus;
+    const char *back; /* the Back button of an async step, NULL: "Back" */
 } wiz_t;
 
 static wiz_t *g_wiz;
@@ -103,6 +117,31 @@ static char *sanitize(const char *t) {
     return o;
 }
 
+/* ---------- a step ---------- */
+
+static void clear_step(wiz_t *w) {
+    free(w->title), w->title = NULL;
+    free(w->lead), w->lead = NULL;
+    free(w->detail), w->detail = NULL;
+    free(w->summary), w->summary = NULL;
+    free(w->hint), w->hint = NULL;
+    free(w->footer), w->footer = NULL;
+    strvec_free(&w->intro);
+    strvec_free(&w->body);
+    for (int i = 0; i < 3; i++) free(w->ch[i].label), free(w->ch[i].desc), w->ch[i].label = w->ch[i].desc = NULL;
+    for (int i = 0; i < w->nstatus; i++) free(w->status[i].before), free(w->status[i].mono), free(w->status[i].after);
+    w->nstatus = 0;
+    free(w->about), w->about = NULL;
+    free(w->error), w->error = NULL;
+    w->placeholder = w->note = w->back = NULL;
+    w->nch = 0;
+    w->has_input = false;
+    w->secret = false;
+    w->health_row = -1;
+    if (w->spin_timer && w->u->tui) tui_remove_timer(w->u->tui, w->spin_timer);
+    w->spin_timer = 0;
+}
+
 static void wiz_unref(wiz_t *w) {
     if (__atomic_sub_fetch(&w->refs, 1, __ATOMIC_SEQ_CST)) return;
     free(w->validation);
@@ -110,10 +149,7 @@ static void wiz_unref(wiz_t *w) {
     free(w->o_auth), free(w->o_token), free(w->o_reg), free(w->o_client), free(w->o_secret), free(w->o_scopes), free(w->o_resource);
     free(w->apikey), free(w->env_name), free(w->header_name), free(w->www);
     free(w->fail_msg), free(w->fail_tip);
-    free(w->title), free(w->lead), free(w->detail), free(w->summary), free(w->hint), free(w->footer);
-    strvec_free(&w->intro);
-    strvec_free(&w->body);
-    for (int i = 0; i < 3; i++) free(w->ch[i].label), free(w->ch[i].desc);
+    clear_step(w); /* its timers went with the component */
     ui_input_free(&w->in);
     free(w);
 }
@@ -129,22 +165,14 @@ static void request(wiz_t *w) {
 
 /* ---------- mounting a step ---------- */
 
-static void clear_step(wiz_t *w) {
-    free(w->title), w->title = NULL;
-    free(w->lead), w->lead = NULL;
-    free(w->detail), w->detail = NULL;
-    free(w->summary), w->summary = NULL;
-    free(w->hint), w->hint = NULL;
-    free(w->footer), w->footer = NULL;
-    strvec_free(&w->intro);
-    strvec_free(&w->body);
-    for (int i = 0; i < 3; i++) free(w->ch[i].label), free(w->ch[i].desc), w->ch[i].label = w->ch[i].desc = NULL;
-    w->nch = 0;
-    w->has_input = false;
-    w->secret = false;
-    w->health_row = -1;
-    if (w->spin_timer && w->u->tui) tui_remove_timer(w->u->tui, w->spin_timer);
-    w->spin_timer = 0;
+static void about(wiz_t *w, const char *lead) {
+    free(w->about);
+    w->about = xstrdup(lead);
+}
+
+static void status(wiz_t *w, const char *key, int state, const char *before, const char *mono, const char *after) {
+    wstatus_t *t = &w->status[w->nstatus++];
+    *t = (wstatus_t){.key = key, .state = state, .before = tui_replace_tabs(before), .mono = mono ? tui_replace_tabs(mono) : NULL, .after = after ? xstrdup(after) : NULL};
 }
 
 /* #inputStep */
@@ -158,6 +186,9 @@ static void input_step(wiz_t *w, const char *title, const char *lead, const char
     w->has_input = true;
     w->secret = secret;
     w->optional = optional;
+    w->placeholder = placeholder;
+    w->note = note;
+    if (error) w->error = tui_replace_tabs(error);
     ui_input_set(&w->in, initial ? initial : "");
     if (placeholder) {
         char *t = xasprintf("e.g. %s", placeholder);
@@ -273,6 +304,7 @@ static void render_step(wiz_t *w) {
         const char *l[2] = {"Try again", "Edit OAuth settings"};
         const char *d[2] = {"Opens the browser again", "Endpoints, client and scopes"};
         choice_step(w, w->fail_cancelled ? "Sign-in cancelled" : "Sign-in failed", w->fail_cancelled ? TUI_TC_MUTED : TUI_TC_ERROR, NULL, l, d, 2);
+        about(w, w->fail_cancelled ? "The browser sign-in stopped before it finished." : "The provider didn't finish signing you in.");
         if (w->fail_msg) {
             strvec_push(&w->intro, w->fail_msg);
             strvec_push(&w->intro, "");
@@ -485,6 +517,183 @@ static void wiz_render(tui_component_t *c, int width, strvec_t *out) {
     strvec_push_own(out, ui_box_bottom(width));
 }
 
+/* ---------- the sheet of a Tern terminal ---------- */
+
+static const char *step_id(const wiz_t *w) {
+    static const char *const IDS[] = {"name", "transport", "command", "args", "url", "auth-method", "oauth-error", "oauth-auth-url", "oauth-token-url",
+                                      "oauth-client-id", "oauth-client-secret", "oauth-scopes", "apikey", "auth-location", "env-var-name", "header-name", "scope", "confirm"};
+    return IDS[w->step];
+}
+
+static int phase_of(const wiz_t *w) { return w->kind == K_ASYNC ? w->phase : step_phase(w->step); }
+
+static void sheet_progress(tui_node_t *col, const wiz_t *w) {
+    static const char *const PHASES[] = {"Name", "Transport", "Connection", "Auth", "Scope", "Review"};
+    tui_node_t *row = msg_node(col, "row", "progress", "omp.mcpAdd.progress");
+    int phase = phase_of(w);
+    bool skipped = phase > PH_AUTH && str_eq(w->auth_method, "none");
+    tui_node_set_str(row, "gap", "xs");
+    for (int i = 0; i < PH_COUNT; i++) {
+        tui_node_t *p = msg_node(row, "col", PHASES[i], "omp.mcpAdd.phase");
+        bool skip = i == PH_AUTH && skipped;
+        tui_node_set_str(p, "tone", i == phase ? "accent" : i > phase ? "muted" : skip ? "neutral" : "success");
+        if (skip) tui_node_set_str(p, "title", "Auth \xc2\xb7 not needed");
+        msg_text(p, NULL, NULL, PHASES[i]);
+    }
+}
+
+static tui_node_t *sheet_words(tui_node_t *parent, const char *key, const char *role, const char *text) {
+    tui_node_t *n = msg_text(parent, key, role, text);
+    tui_node_set_str(n, "wrap", "word");
+    return n;
+}
+
+static void sheet_status(tui_node_t *parent, const wstatus_t *s) {
+    static const char *const LOOK[][2] = {{NULL, NULL}, {"check", "success"}, {"warn", "warning"}, {"x-circle", "error"}};
+    tui_node_t *row = msg_node(parent, "row", s->key, "omp.mcpAdd.status"), *t;
+    if (s->state == SS_BUSY) {
+        t = msg_node(row, "spinner", NULL, NULL);
+        tui_node_set_str(t, "style", "orbit");
+        tui_node_set_str(t, "tone", "accent");
+    } else {
+        t = msg_node(row, "icon", NULL, NULL);
+        tui_node_set_str(row, "tone", LOOK[s->state][1]);
+        tui_node_set_str(t, "name", LOOK[s->state][0]);
+        tui_node_set_str(t, "tone", LOOK[s->state][1]);
+    }
+    tui_node_set_str(row, "gap", "sm");
+    tui_node_set_str(row, "align", "center");
+    if (s->mono) {
+        json_t *spans = msg_span(msg_span(NULL, s->before, NULL), s->mono, "mono");
+        tui_node_set_str(msg_spans(row, NULL, NULL, s->after ? msg_span(spans, s->after, NULL) : spans), "wrap", "word");
+    } else {
+        sheet_words(row, NULL, NULL, s->before);
+    }
+}
+
+static void sum(json_t *items, const char *key, const char *plain, const char *styled, const char *token) {
+    json_t *it = json_obj(), *v = plain ? msg_span(NULL, plain, NULL) : NULL;
+    json_set_str(it, "k", key);
+    json_set(it, "v", styled ? msg_span(v, styled, token) : v);
+    json_push(items, it);
+}
+
+static void sheet_summary(tui_node_t *col, wiz_t *w) {
+    json_t *items = json_arr();
+    int tr = transport_index(w->transport);
+    bool env = str_eq(w->auth_loc, "env"), user = !str_eq(w->scope, "project");
+    char *two = xasprintf("%s  ", TR_LABEL[tr]), *file = config_label(w, user ? "user" : "project"), *url = tui_replace_tabs(w->url ? w->url : "");
+    sum(items, "Name", NULL, w->name ? w->name : "", "strong");
+    sum(items, "Transport", two, TR_TAG[tr], "mono muted");
+    if (!tr) {
+        sum(items, "Command", NULL, w->command ? w->command : "", "mono");
+        if (w->args && *w->args) sum(items, "Arguments", NULL, w->args, "mono");
+    } else {
+        sum(items, "URL", NULL, url, "mono");
+    }
+    if (str_eq(w->auth_method, "manual")) {
+        sum(items, "Auth", env ? "API key in " : "API key in header ", env ? w->env_name : w->header_name, "mono");
+    } else if (str_eq(w->auth_method, "oauth")) {
+        json_t *it = json_obj();
+        json_set_str(it, "k", "Auth");
+        json_set_str(it, "v", "OAuth, signed in");
+        json_push(items, it);
+    } else {
+        sum(items, "Auth", NULL, "None", "muted");
+    }
+    sum(items, "Saved in", user ? "Every project  " : "This project  ", file, "mono muted");
+    tui_node_set(msg_node(col, "kv", "summary", "omp.mcpAdd.summary"), "items", items);
+    free(two), free(file), free(url);
+}
+
+static void sheet_body(tui_node_t *col, wiz_t *w) {
+    if (w->kind == K_INPUT) {
+        tui_node_t *f = msg_node(col, "col", "field", "omp.mcpAdd.field"), *in;
+        tui_node_set_str(f, "gap", "xs");
+        if (w->error) tui_node_set_str(f, "tone", "error");
+        in = ov_input(f, NULL, &w->in, w->placeholder, w->secret);
+        tui_node_set_str(in, "prompt", "> ");
+        tui_node_set_bool(in, "sendable", false);
+        if (w->error) tui_node_set_str(msg_spans(f, NULL, "omp.mcpAdd.note", msg_span(NULL, w->error, "error")), "wrap", "word");
+        else if (w->note) sheet_words(f, NULL, "omp.mcpAdd.note", w->note);
+    } else if (w->kind == K_ASYNC) {
+        tui_node_t *at = col;
+        if (w->nstatus > 1) {
+            at = msg_node(col, "col", "checks", "omp.mcpAdd.checks");
+            tui_node_set_str(at, "gap", "sm");
+        }
+        for (int i = 0; i < w->nstatus; i++) sheet_status(at, &w->status[i]);
+        if (w->error) sheet_words(col, "error", "omp.mcpAdd.error", w->error);
+    } else if (w->kind == K_CONFIRM) {
+        sheet_summary(col, w);
+    } else if (w->step == ST_OAUTH_ERROR && w->fail_msg) {
+        if (!w->fail_cancelled) sheet_words(col, "error", "omp.mcpAdd.error", w->fail_msg);
+        if (w->fail_tip) sheet_words(col, "tip", "omp.mcpAdd.note", w->fail_tip);
+    }
+}
+
+static void sheet_choices(tui_node_t *col, const wiz_t *w) {
+    static const char *const ICONS[][3] = {[ST_TRANSPORT] = {"terminal", "globe", "broadcast"}, [ST_AUTH_METHOD] = {"log-in", "key"}, [ST_OAUTH_ERROR] = {"repeat", "sliders"},
+                                           [ST_AUTH_LOCATION] = {"terminal", "globe"}, [ST_SCOPE] = {"home", "folder"}};
+    char key[32];
+    snprintf(key, sizeof key, "choices-%s", step_id(w));
+    tui_node_t *list = msg_node(col, "list", key, "omp.mcpAdd.choices");
+    snprintf(key, sizeof key, "%d", w->sel);
+    tui_node_set_str(list, "selected", key);
+    for (int i = 0; i < w->nch; i++) {
+        snprintf(key, sizeof key, "%d", i);
+        tui_node_t *it = msg_node(list, "item", key, NULL);
+        tui_node_set_str(it, "label", w->step == ST_TRANSPORT ? TR_LABEL[i] : w->ch[i].label);
+        if (w->ch[i].desc) tui_node_set(it, "detail", w->step == ST_SCOPE ? msg_span(NULL, w->ch[i].desc, "mono") : json_str(w->ch[i].desc));
+        tui_node_set_str(it, "icon", ICONS[w->step][i]);
+        if (w->step == ST_TRANSPORT) tui_node_set(it, "value", msg_span(NULL, TR_TAG[i], "mono"));
+    }
+}
+
+static void sheet_button(tui_node_t *actions, const char *act, const char *label, const char *key, const char *tone) {
+    char *hint = strcmp(key, "escape") ? tui_key_hint(key) : xstrdup("esc"), *title = xasprintf("%s  %s", label, hint); /* in the theme's symbols */
+    free(hint);
+    ov_button(actions, act, label, &(ov_button_t){.title = title, .tone = tone, .keycap = key});
+    free(title);
+}
+
+static bool wiz_event(tui_node_t *n, const tui_event_t *ev, void *ud);
+
+static tui_node_t *wiz_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    wiz_t *w = c->user;
+    tui_node_t *root = msg_node(NULL, "col", NULL, NULL), *sheet = msg_node(root, "overlay", "sheet", "omp.overlay.mcpAdd"), *col = msg_node(sheet, "col", NULL, NULL);
+    ov_handle(root, c, wiz_event);
+    tui_node_set_str(sheet, "head", "Add MCP server");
+    tui_node_set_str(sheet, "anchor", "center");
+    tui_node_set_str(sheet, "size", "md");
+    tui_node_set_bool(sheet, "modal", true);
+    tui_node_set_str(col, "gap", "lg");
+    sheet_progress(col, w);
+    tui_node_t *head = msg_node(col, "col", "head", "omp.mcpAdd.head"), *row = msg_node(head, "row", NULL, NULL);
+    const char *lead = w->kind == K_CONFIRM ? "omp connects to the server as soon as it is saved." : w->about ? w->about : w->lead;
+    tui_node_set_str(head, "gap", "xs");
+    tui_node_set_str(row, "gap", "sm");
+    tui_node_set_str(row, "align", "center");
+    sheet_words(row, NULL, "omp.mcpAdd.title", w->kind == K_CONFIRM ? "Review and save" : w->title);
+    if (w->kind == K_INPUT && w->optional) msg_text(row, NULL, "omp.mcpAdd.tag", "Optional");
+    if (lead) sheet_words(head, NULL, "omp.mcpAdd.lead", lead);
+    sheet_body(col, w);
+    if (w->kind == K_CHOICE) sheet_choices(col, w);
+
+    tui_node_t *actions = msg_node(col, "row", "actions", "omp.actions");
+    bool named = w->step == ST_NAME;
+    const char *back = dock_key(w->kind == K_INPUT ? "tui.select.cancel" : "app.interrupt", "escape");
+    tui_node_set_str(actions, "gap", "sm");
+    tui_node_set_str(actions, "align", "center");
+    sheet_button(actions, "cancel", "Cancel", named ? back : "ctrl+c", NULL);
+    tui_node_set_int(msg_node(actions, "spacer", NULL, NULL), "grow", 1);
+    if (!named) sheet_button(actions, "back", w->back ? w->back : "Back", back, NULL);
+    if (w->kind != K_ASYNC)
+        sheet_button(actions, "next", w->kind == K_CONFIRM ? "Save server" : "Continue", w->kind == K_INPUT ? dock_key("tui.input.submit", "enter") : "enter", "accent");
+    return root;
+}
+
 /* ---------- flow ---------- */
 
 static void close_wizard(wiz_t *w, bool cancelled) {
@@ -589,6 +798,8 @@ static void test_done_ui(void *p) {
     if (j->rc == 0) {
         async_step(w, PH_CONNECTION, "Connected", TUI_TC_SUCCESS);
         body_push(w, TUI_TC_SUCCESS, "✓ No authentication required");
+        about(w, "Next, choose where to save it.");
+        status(w, "status", SS_OK, "No sign-in needed", NULL, NULL);
         request(w);
         continue_to_scope(w, 1000, true, true);
     } else if (j->auth) {
@@ -615,6 +826,9 @@ static void test_done_ui(void *p) {
         free(s);
         strvec_push(&w->body, "");
         body_push(w, TUI_TC_MUTED, "Adding server anyway...");
+        about(w, "omp saves the server anyway; fix it later with /mcp.");
+        status(w, "status", SS_BUSY, "Adding the server anyway…", NULL, NULL);
+        w->error = tui_replace_tabs(j->err ? j->err : "");
         request(w);
         continue_to_scope(w, 2000, true, true);
     }
@@ -653,6 +867,8 @@ static void test_connection(wiz_t *w) {
     async_step(w, PH_CONNECTION, "Trying the connection", TUI_TC_ACCENT);
     char *s = sanitize(target), *t = xasprintf("Connecting to %s…", s);
     body_push(w, TUI_TC_MUTED, t);
+    about(w, "omp connects once to see whether the server needs credentials.");
+    status(w, "status", SS_BUSY, "Connecting to ", target, NULL);
     free(s), free(t);
     sb_free(&tb);
     request(w);
@@ -673,6 +889,8 @@ typedef struct {
     int attempt; /* the wizard's attempt when the flow started: a step back meanwhile drops the result */
 } oauth_job_t;
 
+#define HEALTH_LEAD "omp tries the new credentials before saving."
+
 static void health_spin(void *ud) {
     wiz_t *w = ud;
     w->spin_frame = tui_spinner_tick();
@@ -688,7 +906,10 @@ static void oauth_signed_in_ui(void *p) {
         body_push(w, TUI_TC_MUTED, "Running connection health check...");
         w->health_row = (int)w->body.n;
         strvec_push(&w->body, "");
-        w->spin_timer = tui_add_clock_timer(w->u->tui, NULL, health_spin, w);
+        about(w, HEALTH_LEAD);
+        status(w, "signed-in", SS_OK, "Signed in", NULL, NULL);
+        status(w, "health", SS_BUSY, "Waiting for the server to answer…", NULL, NULL);
+        if (!tui_native_rendering()) w->spin_timer = tui_add_clock_timer(w->u->tui, NULL, health_spin, w);
         request(w);
     }
     wiz_unref(w);
@@ -718,6 +939,12 @@ static void oauth_done_ui(void *p) {
                 char *s = sanitize(j->health_err);
                 body_push(w, TUI_TC_MUTED, s);
                 free(s);
+                w->error = tui_replace_tabs(j->health_err ? j->health_err : "");
+            }
+            if (w->nstatus == 2) {
+                free(w->status[1].before);
+                w->status[1].before = xstrdup(j->health_rc ? "The server didn't answer; omp saves it anyway" : "The server answers");
+                w->status[1].state = j->health_rc ? SS_WARN : SS_OK;
             }
             request(w);
             continue_to_scope(w, j->health_rc == 0 ? 1000 : 2000, false, false);
@@ -768,6 +995,7 @@ static void launch_oauth(wiz_t *w) {
     if (!w->o_auth || !*w->o_auth || !w->o_token || !*w->o_token) {
         async_step(w, PH_AUTH, "OAuth settings incomplete", TUI_TC_ERROR);
         strvec_push(&w->body, "Authorization and Token URLs are required.");
+        status(w, "status", SS_ERROR, "Authorization and token URLs are required.", NULL, NULL);
         char *ik = interrupt_key(), *f = xasprintf("[Press %s to go back]", ik);
         w->footer = S(TUI_TC_MUTED, f);
         free(ik), free(f);
@@ -779,6 +1007,12 @@ static void launch_oauth(wiz_t *w) {
     body_push(w, TUI_TC_MUTED, "Browser will open automatically.");
     strvec_push(&w->body, "");
     body_push(w, TUI_TC_WARNING, "If browser doesn't open, copy the URL from chat.");
+    about(w, "Approve access in your browser. If it didn't open, copy the link from the chat.");
+    const char *host = strstr(w->o_auth, "://");
+    char *place = host ? xstrndup(host + 3, strcspn(host + 3, "/?#")) : NULL;
+    status(w, "status", SS_BUSY, place ? "Waiting for " : "Waiting for the browser…", place, place ? "…" : NULL);
+    free(place);
+    w->back = "Stop waiting";
     char *ik = interrupt_key(), *f = xasprintf("(Press %s to cancel)", ik);
     w->footer = S(TUI_TC_MUTED, f);
     free(ik), free(f);
@@ -997,6 +1231,13 @@ out:
     free(value);
 }
 
+static void submit_input(wiz_t *w) {
+    char *v = str_trim(ui_input_value(&w->in));
+    bool empty = !*v;
+    free(v);
+    if (!empty || w->optional) save_input(w); /* empty: "reject" keeps the field */
+}
+
 static bool is_ctrl_c(const tui_key_t *k) { return tui_key_matches(k, "ctrl+c"); }
 
 static bool wiz_key_inner(wiz_t *w, const tui_key_t *k);
@@ -1022,11 +1263,7 @@ static bool wiz_key_inner(wiz_t *w, const tui_key_t *k) {
     }
     if (w->kind == K_INPUT && w->has_input) {
         if (tui_kb(k, "tui.input.submit")) {
-            char *v = str_trim(ui_input_value(&w->in));
-            bool empty = !*v;
-            free(v);
-            if (empty && !w->optional) return true; /* empty: "reject" keeps the field */
-            save_input(w);
+            submit_input(w);
         } else if (tui_kb(k, "tui.select.cancel")) {
             if (w->step == ST_NAME) {
                 close_wizard(w, true);
@@ -1055,6 +1292,41 @@ static bool wiz_key_inner(wiz_t *w, const tui_key_t *k) {
         w->sel = (w->sel + (tui_kb(k, "tui.select.up") ? -1 : 1) + n) % n;
     }
     request(w);
+    return true;
+}
+
+/* what Cancel, Back, Continue and a choice do: as Ctrl+C, Esc and Enter */
+static void wiz_act(wiz_t *w, const tui_event_t *ev) {
+    if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) {
+        char key[32];
+        snprintf(key, sizeof key, "choices-%s", step_id(w));
+        const char *leaf = strrchr(ev->key, '/');
+        if (w->kind != K_CHOICE || strcmp(leaf ? leaf + 1 : ev->key, key) || !ev->item) return;
+        int at = atoi(ev->item);
+        if (at < 0 || at >= w->nch) return;
+        w->sel = at;
+        select_option(w);
+    } else if (dock_click(ev, "cancel")) {
+        close_wizard(w, true);
+    } else if (dock_click(ev, "back")) {
+        if (w->oauth_running) w->oauth_abort = 1;
+        else if (w->step == ST_NAME) close_wizard(w, true);
+        else go_back(w);
+    } else if (dock_click(ev, "next")) {
+        if (w->kind == K_INPUT) submit_input(w);
+        else if (w->kind != K_ASYNC) select_option(w);
+    } else if (w->kind == K_INPUT) {
+        ov_input_event(&w->in, ev, w->secret);
+    }
+}
+
+static bool wiz_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    wiz_t *w = ((tui_component_t *)ud)->user;
+    __atomic_add_fetch(&w->refs, 1, __ATOMIC_SEQ_CST); /* closing the wizard destroys the component */
+    wiz_act(w, ev);
+    if (!w->closed) request(w);
+    wiz_unref(w);
     return true;
 }
 
@@ -1091,6 +1363,7 @@ void ui_mcp_wizard_open(ui_t *u, const char *initial_name) {
     tui_component_t *c = xcalloc(1, sizeof *c);
     tui_component_init(c, &WIZ_VT);
     c->user = w;
+    c->describe = wiz_describe;
     g_wiz = w;
     ui_show_selector(u, c, c);
 }

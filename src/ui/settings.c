@@ -8,10 +8,9 @@
  * the selected section dimmed) or a flat list, a 3-row description area, the status-line preview on the
  * Appearance tab, and a key-hint footer. Typing searches every tab (tab bar reorders by matches). Values
  * persist to the global config.yml like omp; theme/status-line choices preview live. */
-#include "ui/overlays.h"
+#include "ui/overlays/settings.h"
 #include "ui/ui.h"
 #include "ui/usage.h"
-#include "tui/native/backend.h"
 #include "tui/termcaps.h"
 
 #include "config/settings.h"
@@ -54,36 +53,22 @@ char *ui_settings_status_preview(ui_t *u, int cols) {
 
 /* ---------- definitions ---------- */
 
-typedef struct {
-    char *value, *label, *description;
-} sopt_t;
-
-typedef struct {
-    const char *path, *schema, *type, *group, *label, *description, *warning, *condition;
-    int tab;
-    const json_t *def; /* default value (NULL = undefined) */
-    const json_t *values;
-    sopt_t *opts;
-    size_t nopt;
-    bool secret, ordered;
-} sdef_t;
-
-#define NTABS 10
-typedef struct {
-    const char *id, *label, *icon;
-    const json_t *groups;
-} stab_t;
-
 static json_t *g_json;
-static sdef_t *g_defs;
-static size_t g_ndefs;
-static stab_t g_tabs[NTABS];
-static size_t g_ntabs;
+static sv_def_t *g_defs;
+size_t sv_ndefs;
+sv_tab_t sv_tabs[SV_TABS];
+size_t sv_ntabs;
 static int g_sidebar_width;
 
-static int group_rank(const sdef_t *d) {
+static int group_rank(const sv_def_t *d) {
     if (!d->group) return -1;
-    const json_t *gs = g_tabs[d->tab].groups;
+    /* TAB_GROUPS of the tools page; the dumped list lacks some, which the terminal's page therefore shows last */
+    static const char *const TOOLS[] = {"Available Tools", "Todos", "Grep & Browser", "Find", "Computer", "Disassembler", "IDA Pro", "Ghidra",
+                                        "Binary Ninja", "GitHub", "Output Limits", "Execution", "Discovery & MCP", "Extensions", "Developer"};
+    if (tui_native_rendering() && str_eq(sv_tabs[d->tab].id, "tools"))
+        for (size_t i = 0; i < ARRAY_LEN(TOOLS); i++)
+            if (!strcmp(d->group, TOOLS[i])) return (int)i;
+    const json_t *gs = sv_tabs[d->tab].groups;
     for (size_t i = 0; i < json_len(gs); i++)
         if (str_eq(json_sv(json_at(gs, i)), d->group)) return (int)i;
     return (int)json_len(gs);
@@ -109,7 +94,7 @@ static const char *omc_description(const char *path, const char *desc) {
 
 /* PAUSED_PROVIDER_CHOICES (model-settings.ts): the providers the auth rules pause as of startup, offered as a membership picker
  * (UiArray options) that writes the global layer, hidden while a project layer supplies the list */
-static void paused_provider_choices(sdef_t *d) {
+static void paused_provider_choices(sv_def_t *d) {
     d->type = "multiselect";
     d->condition = "unpausedProvidersNotProject";
     json_t *a;
@@ -121,7 +106,7 @@ static void paused_provider_choices(sdef_t *d) {
     json_arr_foreach(catalog_auth_providers(), i, a) {
         const char *id = json_get_str(a, "id"), *reason = catalog_provider_disabled_reason(id), *name = json_get_str(a, "name");
         if (!reason || !id) continue;
-        d->opts[d->nopt++] = (sopt_t){xstrdup(id), xstrdup(name ? name : id), xstrdup(reason)};
+        d->opts[d->nopt++] = (sv_opt_t){xstrdup(id), xstrdup(name ? name : id), xstrdup(reason)};
     }
 }
 
@@ -133,8 +118,8 @@ static void load_defs(void) {
     if (!g_json) g_json = json_obj();
     json_t *t;
     json_arr_foreach(json_get_arr(g_json, "tabs"), i, t) {
-        if (g_ntabs >= NTABS) break;
-        g_tabs[g_ntabs++] = (stab_t){json_get_str(t, "id"), json_get_str(t, "label"), json_get_str(t, "icon"),
+        if (sv_ntabs >= SV_TABS) break;
+        sv_tabs[sv_ntabs++] = (sv_tab_t){json_get_str(t, "id"), json_get_str(t, "label"), json_get_str(t, "icon"),
                                      json_get_arr(t, "groups")};
     }
     json_t *ss = json_get_arr(g_json, "settings");
@@ -143,7 +128,7 @@ static void load_defs(void) {
     json_arr_foreach(ss, i, s) {
         /* a skipped definition leaves its slot for the next one: release its options and start from zero, or
          * nopt carries over and the next definition writes past its own options array */
-        sdef_t *d = &g_defs[g_ndefs];
+        sv_def_t *d = &g_defs[sv_ndefs];
         for (size_t k = 0; k < d->nopt; k++) {
             free(d->opts[k].value);
             free(d->opts[k].label);
@@ -167,38 +152,38 @@ static void load_defs(void) {
         d->secret = json_get_bool(s, "secret", false);
         d->ordered = json_get_bool(s, "ordered", false);
         d->tab = -1;
-        for (size_t k = 0; k < g_ntabs; k++)
-            if (str_eq(g_tabs[k].id, json_get_str(s, "tab"))) d->tab = (int)k;
+        for (size_t k = 0; k < sv_ntabs; k++)
+            if (str_eq(sv_tabs[k].id, json_get_str(s, "tab"))) d->tab = (int)k;
         json_t *opts = json_get_arr(s, "options");
         d->opts = xcalloc(json_len(opts) + 1, sizeof *d->opts);
         json_t *o;
         json_arr_foreach(opts, k, o) {
             const char *v = json_get_str(o, "value"), *l = json_get_str(o, "label"), *de = json_get_str(o, "description");
             if (omc_unoffered_option(d->path, v)) continue;
-            d->opts[d->nopt++] = (sopt_t){xstrdup(v ? v : ""), xstrdup(l ? l : (v ? v : "")), de ? xstrdup(de) : NULL};
+            d->opts[d->nopt++] = (sv_opt_t){xstrdup(v ? v : ""), xstrdup(l ? l : (v ? v : "")), de ? xstrdup(de) : NULL};
         }
         if (str_eq(d->path, "auth.unpausedProviders")) paused_provider_choices(d);
-        if (d->path && d->label && d->type && d->tab >= 0 && !omc_inert(d->path)) g_ndefs++;
+        if (d->path && d->label && d->type && d->tab >= 0 && !omc_inert(d->path)) sv_ndefs++;
     }
     int nw = 0;
-    for (size_t i = 0; i < g_ndefs; i++)
+    for (size_t i = 0; i < sv_ndefs; i++)
         if (g_defs[i].group) nw = MAX(nw, tui_visible_width(g_defs[i].group));
     g_sidebar_width = MIN(22, nw) + 4;
 }
 
-static const sdef_t *def_by_path(const char *path) {
-    for (size_t i = 0; i < g_ndefs; i++)
+const sv_def_t *sv_def(const char *path) {
+    for (size_t i = 0; i < sv_ndefs; i++)
         if (!strcmp(g_defs[i].path, path)) return &g_defs[i];
     return NULL;
 }
 
 /* definitions of a tab, ordered by TAB_GROUPS (stable) */
-static size_t tab_defs(int tab, const sdef_t **out) {
+size_t sv_tab_defs(int tab, const sv_def_t **out) {
     size_t n = 0;
-    for (size_t i = 0; i < g_ndefs; i++)
+    for (size_t i = 0; i < sv_ndefs; i++)
         if (g_defs[i].tab == tab) out[n++] = &g_defs[i];
     for (size_t i = 1; i < n; i++) { /* insertion sort: stable */
-        const sdef_t *x = out[i];
+        const sv_def_t *x = out[i];
         int r = group_rank(x);
         size_t j = i;
         while (j > 0 && group_rank(out[j - 1]) > r) {
@@ -212,24 +197,24 @@ static size_t tab_defs(int tab, const sdef_t **out) {
 
 /* ---------- values ---------- */
 
-static const json_t *get_value(const sdef_t *d) {
+const json_t *sv_value(const sv_def_t *d) {
     const json_t *v = settings_get(d->path);
     return v ? v : d->def;
 }
 
 static bool get_bool(const char *path, bool def) {
-    const sdef_t *d = def_by_path(path);
-    const json_t *v = d ? get_value(d) : settings_get(path);
+    const sv_def_t *d = sv_def(path);
+    const json_t *v = d ? sv_value(d) : settings_get(path);
     return json_is_bool(v) ? v->u.b : def;
 }
 
 static const char *get_str(const char *path, const char *def) {
-    const sdef_t *d = def_by_path(path);
-    const json_t *v = d ? get_value(d) : settings_get(path);
+    const sv_def_t *d = sv_def(path);
+    const json_t *v = d ? sv_value(d) : settings_get(path);
     return json_is_str(v) ? json_sv(v) : def;
 }
 
-static bool condition_ok(const char *c) {
+bool sv_condition(const char *c) {
     if (!c) return true;
     if (!strcmp(c, "macOS")) return omc_platform_darwin();
     if (!strcmp(c, "hasImageProtocol")) return false;
@@ -254,6 +239,35 @@ static bool condition_ok(const char *c) {
     return true;
 }
 
+/* Conditions the dumped definitions lack; the terminal's page shows these rows always, Tern's only when they hold. */
+static bool native_condition(const char *path) {
+    static const struct {
+        const char *path, *condition;
+    } MISSING[] = {
+        {"tui.vimShowCommand", "vimModeEnabled"}, {"tui.vimYankToClipboard", "vimModeEnabled"}, {"tui.vimStartMode", "vimModeEnabled"},
+        {"composer.predictionTimeoutMs", "composerPredictionsEnabled"}, {"mnemopi.recallRelevance", "mnemopiActive"},
+        {"mnemopi.embeddingQueryPrefix", "mnemopiActive"}, {"mnemopi.embeddingInputType", "mnemopiActive"},
+    };
+    static const char *const GLOBAL_ONLY[] = {"lsp.projectConfig", "lsp.localBinaries", "lsp.workspaceDiagnostics"};
+    for (size_t i = 0; i < ARRAY_LEN(MISSING); i++)
+        if (!strcmp(path, MISSING[i].path)) return sv_condition(MISSING[i].condition);
+    for (size_t i = 0; i < ARRAY_LEN(GLOBAL_ONLY); i++)
+        if (!strcmp(path, GLOBAL_ONLY[i])) return !str_eq(settings_provenance(path), "project");
+    if (str_starts(path, "live.")) return false; /* omc has no live calls */
+    if (!strcmp(path, "compaction.spotlightTargetTokens")) return settings_bool("spotlight.experiment.enabled", false);
+    return true;
+}
+
+bool sv_offered(const sv_def_t *d) {
+    if (tui_native_rendering() && str_eq(d->condition, "hasImageProtocol")) return true; /* Tern shows images */
+    return sv_condition(d->condition) && (!tui_native_rendering() || native_condition(d->path));
+}
+
+bool sv_choice_offered(const sv_def_t *d, const char *value) {
+    return !tui_native_rendering() || !str_starts(d->path, "compaction.") || strcmp(value, "spotlight") ||
+           settings_bool("spotlight.experiment.enabled", false);
+}
+
 /* JavaScript String(number) */
 static char *js_num(double x) {
     if (isnan(x)) return xstrdup("NaN");
@@ -276,7 +290,7 @@ static char *value_str(const json_t *v) {
     return json_dump(v, 0);
 }
 
-static char *multiselect_str(const sdef_t *d, const json_t *v) {
+static char *multiselect_str(const sv_def_t *d, const json_t *v) {
     sb_t b = SB_INIT;
     int n = 0;
     json_t *e;
@@ -296,8 +310,7 @@ static char *multiselect_str(const sdef_t *d, const json_t *v) {
     return sb_detach(&b);
 }
 
-static char *display_value(const sdef_t *d) {
-    const json_t *v = get_value(d);
+char *sv_shown(const sv_def_t *d, const json_t *v) {
     if (!strcmp(d->type, "boolean")) return xstrdup(json_truthy(v) ? "true" : "false");
     if (!strcmp(d->type, "multiselect")) return multiselect_str(d, v);
     if (!strcmp(d->type, "text") && d->secret) return xstrdup(json_truthy(v) ? "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2" : "");
@@ -326,8 +339,10 @@ static char *display_value(const sdef_t *d) {
     return s;
 }
 
-static bool is_changed(const sdef_t *d) {
-    const json_t *v = get_value(d);
+char *sv_display(const sv_def_t *d) { return sv_shown(d, sv_value(d)); }
+
+static bool is_changed(const sv_def_t *d) {
+    const json_t *v = sv_value(d);
     if (!v && !d->def) return false;
     if (!v || !d->def) return true;
     return !json_equal(v, d->def);
@@ -335,22 +350,7 @@ static bool is_changed(const sdef_t *d) {
 
 /* ---------- items / list (components/settings-list.ts) ---------- */
 
-typedef struct {
-    const sdef_t *def; /* NULL for headings */
-    char *label;
-    char *value;
-    bool heading, changed;
-    char *id; /* setting path or heading id */
-} sitem_t;
-
-typedef struct {
-    VEC(sitem_t) items;
-    size_t sel;
-    bool section_focus, flat;
-    int max_visible;
-} slist_t;
-
-static void items_free(slist_t *l) {
+static void items_free(sv_list_t *l) {
     for (size_t i = 0; i < l->items.n; i++) {
         free(l->items.v[i].label);
         free(l->items.v[i].value);
@@ -359,8 +359,8 @@ static void items_free(slist_t *l) {
     l->items.n = 0;
 }
 
-static void push_heading(slist_t *l, const char *label, const char *id) {
-    sitem_t it = {0};
+static void push_heading(sv_list_t *l, const char *label, const char *id) {
+    sv_item_t it = {0};
     it.heading = true;
     it.label = xstrdup(label);
     it.value = xstrdup("");
@@ -368,31 +368,31 @@ static void push_heading(slist_t *l, const char *label, const char *id) {
     vec_push(&l->items, it);
 }
 
-static bool push_def(slist_t *l, const sdef_t *d) {
-    if (!condition_ok(d->condition)) return false;
-    sitem_t it = {0};
+static bool push_def(sv_list_t *l, const sv_def_t *d) {
+    if (!sv_offered(d)) return false;
+    sv_item_t it = {0};
     it.def = d;
     it.label = xstrdup(d->label);
-    it.value = display_value(d);
+    it.value = sv_display(d);
     it.changed = is_changed(d);
     it.id = xstrdup(d->path);
     vec_push(&l->items, it);
     return true;
 }
 
-static const sitem_t *list_selected(const slist_t *l) {
+const sv_item_t *sv_selected(const sv_list_t *l) {
     if (l->sel >= l->items.n || l->items.v[l->sel].heading) return NULL;
     return &l->items.v[l->sel];
 }
 
-static void list_first_selectable(slist_t *l) {
+static void list_first_selectable(sv_list_t *l) {
     l->sel = 0;
     while (l->sel < l->items.n && l->items.v[l->sel].heading) l->sel++;
     if (l->sel >= l->items.n) l->sel = 0;
 }
 
 /* replace items keeping the selection by id (else clamp to the previous index) */
-static void list_reselect(slist_t *l, const char *keep_id, size_t prev_index) {
+static void list_reselect(sv_list_t *l, const char *keep_id, size_t prev_index) {
     if (keep_id)
         for (size_t i = 0; i < l->items.n; i++)
             if (!l->items.v[i].heading && !strcmp(l->items.v[i].id, keep_id)) {
@@ -411,7 +411,7 @@ static void list_reselect(slist_t *l, const char *keep_id, size_t prev_index) {
     }
 }
 
-static void list_move(slist_t *l, int delta) {
+static void list_move(sv_list_t *l, int delta) {
     size_t n = l->items.n;
     if (!n) return;
     size_t i = l->sel;
@@ -424,24 +424,19 @@ static void list_move(slist_t *l, int delta) {
     }
 }
 
-typedef struct {
-    const char *name;
-    size_t first, last;
-} section_t;
-
-static size_t list_sections(const slist_t *l, section_t *out) {
+size_t sv_sections(const sv_list_t *l, sv_section_t *out) {
     size_t n = 0;
     bool cur = false;
     for (size_t i = 0; i < l->items.n; i++) {
-        const sitem_t *it = &l->items.v[i];
+        const sv_item_t *it = &l->items.v[i];
         if (it->heading) {
-            out[n] = (section_t){it->label, SIZE_MAX, SIZE_MAX};
+            out[n] = (sv_section_t){it->label, SIZE_MAX, SIZE_MAX};
             n++;
             cur = true;
             continue;
         }
         if (!cur) {
-            out[n++] = (section_t){"", i, i};
+            out[n++] = (sv_section_t){"", i, i};
             cur = true;
         }
         if (out[n - 1].first == SIZE_MAX) out[n - 1].first = i;
@@ -453,15 +448,15 @@ static size_t list_sections(const slist_t *l, section_t *out) {
     return k;
 }
 
-static size_t active_section(const slist_t *l, const section_t *s, size_t n) {
+size_t sv_active_section(const sv_list_t *l, const sv_section_t *s, size_t n) {
     for (size_t i = n; i-- > 0;)
         if (s[i].first <= l->sel) return i;
     return 0;
 }
 
-static void list_jump_section(slist_t *l, int delta) {
-    section_t *s = xcalloc(l->items.n + 1, sizeof *s);
-    size_t n = list_sections(l, s);
+void sv_jump_section(sv_list_t *l, int delta) {
+    sv_section_t *s = xcalloc(l->items.n + 1, sizeof *s);
+    size_t n = sv_sections(l, s);
     if (n < 2) {
         size_t len = l->items.n;
         if (len) {
@@ -469,13 +464,13 @@ static void list_jump_section(slist_t *l, int delta) {
             l->sel = (size_t)MAX(0, MIN(idx, (long)len - 1));
         }
     } else {
-        size_t a = active_section(l, s, n);
+        size_t a = sv_active_section(l, s, n);
         l->sel = s[(a + n + (size_t)(delta < 0 ? n - 1 : 1)) % n].first;
     }
     free(s);
 }
 
-static char *warning_mark(const sitem_t *it) {
+static char *warning_mark(const sv_item_t *it) {
     return it->def && it->def->warning ? xasprintf(" %s", tui_sym("status.warning")) : xstrdup("");
 }
 
@@ -504,8 +499,8 @@ static char *value_style(const char *t, bool sel, bool changed) {
     return changed ? S(TUI_TC_STATUS_LINE_GIT_DIRTY, t) : sel ? S(TUI_TC_ACCENT, t) : S(TUI_TC_MUTED, t);
 }
 
-static char *render_row(const slist_t *l, size_t index, int max_label, int row_width, bool dimmed, bool heading_cursor) {
-    const sitem_t *it = &l->items.v[index];
+static char *render_row(const sv_list_t *l, size_t index, int max_label, int row_width, bool dimmed, bool heading_cursor) {
+    const sv_item_t *it = &l->items.v[index];
     if (it->heading) {
         char *pre = heading_cursor ? cursor_glyph() : xstrdup("  "), *h = heading_style(it->label, dimmed);
         char *line = xasprintf("%s%s", pre, h), *r = tui_truncate_to_width(line, MAX(0, row_width), NULL);
@@ -546,7 +541,7 @@ static char *render_row(const slist_t *l, size_t index, int max_label, int row_w
     return r;
 }
 
-static int max_label_width(const slist_t *l) {
+static int max_label_width(const sv_list_t *l) {
     int w = 0;
     for (size_t i = 0; i < l->items.n; i++) {
         if (l->items.v[i].heading) continue;
@@ -587,11 +582,11 @@ static void window_view(strvec_t *rows, int height, int total, int offset, int w
     }
 }
 
-static bool render_split(const slist_t *l, int width, const section_t *secs, size_t ns, strvec_t *out) {
+static bool render_split(const sv_list_t *l, int width, const sv_section_t *secs, size_t ns, strvec_t *out) {
     int sw = g_sidebar_width, pane = width - sw - 2;
     if (pane < 60) return false;
-    size_t ai = active_section(l, secs, ns);
-    const section_t *act = &secs[ai];
+    size_t ai = sv_active_section(l, secs, ns);
+    const sv_section_t *act = &secs[ai];
     strvec_t side = {0};
     for (size_t i = 0; i < ns; i++) {
         const char *name = *secs[i].name ? secs[i].name : "Other";
@@ -640,7 +635,7 @@ static bool render_split(const slist_t *l, int width, const section_t *secs, siz
     return true;
 }
 
-static void render_list(slist_t *l, int width, const char *empty_text, strvec_t *out) {
+static void render_list(sv_list_t *l, int width, const char *empty_text, strvec_t *out) {
     size_t before = out->n;
     int stable = l->max_visible + 4;
     if (!l->items.n) {
@@ -648,15 +643,15 @@ static void render_list(slist_t *l, int width, const char *empty_text, strvec_t 
         strvec_push_own(out, S(TUI_TC_DIM, t));
         free(t);
     } else {
-        section_t *secs = xcalloc(l->items.n + 1, sizeof *secs);
-        size_t ns = list_sections(l, secs);
+        sv_section_t *secs = xcalloc(l->items.n + 1, sizeof *secs);
+        size_t ns = sv_sections(l, secs);
         bool split = !l->flat && ns >= 2 && render_split(l, width, secs, ns, out);
         if (!split) {
             int n = (int)l->items.n, vh = MIN(l->max_visible, n);
             int start = MAX(0, MIN((int)l->sel - vh / 2, n - vh));
             int ml = max_label_width(l);
             int rw = MAX(0, width - (n > vh ? 1 : 0));
-            size_t ai = ns ? active_section(l, secs, ns) : 0;
+            size_t ai = ns ? sv_active_section(l, secs, ns) : 0;
             long fh = l->section_focus && ns && *secs[ai].name ? (long)secs[ai].first - 1 : -1;
             strvec_t rows = {0};
             for (int r = 0; r < vh; r++)
@@ -667,7 +662,7 @@ static void render_list(slist_t *l, int width, const char *empty_text, strvec_t 
         }
         free(secs);
         strvec_push(out, "");
-        const sitem_t *it = list_selected(l);
+        const sv_item_t *it = sv_selected(l);
         strvec_t desc = {0};
         if (it) {
             if (it->def->warning) {
@@ -709,16 +704,10 @@ static void render_list(slist_t *l, int width, const char *empty_text, strvec_t 
 
 /* ---------- single-line input (components/input.ts, inverse-cell cursor) ---------- */
 
-typedef struct {
-    sb_t text;
-    size_t cur; /* byte offset */
-    bool mask;
-} sinput_t;
-
-static void input_set(sinput_t *in, const char *s) {
-    sb_clear(&in->text);
-    sb_append(&in->text, s ? s : "");
-    in->cur = in->text.len;
+void sv_input_set(sv_input_t *in, const char *s) {
+    sb_clear(&in->in.v);
+    sb_append(&in->in.v, s ? s : "");
+    in->in.cur = in->in.v.len;
 }
 
 static size_t prev_cp(const char *s, size_t i) {
@@ -734,100 +723,101 @@ static size_t next_cp(const char *s, size_t n, size_t i) {
 }
 
 /* edit keys; returns true when the key was an editing key */
-static bool input_key(sinput_t *in, const tui_key_t *k) {
-    const char *s = in->text.s ? in->text.s : "";
-    size_t n = in->text.len;
+static bool input_key(sv_input_t *in, const tui_key_t *k) {
+    if (tui_native_rendering()) return ui_input_key(&in->in, k);
+    const char *s = in->in.v.s ? in->in.v.s : "";
+    size_t n = in->in.v.len;
     const char *txt = tui_key_text(k);
     if (k->kind == TUI_KEY_PASTE && k->text) {
         char *ins = xstrdup(k->text);
         for (char *p = ins; *p; p++)
             if (*p == '\n' || *p == '\r' || *p == '\t') *p = ' ';
         sb_t nb = SB_INIT;
-        sb_appendn(&nb, s, in->cur);
+        sb_appendn(&nb, s, in->in.cur);
         sb_append(&nb, ins);
-        sb_appendn(&nb, s + in->cur, n - in->cur);
-        in->cur += strlen(ins);
-        sb_free(&in->text);
-        in->text = nb;
+        sb_appendn(&nb, s + in->in.cur, n - in->in.cur);
+        in->in.cur += strlen(ins);
+        sb_free(&in->in.v);
+        in->in.v = nb;
         free(ins);
         return true;
     }
     if (tui_kb(k, "tui.editor.deleteCharBackward")) {
-        if (in->cur) {
-            size_t p = prev_cp(s, in->cur);
-            memmove(in->text.s + p, in->text.s + in->cur, n - in->cur + 1);
-            in->text.len -= in->cur - p;
-            in->cur = p;
+        if (in->in.cur) {
+            size_t p = prev_cp(s, in->in.cur);
+            memmove(in->in.v.s + p, in->in.v.s + in->in.cur, n - in->in.cur + 1);
+            in->in.v.len -= in->in.cur - p;
+            in->in.cur = p;
         }
         return true;
     }
     if (tui_kb(k, "tui.editor.deleteCharForward")) {
-        if (in->cur < n) {
-            size_t q = next_cp(s, n, in->cur);
-            memmove(in->text.s + in->cur, in->text.s + q, n - q + 1);
-            in->text.len -= q - in->cur;
+        if (in->in.cur < n) {
+            size_t q = next_cp(s, n, in->in.cur);
+            memmove(in->in.v.s + in->in.cur, in->in.v.s + q, n - q + 1);
+            in->in.v.len -= q - in->in.cur;
         }
         return true;
     }
     if (tui_kb(k, "tui.editor.deleteWordBackward")) {
-        size_t p = in->cur;
+        size_t p = in->in.cur;
         while (p > 0 && s[p - 1] == ' ') p--;
         while (p > 0 && s[p - 1] != ' ') p--;
-        memmove(in->text.s + p, in->text.s + in->cur, n - in->cur + 1);
-        in->text.len -= in->cur - p;
-        in->cur = p;
+        memmove(in->in.v.s + p, in->in.v.s + in->in.cur, n - in->in.cur + 1);
+        in->in.v.len -= in->in.cur - p;
+        in->in.cur = p;
         return true;
     }
     if (tui_kb(k, "tui.editor.deleteToLineStart")) {
-        memmove(in->text.s, in->text.s + in->cur, n - in->cur + 1);
-        in->text.len -= in->cur;
-        in->cur = 0;
+        memmove(in->in.v.s, in->in.v.s + in->in.cur, n - in->in.cur + 1);
+        in->in.v.len -= in->in.cur;
+        in->in.cur = 0;
         return true;
     }
     if (tui_kb(k, "tui.editor.deleteToLineEnd")) {
-        in->text.len = in->cur;
-        if (in->text.s) in->text.s[in->cur] = 0;
+        in->in.v.len = in->in.cur;
+        if (in->in.v.s) in->in.v.s[in->in.cur] = 0;
         return true;
     }
     if (tui_kb(k, "tui.editor.cursorLeft")) {
-        in->cur = prev_cp(s, in->cur);
+        in->in.cur = prev_cp(s, in->in.cur);
         return true;
     }
     if (tui_kb(k, "tui.editor.cursorRight")) {
-        in->cur = next_cp(s, n, in->cur);
+        in->in.cur = next_cp(s, n, in->in.cur);
         return true;
     }
     if (tui_kb(k, "tui.editor.cursorLineStart")) {
-        in->cur = 0;
+        in->in.cur = 0;
         return true;
     }
     if (tui_kb(k, "tui.editor.cursorLineEnd")) {
-        in->cur = n;
+        in->in.cur = n;
         return true;
     }
     if (k->kind == TUI_KEY_CHAR && txt && *txt && !(k->mods & (TUI_MOD_CTRL | TUI_MOD_ALT | TUI_MOD_SUPER))) {
         sb_t nb = SB_INIT;
-        sb_appendn(&nb, s, in->cur);
+        sb_appendn(&nb, s, in->in.cur);
         sb_append(&nb, txt);
-        sb_appendn(&nb, s + in->cur, n - in->cur);
-        in->cur += strlen(txt);
-        sb_free(&in->text);
-        in->text = nb;
+        sb_appendn(&nb, s + in->in.cur, n - in->in.cur);
+        in->in.cur += strlen(txt);
+        sb_free(&in->in.v);
+        in->in.v = nb;
         return true;
     }
     return false;
 }
 
-static char *input_render(const sinput_t *in, const char *prompt, int width) {
+static char *input_render(const sv_input_t *in, const char *prompt, int width) {
     int avail = width - tui_visible_width(prompt);
     if (avail <= 0) return tui_truncate_to_width(prompt, width, "");
-    const char *s = in->text.s ? in->text.s : "";
+    const char *s = in->in.v.s ? in->in.v.s : "";
     sb_t shown = SB_INIT;
-    size_t cur = in->cur;
+    size_t cur = in->in.cur;
     if (in->mask) {
         size_t count = 0, before = 0;
-        for (size_t i = 0; i < in->text.len; i = next_cp(s, in->text.len, i)) {
-            if (i < in->cur) before++;
+        for (size_t i = 0; i < in->in.v.len; i = next_cp(s, in->in.v.len, i)) {
+            if (i < in->in.cur) before++;
             count++;
         }
         for (size_t i = 0; i < count; i++) sb_append(&shown, "\xe2\x80\xa2");
@@ -865,39 +855,9 @@ static char *input_render(const sinput_t *in, const char *prompt, int width) {
 
 /* ---------- the selector ---------- */
 
-enum { SUB_NONE, SUB_SELECT, SUB_TEXT, SUB_MULTI };
+static sv_view_t *g_open;
 
-typedef struct settings_view {
-    tui_component_t base;
-    ui_t *u;
-    int tab; /* 0..NTABS-1; NTABS = plugins */
-    slist_t list;
-    /* search */
-    bool searching;
-    int pre_search_tab;
-    sinput_t search;
-    int match_count;
-    ui_tab_t *stabs; /* search-mode tab bar */
-    int *stab_ids;
-    size_t nstabs, stab_active;
-    char **stab_labels;
-    /* submenu */
-    int sub;
-    const sdef_t *sub_def;
-    sinput_t mfilter; /* an open choice menu's typed filter (MenuEditing.filter) */
-    tui_select_list_t *sel;
-    sopt_t *sub_opts;
-    size_t sub_nopt;
-    char *preview_restore; /* theme active before preview */
-    char *sub_error;
-    sinput_t input;
-    json_t *multi; /* current multiselect array */
-    size_t multi_cursor;
-} settings_view_t;
-
-static void apply_change(settings_view_t *v, const char *path);
-
-static void clear_search_tabs(settings_view_t *v) {
+static void clear_search_tabs(sv_view_t *v) {
     for (size_t i = 0; i < v->nstabs; i++) free(v->stab_labels[i]);
     free(v->stab_labels);
     free(v->stabs);
@@ -908,18 +868,18 @@ static void clear_search_tabs(settings_view_t *v) {
     v->nstabs = 0;
 }
 
-static void build_tab_items(settings_view_t *v, int tab) {
+static void build_tab_items(sv_view_t *v, int tab) {
     const char *keep = NULL;
     char *keep_id = NULL;
     size_t prev = v->list.sel;
-    if (list_selected(&v->list)) keep_id = xstrdup(list_selected(&v->list)->id);
+    if (sv_selected(&v->list)) keep_id = xstrdup(sv_selected(&v->list)->id);
     keep = keep_id;
     items_free(&v->list);
-    const sdef_t **defs = xcalloc(g_ndefs + 1, sizeof *defs);
-    size_t n = tab_defs(tab, defs);
+    const sv_def_t **defs = xcalloc(sv_ndefs + 1, sizeof *defs);
+    size_t n = sv_tab_defs(tab, defs);
     const char *last = NULL;
     for (size_t i = 0; i < n; i++) {
-        if (!condition_ok(defs[i]->condition)) continue;
+        if (!sv_offered(defs[i])) continue;
         if (defs[i]->group && !str_eq(defs[i]->group, last)) {
             char *hid = xasprintf("__heading:%s", defs[i]->group);
             push_heading(&v->list, defs[i]->group, hid);
@@ -933,31 +893,31 @@ static void build_tab_items(settings_view_t *v, int tab) {
     free(keep_id);
 }
 
-static void switch_tab(settings_view_t *v, int tab) {
+void sv_switch_tab(sv_view_t *v, int tab) {
     v->tab = tab;
     v->list.section_focus = false;
     v->list.flat = false;
     items_free(&v->list);
-    if (tab < NTABS) {
+    if (tab < SV_TABS) {
         build_tab_items(v, tab);
         list_first_selectable(&v->list);
     }
 }
 
 static void tab_meta(int tab, const char **icon, const char **label) {
-    if (tab >= (int)g_ntabs) {
+    if (tab >= (int)sv_ntabs) {
         *icon = tui_sym("icon.package");
         *label = "Plugins";
     } else {
-        *icon = tui_sym(g_tabs[tab].icon);
-        *label = g_tabs[tab].label;
+        *icon = tui_sym(sv_tabs[tab].icon);
+        *label = sv_tabs[tab].label;
     }
 }
 
 /* setSearchQuery: flat result list with a heading per matching tab, tabs ordered by best score */
-static void set_search_query(settings_view_t *v) {
-    const char *q = sb_cstr(&v->search.text);
-    char *keep_id = list_selected(&v->list) ? xstrdup(list_selected(&v->list)->id) : NULL;
+void sv_search(sv_view_t *v) {
+    const char *q = sb_cstr(&v->search.in.v);
+    char *keep_id = sv_selected(&v->list) ? xstrdup(sv_selected(&v->list)->id) : NULL;
     size_t prev = v->list.sel;
     items_free(&v->list);
     tui_fuzzy_query_t *fq = tui_fuzzy_query_new(q);
@@ -965,24 +925,26 @@ static void set_search_query(settings_view_t *v) {
         int tab;
         size_t n;
         double best;
-        const sdef_t **m;
+        const sv_def_t **m;
     } tres_t;
-    tres_t res[NTABS];
-    int counts[NTABS] = {0};
+    tres_t res[SV_TABS];
+    int counts[SV_TABS] = {0};
     size_t nres = 0;
     v->match_count = 0;
-    for (int t = 0; t < (int)g_ntabs; t++) {
-        const sdef_t **defs = xcalloc(g_ndefs + 1, sizeof *defs);
-        size_t n = tab_defs(t, defs);
-        const sdef_t **m = xcalloc(n + 1, sizeof *m);
+    for (int t = 0; t < (int)sv_ntabs; t++) {
+        const sv_def_t **defs = xcalloc(sv_ndefs + 1, sizeof *defs);
+        size_t n = sv_tab_defs(t, defs);
+        const sv_def_t **m = xcalloc(n + 1, sizeof *m);
         double *sc = xcalloc(n + 1, sizeof *sc);
         size_t k = 0;
         for (size_t i = 0; i < n; i++) {
-            if (!condition_ok(defs[i]->condition)) continue;
-            char *val = display_value(defs[i]);
+            if (!sv_offered(defs[i])) continue;
+            char *val = sv_display(defs[i]);
             sb_t text = SB_INIT;
             sb_appendf(&text, "%s %s %s", defs[i]->label, defs[i]->path, val);
-            if (defs[i]->description && *defs[i]->description) sb_appendf(&text, " %s", defs[i]->description);
+            char *about = sv_description(defs[i]);
+            if (*about) sb_appendf(&text, " %s", about);
+            free(about);
             if (defs[i]->warning) sb_appendf(&text, " %s", defs[i]->warning);
             if (!strcmp(defs[i]->type, "boolean")) sb_append(&text, " true false");
             else if (!strcmp(defs[i]->type, "enum"))
@@ -1027,7 +989,7 @@ static void set_search_query(settings_view_t *v) {
     for (size_t i = 0; i < nres; i++) {
         const char *icon, *label;
         tab_meta(res[i].tab, &icon, &label);
-        char *h = xasprintf("%s %s", icon, label), *hid = xasprintf("__tab:%s", g_tabs[res[i].tab].id);
+        char *h = xasprintf("%s %s", icon, label), *hid = xasprintf("__tab:%s", sv_tabs[res[i].tab].id);
         push_heading(&v->list, h, hid);
         free(h);
         free(hid);
@@ -1036,13 +998,13 @@ static void set_search_query(settings_view_t *v) {
     }
     if (keep_id || prev) list_reselect(&v->list, keep_id, prev);
     else list_first_selectable(&v->list);
-    if (list_selected(&v->list) == NULL) list_first_selectable(&v->list);
+    if (sv_selected(&v->list) == NULL) list_first_selectable(&v->list);
     free(keep_id);
     /* tab bar: matching tabs (counts) first, the rest muted */
     clear_search_tabs(v);
-    v->stabs = xcalloc(NTABS + 2, sizeof *v->stabs);
-    v->stab_ids = xcalloc(NTABS + 2, sizeof *v->stab_ids);
-    v->stab_labels = xcalloc(2 * (NTABS + 2), sizeof *v->stab_labels);
+    v->stabs = xcalloc(SV_TABS + 2, sizeof *v->stabs);
+    v->stab_ids = xcalloc(SV_TABS + 2, sizeof *v->stab_ids);
+    v->stab_labels = xcalloc(2 * (SV_TABS + 2), sizeof *v->stab_labels);
     size_t nl = 0;
     for (size_t i = 0; i < nres; i++) {
         const char *icon, *label;
@@ -1053,7 +1015,7 @@ static void set_search_query(settings_view_t *v) {
         v->stabs[v->nstabs] = (ui_tab_t){l, s, false};
         v->stab_ids[v->nstabs++] = res[i].tab;
     }
-    for (int t = 0; t <= (int)g_ntabs; t++) {
+    for (int t = 0; t <= (int)sv_ntabs; t++) {
         bool matched = false;
         for (size_t i = 0; i < nres; i++)
             if (res[i].tab == t) matched = true;
@@ -1067,23 +1029,23 @@ static void set_search_query(settings_view_t *v) {
         v->stab_ids[v->nstabs++] = t;
     }
     /* sync the active tab to the selection */
-    const sitem_t *it = list_selected(&v->list);
+    const sv_item_t *it = sv_selected(&v->list);
     v->stab_active = 0;
     if (it)
         for (size_t i = 0; i < v->nstabs; i++)
             if (v->stab_ids[i] == it->def->tab) v->stab_active = i;
 }
 
-static void end_search(settings_view_t *v, bool jump) {
+void sv_end_search(sv_view_t *v, bool jump) {
     if (!v->searching) return;
-    const sitem_t *it = jump ? list_selected(&v->list) : NULL;
+    const sv_item_t *it = jump ? sv_selected(&v->list) : NULL;
     char *path = it ? xstrdup(it->def->path) : NULL;
     int target = it ? it->def->tab : v->pre_search_tab;
     v->searching = false;
-    input_set(&v->search, "");
+    sv_input_set(&v->search, "");
     v->match_count = 0;
     clear_search_tabs(v);
-    switch_tab(v, target);
+    sv_switch_tab(v, target);
     if (path) {
         for (size_t i = 0; i < v->list.items.n; i++)
             if (!v->list.items.v[i].heading && !strcmp(v->list.items.v[i].id, path)) v->list.sel = i;
@@ -1091,26 +1053,26 @@ static void end_search(settings_view_t *v, bool jump) {
     }
 }
 
-static void start_search(settings_view_t *v, const char *initial) {
+void sv_start_search(sv_view_t *v, const char *initial) {
     v->pre_search_tab = v->tab;
     v->searching = true;
     v->list.flat = true;
     v->list.section_focus = false;
-    input_set(&v->search, initial);
+    sv_input_set(&v->search, initial);
     items_free(&v->list);
     v->list.sel = 0;
-    set_search_query(v);
+    sv_search(v);
 }
 
-static void refresh_items(settings_view_t *v) {
-    if (v->searching) set_search_query(v);
-    else if (v->tab < NTABS) build_tab_items(v, v->tab);
+void sv_refresh(sv_view_t *v) {
+    if (v->searching) sv_search(v);
+    else if (v->tab < SV_TABS) build_tab_items(v, v->tab);
 }
 
 /* ---------- persistence (setSettingValue) ---------- */
 
-static bool set_value(const sdef_t *d, const char *value, char **err) {
-    const json_t *cur = get_value(d);
+bool sv_store(const sv_def_t *d, const char *value, char **err) {
+    const json_t *cur = sv_value(d);
     json_t *val = NULL;
     if ((!strcmp(d->path, "compaction.thresholdPercent") || !strcmp(d->path, "compaction.thresholdTokens")) &&
         !strcmp(value, "default")) {
@@ -1138,17 +1100,15 @@ static bool set_value(const sdef_t *d, const char *value, char **err) {
 
 /* ---------- submenus ---------- */
 
-static void close_sub(settings_view_t *v) {
+void sv_close_editor(sv_view_t *v) {
     if (v->sel) tui_component_destroy(&v->sel->base);
     v->sel = NULL;
-    for (size_t i = 0; i < v->sub_nopt; i++) {
-        free(v->sub_opts[i].value);
-        free(v->sub_opts[i].label);
-        free(v->sub_opts[i].description);
-    }
-    free(v->sub_opts);
+    sv_opts_t opts = {.v = v->sub_opts, .n = v->sub_nopt};
+    sv_options_free(&opts);
     v->sub_opts = NULL;
     v->sub_nopt = 0;
+    limits_editor_free(v->limits);
+    v->limits = NULL;
     free(v->preview_restore);
     v->preview_restore = NULL;
     free(v->sub_error);
@@ -1159,11 +1119,23 @@ static void close_sub(settings_view_t *v) {
     v->sub_def = NULL;
 }
 
-static bool is_theme_setting(const sdef_t *d) { return !strcmp(d->path, "theme.dark") || !strcmp(d->path, "theme.light"); }
+bool sv_is_theme(const sv_def_t *d) { return !strcmp(d->path, "theme.dark") || !strcmp(d->path, "theme.light"); }
 
-static void sub_opts_for(settings_view_t *v, const sdef_t *d) {
-    VEC(sopt_t) o = {0};
-    if (!strcmp(d->path, "defaultThinkingLevel")) {
+void sv_options_free(sv_opts_t *o) {
+    for (size_t i = 0; i < o->n; i++) {
+        free(o->v[i].value);
+        free(o->v[i].label);
+        free(o->v[i].description);
+    }
+    vec_free(o);
+}
+
+void sv_options(sv_view_t *v, const sv_def_t *d, sv_opts_t *out) {
+    sv_opts_t o = {0};
+    if (!strcmp(d->type, "enum")) {
+        json_t *e;
+        json_arr_foreach(d->values, i, e) vec_push(&o, ((sv_opt_t){xstrdup(json_sv(e)), xstrdup(json_sv(e)), NULL}));
+    } else if (!strcmp(d->path, "defaultThinkingLevel")) {
         const char *levels[] = {"auto", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"};
         app_t *a = v->u->app;
         for (size_t i = 0; i < ARRAY_LEN(levels); i++) {
@@ -1171,8 +1143,8 @@ static void sub_opts_for(settings_view_t *v, const sdef_t *d) {
             if (i >= 2 && (!a->model || !a->model->reasoning || effort_parse(levels[i], &e) != 0 ||
                            !model_supports_effort(a->model, e)))
                 continue;
-            if (i == 1 && a->model && !a->model->reasoning) continue;
-            sopt_t s = {xstrdup(levels[i]), xstrdup(levels[i]), NULL};
+            if (i == 1 && (tui_native_rendering() || (a->model && !a->model->reasoning))) continue;
+            sv_opt_t s = {xstrdup(levels[i]), xstrdup(levels[i]), NULL};
             for (size_t k = 0; k < d->nopt; k++)
                 if (!strcmp(d->opts[k].value, levels[i])) {
                     free(s.label);
@@ -1181,40 +1153,45 @@ static void sub_opts_for(settings_view_t *v, const sdef_t *d) {
                 }
             vec_push(&o, s);
         }
-    } else if (is_theme_setting(d)) {
+    } else if (sv_is_theme(d)) {
         strvec_t names = {0};
         ui_theme_list(&names);
         for (size_t i = 0; i < names.n; i++) {
-            sopt_t s = {xstrdup(names.v[i]), xstrdup(names.v[i]), NULL};
+            sv_opt_t s = {xstrdup(names.v[i]), xstrdup(names.v[i]), NULL};
             vec_push(&o, s);
         }
         strvec_free(&names);
     } else if (!strcmp(d->path, "todo.backend")) {
         /* #todoBackendOptions: Native, then every backend an enabled extension registered (omc has no extensions) */
-        sopt_t s = {xstrdup("native"), xstrdup("Native"), xstrdup("Keep the todo list in the session only")};
+        sv_opt_t s = {xstrdup("native"), xstrdup("Native"), xstrdup("Keep the todo list in the session only")};
         vec_push(&o, s);
     } else if (!strcmp(d->path, "composer.shape")) {
         for (size_t i = 0; i < ARRAY_LEN(UI_COMPOSER_SHAPES); i++) {
-            sopt_t s = {xstrdup(UI_COMPOSER_SHAPES[i].value), xstrdup(UI_COMPOSER_SHAPES[i].label),
+            sv_opt_t s = {xstrdup(UI_COMPOSER_SHAPES[i].value), xstrdup(UI_COMPOSER_SHAPES[i].label),
                         xstrdup(UI_COMPOSER_SHAPES[i].description)};
             vec_push(&o, s);
         }
+    } else if (!strcmp(d->path, "tier.devin") && tui_native_rendering()) { /* SERVICE_TIER_DEVIN_OPTIONS: the dump has none */
+        sv_opt_t none = {xstrdup("none"), xstrdup("None"), xstrdup("Standard lanes")};
+        sv_opt_t priority = {xstrdup("priority"), xstrdup("Priority"),
+                             xstrdup("Fast lanes (`-fast`/`-priority`/`-lightning`) where a model has one")};
+        vec_push(&o, none);
+        vec_push(&o, priority);
     } else {
         for (size_t k = 0; k < d->nopt; k++) {
-            sopt_t s = {xstrdup(d->opts[k].value), xstrdup(d->opts[k].label),
+            sv_opt_t s = {xstrdup(d->opts[k].value), xstrdup(d->opts[k].label),
                         d->opts[k].description ? xstrdup(d->opts[k].description) : NULL};
             vec_push(&o, s);
         }
     }
-    v->sub_opts = o.v;
-    v->sub_nopt = o.n;
+    *out = o;
 }
 
-static void sel_preview(tui_select_list_t *l, const tui_select_item_t *it, void *ud) {
-    settings_view_t *v = ud;
+void sv_sel_preview(tui_select_list_t *l, const tui_select_item_t *it, void *ud) {
+    sv_view_t *v = ud;
     if (!v->sub_def) return;
     const char *p = v->sub_def->path;
-    if (is_theme_setting(v->sub_def)) {
+    if (sv_is_theme(v->sub_def)) {
         char *err = NULL;
         if (!ui_theme_preview(it->value, &err)) {
             free(v->sub_error);
@@ -1230,14 +1207,13 @@ static void sel_preview(tui_select_list_t *l, const tui_select_item_t *it, void 
     }
 }
 
-static void sel_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud) {
-    settings_view_t *v = ud;
-    const sdef_t *d = v->sub_def;
-    char *val = xstrdup(it->value), *err = NULL;
+void sv_pick(sv_view_t *v, const char *value) {
+    const sv_def_t *d = v->sub_def;
+    char *val = xstrdup(value), *err = NULL;
     if (!strcmp(d->path, "statusLine.preset") || !strcmp(d->path, "statusLine.separator") ||
         !strcmp(d->path, "statusLine.contextLine"))
         settings_unset_runtime(d->path);
-    if (!set_value(d, val, &err)) {
+    if (!sv_store(d, val, &err)) {
         free(v->sub_error);
         v->sub_error = err;
         free(val);
@@ -1246,26 +1222,28 @@ static void sel_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud
     free(v->preview_restore);
     v->preview_restore = NULL;
     char *path = xstrdup(d->path);
-    close_sub(v);
-    apply_change(v, path);
-    refresh_items(v);
+    sv_close_editor(v);
+    sv_applied(v, path);
+    sv_refresh(v);
     free(path);
     free(val);
 }
 
-static void sel_cancel(tui_select_list_t *l, void *ud) {
-    settings_view_t *v = ud;
-    const sdef_t *d = v->sub_def;
-    if (d && is_theme_setting(d) && v->preview_restore) ui_theme_preview(v->preview_restore, NULL);
+static void sel_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud) { sv_pick(ud, it->value); }
+
+void sv_sel_cancel(tui_select_list_t *l, void *ud) {
+    sv_view_t *v = ud;
+    const sv_def_t *d = v->sub_def;
+    if (d && sv_is_theme(d) && v->preview_restore) ui_theme_preview(v->preview_restore, NULL);
     if (d && (!strcmp(d->path, "statusLine.preset") || !strcmp(d->path, "statusLine.separator") ||
               !strcmp(d->path, "statusLine.contextLine")))
         settings_unset_runtime(d->path);
-    close_sub(v);
+    sv_close_editor(v);
     tui_request_full_render(v->u->tui);
 }
 
-static void multi_rebuild(settings_view_t *v) {
-    const sdef_t *d = v->sub_def;
+static void multi_rebuild(sv_view_t *v) {
+    const sv_def_t *d = v->sub_def;
     if (v->sel) tui_component_destroy(&v->sel->base);
     v->sel = tui_select_list_new((int)MIN(d->nopt, 12));
     for (size_t i = 0; i < d->nopt; i++) {
@@ -1288,36 +1266,39 @@ static void multi_rebuild(settings_view_t *v) {
     v->sel->ud = v;
 }
 
-static void multi_apply(settings_view_t *v, json_t *next) {
+void sv_multi_apply(sv_view_t *v, json_t *next) {
     json_free(v->multi);
     v->multi = next;
     settings_set_global(v->sub_def->path, json_clone(next));
     multi_rebuild(v);
 }
 
-static void open_sub(settings_view_t *v, const sitem_t *it) {
-    const sdef_t *d = it->def;
+void sv_open(sv_view_t *v, const sv_item_t *it) {
+    const sv_def_t *d = it->def;
     v->sub_def = d;
-    if (!strcmp(d->type, "submenu")) {
+    if (!strcmp(d->type, "submenu") || !strcmp(d->type, "enum")) { /* a plain enum opens natively only: here Enter steps it */
         v->sub = SUB_SELECT;
-        sub_opts_for(v, d);
+        sv_opts_t opts;
+        sv_options(v, d, &opts);
+        v->sub_opts = opts.v;
+        v->sub_nopt = opts.n;
         v->sel = tui_select_list_new((int)MIN(MAX(v->sub_nopt, 1), 10));
         /* typed text filters the menu through settings_key (menu_filter_key), drawn as a search line above it */
         v->sel->layout.search = TUI_SELECT_SEARCH_NEVER;
         v->sel->layout.no_match_text = "No matches";
-        input_set(&v->mfilter, "");
+        sv_input_set(&v->mfilter, "");
         for (size_t i = 0; i < v->sub_nopt; i++)
             tui_select_list_add(v->sel, v->sub_opts[i].value, v->sub_opts[i].label, v->sub_opts[i].description);
         tui_select_list_select_value(v->sel, it->value);
         v->sel->on_select = sel_pick;
-        v->sel->on_cancel = sel_cancel;
-        v->sel->on_change = sel_preview;
+        v->sel->on_cancel = sv_sel_cancel;
+        v->sel->on_change = sv_sel_preview;
         v->sel->ud = v;
-        if (is_theme_setting(d)) v->preview_restore = xstrdup(ui_theme_current_name());
+        if (sv_is_theme(d)) v->preview_restore = xstrdup(ui_theme_current_name());
     } else if (!strcmp(d->type, "multiselect")) {
         v->sub = SUB_MULTI;
         v->multi = json_arr();
-        const json_t *cur = get_value(d);
+        const json_t *cur = sv_value(d);
         json_t *e;
         json_arr_foreach(json_is_arr(cur) ? (json_t *)cur : NULL, i, e) {
             if (!json_is_str(e)) continue;
@@ -1328,16 +1309,16 @@ static void open_sub(settings_view_t *v, const sitem_t *it) {
         multi_rebuild(v);
     } else { /* text / providerLimits */
         v->sub = SUB_TEXT;
-        char *cur = value_str(get_value(d));
-        input_set(&v->input, cur);
+        char *cur = value_str(sv_value(d));
+        sv_input_set(&v->input, cur);
         v->input.mask = d->secret;
         free(cur);
     }
 }
 
 /* FormField: label, description, preview, control, error, hint */
-static void render_field(settings_view_t *v, int width, strvec_t *out) {
-    const sdef_t *d = v->sub_def;
+static void render_field(sv_view_t *v, int width, strvec_t *out) {
+    const sv_def_t *d = v->sub_def;
     char *lab = S(TUI_TC_ACCENT, d->label), *lb = tui_bold(lab);
     ui_push_text(out, lb, width);
     free(lab);
@@ -1348,7 +1329,7 @@ static void render_field(settings_view_t *v, int width, strvec_t *out) {
         ui_push_text(out, ds, width);
         free(ds);
     }
-    if (v->sub == SUB_SELECT && is_theme_setting(d)) {
+    if (v->sub == SUB_SELECT && sv_is_theme(d)) {
         strvec_push(out, "");
         char *pl = S(TUI_TC_MUTED, "Preview:");
         strvec_push_own(out, pl);
@@ -1370,7 +1351,7 @@ static void render_field(settings_view_t *v, int width, strvec_t *out) {
         strvec_push_own(out, input_render(&v->input, "> ", width));
     } else {
         /* an open menu's filter: the search icon, then the text around its caret, heading the narrowed options */
-        if (v->sub == SUB_SELECT && v->mfilter.text.len) {
+        if (v->sub == SUB_SELECT && v->mfilter.in.v.len) {
             char *icon = S(TUI_TC_ACCENT, tui_sym("icon.search")), *prefix = xasprintf(" %s ", icon);
             char *field = input_render(&v->mfilter, "", MAX(4, width - tui_visible_width(prefix)));
             char *strong = tui_bold(field), *line = xasprintf("%s%s", prefix, strong);
@@ -1417,67 +1398,67 @@ static void render_field(settings_view_t *v, int width, strvec_t *out) {
 /* #menuFilterKey: typed text and line edits narrow an open choice menu (fuzzy, over label, value and description); the
  * highlight stays on its option while it matches, else moves to the best match and previews it. List keys and Esc are
  * the list's. An empty filter ignores backspace and does not start with whitespace (editSearchLine). */
-static bool menu_filter_key(settings_view_t *v, const tui_key_t *k) {
+bool sv_menu_filter_key(sv_view_t *v, const tui_key_t *k) {
     const char *txt = tui_key_text(k);
     if (tui_kb(k, "tui.select.cancel") || !v->sub_nopt) return false;
     if (!(txt && *txt) && (tui_kb(k, "tui.select.up") || tui_kb(k, "tui.select.down") || tui_kb(k, "tui.select.pageUp") ||
                            tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "ctrl+j")))
         return false;
-    sinput_t *f = &v->mfilter;
-    if (!f->text.len && (tui_kb(k, "tui.editor.deleteCharBackward") || (txt && *txt && blank_str(txt)))) return false;
-    char *before = xstrdup(sb_cstr(&f->text));
-    size_t cur = f->cur;
-    bool edited = input_key(f, k), changed = strcmp(before, sb_cstr(&f->text)) || cur != f->cur;
+    sv_input_t *f = &v->mfilter;
+    if (!f->in.v.len && (tui_kb(k, "tui.editor.deleteCharBackward") || (txt && *txt && blank_str(txt)))) return false;
+    char *before = xstrdup(sb_cstr(&f->in.v));
+    size_t cur = f->in.cur;
+    bool edited = input_key(f, k), changed = strcmp(before, sb_cstr(&f->in.v)) || cur != f->in.cur;
     free(before);
     if (!edited || !changed) return false;
     const tui_select_item_t *it = tui_select_list_selected(v->sel);
     char *was = it ? xstrdup(it->value) : NULL;
-    tui_select_list_set_filter(v->sel, sb_cstr(&f->text));
+    tui_select_list_set_filter(v->sel, sb_cstr(&f->in.v));
     it = tui_select_list_selected(v->sel);
-    if (it && !str_eq(was, it->value)) sel_preview(v->sel, it, v);
+    if (it && !str_eq(was, it->value)) sv_sel_preview(v->sel, it, v);
     free(was);
     return true;
 }
 
-static bool sub_key(settings_view_t *v, const tui_key_t *k) {
+static bool sub_key(sv_view_t *v, const tui_key_t *k) {
     if (v->sub == SUB_TEXT) {
         if (tui_kb(k, "tui.select.cancel") && !tui_key_matches(k, "ctrl+c")) {
-            close_sub(v);
+            sv_close_editor(v);
             return true;
         }
         if (tui_key_matches(k, "enter") || tui_key_matches(k, "return")) {
-            const sdef_t *d = v->sub_def;
-            const char *val = sb_cstr(&v->input.text);
+            const sv_def_t *d = v->sub_def;
+            const char *val = sb_cstr(&v->input.in.v);
             char *err = NULL;
             if (!*val) settings_unset_global(d->path);
-            else if (!set_value(d, val, &err)) {
+            else if (!sv_store(d, val, &err)) {
                 free(v->sub_error);
                 v->sub_error = err;
                 return true;
             }
             char *path = xstrdup(d->path);
-            close_sub(v);
-            apply_change(v, path);
-            refresh_items(v);
+            sv_close_editor(v);
+            sv_applied(v, path);
+            sv_refresh(v);
             free(path);
             return true;
         }
         if (tui_kb(k, "tui.select.cancel")) {
-            close_sub(v);
+            sv_close_editor(v);
             return true;
         }
         input_key(&v->input, k);
         return true;
     }
     if (v->sub == SUB_MULTI) {
-        const sdef_t *d = v->sub_def;
+        const sv_def_t *d = v->sub_def;
         const char *cur = v->multi_cursor < d->nopt ? d->opts[v->multi_cursor].value : NULL;
         bool toggle = cur && (tui_key_matches(k, "space") || tui_kb(k, "tui.select.confirm"));
         if (tui_kb(k, "tui.select.cancel")) {
             char *path = xstrdup(d->path);
-            close_sub(v);
-            apply_change(v, path);
-            refresh_items(v);
+            sv_close_editor(v);
+            sv_applied(v, path);
+            sv_refresh(v);
             free(path);
             return true;
         }
@@ -1490,7 +1471,7 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
                 else json_push_str(next, x);
             }
             if (!had) json_push_str(next, cur);
-            multi_apply(v, next);
+            sv_multi_apply(v, next);
             return true;
         }
         if (d->ordered && cur && (tui_key_matches(k, "left") || tui_key_matches(k, "right"))) {
@@ -1508,7 +1489,7 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
                 for (size_t i = 0; i < json_len(next); i++)
                     json_push(rebuilt, (long)i == from ? na : (long)i == to ? nb : json_clone(json_at(next, i)));
                 json_free(next);
-                multi_apply(v, rebuilt);
+                sv_multi_apply(v, rebuilt);
             }
             return true;
         }
@@ -1523,7 +1504,7 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
                 if (i < json_len(next)) json_push_str(ins, json_sv(json_at(next, i)));
             }
             json_free(next);
-            multi_apply(v, ins);
+            sv_multi_apply(v, ins);
             return true;
         }
         tui_component_handle_key(&v->sel->base, k);
@@ -1532,7 +1513,7 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
             if (!strcmp(d->opts[i].value, it->value)) v->multi_cursor = i;
         return true;
     }
-    if (menu_filter_key(v, k)) return true;
+    if (sv_menu_filter_key(v, k)) return true;
     tui_component_handle_key(&v->sel->base, k);
     return true;
 }
@@ -1546,7 +1527,7 @@ static char *join_keys(const char *sep, const char *a, const char *b) {
     return xasprintf("%s%s%s", a, sep, b);
 }
 
-static char *footer_hint(settings_view_t *v) {
+static char *footer_hint(sv_view_t *v) {
     /* prefs.ts footerHint: keycaps in the active symbol preset (keyCapsFor, omp eae2c335be); blank keys drop out with
      * their separator, and a phrase whose keys are all blank drops out whole (omp 7c5092fd18, 9d9f4c46c9) */
     char *conf = ui_editor_key("tui.select.confirm"), *canc = ui_editor_key("tui.select.cancel");
@@ -1555,7 +1536,7 @@ static char *footer_hint(settings_view_t *v) {
     char *sw = xasprintf("%s to switch tabs", lr), *out;
     free(lr);
     if (v->searching) out = xasprintf("%s to change \xc2\xb7 %s to jump tabs \xc2\xb7 %s to exit search", conf, tab, canc);
-    else if (v->tab >= NTABS) out = xasprintf("%s to switch tabs \xc2\xb7 %s to close", tab, canc);
+    else if (v->tab >= SV_TABS) out = xasprintf("%s to switch tabs \xc2\xb7 %s to close", tab, canc);
     else if (v->list.section_focus) {
         char *u = ui_editor_key("tui.select.up"), *d = ui_editor_key("tui.select.down");
         char *jump = join_keys("/", u, d), *set = join_keys("/", tab, conf);
@@ -1569,8 +1550,8 @@ static char *footer_hint(settings_view_t *v) {
         free(u);
         free(d);
     } else {
-        section_t *s = xcalloc(v->list.items.n + 1, sizeof *s);
-        bool jump = list_sections(&v->list, s) >= 2;
+        sv_section_t *s = xcalloc(v->list.items.n + 1, sizeof *s);
+        bool jump = sv_sections(&v->list, s) >= 2;
         free(s);
         char *nav = jump ? xasprintf("%s to jump sections \xc2\xb7 %s", tab, sw) : xasprintf("%s to switch tabs", tab);
         char *sp = tui_key_hint("space"), *change = join_keys("/", conf, sp);
@@ -1588,7 +1569,7 @@ static char *footer_hint(settings_view_t *v) {
     return out;
 }
 
-static char *search_banner(settings_view_t *v, int width) {
+static char *search_banner(sv_view_t *v, int width) {
     char *count = v->match_count == 1 ? xstrdup("1 match") : xasprintf("%d matches", v->match_count);
     int rw = tui_visible_width(count) + 1;
     char *icon = S(TUI_TC_ACCENT, tui_sym("icon.search"));
@@ -1608,31 +1589,32 @@ static char *search_banner(settings_view_t *v, int width) {
 }
 
 static void settings_render(tui_component_t *c, int width, strvec_t *out) {
-    settings_view_t *v = (settings_view_t *)c;
+    sv_view_t *v = (sv_view_t *)c;
+    if (v->sub == SUB_LIMITS) sv_close_editor(v); /* a Tern terminal stopped drawing */
     int height = MAX(14, tui_term(v->u->tui)->rows > 0 ? tui_term(v->u->tui)->rows : 40);
     int inner = MAX(1, width - 4);
     strvec_t tabs = {0};
     if (v->searching) {
         ui_tab_bar_render("", v->stabs, v->nstabs, v->stab_active, false, inner, &tabs);
     } else {
-        ui_tab_t t[NTABS + 1];
-        char *labels[NTABS + 1];
+        ui_tab_t t[SV_TABS + 1];
+        char *labels[SV_TABS + 1];
         size_t nt = 0;
-        for (int i = 0; i <= (int)g_ntabs; i++) {
+        for (int i = 0; i <= (int)sv_ntabs; i++) {
             const char *icon, *label;
             tab_meta(i, &icon, &label);
             labels[nt] = xasprintf("%s %s", icon, label);
             t[nt] = (ui_tab_t){labels[nt], icon, false};
             nt++;
         }
-        ui_tab_bar_render("", t, nt, (size_t)MIN(v->tab, (int)g_ntabs), false, inner, &tabs);
+        ui_tab_bar_render("", t, nt, (size_t)MIN(v->tab, (int)sv_ntabs), false, inner, &tabs);
         for (size_t i = 0; i < nt; i++) free(labels[i]);
     }
     bool preview = !v->searching && v->tab == 0;
     int fixed = 1 + (int)tabs.n + 1 + (v->searching ? 1 : 0) + 1 + 1 + 1;
     int content_rows = MAX(7, height - fixed - (preview ? 3 : 0));
     strvec_t content = {0};
-    if (v->tab < NTABS || v->searching) {
+    if (v->tab < SV_TABS || v->searching) {
         v->list.max_visible = content_rows - 4;
         if (v->sub) {
             render_field(v, inner, &content);
@@ -1686,7 +1668,7 @@ static void settings_render(tui_component_t *c, int width, strvec_t *out) {
     strvec_free(&content);
 }
 
-static void settings_close(settings_view_t *v) {
+void sv_close(sv_view_t *v) {
     ui_t *u = v->u;
     tui_overlay_hide(u->tui, &v->base);
     tui_alt_screen(u->tui, false);
@@ -1697,10 +1679,10 @@ static void settings_close(settings_view_t *v) {
 }
 
 /* SettingsList.activateItem: submenus open, enum/boolean values cycle */
-static void activate(settings_view_t *v) {
-    const sitem_t *it = list_selected(&v->list);
+static void activate(sv_view_t *v) {
+    const sv_item_t *it = sv_selected(&v->list);
     if (!it) return;
-    const sdef_t *d = it->def;
+    const sv_def_t *d = it->def;
     if (!strcmp(d->type, "boolean") || !strcmp(d->type, "enum")) {
         size_t n = !strcmp(d->type, "boolean") ? 2 : json_len(d->values);
         if (!n) return;
@@ -1712,11 +1694,11 @@ static void activate(settings_view_t *v) {
         size_t next = idx == n ? 0 : (idx + 1) % n;
         if (!strcmp(d->type, "boolean")) settings_set_global(d->path, json_bool(next == 0));
         else settings_set_global(d->path, json_str(json_sv(json_at(d->values, next))));
-        apply_change(v, d->path);
-        refresh_items(v);
+        sv_applied(v, d->path);
+        sv_refresh(v);
         return;
     }
-    open_sub(v, it);
+    sv_open(v, it);
 }
 
 static bool printable(const tui_key_t *k, const char **txt) {
@@ -1724,7 +1706,7 @@ static bool printable(const tui_key_t *k, const char **txt) {
     return k->kind == TUI_KEY_CHAR && *txt && **txt && !(k->mods & (TUI_MOD_CTRL | TUI_MOD_ALT | TUI_MOD_SUPER));
 }
 
-static void tab_cycle(settings_view_t *v, int dir) {
+static void tab_cycle(sv_view_t *v, int dir) {
     if (v->searching) {
         if (!v->nstabs) return;
         size_t i = v->stab_active;
@@ -1743,70 +1725,71 @@ static void tab_cycle(settings_view_t *v, int dir) {
             }
         return;
     }
-    int n = (int)g_ntabs + 1;
-    switch_tab(v, (v->tab + n + dir) % n);
+    int n = (int)sv_ntabs + 1;
+    sv_switch_tab(v, (v->tab + n + dir) % n);
 }
 
 static bool settings_key(tui_component_t *c, const tui_key_t *k) {
-    settings_view_t *v = (settings_view_t *)c;
+    sv_view_t *v = (sv_view_t *)c;
+    if (tui_native_rendering()) return settings_native_key(v, k);
     if (v->sub) {
         sub_key(v, k);
         tui_component_request_render(c);
         return true;
     }
     const char *txt;
-    slist_t *l = &v->list;
+    sv_list_t *l = &v->list;
     if (v->searching) {
-        if (tui_kb(k, "tui.select.cancel")) end_search(v, true);
+        if (tui_kb(k, "tui.select.cancel")) sv_end_search(v, true);
         else if (tui_key_matches(k, "tab")) tab_cycle(v, 1);
         else if (tui_key_matches(k, "shift+tab")) tab_cycle(v, -1);
         else if (tui_kb(k, "tui.select.up")) list_move(l, -1);
         else if (tui_kb(k, "tui.select.down")) list_move(l, 1);
-        else if (tui_kb(k, "tui.select.pageUp")) list_jump_section(l, -1);
-        else if (tui_kb(k, "tui.select.pageDown")) list_jump_section(l, 1);
+        else if (tui_kb(k, "tui.select.pageUp")) sv_jump_section(l, -1);
+        else if (tui_kb(k, "tui.select.pageDown")) sv_jump_section(l, 1);
         else if (tui_kb(k, "tui.select.confirm")) activate(v);
         else {
-            char *before = xstrdup(sb_cstr(&v->search.text));
+            char *before = xstrdup(sb_cstr(&v->search.in.v));
             input_key(&v->search, k);
-            if (strcmp(before, sb_cstr(&v->search.text))) {
-                if (!v->search.text.len) end_search(v, false);
-                else set_search_query(v);
+            if (strcmp(before, sb_cstr(&v->search.in.v))) {
+                if (!v->search.in.v.len) sv_end_search(v, false);
+                else sv_search(v);
             }
             free(before);
         }
         if (v->searching) {
-            const sitem_t *it = list_selected(l);
+            const sv_item_t *it = sv_selected(l);
             for (size_t i = 0; it && i < v->nstabs; i++)
                 if (v->stab_ids[i] == it->def->tab) v->stab_active = i;
         }
         tui_component_request_render(c);
         return true;
     }
-    section_t *secs = xcalloc(l->items.n + 1, sizeof *secs);
-    size_t ns = list_sections(l, secs);
+    sv_section_t *secs = xcalloc(l->items.n + 1, sizeof *secs);
+    size_t ns = sv_sections(l, secs);
     free(secs);
     if (tui_key_matches(k, "tab") || tui_key_matches(k, "shift+tab")) {
-        if (v->tab < NTABS && ns >= 2) l->section_focus = !l->section_focus;
+        if (v->tab < SV_TABS && ns >= 2) l->section_focus = !l->section_focus;
         else tab_cycle(v, tui_key_matches(k, "tab") ? 1 : -1);
     } else if (tui_key_matches(k, "left") || tui_key_matches(k, "right")) {
         tab_cycle(v, tui_key_matches(k, "right") ? 1 : -1);
-    } else if (v->tab < NTABS && printable(k, &txt) && !blank_str(txt)) {
-        start_search(v, txt);
+    } else if (v->tab < SV_TABS && printable(k, &txt) && !blank_str(txt)) {
+        sv_start_search(v, txt);
     } else if (tui_kb(k, "tui.select.cancel")) {
         if (l->section_focus) l->section_focus = false;
         else {
-            settings_close(v);
+            sv_close(v);
             return true;
         }
-    } else if (v->tab >= NTABS || !l->items.n) {
+    } else if (v->tab >= SV_TABS || !l->items.n) {
     } else if (tui_kb(k, "tui.select.up")) {
-        if (l->section_focus) list_jump_section(l, -1);
+        if (l->section_focus) sv_jump_section(l, -1);
         else list_move(l, -1);
     } else if (tui_kb(k, "tui.select.down")) {
-        if (l->section_focus) list_jump_section(l, 1);
+        if (l->section_focus) sv_jump_section(l, 1);
         else list_move(l, 1);
-    } else if (tui_kb(k, "tui.select.pageDown")) list_jump_section(l, 1);
-    else if (tui_kb(k, "tui.select.pageUp")) list_jump_section(l, -1);
+    } else if (tui_kb(k, "tui.select.pageDown")) sv_jump_section(l, 1);
+    else if (tui_kb(k, "tui.select.pageUp")) sv_jump_section(l, -1);
     else if (tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "space")) {
         if (l->section_focus) l->section_focus = false;
         else activate(v);
@@ -1816,21 +1799,24 @@ static bool settings_key(tui_component_t *c, const tui_key_t *k) {
 }
 
 static void settings_destroy(tui_component_t *c) {
-    settings_view_t *v = (settings_view_t *)c;
-    close_sub(v);
+    sv_view_t *v = (sv_view_t *)c;
+    sv_close_editor(v);
     items_free(&v->list);
     vec_free(&v->list.items);
     clear_search_tabs(v);
-    sb_free(&v->search.text);
-    sb_free(&v->mfilter.text);
-    sb_free(&v->input.text);
+    sb_free(&v->search.in.v);
+    sb_free(&v->mfilter.in.v);
+    sb_free(&v->input.in.v);
+    free(v->preview);
+    free(v->option);
+    if (g_open == v) g_open = NULL;
     free(v);
 }
 
 static const tui_component_vt SETTINGS_VT = {"settings-selector", settings_render, settings_key, NULL, settings_destroy};
 
 /* live effects of a changed setting (omp's settings subscribers) */
-static void apply_change(settings_view_t *v, const char *path) {
+void sv_applied(sv_view_t *v, const char *path) {
     ui_t *u = v->u;
     if (!strcmp(path, "theme.dark") || !strcmp(path, "theme.light") || !strcmp(path, "symbolPreset") ||
         !strcmp(path, "colorBlindMode") || !strcmp(path, "statusLine.contextIcon")) {
@@ -1885,16 +1871,22 @@ static void apply_change(settings_view_t *v, const char *path) {
 }
 
 void ui_overlay_settings(ui_t *u) {
+    if (g_open) { /* `/settings` again, from the composer beside it */
+        tui_set_focus(u->tui, &g_open->base);
+        return;
+    }
     load_defs();
-    settings_view_t *v = xcalloc(1, sizeof *v);
+    sv_view_t *v = g_open = xcalloc(1, sizeof *v);
     tui_component_init(&v->base, &SETTINGS_VT);
+    settings_native(v);
     v->u = u;
     v->list.max_visible = 10;
-    switch_tab(v, 0);
+    sv_switch_tab(v, 0);
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &v->base, &o);
-    tui_overlay_block_under(u->tui, &v->base); /* blockUnderlyingFocus (omp 61384081d3) */
+    if (tui_native_rendering()) tui_overlay_aside(u->tui, &v->base); /* Tern draws it beside the session, which stays usable */
+    else tui_overlay_block_under(u->tui, &v->base); /* blockUnderlyingFocus (omp 61384081d3) */
     tui_set_focus(u->tui, &v->base);
 }
 
@@ -1902,5 +1894,5 @@ void ui_overlay_settings(ui_t *u) {
 
 size_t ui_settings_def_count(void) {
     load_defs();
-    return g_ndefs;
+    return sv_ndefs;
 }

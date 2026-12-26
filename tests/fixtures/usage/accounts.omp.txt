@@ -1,0 +1,62 @@
+== overview
+col omp.usage.quotas
+  row omp.usage.section {"align":"center","gap":"sm"}
+    text omp.usage.section.title {"spans":[{"t":"Quotas"}]}
+    spacer {"grow":1}
+    text omp.usage.section.meta {"spans":[{"s":"dim","t":"2 providers · 4 accounts"}],"title":"Each quota shows the mean across a provider's accounts; it resets with the fullest one"}
+  row omp.usage.provider {"align":"start","gap":"lg"}
+    col omp.usage.provider.head {"gap":"xs"}
+      row {"align":"center","gap":"sm"}
+        text omp.usage.dot {"aria":"Under pressure","spans":[{"s":"warning","t":"●"}],"title":"Under pressure"}
+        text omp.usage.provider.name {"spans":[{"t":"Anthropic"}],"title":"Anthropic","truncate":"end"}
+      text omp.usage.provider.meta {"spans":[{"s":"dim","t":"3 accounts"}]}
+      text omp.usage.provider.meta {"spans":[{"s":"success","t":"2 resets banked"}],"title":"2 resets banked · 1 usable now · expires in 5d"}
+      text omp.usage.provider.meta {"spans":[{"s":"warning","t":"bob@example.com · Bob: no usage data"}],"title":"bob@example.com · Bob: no usage data","truncate":"middle"}
+    col omp.usage.windows {"grow":1}
+      row omp.usage.window {"align":"center","gap":"md"}
+        text omp.usage.label {"spans":[{"t":"Claude 5 Hour"}],"title":"Claude 5 Hour","truncate":"end"}
+        meter {"size":"md","style":"bar","tone":"warning","value":0.71}
+        text omp.usage.pct {"spans":[{"s":"mono warning","t":"29%"},{"s":"dim","t":" left"}]}
+        text omp.usage.reset {"spans":[{"s":"dim","t":"resets in 1d6h"}],"title":"Resets Sun 27 Dec 2026, <time>"}
+      row omp.usage.window {"align":"center","gap":"md"}
+        text omp.usage.label {"spans":[{"t":"Claude 7 Day"}],"title":"Claude 7 Day","truncate":"end"}
+        meter {"size":"md","style":"bar","tone":"warning","value":0.885}
+        text omp.usage.pct {"spans":[{"s":"mono warning","t":"12%"},{"s":"dim","t":" left"}]}
+        text omp.usage.reset {"spans":[{"s":"dim","t":"resets in 1d6h"}],"title":"Resets Sun 27 Dec 2026, <time>"}
+      row omp.usage.window {"align":"center","gap":"md"}
+        text omp.usage.label {"spans":[{"t":"Claude 7 Day (Opus)"}],"title":"Claude 7 Day (Opus)","truncate":"end"}
+        meter {"size":"md","style":"bar","tone":"accent","value":0.12}
+        text omp.usage.pct {"spans":[{"s":"mono","t":"88%"},{"s":"dim","t":" left"}]}
+        text omp.usage.reset {"spans":[{"s":"dim","t":"resets in 1d6h"}],"title":"Resets Sun 27 Dec 2026, <time>"}
+  row omp.usage.provider {"align":"start","gap":"lg"}
+    col omp.usage.provider.head {"gap":"xs"}
+      row {"align":"center","gap":"sm"}
+        text omp.usage.dot {"aria":"OK","spans":[{"s":"success","t":"●"}],"title":"OK"}
+        text omp.usage.provider.name {"spans":[{"t":"Z.AI (API Key)"}],"title":"Z.AI (API Key)","truncate":"end"}
+    col omp.usage.windows {"grow":1}
+      row omp.usage.window {"align":"center","gap":"md"}
+        text omp.usage.label {"spans":[{"t":"ZAI 5 Hours Token Quota"}],"title":"ZAI 5 Hours Token Quota","truncate":"end"}
+        meter {"size":"md","style":"bar","tone":"accent","value":0.12}
+        text omp.usage.pct {"spans":[{"s":"mono","t":"88%"},{"s":"dim","t":" left"}]}
+        text omp.usage.reset {"spans":[{"s":"dim","t":"resets in 3h"}],"title":"Resets Sat 26 Dec 2026, <time>"}
+      row omp.usage.window {"align":"center","gap":"md"}
+        text omp.usage.label {"spans":[{"t":"ZAI Request Quota"}],"title":"ZAI Request Quota","truncate":"end"}
+        meter {"size":"md","style":"bar","tone":"accent","value":0.25}
+        text omp.usage.pct {"spans":[{"s":"mono","t":"75%"},{"s":"dim","t":" left"}]}
+        text omp.usage.reset {"spans":[{"s":"dim","t":"resets in 16d16h"}],"title":"Resets Mon 11 Jan 2027, <time>"}
+== details
+col omp.usage.body {"gap":"lg"}
+  col omp.usage.report {"gap":"sm"}
+    row omp.usage.report.head {"align":"baseline","gap":"sm"}
+      text omp.usage.dot {"aria":"Under pressure","spans":[{"s":"warning","t":"●"}],"title":"Under pressure"}
+      text omp.usage.provider.name {"spans":[{"t":"Anthropic"}],"truncate":"end"}
+      text omp.usage.provider.meta {"spans":[{"s":"dim","t":"3 accounts"}]}
+    text {"spans":[{"s":"muted","t":"bob@example.com · Bob: no usage data"}],"wrap":"word"}
+    kv omp.usage.facts {"items":[{"k":[{"s":"muted","t":"Resets · ada@example.com (Analytical Engines)"}],"v":[{"s":"success","t":"2 saved resets"},{"s":"muted","t":" · 1 usable now"},{"s":"muted","t":" · expires in 5d (<date>)"}]}],"layout":"grid"}
+    table omp.usage.limits {"cols":[{"grow":1,"head":"Limit","id":"limit","priority":4},{"head":"Account","id":"account","priority":1,"truncate":"middle"},{"align":"end","head":"Left","id":"left","priority":3},{"align":"end","head":"Resets","id":"reset","priority":2}],"rows":[{"cells":{"account":[{"s":"muted","t":"ada@example.com (Analytical Engines)"}],"left":[{"s":"mono","t":"58%"},{"s":"dim","t":" left"}],"limit":[{"t":"Claude 5 Hour"}],"reset":[{"s":"dim","t":"resets in 2h"}]},"id":"r0"},{"cells":{"account":[{"s":"muted","t":"ada@example.com (Ada's Organization)"}],"left":[{"s":"mono error","t":"0%"},{"s":"dim","t":" left"}],"limit":[],"reset":[{"s":"dim","t":"resets in 1d6h"}]},"id":"r1"},{"cells":{"account":[{"s":"muted","t":"ada@example.com (Analytical Engines)"}],"left":[{"s":"mono","t":"23%"},{"s":"dim","t":" left"}],"limit":[{"t":"Claude 7 Day"}],"reset":[{"s":"dim","t":"resets in 3d"}]},"id":"r2"},{"cells":{"account":[{"s":"muted","t":"ada@example.com (Ada's Organization)"}],"left":[{"s":"mono error","t":"0%"},{"s":"dim","t":" left"}],"limit":[],"reset":[{"s":"dim","t":"resets in 1d6h"}]},"id":"r3"},{"cells":{"account":[{"s":"muted","t":"ada@example.com (Ada's Organization)"}],"left":[{"s":"mono","t":"88%"},{"s":"dim","t":" left"}],"limit":[{"t":"Claude 7 Day (Opus)"}],"reset":[{"s":"dim","t":"resets in 1d6h"}]},"id":"r4"}]}
+    text {"spans":[{"s":"muted","t":"Blocked until Claude 7 Day resets"}],"wrap":"word"}
+  col omp.usage.report {"gap":"sm"}
+    row omp.usage.report.head {"align":"baseline","gap":"sm"}
+      text omp.usage.dot {"aria":"OK","spans":[{"s":"success","t":"●"}],"title":"OK"}
+      text omp.usage.provider.name {"spans":[{"t":"Z.AI (API Key)"}],"truncate":"end"}
+    table omp.usage.limits {"cols":[{"grow":1,"head":"Limit","id":"limit","priority":4},{"head":"Account","id":"account","priority":1,"truncate":"middle"},{"align":"end","head":"Left","id":"left","priority":3},{"align":"end","head":"Resets","id":"reset","priority":2}],"rows":[{"cells":{"account":[{"s":"muted","t":"account 1"}],"left":[{"s":"mono","t":"88%"},{"s":"dim","t":" left"}],"limit":[{"t":"ZAI 5 Hours Token Quota"}],"reset":[{"s":"dim","t":"resets in 3h"}]},"id":"r0"},{"cells":{"account":[{"s":"muted","t":"account 1"}],"left":[{"s":"mono","t":"75%"},{"s":"dim","t":" left"}],"limit":[{"t":"ZAI Request Quota"},{"s":"dim","t":" Monthly"}],"reset":[{"s":"dim","t":"resets in 16d16h"}]},"id":"r1"}]}

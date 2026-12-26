@@ -5,6 +5,7 @@
  * Three states: Overview (usage summary, occupancy map, category legend) -> a category's entry previews -> one
  * entry's full content. Token figures are omc's estimate (~4.1 characters per token, the status-line gauge's rule;
  * omp counts with its native tokenizer); "Used" is the gauge's figure, anchored on provider-reported usage. */
+#include "ui/overlays/context.h"
 #include "ui/ui.h"
 #include "ui/modelbrowser.h"
 #include "ui/tools/tc.h"
@@ -22,15 +23,9 @@ static int64_t tok(const char *s) { return s ? (int64_t)((double)strlen(s) / 4.1
 
 /* ---------- model ---------- */
 
-enum { C_SYSTEM, C_SKILLS, C_BUILTIN, C_CUSTOM, C_USER, C_ASSIST, C_THINK, C_CALLS, C_OUTPUT, C_N, P_BUFFER = C_N, P_FREE };
-
-static const struct {
-    const char *id, *label, *overview;
-    bool openable;
-    tui_tc_t color;
-    const char *symbol;
-} PRES[] = {
+const context_look_t CONTEXT_LOOKS[] = {
     {"system-prompt", "System Prompt", "System Prompt (excluding Skills)", true, TUI_TC_ACCENT, "context.content"},
+    {"instruction-files", "Instruction Files", NULL, true, TUI_TC_MUTED, "context.content"},
     {"skills", "Skills", NULL, false, TUI_TC_SUCCESS, "context.content"},
     {"built-in-tools", "Built-in Tools", NULL, true, TUI_TC_WARNING, "context.content"},
     {"custom-tools", "Custom Tools", NULL, true, TUI_TC_CUSTOM_MESSAGE_LABEL, "context.content"},
@@ -42,35 +37,6 @@ static const struct {
     {"buffer", "Auto-Compact Buffer", NULL, false, TUI_TC_WARNING, "context.buffer"},
     {"free", "Free Space", NULL, false, TUI_TC_DIM, "context.free"},
 };
-
-typedef struct {
-    char *id, *label;
-    int64_t tokens;
-    bool interrupted;
-} cgroup_t;
-
-typedef struct {
-    char *id, *label, *text, *info, *path, *call_id;
-    int64_t tokens, ts; /* ts 0: none */
-    bool interrupted;
-    cgroup_t *group; /* borrowed */
-} centry_t;
-
-typedef struct ccat {
-    int id;
-    char *key, *label;
-    int64_t tokens;
-    VEC(centry_t *) entries; /* borrowed */
-    VEC(struct ccat *) children;
-} ccat_t;
-
-typedef struct {
-    int64_t window, used, buffer, free_, threshold; /* threshold < 0: none */
-    ccat_t cats[C_N];
-    VEC(centry_t *) all;
-    VEC(cgroup_t *) groups;
-    char *model_label;
-} cdata_t;
 
 static centry_t *entry_new(cdata_t *d, int cat, const char *id, const char *label, const char *text, int64_t tokens) {
     centry_t *e = xcalloc(1, sizeof *e);
@@ -202,7 +168,7 @@ static void add_assistant(cdata_t *d, const json_t *m, size_t idx) {
             tokens = tok(text);
             label = xasprintf("%s \xc2\xb7 message %zu", t ? t : "text", idx + 1);
         }
-        char *id = xasprintf("%s/%s/%zu", PRES[cat].id, prefix, bi);
+        char *id = xasprintf("%s/%s/%zu", CONTEXT_LOOKS[cat].id, prefix, bi);
         centry_t *e = entry_new(d, -1, id, label, text, tokens);
         vec_push(&d->cats[cat].entries, e);
         if (!(think && group)) d->cats[cat].tokens += tokens;
@@ -219,11 +185,67 @@ static void add_assistant(cdata_t *d, const json_t *m, size_t idx) {
     }
 }
 
+/* one part of a system block with a category of its own: `text` moves there, a marker stays */
+static void claim(cdata_t *d, centry_t *block, sb_t *shown, int cat, const char *label, const char *path, const char *text, size_t len) {
+    char *own = xstrndup(text, len), *id = xasprintf("%s/%zu", CONTEXT_LOOKS[cat].id, d->cats[cat].entries.n);
+    centry_t *e = entry_new(d, cat, id, label, own, tok(own));
+    if (path) e->path = xstrdup(path);
+    cmarker_t m = {.start = shown->len, .cat = cat};
+    sb_appendf(shown, "[Shown in %s: %s]", CONTEXT_LOOKS[cat].label, label);
+    m.end = shown->len;
+    vec_push(&block->markers, m);
+    block->tokens -= e->tokens;
+    free(own), free(id);
+}
+
+/* appendSystemPromptEntries: the instruction files (`<file path="...">` in <repo-rules>) and listed skills (lines of <skills>) of a block
+ * are entries of their own */
+static void system_block(cdata_t *d, app_t *a, const char *id, const char *label, const char *s) {
+    centry_t *e = entry_new(d, -1, id, label, "", tok(s));
+    const char *rules = strstr(s, "<repo-rules>\n"), *rules_end = rules ? strstr(rules, "\n</repo-rules>") : NULL;
+    const char *skills = strstr(s, "\n<skills>\n"), *skills_end = skills ? strstr(skills, "\n</skills>") : NULL;
+    sb_t shown = SB_INIT;
+    for (const char *p = s; *p;) {
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        if (rules_end && p > rules && p < rules_end && !strncmp(p, "<file path=\"", 12)) {
+            const char *path = p + 12, *quote = strchr(path, '"'), *close = quote ? strstr(quote, "\n</file>") : NULL;
+            if (close && close < rules_end) {
+                char *name = xstrndup(path, (size_t)(quote - path));
+                len = (size_t)(close + 8 - p);
+                claim(d, e, &shown, C_FILES, name, NULL, p, len);
+                free(name);
+                p += len;
+                continue;
+            }
+        } else if (skills_end && p > skills + 9 && p < skills_end && !strncmp(p, "- ", 2)) {
+            const skill_t *skill = NULL;
+            for (size_t i = 0; i < a->disc.skills.n && !skill; i++) {
+                size_t n = strlen(a->disc.skills.v[i].name);
+                if (!strncmp(p + 2, a->disc.skills.v[i].name, n) && p[2 + n] == ':') skill = &a->disc.skills.v[i];
+            }
+            if (skill) { /* a description of several lines runs up to the next item */
+                while (p + len < skills_end && strncmp(p + len, "\n- ", 3)) len++;
+                claim(d, e, &shown, C_SKILLS, skill->name, skill->path, p, len);
+                p += len;
+                continue;
+            }
+        }
+        sb_appendn(&shown, p, len + (eol != NULL));
+        p += len + (eol != NULL);
+    }
+    e->tokens = MAX(0, e->tokens);
+    free(e->text);
+    e->text = sb_detach(&shown);
+    vec_push(&d->cats[C_SYSTEM].entries, e);
+    d->cats[C_SYSTEM].tokens += e->tokens;
+}
+
 static void build(cdata_t *d, app_t *a) {
     agent_t *ag = a->agent;
     for (int i = 0; i < C_N; i++) {
         d->cats[i].id = i;
-        d->cats[i].label = xstrdup(PRES[i].label);
+        d->cats[i].label = xstrdup(CONTEXT_LOOKS[i].label);
     }
     pthread_mutex_lock(&ag->mu);
     json_t *sys = json_clone(ag->system_prompt), *msgs = json_clone(ag->messages);
@@ -255,14 +277,17 @@ static void build(cdata_t *d, app_t *a) {
     json_arr_foreach(sys, i, x) {
         const char *s = json_sv(x) ? json_sv(x) : "";
         char *id = xasprintf("system-prompt/%zu", i), *label = xasprintf("System Block %zu", i + 1);
-        entry_new(d, C_SYSTEM, id, label, s, tok(s));
+        if (d->native) system_block(d, a, id, label, s);
+        else entry_new(d, C_SYSTEM, id, label, s, tok(s));
         free(id);
         free(label);
         if (i == 0) sys0 = tok(s);
         else sys_ctx += tok(s);
     }
-    d->cats[C_SKILLS].tokens = skills;
-    d->cats[C_SYSTEM].tokens = MAX(0, d->cats[C_SYSTEM].tokens - skills);
+    if (!d->native) {
+        d->cats[C_SKILLS].tokens = skills;
+        d->cats[C_SYSTEM].tokens = MAX(0, d->cats[C_SYSTEM].tokens - skills);
+    }
     /* tool definitions: name, description (with rendered examples), wire schema */
     int64_t tools_tok = 0;
     json_arr_foreach(tools, i, x) {
@@ -274,7 +299,7 @@ static void build(cdata_t *d, app_t *a) {
         int64_t t = tok(name) + tok(desc) + tok(compact);
         tools_tok += t;
         char *text = *desc ? xasprintf("%s\n\n%s\n\n%s", name, desc, pretty) : xasprintf("%s\n\n%s", name, pretty);
-        char *id = xasprintf("%s/%zu", PRES[cat].id, i);
+        char *id = xasprintf("%s/%zu", CONTEXT_LOOKS[cat].id, i);
         centry_t *e = entry_new(d, cat, id, name, text, t);
         e->info = xstrdup(mcp ? "mcp" : "builtin");
         e->path = xasprintf("<%s:%s>", mcp ? "mcp" : "builtin", name);
@@ -384,6 +409,7 @@ static void cdata_free(cdata_t *d) {
     for (size_t i = 0; i < d->all.n; i++) {
         centry_t *e = d->all.v[i];
         free(e->id), free(e->label), free(e->text), free(e->info), free(e->path), free(e->call_id);
+        vec_free(&e->markers);
         free(e);
     }
     vec_free(&d->all);
@@ -437,21 +463,21 @@ static char *shorten_home(const char *s) {
     return sb_detach(&b);
 }
 
-static char *safe_text(const char *v) {
+char *context_text(const char *v) {
     char *c = safe_content(v);
     char *r = shorten_home(c);
     free(c);
     return r;
 }
 
-static char *safe_line(const char *v) {
-    char *s = safe_text(v);
+char *context_line(const char *v) {
+    char *s = context_text(v);
     for (char *p = s; *p; p++)
         if (*p == '\n') *p = ' ';
     return s;
 }
 
-static char *token_estimate(const centry_t *e, const cgroup_t *g) {
+char *context_tokens(const centry_t *e, const cgroup_t *g) {
     if (e && e->group) return xstrdup("\xe2\x80\x94");
     bool interrupted = e ? e->interrupted : g->interrupted;
     if (interrupted) return xstrdup("N/A \xc2\xb7 Interrupted");
@@ -462,7 +488,7 @@ static char *token_estimate(const centry_t *e, const cgroup_t *g) {
 }
 
 static char *entry_header(const centry_t *e, int cat) {
-    char *lab = safe_line(e->label), *b = tui_bold(lab), *name = S(PRES[cat].color, b), *est = token_estimate(e, NULL);
+    char *lab = context_line(e->label), *b = tui_bold(lab), *name = S(CONTEXT_LOOKS[cat].color, b), *est = context_tokens(e, NULL);
     char *tail = xasprintf("] %s", est);
     char *l = S(TUI_TC_DIM, "["), *r = S(TUI_TC_DIM, tail);
     char *out = xasprintf("%s%s%s", l, name, r);
@@ -471,7 +497,7 @@ static char *entry_header(const centry_t *e, int cat) {
 }
 
 static char *group_header(const cgroup_t *g, int cat) {
-    char *lab = safe_line(g->label), *b = tui_bold(lab), *name = S(PRES[cat].color, b), *est = token_estimate(NULL, g);
+    char *lab = context_line(g->label), *b = tui_bold(lab), *name = S(CONTEXT_LOOKS[cat].color, b), *est = context_tokens(NULL, g);
     char *tail = xasprintf(" \xc2\xb7 %s", est), *r = S(TUI_TC_DIM, tail);
     char *out = xasprintf("%s%s", name, r);
     free(lab), free(b), free(name), free(est), free(tail), free(r);
@@ -502,9 +528,9 @@ static char *fmt_ts(int64_t ms) {
                      tm.tm_hour < 12 ? "AM" : "PM");
 }
 
-static void entry_metadata(const centry_t *e, bool with_group, strvec_t *out) {
+void context_metadata(const centry_t *e, bool with_group, strvec_t *out) {
     if (e->group && with_group) {
-        char *l = safe_line(e->group->label), *est = token_estimate(NULL, e->group);
+        char *l = context_line(e->group->label), *est = context_tokens(NULL, e->group);
         strvec_push_own(out, xasprintf("%s \xc2\xb7 %s", l, est));
         free(l), free(est);
     }
@@ -515,19 +541,44 @@ static void entry_metadata(const centry_t *e, bool with_group, strvec_t *out) {
         sb_appendf(&b, "%s%s", b.len ? " \xc2\xb7 " : "", p);
         free(p);
     }
-    char *info = safe_text(sb_cstr(&b));
+    char *info = context_text(sb_cstr(&b));
     sb_free(&b);
     if (*info) strvec_push(out, info);
     free(info);
     if (e->call_id) {
-        char *c = safe_text(e->call_id);
+        char *c = context_text(e->call_id);
         if (*c) strvec_push(out, c);
         free(c);
     }
     if (e->ts) strvec_push_own(out, fmt_ts(e->ts));
 }
 
-static int preview_rows(const centry_t *e, int height) { return MAX(1, MIN(10, height - (e->group ? 3 : 2))); }
+/* `body` up to `len`, sanitized; markers take their category's color */
+static char *body_text(const centry_t *e, const char *body, size_t len) {
+    sb_t b = SB_INIT;
+    size_t at = 0;
+    for (size_t i = 0; i <= e->markers.n; i++) {
+        const cmarker_t *m = i < e->markers.n && e->markers.v[i].start < len ? &e->markers.v[i] : NULL;
+        char *part = xstrndup(body + at, (m ? m->start : len) - at), *safe = safe_content(part);
+        sb_append(&b, safe);
+        free(part), free(safe);
+        if (!m) break;
+        at = MIN(m->end, len);
+        part = xstrndup(body + m->start, at - m->start), safe = context_text(part);
+        char *color = S(CONTEXT_LOOKS[m->cat].color, safe);
+        sb_append(&b, color);
+        free(part), free(safe), free(color);
+    }
+    return sb_detach(&b);
+}
+
+char *context_body(const centry_t *e) {
+    char *body = tc_trim_end(e->text), *out = body_text(e, body, strlen(body));
+    free(body);
+    return out;
+}
+
+int context_preview_rows(const centry_t *e, int height) { return MAX(1, MIN(10, height - (e->group ? 3 : 2))); }
 
 /* cut at a UTF-8 boundary at most n bytes in */
 static size_t utf8_cut(const char *s, size_t n) {
@@ -537,18 +588,18 @@ static size_t utf8_cut(const char *s, size_t n) {
     return n;
 }
 
-static bool entry_preview(const centry_t *e, int width, int rows, int source_width, strvec_t *out) {
+bool context_preview(const centry_t *e, int width, int rows, int source_width, strvec_t *out) {
     size_t max_chars = (size_t)MAX(1, source_width) * (size_t)rows * 2;
     strvec_t meta = {0};
-    entry_metadata(e, false, &meta);
+    context_metadata(e, false, &meta);
     char *metadata = strvec_join(&meta, "\n");
     strvec_free(&meta);
     size_t ml = utf8_cut(metadata, MIN(strlen(metadata), max_chars));
     char *body = tc_trim_end(e->text);
     size_t room = max_chars > ml + (ml ? 1 : 0) ? max_chars - ml - (ml ? 1 : 0) : 0;
     size_t bl = utf8_cut(body, MIN(strlen(body), room));
-    char *mpart = xstrndup(metadata, ml), *bpart = xstrndup(body, bl);
-    char *values[2] = {safe_content(mpart), safe_content(bpart)};
+    char *mpart = xstrndup(metadata, ml);
+    char *values[2] = {safe_content(mpart), body_text(e, body, bl)};
     const char *prefixes[2] = {"", "  "};
     bool complete = ml == strlen(metadata) && bl == strlen(body), cut = false;
     size_t start = out->n;
@@ -576,16 +627,11 @@ static bool entry_preview(const centry_t *e, int width, int rows, int source_wid
         }
         strvec_free(&paras);
     }
-    free(values[0]), free(values[1]), free(mpart), free(bpart), free(metadata), free(body);
+    free(values[0]), free(values[1]), free(mpart), free(metadata), free(body);
     return complete && !cut;
 }
 
 /* ---------- ScrollView over lines (components/scroll-view.ts, scrollbar auto, unstyled) ---------- */
-
-typedef struct {
-    int offset, height;
-    char *anchor; /* last revealed range signature */
-} sv_t;
 
 static void sv_clamp(sv_t *v, int total) { v->offset = MAX(0, MIN(v->offset, MAX(0, total - v->height))); }
 
@@ -633,42 +679,6 @@ static void sv_render(sv_t *v, const strvec_t *lines, int width, strvec_t *out) 
 
 /* ---------- overview model (context-viewer-overview.ts) ---------- */
 
-typedef struct {
-    char *key, *label, *tokcol, *sharecol;
-    int pid;
-    int64_t tokens; /* < 0: unattributed */
-    ccat_t *cat;    /* opened on confirm; NULL: listed only */
-    bool child;
-} orow_t;
-
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    cdata_t d;
-    int64_t alloc[C_N]; /* attributed usage per category */
-    VEC(int64_t) child_alloc; /* tool-output children, in order */
-    bool has_alloc, drawable;
-    strvec_t notes;
-    VEC(orow_t) rows;
-    int osel;
-    int state; /* 0 overview, 1 category, 2 entry */
-    ccat_t *cat;
-    int esel;
-    centry_t *entry;
-    int entry_parent;
-    int body_width, body_rows;
-    sv_t ov, pv, ev;
-    /* category preview cache */
-    strvec_t pv_lines;
-    VEC(int) pv_start;
-    VEC(int) pv_end;
-    VEC(bool) pv_complete;
-    ccat_t *pv_cat;
-    int pv_w, pv_h;
-    strvec_t ev_lines;
-    int ev_w;
-} cview_t;
-
 /* largest-remainder split of total by weights; false when the weights cannot scale */
 static bool allocate(const int64_t *w, size_t n, int64_t total, int64_t *out) {
     double sum = 0;
@@ -694,13 +704,13 @@ static bool allocate(const int64_t *w, size_t n, int64_t total, int64_t *out) {
     return true;
 }
 
-static char *fmt_share(int64_t tokens, int64_t window) {
+char *context_share(int64_t tokens, int64_t window) {
     if (window <= 0) return xstrdup("\xe2\x80\x94");
     double p = (double)tokens / (double)window * 100;
     return p > 0 && p < 0.05 ? xstrdup("<0.1%") : xasprintf("%.1f%%", p);
 }
 
-static char *pct_string(int64_t part, int64_t whole, int digits) {
+char *context_percent(int64_t part, int64_t whole, int digits) {
     if (whole <= 0) return xstrdup("0%");
     double p = (double)part / (double)whole * 100;
     if (p > 0 && p < 0.05) return xstrdup("<0.1%");
@@ -716,20 +726,21 @@ static void build_rows(cview_t *v) {
     cdata_t *d = &v->d;
     for (int i = 0; i < C_N; i++) {
         ccat_t *c = &d->cats[i];
-        bool openable = PRES[i].openable;
-        add_row(v, PRES[i].id, i, PRES[i].overview ? PRES[i].overview : c->label, v->has_alloc ? v->alloc[i] : -1,
+        if (i == C_FILES && !d->native) continue;
+        bool openable = d->native || CONTEXT_LOOKS[i].openable;
+        add_row(v, CONTEXT_LOOKS[i].id, i, CONTEXT_LOOKS[i].overview && !d->native ? CONTEXT_LOOKS[i].overview : c->label, v->has_alloc ? v->alloc[i] : -1,
                 openable && c->entries.n ? c : NULL, false);
         for (size_t k = 0; k < c->children.n; k++)
             add_row(v, c->children.v[k]->key, i, c->children.v[k]->label,
                     v->has_alloc && k < v->child_alloc.n ? v->child_alloc.v[k] : -1, openable ? c->children.v[k] : NULL, true);
     }
-    add_row(v, "buffer", P_BUFFER, PRES[P_BUFFER].label, d->buffer, NULL, false);
-    add_row(v, "free", P_FREE, PRES[P_FREE].label, d->free_, NULL, false);
+    add_row(v, "buffer", P_BUFFER, CONTEXT_LOOKS[P_BUFFER].label, d->buffer, NULL, false);
+    add_row(v, "free", P_FREE, CONTEXT_LOOKS[P_FREE].label, d->free_, NULL, false);
     int tw = 1, sw = 1;
     for (size_t i = 0; i < v->rows.n; i++) {
         orow_t *r = &v->rows.v[i];
         if (r->tokens < 0) continue;
-        char *n = fmt_number((double)r->tokens, -1), *s = fmt_share(r->tokens, d->window);
+        char *n = fmt_number((double)r->tokens, -1), *s = context_share(r->tokens, d->window);
         tw = MAX(tw, (int)strlen(n));
         sw = MAX(sw, tui_visible_width(s));
         free(n), free(s);
@@ -741,7 +752,7 @@ static void build_rows(cview_t *v) {
             r->sharecol = xstrdup("");
             continue;
         }
-        char *n = fmt_number((double)r->tokens, -1), *s = fmt_share(r->tokens, d->window);
+        char *n = fmt_number((double)r->tokens, -1), *s = context_share(r->tokens, d->window);
         r->tokcol = xasprintf("%*s", tw, n);
         r->sharecol = xasprintf("  %*s", sw + (int)strlen(s) - tui_visible_width(s), s);
         free(n), free(s);
@@ -749,15 +760,15 @@ static void build_rows(cview_t *v) {
 }
 
 static char *legend_line(const orow_t *r, bool selected, int width) {
-    tui_tc_t color = PRES[r->pid].color;
-    char *glyph = S(color, tui_sym(PRES[r->pid].symbol));
+    tui_tc_t color = CONTEXT_LOOKS[r->pid].color;
+    char *glyph = S(color, tui_sym(CONTEXT_LOOKS[r->pid].symbol));
     const char *cur = tui_sym("nav.cursor");
     char *cursor = selected ? S(TUI_TC_ACCENT, cur) : xasprintf("%*s", tui_visible_width(cur), "");
     char *prefix = xasprintf("%s %s%s ", cursor, r->child ? "  " : "", glyph);
     char *tc = S(selected ? color : TUI_TC_TEXT, r->tokcol), *sc = S(selected ? color : TUI_TC_DIM, r->sharecol);
     char *suffix = xasprintf(" %s%s", tc, sc);
     int budget = MAX(0, width - tui_visible_width(prefix) - tui_visible_width(suffix));
-    char *sl = safe_line(r->label), *label = tui_truncate_to_width(sl, budget, NULL);
+    char *sl = context_line(r->label), *label = tui_truncate_to_width(sl, budget, NULL);
     char *name;
     if (selected) {
         char *b = tui_bold(label);
@@ -785,26 +796,29 @@ static bool osel_move(cview_t *v, int delta) {
     return false;
 }
 
-static void summary_lines(cview_t *v, strvec_t *out) {
-    if (v->state != 0) return;
-    cdata_t *d = &v->d;
-    char *used = fmt_number((double)d->used, -1), *win = fmt_number((double)d->window, -1), *pct = pct_string(d->used, d->window, 0);
-    strvec_push_own(out, xasprintf("Used %s of %s tokens \xc2\xb7 %s", used, win, pct));
+void context_summary(const cdata_t *d, char **used, char **detail, char **room) {
+    char *win = fmt_number((double)d->window, -1), *pct = context_percent(d->used, d->window, 0);
+    *used = fmt_number((double)d->used, -1);
+    *detail = xasprintf(" of %s tokens \xc2\xb7 %s", win, pct);
+    free(win), free(pct);
     if (d->threshold < 0) {
         char *f = fmt_number((double)d->free_, -1);
-        strvec_push_own(out, xasprintf("%s free", f));
+        *room = xasprintf("%s free", f);
         free(f);
-    } else {
-        char *at = pct_string(d->threshold, d->window, 0);
-        if (d->used >= d->threshold) strvec_push_own(out, xasprintf("Past auto-compaction at %s", at));
-        else {
-            char *left = fmt_number((double)(d->threshold - d->used), -1);
-            strvec_push_own(out, xasprintf("%s left before auto-compaction at %s", left, at));
-            free(left);
-        }
-        free(at);
+        return;
     }
-    free(used), free(win), free(pct);
+    char *at = context_percent(d->threshold, d->window, 0), *left = fmt_number((double)(d->threshold - d->used), -1);
+    *room = d->used >= d->threshold ? xasprintf("Past auto-compaction at %s", at) : xasprintf("%s left before auto-compaction at %s", left, at);
+    free(at), free(left);
+}
+
+static void summary_lines(cview_t *v, strvec_t *out) {
+    if (v->state != 0) return;
+    char *used, *detail, *room;
+    context_summary(&v->d, &used, &detail, &room);
+    strvec_push_own(out, xasprintf("Used %s%s", used, detail));
+    strvec_push_own(out, room);
+    free(used), free(detail);
 }
 
 static void render_overview(cview_t *v, strvec_t *out) {
@@ -816,7 +830,7 @@ static void render_overview(cview_t *v, strvec_t *out) {
     const char *gap = "";
     if (v->drawable && width >= 52 && height >= 2) {
         gap = width >= 72 ? " " : "";
-        for (int p = 0; p <= P_FREE; p++) cell = MAX(cell, tui_visible_width(tui_sym(PRES[p].symbol)));
+        for (int p = 0; p <= P_FREE; p++) cell = MAX(cell, tui_visible_width(tui_sym(CONTEXT_LOOKS[p].symbol)));
         int g = (int)strlen(gap);
         columns = MIN(16, (width - 32 - 3 + g) / (cell + g));
         mrows = MIN(16, height);
@@ -871,8 +885,8 @@ static void render_overview(cview_t *v, strvec_t *out) {
                 }
                 if (win < 0) continue;
                 if (c) sb_append(&g, gap);
-                const char *glyph = tui_sym(PRES[win].symbol);
-                char *painted = S(PRES[win].color, glyph);
+                const char *glyph = tui_sym(CONTEXT_LOOKS[win].symbol);
+                char *painted = S(CONTEXT_LOOKS[win].color, glyph);
                 if (best / per >= 0.7) sb_append(&g, painted);
                 else sb_appendf(&g, "\x1b[2m%s\x1b[22m", painted);
                 free(painted);
@@ -907,7 +921,7 @@ static void prepare_preview(cview_t *v, int width, int height) {
         strvec_push_own(&v->pv_lines, xasprintf("%s%s", indent, tr));
         free(hd), free(tr);
         strvec_t pl = {0};
-        bool complete = entry_preview(e, ew, preview_rows(e, v->body_rows), v->body_width, &pl);
+        bool complete = context_preview(e, ew, context_preview_rows(e, v->body_rows), v->body_width, &pl);
         for (size_t k = 0; k < pl.n; k++) strvec_push_own(&v->pv_lines, xasprintf("%s%s", indent, pl.v[k]));
         strvec_free(&pl);
         if (!complete) strvec_push_own(&v->pv_lines, preview_hint(false));
@@ -958,7 +972,7 @@ static void ensure_entry_layout(cview_t *v) {
     strvec_push_own(&v->ev_lines, tui_truncate_to_width(hd, cw, NULL));
     free(hd);
     strvec_t meta = {0};
-    entry_metadata(e, true, &meta);
+    context_metadata(e, true, &meta);
     for (size_t i = 0; i < meta.n; i++) {
         char *dm = S(TUI_TC_DIM, meta.v[i]);
         tui_wrap_text_with_ansi(dm, cw, &v->ev_lines);
@@ -1008,11 +1022,11 @@ static void cview_render(tui_component_t *c, int width, strvec_t *out) {
     v->body_rows = MAX(0, rows - (int)summary.n - 4);
     char *title;
     if (v->state == 0) {
-        char *ml = safe_text(v->d.model_label);
+        char *ml = context_text(v->d.model_label);
         title = xasprintf("Context \xc2\xb7 %s", ml);
         free(ml);
     } else {
-        title = safe_text(v->cat->label);
+        title = context_text(v->cat->label);
     }
     for (char *q = title; *q; q++)
         if (*q == '\n') *q = ' ';
@@ -1066,7 +1080,7 @@ static void open_entry(cview_t *v, centry_t *e, int parent) {
     v->state = 2;
 }
 
-static void activate(cview_t *v) {
+void context_activate(cview_t *v) {
     if (v->state == 0) {
         if (!row_enabled(v, v->osel)) return;
         v->cat = v->rows.v[v->osel].cat;
@@ -1082,7 +1096,7 @@ static void activate(cview_t *v) {
     }
 }
 
-static void back(cview_t *v) {
+void context_back(cview_t *v) {
     if (v->state == 2) {
         v->state = v->entry_parent;
         v->entry = NULL;
@@ -1092,7 +1106,10 @@ static void back(cview_t *v) {
         v->state = 0;
     } else {
         ui_close_sheet(v->u);
+        return;
     }
+    v->rev++;
+    tui_component_request_render(&v->base);
 }
 
 static bool cview_key(tui_component_t *c, const tui_key_t *k) {
@@ -1103,9 +1120,11 @@ static bool cview_key(tui_component_t *c, const tui_key_t *k) {
             ui_close_sheet(u); /* destroys v */
             return true;
         }
-        back(v);
+        context_back(v);
+    } else if (tui_native_rendering()) {
+        context_native_key(v, k);
     } else if (tui_kb(k, "tui.select.confirm")) {
-        activate(v);
+        context_activate(v);
     } else if (tui_kb(k, "tui.select.up") || tui_kb(k, "tui.select.down")) {
         int delta = tui_kb(k, "tui.select.up") ? -1 : 1;
         if (v->state == 2) {
@@ -1161,6 +1180,8 @@ void ui_context_command(ui_t *u) {
     tui_component_init(&v->base, &CVIEW_VT);
     v->u = u;
     v->ev_w = -1;
+    v->d.native = tui_native_rendering();
+    context_native(v);
     build(&v->d, a);
     /* allocateUsage: Used split by category weight, each category's share by its children */
     int64_t w[C_N];

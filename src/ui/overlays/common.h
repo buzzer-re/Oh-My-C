@@ -14,6 +14,8 @@
 
 /* A described screen's root: `on_event` gets what its nodes do (ud: `c`), `c` every key and paste before any widget does. */
 void ov_handle(tui_node_t *root, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
+/* the same, but a key `c` returns false for goes on to the widget of the focused node, which sends the events Tern would */
+void ov_handle_first(tui_node_t *root, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
 
 /* sheetView: an `overlay`, centred, medium and modal until the caller sets otherwise. `role` may be NULL. */
 tui_node_t *ov_sheet(const char *role, const char *title);
@@ -38,6 +40,17 @@ tui_node_t *ov_icon_button(tui_node_t *parent, const char *key, const char *name
 /* QuietButton (`omp.app.qbtn`) */
 tui_node_t *ov_quiet_button(tui_node_t *parent, const char *act, const char *label, const char *title, const char *icon);
 const char *ov_segmented(void); /* segmentedVariant(): of a `tabs` control, NULL: unset */
+
+/* the row of buttons at the foot of a sheet, on its right */
+tui_node_t *ov_actions(tui_node_t *parent);
+void ov_close_button(tui_node_t *actions); /* Close, on tui.select.cancel */
+
+/* ---------- reading ---------- */
+
+/* Styled text as spans without escapes, colors by the theme's names (styledSpans); an array, empty for no text. */
+json_t *ov_styled_spans(const char *styled);
+/* Arrow, page, Home and End keys as the next request to scroll a node (tui_node_set_scroll()); false: another key */
+bool ov_scroll_key(tui_scroll_req_t *r, const tui_key_t *k);
 
 /* ---------- hints ---------- */
 

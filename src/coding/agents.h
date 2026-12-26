@@ -134,6 +134,8 @@ void agents_each_request(agents_request_fn fn, void *ud);
 /* getAsyncJobTree for /jobs: {rootId, running:[job], recent:[job] (newest `recent_limit` settled), agents:[{id,
  * parentId?}]}; jobs are jobs_snapshot rows, those of a subagent's own manager carry its `ownerId`. Owned. */
 json_t *agents_job_tree(struct app *root, size_t recent_limit);
+/* jobs_inspect() of a job in that tree; `owner`: the subagent it belongs to, NULL: root */
+json_t *agents_inspect_job(struct app *root, const char *owner, const char *id);
 /* requestJobCaptions: asks for the captions of the running commands in this agent's job tree */
 void agents_request_job_captions(struct app *root);
 /* registry changes (spawn, status, progress, kill/revive); fn runs on any thread, without registry locks */

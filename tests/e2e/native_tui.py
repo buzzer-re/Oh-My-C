@@ -4,7 +4,7 @@ terminal over, and every way out. After each case the shell must have its termin
 wait in its input, and the fake Tern must have seen no protocol error or warning.
 usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run three at a time, each in a process of its own
 Prints "native ok (N cases)" or what failed."""
-import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib
+import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -172,10 +172,10 @@ def session():
     r.do({"keys": "draft"}, {"wait": {"node": {"k": "editor", "text": "draft", "cursor": 5}}})
     r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
     r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
-    # a page is a screen surface of its own, a picker a sheet in the layer; both close again
-    r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
-    r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the settings page: %s" % r.t.live().dump())
-    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "no_text": "Appearance", "idle": 0.3}})
+    # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
+    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.4}})
+    r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the rewind page: %s" % r.t.live().dump())
+    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.3}})
     r.expect(r.t.live().mode == "inline", "the page is still up")
     r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "picker", "anchor": "composer"}}})
     r.do({"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.3}})
@@ -547,11 +547,9 @@ def expanded_thinking():
     r.ready()
     r.say("think:Weigh it.|Done here.", "Done here.", node={"k": "row", "role": "omp.turn.usage"})
     r.expect(r.t.holds({"node": {"k": "section", "role": "omp.thinking", "collapsed": False}}), "the thought was folded")
-    r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
+    r.say("/settings", "Appearance", node={"k": "prefs"})
     r.do({"keys": "expand thinking"}, {"wait": {"text": "Expand Thinking Blocks", "idle": 0.4}}, {"key": "enter"}, {"sleep": 0.4})
-    for _ in range(3):  # out of the search, then of the page
-        if r.t.live().mode != "screen": break
-        r.do({"key": "escape"}, {"sleep": 0.4})
+    r.do({"key": "escape"}, {"sleep": 0.4}, {"key": "escape"}, {"wait": {"no_node": {"k": "prefs"}}})  # out of the search, then of the window
     r.do({"wait": {"surface": "s:1", "node": {"k": "section", "role": "omp.thinking", "collapsed": True}}})
     r.quit()
 
@@ -1141,7 +1139,8 @@ def signals():
 def crash():
     r = Run("crash")
     r.ready()
-    r.say("/settings", "Appearance")  # both surfaces are open
+    r.say("say:kept words", "kept words")
+    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.3}})  # both surfaces are open
     os.kill(omc_pid(r), signal.SIGSEGV)
     r.end(rc=r"\d+", native=False)
     r.expect([x["id"] for x in r.sent("x")][-2:] == [r.sent("o")[1]["id"], "s:1"], "closed %s" % r.sent("x"))
@@ -1314,6 +1313,53 @@ def model_picker():
 
 
 @case
+def settings():
+    """the settings window beside the session: values by click and by key reach config.yml, the session under it stays usable"""
+    r = Run("settings")
+    prefs = {"k": "prefs"}
+    now = lambda: r.t.find(prefs)[1]["p"]
+    page = lambda what, **more: ({"event": dict({"ev": what}, **more), "node": prefs}, {"wait": {"idle": 0.2}})
+    r.ready()
+    r.do({"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": prefs, "idle": 0.3}})
+    r.expect(r.t.live().mode == "inline" and not r.t.holds({"node": {"k": "rows"}}), "not a window of nodes: %s" % r.t.live().dump())
+    frames = len(r.sent("f"))
+    r.do({"sleep": 0.6})
+    r.expect(len(r.sent("f")) == frames, "an idle window is sent again: %s" % r.sent("f")[frames:])
+    r.do(*page("change", item="colorBlindMode", value=True))
+    r.expect("colorBlindMode: true" in config(r), "the switch is not stored: %s" % config(r))
+    r.do(*page("change", item="colorBlindMode", value=None))
+    r.expect("colorBlindMode" not in config(r), "the reset is not stored: %s" % config(r))
+    # the session beside it: a click takes the keys to the prompt, another one back
+    r.do({"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"sleep": 0.2}, {"keys": "a draft"}, {"wait": {"node": {"k": "editor", "text": "a draft"}}})
+    r.expect("query" not in now(), "the window took the prompt's keys: %s" % now().get("query"))
+    r.do({"event": {"ev": "focus"}, "node": {"role": "omp.prefs.search"}}, {"sleep": 0.2}, {"keys": "steer"}, {"wait": {"idle": 0.3}})
+    r.expect(now().get("query") == "steer" and r.draft() == "a draft", "typed %s, %s" % (now().get("query"), r.draft()))
+    r.do({"key": "escape"}, {"wait": {"idle": 0.2}})
+    r.expect(now()["page"] == "interaction" and now()["focus"] == "steeringMode", "found %s, %s" % (now()["page"], now()["focus"]))
+    r.do({"key": "enter"}, {"wait": {"idle": 0.2}})  # a plain choice takes its next value
+    r.expect("steeringMode: all" in config(r), "Enter stored nothing: %s" % config(r))
+    # keys that arrive together act one after the other
+    r.do({"key": "down"}, {"key": "down"}, {"key": "enter"}, {"wait": {"idle": 0.2}})
+    r.expect("interruptMode: wait" in config(r), "quick keys: %s" % config(r))
+    # a text, by its field; a limit, by a click in the list
+    r.do(*page("activate", item="tools.restrictedFolders"), {"key": "left"}, {"keys": "\"~/s\""}, {"key": "enter"}, {"wait": {"idle": 0.2}})
+    r.expect("~/s" in config(r) and "editing" not in now(), "the text: %s" % config(r))
+    r.do(*page("action", act="page", value="providers"), *page("action", act="edit", value="providers.maxInFlightRequests"))
+    r.do({"event": {"ev": "activate"}, "node": {"k": "list"}, "item_node": {"k": "item"}}, {"wait": {"node": {"k": "input"}, "idle": 0.2}})
+    r.do({"event": {"ev": "edit", "from": 0, "to": 0, "text": "2", "cursor": 1, "len": 0}, "node": {"k": "input"}}, {"key": "enter"}, {"wait": {"idle": 0.2}})
+    r.expect("mock: 2" in config(r), "the limit: %s" % config(r))
+    # `/settings` again only gives the open window the keys
+    r.do({"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"key": "ctrl+u"}, {"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"idle": 0.3}})
+    r.expect(len([n for n in r.region("layer") if n["k"] == "prefs"]) == 1, "two windows")
+    r.do({"key": "escape"}, {"wait": {"no_node": prefs, "idle": 0.2}}, {"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}})
+    # closed by a click while the prompt has the keys, the draft stays
+    r.do({"key": "ctrl+u"}, {"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": prefs, "idle": 0.3}},
+         {"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"keys": "kept"}, {"event": {"ev": "action", "act": "close"}, "node": prefs},
+         {"wait": {"no_node": prefs, "idle": 0.2}}, {"keys": "!"}, {"wait": {"node": {"k": "editor", "text": "kept!"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+@case
 def model_hub():
     """Alt+M by clicks alone: a provider, a model, its role; then a role's own row and the way out by keys"""
     r = with_catalog("model_hub")
@@ -1334,6 +1380,29 @@ def model_hub():
     r.do({"key": "alt+m"}, {"wait": {"node": PICKER, "idle": 0.4}}, act("close", PICKER), GONE)
     typed(r)
     r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+@case
+def sheets():
+    """command reports are sheets with nodes in them: they scroll by key, close by click and by key, and one replaces another"""
+    r = Run("sheets")
+    r.ready()
+    open_ = lambda cmd, **sheet: ({"paste": cmd}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": dict({"k": "overlay", "modal": True}, **sheet), "idle": 0.3}})
+    scrolls = lambda: [o[2] for o in r.ops(0) if o[0] == "scroll"]
+    for cmd, sheet, inside in (("/hotkeys", {"role": "omp.overlay.hotkeys", "head": "Keyboard shortcuts"}, "table"),
+                               ("/tools", {"role": "omp.overlay.report", "head": "Available Tools"}, "md"),
+                               ("/mcp help", {"role": "omp.overlay.report", "head": "MCP Server Management"}, "text"),
+                               ("/session", {"role": "omp.overlay.sessionInfo", "head": "Session info", "size": "md"}, "kv")):
+        r.do(*open_(cmd, **sheet))
+        r.expect(r.t.live().mode == "inline" and inside in [n["k"] for n in r.inside("layer")] and not [n for n in r.inside("layer") if n["k"] == "rows"],
+                 "%s: %s" % (cmd, r.region("layer")))
+        before = len(scrolls())
+        r.do({"key": "pagedown"}, {"key": "down"}, {"key": "home"}, {"sleep": 0.3})
+        r.expect(scrolls()[before:], "%s does not scroll by key" % cmd)
+        r.do({"event": {"ev": "action", "act": "close"}, "node": {"text": "Close"}}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.2}})
+        r.do(*open_(cmd, **sheet), {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.2}})
+        r.do({"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
     r.quit()
 
 
@@ -1388,6 +1457,36 @@ def hook_cards():
     r.do({"key": "escape"}, {"wait": {"no_node": menu, "idle": 0.3}})
     typed(r)
     r.quit()
+    r.quit()
+
+
+@case
+def usage():
+    """/usage as a sheet: its views by click and by key, Refresh, and it goes by Close, Escape and q"""
+    r = Run("usage")
+    for port in range(20000 + os.getpid() % 9000, 40000):
+        try: socket.create_connection(("127.0.0.1", port), 0.2).close()
+        except OSError: break
+    mock = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock_usage.py"), str(port)], stdin=subprocess.DEVNULL)
+    try:
+        with open(r.path("agent/models.yml"), "a") as f: f.write("  zai:\n    baseUrl: http://127.0.0.1:%d/api/coding/paas/v4\n" % port)
+        with open(r.path("agent/auth.json"), "w") as f: json.dump({"zai": {"type": "api_key", "key": "zai-mock-key"}}, f)
+        sheet, view = {"role": "omp.overlay.usage", "modal": True, "size": "lg"}, lambda: r.t.find({"k": "tabs"})[1]["p"]["active"]
+        r.ready()
+        for leave in ({"event": {"ev": "action", "act": "close"}, "node": {"text": "Close"}}, {"key": "escape"}, {"keys": "q"}):
+            r.do({"paste": "/usage"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": sheet, "text": "Tightest quota", "idle": 0.5}, "timeout": 30})
+            r.expect(view() == "overview" and r.t.holds({"node": {"role": "omp.usage.window"}}), "no quotas: %s" % r.t.live().dump())
+            r.do({"event": {"ev": "select", "item": "detail"}, "node": {"k": "tabs"}}, {"wait": {"node": {"k": "table"}, "idle": 0.2}})
+            r.do({"key": "escape"}, {"wait": {"no_node": {"k": "table"}, "idle": 0.2}}, {"key": "tab"}, {"wait": {"node": {"k": "table"}, "idle": 0.2}})
+            r.do({"key": "tab"}, {"wait": {"no_node": {"k": "table"}, "idle": 0.2}})
+            frames = len(r.sent("f"))
+            r.do({"sleep": 1.2})
+            r.expect(len(r.sent("f")) == frames, "an idle sheet is sent again: %s" % r.sent("f")[frames:])
+            r.do({"keys": "r"}, {"wait": {"no_text": "Refreshing", "idle": 0.4}})
+            r.expect(len(r.sent("f")) > frames, "Refresh changed nothing")
+            r.do(leave, {"wait": {"no_node": sheet, "idle": 0.2}}, {"keys": "x"}, {"wait": {"node": {"k": "editor", "text": "x"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
+        r.quit()
+    finally: mock.kill()
 
 
 def main():

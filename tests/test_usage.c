@@ -9,7 +9,9 @@
 #include "tui/ansi.h"
 #include "tui/symbols.h"
 #include "tui/theme.h"
-#include "ui/usage.h"
+#include "ui/overlays/usage.h"
+
+#include <ctype.h>
 
 static int failures;
 
@@ -458,6 +460,107 @@ static void test_reset_spend_cache(void) {
     free(path);
 }
 
+/* ---------- the sheet of a Tern terminal ---------- */
+
+static int by_name(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+
+/* compact JSON with sorted keys, as tests/parity/tsp_doc.py prints it */
+static void print_json(const json_t *j, sb_t *out) {
+    if (json_is_obj(j)) {
+        strvec_t keys = {0};
+        const char *k;
+        json_t *v;
+        json_obj_foreach(j, i, k, v) strvec_push(&keys, k);
+        qsort(keys.v, keys.n, sizeof *keys.v, by_name);
+        sb_putc(out, '{');
+        for (size_t i = 0; i < keys.n; i++) {
+            sb_appendf(out, "%s\"%s\":", i ? "," : "", keys.v[i]);
+            print_json(json_get(j, keys.v[i]), out);
+        }
+        sb_putc(out, '}');
+        strvec_free(&keys);
+    } else if (json_is_arr(j)) {
+        const json_t *v;
+        sb_putc(out, '[');
+        json_arr_foreach(j, i, v) {
+            if (i) sb_putc(out, ',');
+            print_json(v, out);
+        }
+        sb_putc(out, ']');
+    } else {
+        char *s = json_dump(j, 0);
+        sb_append(out, s);
+        free(s);
+    }
+}
+
+static void print_node(const tui_node_t *n, int depth, sb_t *out) {
+    json_t *props = json_clone(tui_node_props(n));
+    const char *role = json_get_str(props, "role");
+    sb_appendf(out, "%*s%s%s%s", depth * 2, "", tui_node_kind(n), role ? " " : "", role ? role : "");
+    json_del(props, "role");
+    if (json_len(props)) {
+        sb_putc(out, ' ');
+        print_json(props, out);
+    }
+    sb_putc(out, '\n');
+    json_free(props);
+    for (size_t i = 0; i < tui_node_count(n); i++) print_node(tui_node_at(n, i), depth + 1, out);
+}
+
+static const tui_node_t *by_role(const tui_node_t *n, const char *role) {
+    if (str_eq(tui_node_role(n), role)) return n;
+    const tui_node_t *found = NULL;
+    for (size_t i = 0; i < tui_node_count(n) && !found; i++) found = by_role(tui_node_at(n, i), role);
+    return found;
+}
+
+/* `HH:MM` and ISO dates as the fixture has them */
+static char *without_times(const char *s) {
+    sb_t b = SB_INIT;
+    for (; *s; s++) {
+#define D(i) isdigit((unsigned char)s[i])
+        if (D(0) && D(1) && s[2] == ':' && D(3) && D(4)) sb_append(&b, "<time>"), s += 4;
+        else if (D(0) && D(1) && D(2) && D(3) && s[4] == '-' && D(5) && D(6) && s[7] == '-' && D(8) && D(9)) sb_append(&b, "<date>"), s += 9;
+        else sb_putc(&b, *s);
+#undef D
+    }
+    return sb_detach(&b);
+}
+
+/* Two logins of one person in different organizations, one of them with its week spent, and a third whose sign-in expired: the documents
+ * omp 19.8.14 made of the same reports (tests/fixtures/usage). */
+static void test_accounts_sheet(void) {
+    setenv("TZ", "UTC", 1);
+    tzset();
+    size_t n;
+    char *text = fs_read("tests/fixtures/usage/accounts.json", &n), *want = fs_read("tests/fixtures/usage/accounts.omp.txt", &n);
+    json_t *in = json_parse_str(text);
+    udash_t d = {.reports = json_get(in, "reports"), .unavailable = json_get(in, "unavailable"), .now = json_get_num(in, "now", 0)};
+    usage_cards(d.reports, d.now, d.unavailable, true, &d.cards);
+    sb_t got = SB_INIT;
+    for (int detail = 0; detail < 2; detail++) {
+        d.detail = detail;
+        tui_node_t *sheet = udash_sheet(&d);
+        sb_append(&got, detail ? "== details\n" : "== overview\n");
+        print_node(by_role(sheet, detail ? "omp.usage.body" : "omp.usage.quotas"), 0, &got);
+        tui_node_unref(sheet);
+    }
+    char *plain = without_times(sb_cstr(&got));
+    const char *a = plain, *b = want ? want : "";
+    for (int row = 1; *a || *b; row++) {
+        int la = (int)strcspn(a, "\n"), lb = (int)strcspn(b, "\n");
+        CHECK(la == lb && !strncmp(a, b, (size_t)la), "accounts sheet, line %d:\n   got %.*s\n  want %.*s", row, la, a, lb, b);
+        a += la + (a[la] == '\n'), b += lb + (b[lb] == '\n');
+    }
+    free(plain);
+    sb_free(&got);
+    usage_cards_free(&d.cards);
+    json_free(in);
+    free(text);
+    free(want);
+}
+
 int main(void) {
     test_reset_spend_cache();
     test_claude_plan();
@@ -470,6 +573,7 @@ int main(void) {
     test_report_text();
     test_usage_row();
     test_activity();
+    test_accounts_sheet();
     if (failures) fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

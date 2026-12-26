@@ -127,7 +127,11 @@ void tui_overlay_fill_screen(tui_t *t, tui_component_t *c);
 /* A key as an overlay without nodes gets it: the global hook, then the top component. For a described one, whose node would else
  * hand it to the widget of its kind first (ov_handle in ui/overlays/common.h). */
 bool tui_component_key(tui_t *t, const tui_key_t *k);
-bool tui_overlay_visible(const tui_t *t);
+bool tui_overlay_visible(const tui_t *t); /* an overlay has the keys */
+/* Overlay `c` stands beside the session in a Tern terminal (docked prefs), which stays usable: another component that takes the focus
+ * gets the keys while `c` stays open. */
+void tui_overlay_aside(tui_t *t, tui_component_t *c);
+bool tui_overlay_modal(const tui_t *t); /* one is open that keeps the keys */
 /* `c` is going away: an overlay that would hand it the keys on closing hands none (omp: a disposed previous falls
  * back to the home node) */
 void tui_focus_forget(tui_t *t, tui_component_t *c);

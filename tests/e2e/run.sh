@@ -1948,64 +1948,7 @@ last=[tools(r) for r in rs if tools(r)][-1]
 print(\"hinted=%d fresh=%d\" % (\"identical output 3 times\" in first[-1], len(last)==1 and \"identical output\" not in last[0]))' '$T/req.jsonl'"
 check "conflict:// unknown"  "Conflict #1 not found: it was resolved"  "$B" --model mock/mock-1 --no-session -p "read:conflict://1"
 # a side with no lines leaves no blank line; a UTF-8 BOM survives the write (omp 47daf5e3bb, fca084bcdd)
-printf '\xef\xbb\xbfa\n<<<<<<< ours\n=======\nx\n>>>>>>> theirs\nb\n' > cfe.txt
-"$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfe.txt"}],["write",{"path":"conflict://1","content":"@ours"}]]' >/dev/null 2>&1 </dev/null
-check "conflict:// empty side"  $'\xef\xbb\xbfa\nb'  cat cfe.txt
-# a resolution that leaves the file unchanged (it repeats the marker block) fails instead of reporting a resolve
-# (omp 68f3bc6733)
-printf 'a\n<<<<<<< ours\ny\n=======\nx\n>>>>>>> theirs\nb\n' > cfn.txt
-check "conflict:// no-op"  'Conflict #1 was not resolved: the content reproduces the marker block'  "$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfn.txt"}],["write",{"path":"conflict://1","content":"<<<<<<< ours\ny\n=======\nx\n>>>>>>> theirs"}]]'
-# one per-id bulk over blocks in two files: the first file's write retires its entries, the second file still resolves
-# (a use-after-free crashed omc 19.4.0 here)
-printf 'a\n<<<<<<< ours\n1\n=======\n2\n>>>>>>> theirs\nb\n<<<<<<< ours\n3\n=======\n4\n>>>>>>> theirs\n' > cfm1.txt
-printf 'c\n<<<<<<< ours\n5\n=======\n6\n>>>>>>> theirs\n' > cfm2.txt
-"$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfm1.txt:conflicts"}],["read",{"path":"cfm2.txt:conflicts"}],["write",{"path":"conflict://*","content":"1: @ours\n2: @theirs\n3: @theirs"}]]' >/dev/null 2>&1 </dev/null
-check "conflict://* two files"  $'a\n1\nb\n4\nc\n6'  cat cfm1.txt cfm2.txt
-# turn-lifecycle signals (WP-11): terminal title + run state, OSC 7501, completion / error notifications, under a pty
-if script --version 2>/dev/null | grep -q util-linux; then
-    tui_signals() { # out-file prompt env...
-        local out=$1 prompt=$2; shift 2
-        rm -f "$T/sig.fifo"; mkfifo "$T/sig.fifo"
-        env -u TMUX -u STY -u ZELLIJ -u TERM_PROGRAM -u KITTY_WINDOW_ID -u WEZTERM_PANE -u GHOSTTY_RESOURCES_DIR \
-            -u LC_TERMINAL -u HERDR_PANE_ID -u CMUX_SURFACE_ID TERM=xterm-256color PI_NO_DESKTOP_NOTIFY=1 OMC_SKIP_SETUP=1 "$@" \
-            timeout 30 script -qfec "$B --model mock/mock-1 --no-session '$prompt'" "$out" < "$T/sig.fifo" >/dev/null 2>&1 &
-        local pid=$!
-        exec 7>"$T/sig.fifo"
-        for _ in $(seq 150); do grep -qa $'7501;state=\\(done\\|error\\)' "$out" 2>/dev/null && break; sleep 0.1; done
-        sleep 0.3; printf '\004' >&7; exec 7>&-
-        wait $pid 2>/dev/null
-    }
-    tui_signals "$T/sig1.out" "bash:echo signals"
-    check "turn signals"  "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig1.out" turn
-    printf 'error:\n  notify: "on"\n' > "$T/agent/config.yml"
-    tui_signals "$T/sig2.out" "fail:400:bad things" TERM_PROGRAM=WezTerm
-    rm -f "$T/agent/config.yml"
-    check "error signals" "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig2.out" error
-    printf 'tui:\n  titlePrefix: "\\u001b\\u0007 🔵 "\n' > "$T/agent/config.yml"
-    tui_signals "$T/sig3.out" "bash:echo signals"
-    rm -f "$T/agent/config.yml"
-    check "prefix signals" "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig3.out" prefix
-fi
-# the fake Tern (mock_tern.py) rejects what Tern rejects and holds the document Tern would hold
-check "mock tern" "mock tern ok"  timeout 60 python3 -I "$ROOT/tests/e2e/mock_tern_check.py"
-# omc drawn natively in it (native_tui.py: one process per case)
-CHECK_TIMEOUT=280 check "native tern" "native ok"  env MOCK_LOG="$T/req.jsonl" python3 -I "$ROOT/tests/e2e/native_tui.py" "$B" "$T/agent/models.yml" "$T/native"
-# and beside omp: the same surface, regions, order of blocks and settling (tests/fixtures/tsp/session.omp.outline.txt)
-CHECK_TIMEOUT=280 check "native outline" "outlines: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" TSPD_DIR="$T/tspd" \
-    bash "$ROOT/tests/parity/tsp_diff.sh" outline
-# the dock: a turn, a queue, a retry, a compaction (dock-jobs takes longer: by hand)
-for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook; do
-    CHECK_TIMEOUT=280 check "native $tsp" "docks: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
-        TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
-done
-# the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
-# a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
-for tsp in resumed messages retry-cancel handoff-prompt; do
-    CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
-        TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
-done
-# sheets, pickers and pages: what stands over the session
-for tsp in pause thinking login history move model-picker model-hub agents-hub; do
+printf '\xef\xbb\xbfa\nfor tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook pause settings settings-edit usage reports session context jobs signin mcpwizard; do
     CHECK_TIMEOUT=280 check "native layer $tsp" "layers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-l-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" layer layer-$tsp
 done

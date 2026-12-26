@@ -176,6 +176,10 @@ tui_node_t *composer_context_meter(const status_facts_t *f);
 void composer_facts_describe(const status_facts_t *f, const status_settings_t *set, const strvec_t *effort_levels, double rate,
                              composer_slots_t *s);
 
+/* StatusBarPreview: the status line as a bar of its own, for the settings window's preview (owned). omp's segments also name the
+ * clicks of the composer's bar, which nothing there carries out. */
+tui_node_t *status_bar_preview(ui_t *u);
+
 /* ---------- between the files here and statusline.c ---------- */
 
 const strvec_t *ui_hook_statuses(void); /* setHookStatus: the texts, in arrival order */

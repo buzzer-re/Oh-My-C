@@ -1,0 +1,103 @@
+== none
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      col omp.jobs.empty {"align":"center"}
+        icon {"name":"jobs"}
+        text omp.jobs.empty.title {"text":"No background jobs"}
+        text omp.jobs.empty.note {"text":"Commands and subagent tasks started in the background show up here while they run.","wrap":"word"}
+== opened on a job
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      row omp.jobs.bar {"align":"center"}
+        icon omp.jobs.prefix {"name":"jobs","title":"Background jobs"}
+        tabs omp.jobs.tabs {"active":"sleep-1","aria":"Jobs","items":[{"aria":"Nightly build, Running, <duration>","badge":"<duration>","close":"Cancel job: Nightly build","icon":"bash","id":"echo-step","label":"Nightly build","title":"Nightly build\nRunning · bash · echo-step","tone":"pending"},{"aria":"sleep 41, Running, <duration>","badge":"<duration>","close":"Cancel job: sleep 41","icon":"bash","id":"sleep-1","label":"sleep 41","title":"sleep 41\nRunning · bash · sleep-1","tone":"pending"}]}
+      col omp.jobs.detail
+        kv omp.jobs.facts {"items":[{"k":"Directory","v":[{"s":"path","t":"<dir>"}]}],"layout":"inline"}
+        col omp.jobs.run
+          code omp.jobs.command {"text":"<command>"}
+          col omp.jobs.out {"gap":"sm"}
+            row omp.jobs.source {"align":"center","gap":"sm"}
+              text omp.jobs.label {"text":"Output"}
+              spacer {"grow":1}
+              text omp.jobs.follow {"text":"Following","title":"Shows what the command writes now","wrap":"none"}
+            text omp.jobs.nooutput {"text":"No output yet"}
+== by key
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      row omp.jobs.bar {"align":"center"}
+        icon omp.jobs.prefix {"name":"jobs","title":"Background jobs"}
+        tabs omp.jobs.tabs {"active":"echo-step","aria":"Jobs","items":[{"aria":"Nightly build, Running, <duration>","badge":"<duration>","close":"Cancel job: Nightly build","icon":"bash","id":"echo-step","label":"Nightly build","title":"Nightly build\nRunning · bash · echo-step","tone":"pending"},{"aria":"sleep 41, Running, <duration>","badge":"<duration>","close":"Cancel job: sleep 41","icon":"bash","id":"sleep-1","label":"sleep 41","title":"sleep 41\nRunning · bash · sleep-1","tone":"pending"}]}
+      col omp.jobs.detail
+        kv omp.jobs.facts {"items":[{"k":"Directory","v":[{"s":"path","t":"<dir>"}]}],"layout":"inline"}
+        col omp.jobs.run
+          code omp.jobs.command {"text":"<command>"}
+          col omp.jobs.out {"gap":"sm"}
+            row omp.jobs.source {"align":"center","gap":"sm"}
+              menu {"align":"start","items":[{"checked":true,"id":"source:out","label":"Output","radio":"source"},{"checked":false,"detail":"pipe","id":"source:pipe:1","label":"sh -c 'echo step one; sleep 60' | cat","radio":"source"}],"text":"Output","title":"Output source","trigger":"quiet"}
+              spacer {"grow":1}
+              text omp.jobs.follow {"text":"Following","title":"Shows what the command writes now","wrap":"none"}
+            ansi omp.jobs.output {"follow":true,"max":{"h":"16lines"},"text":"step one\n"}
+== source picked
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      row omp.jobs.bar {"align":"center"}
+        icon omp.jobs.prefix {"name":"jobs","title":"Background jobs"}
+        tabs omp.jobs.tabs {"active":"echo-step","aria":"Jobs","items":[{"aria":"Nightly build, Running, <duration>","badge":"<duration>","close":"Cancel job: Nightly build","icon":"bash","id":"echo-step","label":"Nightly build","title":"Nightly build\nRunning · bash · echo-step","tone":"pending"},{"aria":"sleep 41, Running, <duration>","badge":"<duration>","close":"Cancel job: sleep 41","icon":"bash","id":"sleep-1","label":"sleep 41","title":"sleep 41\nRunning · bash · sleep-1","tone":"pending"}]}
+      col omp.jobs.detail
+        kv omp.jobs.facts {"items":[{"k":"Directory","v":[{"s":"path","t":"<dir>"}]}],"layout":"inline"}
+        col omp.jobs.run
+          code omp.jobs.command {"text":"<command>"}
+          col omp.jobs.out {"gap":"sm"}
+            row omp.jobs.source {"align":"center","gap":"sm"}
+              menu {"align":"start","items":[{"checked":false,"id":"source:out","label":"Output","radio":"source"},{"checked":true,"detail":"pipe","id":"source:pipe:1","label":"sh -c 'echo step one; sleep 60' | cat","radio":"source"}],"text":"sh -c 'echo step one; sleep 60' | cat","title":"Output source","trigger":"quiet"}
+              text omp.jobs.stream {"spans":[{"s":"mono","t":"pipe"}],"truncate":"end","wrap":"none"}
+              spacer {"grow":1}
+              button omp.app.qbtn {"actions":{"click":"follow"},"size":"sm","text":"Follow live","title":"Show what the command writes now","variant":"quiet"}
+            ansi omp.jobs.output {"follow":true,"max":{"h":"16lines"},"text":"step one\n"}
+== one cancelled
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      row omp.jobs.bar {"align":"center"}
+        icon omp.jobs.prefix {"name":"jobs","title":"Background jobs"}
+        tabs omp.jobs.tabs {"active":"echo-step","aria":"Jobs","items":[{"aria":"Nightly build, Running, <duration>","badge":"<duration>","close":"Cancel job: Nightly build","icon":"bash","id":"echo-step","label":"Nightly build","title":"Nightly build\nRunning · bash · echo-step","tone":"pending"},{"aria":"sleep 41, Cancelled, <duration>","badge":"<duration>","icon":"bash","id":"sleep-1","label":"sleep 41","title":"sleep 41\nCancelled · bash · sleep-1","tone":"muted"}]}
+      col omp.jobs.detail
+        kv omp.jobs.facts {"items":[{"k":"Directory","v":[{"s":"path","t":"<dir>"}]}],"layout":"inline"}
+        col omp.jobs.run
+          code omp.jobs.command {"text":"<command>"}
+          col omp.jobs.out {"gap":"sm"}
+            row omp.jobs.source {"align":"center","gap":"sm"}
+              menu {"align":"start","items":[{"checked":true,"id":"source:out","label":"Output","radio":"source"},{"checked":false,"detail":"pipe","id":"source:pipe:1","label":"sh -c 'echo step one; sleep 60' | cat","radio":"source"}],"text":"Output","title":"Output source","trigger":"quiet"}
+              spacer {"grow":1}
+              text omp.jobs.follow {"text":"Following","title":"Shows what the command writes now","wrap":"none"}
+            ansi omp.jobs.output {"follow":true,"max":{"h":"16lines"},"text":"step one\n"}
+== a settled job
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      row omp.jobs.bar {"align":"center"}
+        icon omp.jobs.prefix {"name":"jobs","title":"Background jobs"}
+        tabs omp.jobs.tabs {"active":"sleep-1","aria":"Jobs","items":[{"aria":"Nightly build, Running, <duration>","badge":"<duration>","close":"Cancel job: Nightly build","icon":"bash","id":"echo-step","label":"Nightly build","title":"Nightly build\nRunning · bash · echo-step","tone":"pending"},{"aria":"sleep 41, Cancelled, <duration>","badge":"<duration>","icon":"bash","id":"sleep-1","label":"sleep 41","title":"sleep 41\nCancelled · bash · sleep-1","tone":"muted"}]}
+      col omp.jobs.detail
+        kv omp.jobs.facts {"items":[{"k":"Directory","v":[{"s":"path","t":"<dir>"}]}],"layout":"inline"}
+        col omp.jobs.run
+          code omp.jobs.command {"text":"<command>"}
+          col omp.jobs.out {"gap":"sm"}
+            row omp.jobs.source {"align":"center","gap":"sm"}
+              text omp.jobs.label {"text":"Output"}
+              spacer {"grow":1}
+            ansi omp.jobs.output {"follow":false,"max":{"h":"16lines"},"text":"[cancelled]\n"}
+== all settled
+  overlay omp.overlay.jobs {"anchor":"center","aria":"Background jobs","modal":true,"size":"lg"}
+    col
+      row omp.jobs.bar {"align":"center"}
+        icon omp.jobs.prefix {"name":"jobs","title":"Background jobs"}
+        tabs omp.jobs.tabs {"active":"echo-step","aria":"Jobs","items":[{"aria":"Nightly build, Cancelled, <duration>","badge":"<duration>","icon":"bash","id":"echo-step","label":"Nightly build","title":"Nightly build\nCancelled · bash · echo-step","tone":"muted"},{"aria":"sleep 41, Cancelled, <duration>","badge":"<duration>","icon":"bash","id":"sleep-1","label":"sleep 41","title":"sleep 41\nCancelled · bash · sleep-1","tone":"muted"}]}
+      col omp.jobs.detail
+        kv omp.jobs.facts {"items":[{"k":"Directory","v":[{"s":"path","t":"<dir>"}]}],"layout":"inline"}
+        col omp.jobs.run
+          code omp.jobs.command {"text":"<command>"}
+          col omp.jobs.out {"gap":"sm"}
+            row omp.jobs.source {"align":"center","gap":"sm"}
+              menu {"align":"start","items":[{"checked":true,"id":"source:out","label":"Output","radio":"source"},{"checked":false,"detail":"pipe","id":"source:pipe:1","label":"sh -c 'echo step one; sleep 60' | cat","radio":"source"}],"text":"Output","title":"Output source","trigger":"quiet"}
+              spacer {"grow":1}
+            ansi omp.jobs.output {"follow":false,"max":{"h":"16lines"},"text":"[cancelled]\nstep one\n"}
+== closed

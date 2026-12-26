@@ -4,6 +4,8 @@
 #include "coding/cachewarm.h"
 #include "coding/modelctl.h"
 #include "coding/slashcmd.h"
+#include "ui/overlays/jobs.h"
+#include "ui/overlays/session_info.h"
 #include "ui/ui.h"
 #include "coding/agents.h"
 #include "ui/tools/tc.h"
@@ -82,6 +84,9 @@ typedef struct {
     ui_t *u;
     tui_text_t *info;
     int scroll, body_rows, total;
+    char *report;       /* what `info` shows */
+    int64_t tokens, window;
+    tui_scroll_req_t scrolled;
 } sinfo_t;
 
 static sinfo_t *g_sinfo;
@@ -153,6 +158,10 @@ static bool sinfo_key(tui_component_t *c, const tui_key_t *k) {
         sinfo_close(s->u);
         return true;
     }
+    if (tui_native_rendering()) {
+        if (ov_scroll_key(&s->scrolled, k)) tui_component_request_render(c);
+        return true;
+    }
     int page = MAX(1, s->body_rows - 1);
     if (tui_key_matches(k, "up")) s->scroll--;
     else if (tui_key_matches(k, "down")) s->scroll++;
@@ -168,7 +177,28 @@ static bool sinfo_key(tui_component_t *c, const tui_key_t *k) {
 static void sinfo_destroy(tui_component_t *c) {
     sinfo_t *s = (sinfo_t *)c;
     tui_component_destroy(&s->info->base);
+    free(s->report);
     free(s);
+}
+
+static bool sinfo_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    if (!dock_click(ev, "close")) return false; /* a field's `copy` is carried out by the terminal */
+    sinfo_close(((sinfo_t *)ud)->u);
+    return true;
+}
+
+static tui_node_t *sinfo_describe(tui_component_t *c) {
+    sinfo_t *s = (sinfo_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *sheet = session_info_sheet(s->report, s->tokens, s->window, s->scrolled);
+    ov_handle(sheet, c, sinfo_event);
+    return sheet;
+}
+
+static uint64_t sinfo_version(tui_component_t *c, int width) {
+    UNUSED(width);
+    return tui_native_rendering() ? (uint64_t)((sinfo_t *)c)->scrolled.n + 1 : 0;
 }
 
 static const tui_component_vt SINFO_VT = {"session-info", sinfo_render, sinfo_key, NULL, sinfo_destroy};
@@ -311,8 +341,12 @@ static void session_info(ui_t *u) {
     sinfo_t *s = xcalloc(1, sizeof *s);
     tui_component_init(&s->base, &SINFO_VT);
     s->u = u;
+    s->base.describe = sinfo_describe;
+    s->base.version = sinfo_version;
     s->info = tui_text_new(info, 0, 0);
-    free(info);
+    s->report = info;
+    s->window = u->app->model ? u->app->model->context_window : 0;
+    s->tokens = s->window > 0 ? ui_context_used(u->app) : 0;
     g_sinfo = s;
     tui_overlay_opts_t o = {TUI_ANCHOR_BOTTOM, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &s->base, &o);
@@ -447,104 +481,9 @@ static char *truncate_label(const char *label, int max) {
     return tui_truncate_to_width(label, max, NULL);
 }
 
-/* job-tree.ts buildJobTree: subagents as nodes under their parents (a task job heads its subagent), jobs under their
- * owning agent; nodes sorted by subtree size, running first, then start time */
-typedef struct jnode {
-    const json_t *job;
-    const json_t *agent;
-    VEC(struct jnode *) kids;
-    int size;
-    bool running;
-    int64_t start;
-} jnode_t;
-
-typedef struct {
-    const json_t *job, *agent;
-    int depth;
-    bool last, parent;
-    bool rails[64];
-    int nrails;
-} jrow_t;
-
-static int jnode_cmp(const void *pa, const void *pb) {
-    const jnode_t *a = *(const jnode_t *const *)pa, *b = *(const jnode_t *const *)pb;
-    if (a->size != b->size) return b->size - a->size;
-    if (a->running != b->running) return a->running ? -1 : 1;
-    return a->start < b->start ? -1 : a->start > b->start;
-}
-
-static void jnode_settle(jnode_t *n, int depth) {
-    size_t w = 0;
-    for (size_t i = 0; i < n->kids.n; i++) {
-        jnode_t *k = n->kids.v[i];
-        if (depth < 64) jnode_settle(k, depth + 1);
-        if (k->job || k->kids.n) n->kids.v[w++] = k;
-    }
-    n->kids.n = w;
-    xqsort(n->kids.v, n->kids.n, sizeof *n->kids.v, jnode_cmp);
-    n->size = 0;
-    n->running = n->job && str_eq(json_get_str(n->job, "status"), "running");
-    n->start = n->job ? json_get_int(n->job, "startedAt", 0) : INT64_MAX;
-    for (size_t i = 0; i < n->kids.n; i++) {
-        jnode_t *k = n->kids.v[i];
-        n->size += 1 + k->size;
-        n->running = n->running || k->running;
-        if (k->start < n->start) n->start = k->start;
-    }
-}
-
-typedef VEC(jrow_t) jrows_t;
-
-static void jnode_flatten(jnode_t *n, int depth, const bool *rails, int nrails, bool last, jrows_t *out) {
-    if (n->job || n->agent) {
-        jrow_t r = {n->job, n->agent, depth, last, n->kids.n > 0, {0}, nrails};
-        memcpy(r.rails, rails, sizeof(bool) * (size_t)nrails);
-        vec_push(out, r);
-    }
-    bool sub[64];
-    int ns = 0;
-    if (depth > 0) {
-        memcpy(sub, rails, sizeof(bool) * (size_t)nrails);
-        ns = nrails;
-        if (ns < 63) sub[ns++] = !last;
-    }
-    for (size_t i = 0; i < n->kids.n && depth < 64; i++) jnode_flatten(n->kids.v[i], depth + 1, sub, ns, i + 1 == n->kids.n, out);
-}
-
-static char *rails_prefix(const bool *rails, int n) {
-    sb_t b = SB_INIT;
-    for (int i = 0; i < n; i++) {
-        if (rails[i]) sb_appendf(&b, "%s  ", tui_sym("tree.vertical"));
-        else sb_append(&b, "   ");
-    }
-    return sb_detach(&b);
-}
-
-static char *jrow_guide(const jrow_t *r) {
-    if (r->depth == 0) return xstrdup("");
-    char *p = rails_prefix(r->rails, r->nrails), *g = xasprintf("%s%s ", p, tui_sym(r->last ? "tree.last" : "tree.branch"));
-    free(p);
-    return g;
-}
-
-static char *jrow_indent(const jrow_t *r) {
-    char *rails = xstrdup("");
-    if (r->depth > 0) {
-        bool tmp[65];
-        memcpy(tmp, r->rails, sizeof(bool) * (size_t)r->nrails);
-        tmp[r->nrails] = !r->last;
-        free(rails);
-        rails = rails_prefix(tmp, r->nrails + 1);
-    }
-    char *s = r->parent ? xasprintf("%s%s ", rails, tui_sym("tree.vertical")) : xasprintf("%s  ", rails);
-    free(rails);
-    return s;
-}
-
 static void jobs_report(ui_t *u, bool full) {
     json_t *tree = agents_job_tree(u->app, 10);
-    const json_t *running = json_get_arr(tree, "running"), *recent = json_get_arr(tree, "recent"), *x;
-    const char *root_id = json_get_str(tree, "rootId");
+    const json_t *running = json_get_arr(tree, "running"), *recent = json_get_arr(tree, "recent");
     sb_t b = SB_INIT;
     char *k = S(TUI_TC_DIM, "Running:");
     sb_appendf(&b, "%s %zu\n", k, json_len(running));
@@ -555,66 +494,12 @@ static void jobs_report(ui_t *u, bool full) {
         free(d);
     } else {
         sb_putc(&b, '\n');
-        /* buildJobTree */
-        VEC(jnode_t *) all = {0}; /* every node allocated (pruned ones included) */
-        jnode_t *top = xcalloc(1, sizeof *top);
-        vec_push(&all, top);
-        json_t *anodes = json_obj(); /* agent id -> index into nodes */
-        VEC(jnode_t *) nodes = {0};
-        json_arr_foreach(json_get_arr(tree, "agents"), i, x) {
-            if (str_eq(json_get_str(x, "id"), root_id)) continue;
-            jnode_t *n = xcalloc(1, sizeof *n);
-            n->agent = x;
-            json_set_int(anodes, json_get_str(x, "id"), (int64_t)nodes.n);
-            vec_push(&nodes, n);
-            vec_push(&all, n);
-        }
-#define ANODE(id) ((id) && json_get(anodes, id) ? nodes.v[json_get_int(anodes, id, 0)] : NULL)
-        for (int pass = 0; pass < 2; pass++) {
-            json_arr_foreach(pass ? recent : running, i, x) {
-                jnode_t *n = ANODE(json_get_str(x, "agentId"));
-                if (!n) continue;
-                const json_t *held = n->job;
-                if (!held || (!str_eq(json_get_str(held, "status"), "running") &&
-                              (str_eq(json_get_str(x, "status"), "running") || json_get_int(x, "startedAt", 0) > json_get_int(held, "startedAt", 0))))
-                    n->job = x;
-            }
-        }
-        for (size_t i = 0; i < nodes.n; i++) {
-            jnode_t *n = nodes.v[i];
-            const char *pid = json_get_str(n->agent, "parentId");
-            jnode_t *p = ANODE(pid);
-            /* parentNode: a lineage that cycles back to the agent puts it on top */
-            const char *c = pid;
-            for (int guard = 0; p && c && guard < 64; guard++) {
-                if (str_eq(c, json_get_str(n->agent, "id"))) p = NULL;
-                jnode_t *cn = ANODE(c);
-                c = cn ? json_get_str(cn->agent, "parentId") : NULL;
-            }
-            vec_push(p ? &p->kids : &top->kids, n);
-        }
-        for (int pass = 0; pass < 2; pass++) {
-            json_arr_foreach(pass ? recent : running, i, x) {
-                jnode_t *an = ANODE(json_get_str(x, "agentId"));
-                if (an && an->job == x) continue;
-                const char *own = json_get_str(x, "ownerId");
-                jnode_t *o = own && !str_eq(own, root_id) ? ANODE(own) : NULL;
-                jnode_t *n = xcalloc(1, sizeof *n);
-                n->job = x;
-                vec_push(&all, n);
-                vec_push(o ? &o->kids : &top->kids, n);
-            }
-        }
-#undef ANODE
-        jnode_settle(top, 0);
-        jrows_t rows = {0};
-        bool none[1] = {false};
-        for (size_t i = 0; i < top->kids.n; i++) jnode_flatten(top->kids.v[i], 0, none, 0, i + 1 == top->kids.n, &rows);
+        job_rows_t rows = job_tree(tree);
         int columns = tui_term(u->tui)->cols > 0 ? tui_term(u->tui)->cols : 100;
         int64_t now = now_ms();
         for (size_t i = 0; i < rows.n; i++) {
-            const jrow_t *r = &rows.v[i];
-            char *g = jrow_guide(r), *guide = S(TUI_TC_DIM, g);
+            const job_row_t *r = &rows.v[i];
+            char *g = job_row_guide(r), *guide = S(TUI_TC_DIM, g);
             free(g);
             if (!r->job) {
                 char *bid = tui_bold(json_get_str(r->agent, "id"));
@@ -642,7 +527,7 @@ static void jobs_report(ui_t *u, bool full) {
                 free(dlabel);
                 continue;
             }
-            char *indent = jrow_indent(r);
+            char *indent = job_row_indent(r);
             char *prefix = S(TUI_TC_DIM, indent);
             int iw = tui_visible_width(indent);
             free(indent);
@@ -674,16 +559,9 @@ static void jobs_report(ui_t *u, bool full) {
             free(dlabel);
         }
         vec_free(&rows);
-        for (size_t i = 0; i < all.n; i++) {
-            vec_free(&all.v[i]->kids);
-            free(all.v[i]);
-        }
-        vec_free(&all);
-        vec_free(&nodes);
-        json_free(anodes);
         while (b.len && (b.s[b.len - 1] == '\n' || b.s[b.len - 1] == ' ')) b.s[--b.len] = 0;
     }
-    ui_show_report(u, "Background Jobs", &tui_text_new(sb_cstr(&b), 0, 0)->base);
+    ui_show_text_report(u, "Background Jobs", sb_cstr(&b));
     sb_free(&b);
     json_free(tree);
 }
@@ -741,8 +619,10 @@ void ui_jobs_command(ui_t *u, const char *arg) {
     else if (!strcmp(verb, "kill")) jobs_kill(u, rest);
     else if (*rest || (*verb && strcmp(verb, "full"))) add_notice(u, "info", "Usage: /jobs [full|kill <id>|kill all]");
     else {
-        if (!strcmp(verb, "full")) agents_request_job_captions(u->app);
-        jobs_report(u, !strcmp(verb, "full"));
+        bool full = !strcmp(verb, "full");
+        if (full) agents_request_job_captions(u->app);
+        if (tui_native_rendering() && !full) ui_jobs_sheet(u, NULL);
+        else jobs_report(u, full);
     }
     free(verb), free(rest);
 }

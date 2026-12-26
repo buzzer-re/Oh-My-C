@@ -1,0 +1,187 @@
+== overview
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Mock One"}],"modal":true,"size":"lg"}
+    col omp.context {"grow":1,"min":{"h":0}}
+      row omp.context.summary {"align":"baseline","wrap":true}
+        text omp.context.used {"grow":1,"spans":[{"s":"strong","t":"100"},{"s":"dim","t":" of 100K tokens · 0%"}],"wrap":"none"}
+        text omp.context.room {"text":"84K left before auto-compaction at 84%","wrap":"none"}
+      meter {"aria":"Context usage by category","marks":[{"at":0.83616,"title":"Auto-compaction at 84% · 84K tokens","tone":"warning"}],"parts":[{"label":"System Prompt · <n> tokens ()","token":"accent","value":"<n>"},{"label":"Built-in Tools · <n> tokens ()","token":"warning","value":"<n>"},{"label":"Free space · 84K tokens (83.5%)","token":"track","value":0.83516},{"hatch":true,"label":"Autocompact buffer · 16K tokens (16.4%)","token":"warning","value":0.16384}],"size":"lg","style":"bar","value":0.001}
+      col {"grow":1,"min":{"h":0}}
+        list {"actions":{"click":"select","dblclick":"activate"},"grow":1,"max":{"lines":34},"min":{"h":0},"selected":"@item"}
+          item {"label":[{"s":"accent","t":"■ "},{"s":"accent strong","t":"System Prompt"}],"value":[{"s":"accent","t":"<n> · "}]}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Instruction Files"}],"value":"<n> · "}
+          item {"label":[{"s":"success","t":"■ "},{"t":"Skills"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Built-in Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Custom Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"User / Developer Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"userMessageText","t":"■ "},{"t":"Assistant Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Assistant Thinking"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Tool Calls"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Tool Output"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"  ■ "},{"t":"bash"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"▨ "},{"t":"Auto-Compact Buffer"}],"value":"16K · 16.4%"}
+          item {"label":[{"s":"dim","t":"□ "},{"t":"Free Space"}],"value":"84K · 83.5%"}
+        text {"spans":[{"s":"dim","t":"Category totals split Used by estimated share; the entries inside may not add up to them."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== moved
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Mock One"}],"modal":true,"size":"lg"}
+    col omp.context {"grow":1,"min":{"h":0}}
+      row omp.context.summary {"align":"baseline","wrap":true}
+        text omp.context.used {"grow":1,"spans":[{"s":"strong","t":"100"},{"s":"dim","t":" of 100K tokens · 0%"}],"wrap":"none"}
+        text omp.context.room {"text":"84K left before auto-compaction at 84%","wrap":"none"}
+      meter {"aria":"Context usage by category","marks":[{"at":0.83616,"title":"Auto-compaction at 84% · 84K tokens","tone":"warning"}],"parts":[{"label":"System Prompt · <n> tokens ()","token":"accent","value":"<n>"},{"label":"Built-in Tools · <n> tokens ()","token":"warning","value":"<n>"},{"label":"Free space · 84K tokens (83.5%)","token":"track","value":0.83516},{"hatch":true,"label":"Autocompact buffer · 16K tokens (16.4%)","token":"warning","value":0.16384}],"size":"lg","style":"bar","value":0.001}
+      col {"grow":1,"min":{"h":0}}
+        list {"actions":{"click":"select","dblclick":"activate"},"grow":1,"max":{"lines":34},"min":{"h":0},"selected":"@item"}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"System Prompt"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"s":"muted strong","t":"Instruction Files"}],"value":[{"s":"muted","t":"<n> · "}]}
+          item {"label":[{"s":"success","t":"■ "},{"t":"Skills"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Built-in Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Custom Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"User / Developer Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"userMessageText","t":"■ "},{"t":"Assistant Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Assistant Thinking"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Tool Calls"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Tool Output"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"  ■ "},{"t":"bash"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"▨ "},{"t":"Auto-Compact Buffer"}],"value":"16K · 16.4%"}
+          item {"label":[{"s":"dim","t":"□ "},{"t":"Free Space"}],"value":"84K · 83.5%"}
+        text {"spans":[{"s":"dim","t":"Category totals split Used by estimated share; the entries inside may not add up to them."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== instructions
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Instruction Files"}],"modal":true,"size":"lg"}
+    col omp.context
+      text {"spans":[{"s":"dim","t":"["},{"s":"muted strong","t":"<dir>/AGENTS.md"},{"s":"dim","t":"] <n> tokens"}]}
+      col
+        text {"spans":[{"t":"<file path=\"<dir>/AGENTS.md\">\n# House rules\n\nKeep it short.\n\nNever push.\n</file>"}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"text":"Back","title":"Back"}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== selected
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Mock One"}],"modal":true,"size":"lg"}
+    col omp.context {"grow":1,"min":{"h":0}}
+      row omp.context.summary {"align":"baseline","wrap":true}
+        text omp.context.used {"grow":1,"spans":[{"s":"strong","t":"100"},{"s":"dim","t":" of 100K tokens · 0%"}],"wrap":"none"}
+        text omp.context.room {"text":"84K left before auto-compaction at 84%","wrap":"none"}
+      meter {"aria":"Context usage by category","marks":[{"at":0.83616,"title":"Auto-compaction at 84% · 84K tokens","tone":"warning"}],"parts":[{"label":"System Prompt · <n> tokens ()","token":"accent","value":"<n>"},{"label":"Built-in Tools · <n> tokens ()","token":"warning","value":"<n>"},{"label":"Free space · 84K tokens (83.5%)","token":"track","value":0.83516},{"hatch":true,"label":"Autocompact buffer · 16K tokens (16.4%)","token":"warning","value":0.16384}],"size":"lg","style":"bar","value":0.001}
+      col {"grow":1,"min":{"h":0}}
+        list {"actions":{"click":"select","dblclick":"activate"},"grow":1,"max":{"lines":34},"min":{"h":0},"selected":"@item"}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"System Prompt"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Instruction Files"}],"value":"<n> · "}
+          item {"label":[{"s":"success","t":"■ "},{"t":"Skills"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Built-in Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Custom Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"User / Developer Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"userMessageText","t":"■ "},{"t":"Assistant Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"s":"customMessageLabel strong","t":"Assistant Thinking"}],"value":[{"s":"customMessageLabel","t":"<n> · "}]}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Tool Calls"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Tool Output"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"  ■ "},{"t":"bash"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"▨ "},{"t":"Auto-Compact Buffer"}],"value":"16K · 16.4%"}
+          item {"label":[{"s":"dim","t":"□ "},{"t":"Free Space"}],"value":"84K · 83.5%"}
+        text {"spans":[{"s":"dim","t":"Category totals split Used by estimated share; the entries inside may not add up to them."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== category
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · User / Developer Messages"}],"modal":true,"size":"lg"}
+    col omp.context {"grow":1,"min":{"h":0}}
+      list {"grow":1,"max":{"lines":36},"min":{"h":0}}
+        row {"align":"start","gap":"none"}
+          spacer {"grow":0,"max":{"w":"2ch"},"min":{"w":"2ch"},"shrink":0}
+          col {"gap":"none","grow":1,"min":{"w":0}}
+            col {"actions":{"click":"select-entry","dblclick":"open-entry"},"gap":"none"}
+              text {"lines":1,"spans":[{"s":"dim","t":"["},{"s":"accent strong","t":"user · message 1"},{"s":"dim","t":"] <n> tokens"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"<date>"},{"t":"\n  think:First weigh it.|Then answer."}],"wrap":"word"}
+            text {"text":" ","wrap":"none"}
+            col {"actions":{"click":"select-entry","dblclick":"open-entry"},"gap":"none","mark":"pick"}
+              text {"lines":1,"spans":[{"s":"dim","t":"["},{"s":"accent strong","t":"user · message 3"},{"s":"dim","t":"] <n> tokens"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"<date>"},{"t":"\n  bash:printf 'one\\ntwo\\n'"}],"wrap":"word"}
+            text {"text":" ","wrap":"none"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"text":"Back","title":"Back"}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== entry
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · User / Developer Messages"}],"modal":true,"size":"lg"}
+    col omp.context
+      text {"spans":[{"s":"dim","t":"["},{"s":"accent strong","t":"user · message 3"},{"s":"dim","t":"] <n> tokens"}]}
+      col
+        text {"spans":[{"s":"dim","t":"<date>"}]}
+        text {"spans":[{"t":"bash:printf 'one\\ntwo\\n'"}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"text":"Back","title":"Back"}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== back
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · User / Developer Messages"}],"modal":true,"size":"lg"}
+    col omp.context {"grow":1,"min":{"h":0}}
+      list {"grow":1,"max":{"lines":36},"min":{"h":0}}
+        row {"align":"start","gap":"none"}
+          spacer {"grow":0,"max":{"w":"2ch"},"min":{"w":"2ch"},"shrink":0}
+          col {"gap":"none","grow":1,"min":{"w":0}}
+            col {"actions":{"click":"select-entry","dblclick":"open-entry"},"gap":"none"}
+              text {"lines":1,"spans":[{"s":"dim","t":"["},{"s":"accent strong","t":"user · message 1"},{"s":"dim","t":"] <n> tokens"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"<date>"},{"t":"\n  think:First weigh it.|Then answer."}],"wrap":"word"}
+            text {"text":" ","wrap":"none"}
+            col {"actions":{"click":"select-entry","dblclick":"open-entry"},"gap":"none","mark":"pick"}
+              text {"lines":1,"spans":[{"s":"dim","t":"["},{"s":"accent strong","t":"user · message 3"},{"s":"dim","t":"] <n> tokens"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"<date>"},{"t":"\n  bash:printf 'one\\ntwo\\n'"}],"wrap":"word"}
+            text {"text":" ","wrap":"none"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"text":"Back","title":"Back"}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== call
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Tool Calls"}],"modal":true,"size":"lg"}
+    col omp.context
+      text {"spans":[{"s":"dim","t":"["},{"s":"warning strong","t":"bash"},{"s":"dim","t":"] <n> tokens"}]}
+      col
+        text {"spans":[{"s":"dim","t":"call_1"}]}
+        text {"spans":[{"s":"dim","t":"<date>"}]}
+        text {"spans":[{"t":"{\n  \"command\": \"printf 'one\\\\ntwo\\\\n'\"\n}"}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"text":"Back","title":"Back"}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== skills
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Skills"}],"modal":true,"size":"lg"}
+    col omp.context
+      text {"spans":[{"s":"dim","t":"["},{"s":"success strong","t":"greet"},{"s":"dim","t":"] <n> tokens"}]}
+      col
+        text {"spans":[{"s":"dim","t":"<dir>/agent/skills/greet/SKILL.md"}]}
+        text {"spans":[{"t":"- greet: Says hello in the right tone"}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"text":"Back","title":"Back"}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== edge
+  overlay omp.overlay.report {"anchor":"center","head":[{"s":"strong","t":"Context"},{"s":"muted","t":" · Mock One"}],"modal":true,"size":"lg"}
+    col omp.context {"grow":1,"min":{"h":0}}
+      row omp.context.summary {"align":"baseline","wrap":true}
+        text omp.context.used {"grow":1,"spans":[{"s":"strong","t":"100"},{"s":"dim","t":" of 100K tokens · 0%"}],"wrap":"none"}
+        text omp.context.room {"text":"84K left before auto-compaction at 84%","wrap":"none"}
+      meter {"aria":"Context usage by category","marks":[{"at":0.83616,"title":"Auto-compaction at 84% · 84K tokens","tone":"warning"}],"parts":[{"label":"System Prompt · <n> tokens ()","token":"accent","value":"<n>"},{"label":"Built-in Tools · <n> tokens ()","token":"warning","value":"<n>"},{"label":"Free space · 84K tokens (83.5%)","token":"track","value":0.83516},{"hatch":true,"label":"Autocompact buffer · 16K tokens (16.4%)","token":"warning","value":0.16384}],"size":"lg","style":"bar","value":0.001}
+      col {"grow":1,"min":{"h":0}}
+        list {"actions":{"click":"select","dblclick":"activate"},"grow":1,"max":{"lines":34},"min":{"h":0},"selected":"@item"}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"System Prompt"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Instruction Files"}],"value":"<n> · "}
+          item {"label":[{"s":"success","t":"■ "},{"t":"Skills"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Built-in Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Custom Tools"}],"value":"<n> · "}
+          item {"label":[{"s":"accent","t":"■ "},{"t":"User / Developer Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"userMessageText","t":"■ "},{"t":"Assistant Messages"}],"value":"<n> · "}
+          item {"label":[{"s":"customMessageLabel","t":"■ "},{"t":"Assistant Thinking"}],"value":"<n> · "}
+          item {"label":[{"s":"warning","t":"■ "},{"t":"Tool Calls"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"■ "},{"t":"Tool Output"}],"value":"<n> · "}
+          item {"label":[{"s":"muted","t":"  ■ "},{"s":"muted strong","t":"bash"}],"value":[{"s":"muted","t":"<n> · "}]}
+          item {"label":[{"s":"warning","t":"▨ "},{"t":"Auto-Compact Buffer"}],"value":"16K · 16.4%"}
+          item {"label":[{"s":"dim","t":"□ "},{"t":"Free Space"}],"value":"84K · 83.5%"}
+        text {"spans":[{"s":"dim","t":"Category totals split Used by estimated share; the entries inside may not add up to them."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"text":"Close","title":"Close"}
+== closed

@@ -56,6 +56,10 @@ bool dock_background_beside(const ui_t *u);
 char *ui_todo_compact_line(ui_t *u);  /* the HUD folded into the status row under 18 rows, else NULL */
 tui_node_t *dock_todo_checklist(void); /* the plan as Tern's HUD pill; NULL without one */
 
+/* ---------- jobs.c ---------- */
+
+void dock_stable_key(const char *id, char out[16]); /* trayKey, stableKey: Bun.hash(id).toString(36) */
+
 /* ---------- shared (dock.c) ---------- */
 
 /* An age as it goes on the wire: how old `started` (mono ms) was when the node came up. Tern counts on from there, so it must

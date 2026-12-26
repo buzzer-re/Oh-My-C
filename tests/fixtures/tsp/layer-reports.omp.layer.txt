@@ -1,0 +1,45 @@
+== hotkeys
+  overlay omp.overlay.hotkeys {"anchor":"center","head":"Keyboard shortcuts","modal":true,"size":"lg"}
+    col {"gap":"lg"}
+      section omp.hotkeys.group {"head":"Navigation"}
+        table omp.hotkeys.table {"cols":[{"head":"Key","id":"keys"},{"grow":1,"head":"Action","id":"action"}],"rows":[{"action":[{"t":"Move cursor / browse history (↑ when empty)"}],"keys":[{"s":"key","t":"up"},{"s":"dim","t":" "},{"s":"key","t":"down"},{"s":"dim","t":" "},{"s":"key","t":"left"},{"s":"dim","t":" "},{"s":"key","t":"right"}]},{"action":[{"t":"Move by word"}],"keys":[{"s":"key","t":"alt+left"},{"s":"dim","t":" "},{"s":"key","t":"alt+right"}]},{"action":[{"t":"Start of line"}],"keys":[{"s":"key","t":"ctrl+a"},{"s":"dim","t":" "},{"s":"key","t":"home"}]},{"action":[{"t":"End of line"}],"keys":[{"s":"key","t":"ctrl+e"},{"s":"dim","t":" "},{"s":"key","t":"end"}]}]}
+      section omp.hotkeys.group {"head":"Editing"}
+        table omp.hotkeys.table {"cols":[{"head":"Key","id":"keys"},{"grow":1,"head":"Action","id":"action"}],"rows":[{"action":[{"t":"Send message"}],"keys":[{"s":"key","t":"enter"}]},{"action":[{"t":"New line"}],"keys":[{"s":"key","t":"shift+enter"},{"s":"dim","t":" "},{"s":"key","t":"alt+enter"}]},{"action":[{"t":"Delete word backwards"}],"keys":[{"s":"key","t":"ctrl+w"},{"s":"dim","t":" "},{"s":"key","t":"alt+backspace"}]},{"action":[{"t":"Delete to start of line"}],"keys":[{"s":"key","t":"ctrl+u"}]},{"action":[{"t":"Delete to end of line"}],"keys":[{"s":"key","t":"ctrl+k"}]},{"action":[{"t":"Copy current line"}],"keys":[{"s":"key","t":"alt+shift+l"}]},{"action":[{"t":"Copy whole prompt"}],"keys":[{"s":"key","t":"alt+shift+c"}]}]}
+      section omp.hotkeys.group {"head":"Other"}
+        table omp.hotkeys.table {"cols":[{"head":"Key","id":"keys"},{"grow":1,"head":"Action","id":"action"}],"rows":[{"action":[{"t":"Path completion / accept autocomplete"}],"keys":[{"s":"key","t":"tab"}]},{"action":[{"t":"Cancel autocomplete / interrupt active work"}],"keys":[{"s":"key","t":"escape"}]},{"action":[{"t":"Clear editor (first) / exit (second)"}],"keys":[{"s":"key","t":"ctrl+c"}]},{"action":[{"t":"Delete char forward (with draft) / exit (empty prompt)"}],"keys":[{"s":"key","t":"ctrl+d"}]},{"action":[{"t":"Suspend to background"}],"keys":[{"s":"key","t":"ctrl+z"}]},{"action":[{"t":"Reset terminal display"}],"keys":[{"s":"key","t":"alt+l"}]},{"action":[{"t":"Scroll the transcript a page (fullscreen screen)"}],"keys":[{"s":"key","t":"pageup"},{"s":"dim","t":" / "},{"s":"key","t":"pagedown"}]},{"action":[{"t":"Transcript start / end and follow (fullscreen screen)"}],"keys":[{"s":"key","t":"ctrl+home"},{"s":"dim","t":" / "},{"s":"key","t":"ctrl+end"}]},{"action":[{"t":"Find text in the fullscreen transcript"}],"keys":[{"s":"key","t":"alt+/"}]},{"action":[{"t":"Copy selected fullscreen transcript text"}],"keys":[{"s":"key","t":"alt+c"},{"s":"dim","t":" "},{"s":"key","t":"ctrl+shift+c"},{"s":"dim","t":" "},{"s":"key","t":"super+c"}]},{"action":[{"t":"Cycle thinking level"}],"keys":[{"s":"key","t":"shift+tab"}]},{"action":[{"t":"Cycle role models (slow/default/smol)"}],"keys":[{"s":"key","t":"ctrl+p"}]},{"action":[{"t":"Cycle role models (backward)"}],"keys":[{"s":"key","t":"ctrl+shift+p"}]},{"action":[{"t":"Select model (temporary)"}],"keys":[{"s":"key","t":"alt+p"}]},{"action":[{"t":"Select model (set roles)"}],"keys":[{"s":"key","t":"alt+m"}]},{"action":[{"t":"Toggle plan mode"}],"keys":[{"s":"key","t":"alt+shift+p"}]},{"action":[{"t":"Search prompt history"}],"keys":[{"s":"key","t":"ctrl+r"}]},{"action":[{"t":"Toggle tool output expansion"}],"keys":[{"s":"key","t":"ctrl+o"}]},{"action":[{"t":"Cycle tool activity (detailed, concise, hidden)"}],"keys":[{"s":"key","t":"ctrl+shift+o"}]},{"action":[{"t":"Hide/show a pending ask question"}],"keys":[{"s":"key","t":"alt+h"}]},{"action":[{"t":"Add or edit a note on an ask option"}],"keys":[{"s":"key","t":"n"},{"s":"dim","t":" "},{"s":"key","t":"alt+n"}]},{"action":[{"t":"Approve a pending tool call"}],"keys":[{"s":"key","t":"ctrl+enter"},{"s":"dim","t":" "},{"s":"key","t":"ctrl+q"}]},{"action":[{"t":"Toggle thinking block visibility"}],"keys":[{"s":"key","t":"ctrl+t"}]},{"action":[{"t":"Edit message in external editor"}],"keys":[{"s":"key","t":"ctrl+g"}]},{"action":[{"t":"Open a local:// file in external editor"}],"keys":[{"s":"key","t":"alt+g"}]},{"action":[{"t":"Retry last failed turn, or abort and retry the request in flight"}],"keys":[{"s":"key","t":"f5"},{"s":"dim","t":" "},{"s":"key","t":"alt+r"}]},{"action":[{"t":"Paste image or text from clipboard"}],"keys":[{"s":"key","t":"ctrl+v"}]},{"action":[{"t":"Open the agent hub"}],"keys":[{"s":"key","t":"alt+a"},{"s":"dim","t":" / "},{"s":"key","t":"ctrl+s"},{"s":"dim","t":" / double-tap "},{"s":"key","t":"left"},{"s":"dim","t":" (empty editor)"}]},{"action":[{"t":"GitHub issue/PR reference (e.g. "},{"s":"code","t":"#3164"},{"t":" → "},{"s":"code","t":"pr://"},{"t":"/"},{"s":"code","t":"issue://"},{"t":")"}],"keys":[{"s":"code","t":"#<number>"}]},{"action":[{"t":"Prompt actions (copy / undo / move cursor)"}],"keys":[{"s":"code","t":"#"},{"s":"dim","t":" / "},{"s":"code","t":"#<text>"}]},{"action":[{"t":"Slash commands"}],"keys":[{"s":"code","t":"/"}]},{"action":[{"t":"Run bash command"}],"keys":[{"s":"code","t":"!"}]},{"action":[{"t":"Run bash command (excluded from context)"}],"keys":[{"s":"code","t":"!!"}]},{"action":[{"t":"Run Python in shared kernel"}],"keys":[{"s":"code","t":"$"}]},{"action":[{"t":"Run Python (excluded from context)"}],"keys":[{"s":"code","t":"$$"}]}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== tools
+  overlay omp.overlay.report {"anchor":"center","head":"Available Tools","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      col omp.report.body
+        md {"text":"<each program's tools>"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== jobs
+  overlay omp.overlay.report {"anchor":"center","head":"Background Jobs","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      col omp.report.body
+        text {"spans":[{"s":"dim","t":"Running:"},{"t":" 0\n\n"},{"s":"dim","t":"No async jobs yet."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== advisor
+  overlay omp.overlay.report {"anchor":"center","head":"Advisor Status","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      col omp.report.body
+        text {"spans":[{"t":"Advisor is disabled."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== mcp help
+  overlay omp.overlay.report {"anchor":"center","head":"MCP Server Management","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      col omp.report.body
+        text {"spans":[{"t":"Manage Model Context Protocol (MCP) servers for external tool integrations.\n\n"},{"s":"accent","t":"Commands:"},{"t":"\n  /mcp add              Add a new MCP server (interactive wizard)\n  /mcp add <name> [--scope project|user] [--url <url> --transport http|sse] [--token <token>] [-- <command...>]\n  /mcp list             List all configured MCP servers\n  /mcp remove <name> [--scope project|user]    Remove an MCP server (default: project)\n  /mcp test <name>      Test connection to an MCP server\n  /mcp reauth <name>    Reauthorize OAuth for an MCP server\n  /mcp unauth <name>    Remove OAuth auth from an MCP server\n  /mcp enable <name>    Enable an MCP server\n  /mcp disable <name>   Disable an MCP server\n  /mcp reconnect <name> Reconnect to a specific MCP server\n  /mcp reload           Force reload and rediscover MCP runtime tools\n  /mcp resources        List available resources from connected servers\n  /mcp prompts          List available prompts from connected servers\n  /mcp notifications    Show notification capabilities and subscription state\n  /mcp help             Show this help message"}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== closed

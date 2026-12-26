@@ -277,6 +277,13 @@ char *ui_hotkeys_markdown(void);
  * Docks above the editor when it fits there (Esc dismisses), else a focused full-screen page that scrolls. */
 void ui_show_report(ui_t *u, const char *title, tui_component_t *body);
 void ui_show_markdown_report(ui_t *u, const char *title, const char *markdown);
+void ui_show_text_report(ui_t *u, const char *title, const char *styled); /* reportTextView: styled text, word-wrapped */
+/* a markdown report that is a sheet of its own in a Tern terminal: `content` describes what is in it (owned) */
+typedef struct {
+    const char *role, *head;
+    tui_node_t *(*content)(void);
+} ui_report_sheet_t;
+void ui_show_report_as(ui_t *u, const char *title, const char *markdown, const ui_report_sheet_t *sheet);
 tui_component_t *ui_report_slot_new(ui_t *u); /* the docking slot (omp reportContainer) */
 int ui_report_rows(ui_t *u);                  /* commandReportRows: screen rows above the chrome below the slot; -1 unknown */
 bool ui_report_dismiss(ui_t *u);              /* Esc: drop the docked report; false when none */
@@ -449,6 +456,9 @@ void ui_login_free(ui_login_t *l); /* aborts a running flow */
 bool ui_login_active(const ui_login_t *l);
 void ui_login_render(ui_login_t *l, int width, int max, strvec_t *out); /* max < 0: no row budget */
 bool ui_login_key(ui_login_t *l, const tui_key_t *k);
+/* its sheet in a Tern terminal; keys go to `c`, what its nodes send to `on_event`, which passes it on to ui_login_event() */
+tui_node_t *ui_login_describe(ui_login_t *l, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
+bool ui_login_event(ui_login_t *l, const tui_event_t *ev);
 
 /* ---------- slash.c ---------- */
 

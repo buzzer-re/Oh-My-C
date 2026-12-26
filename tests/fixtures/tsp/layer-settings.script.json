@@ -1,0 +1,20 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "/settings"}, {"wait": {"idle": 0.4}}, {"key": "enter"},
+ {"wait": {"node": {"k": "prefs"}, "idle": 1.0}, "timeout": 20},
+ {"snapshot": "opened"},
+ {"key": "down"}, {"wait": {"idle": 0.4}},
+ {"snapshot": "moved"},
+ {"key": "tab"}, {"key": "down"}, {"wait": {"idle": 0.4}},
+ {"snapshot": "sections"},
+ {"key": "escape"}, {"wait": {"idle": 0.3}},
+ {"keys": "compact"}, {"wait": {"idle": 0.4}},
+ {"snapshot": "searched"},
+ {"key": "escape"}, {"wait": {"idle": 0.4}},
+ {"snapshot": "found"},
+ {"key": "escape"},
+ {"wait": {"no_node": {"k": "prefs"}, "idle": 0.8}, "timeout": 20},
+ {"snapshot": "closed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

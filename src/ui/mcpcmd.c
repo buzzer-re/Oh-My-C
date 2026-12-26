@@ -140,7 +140,7 @@ static void show_message(ui_t *u, const char *text) { mcpui_show_message(u, text
 /* #showReport: a read-only listing outside the transcript (body is text.trim()) */
 void mcpui_show_report(ui_t *u, const char *title, const char *text) {
     char *t = str_trim(text);
-    ui_show_report(u, title, &tui_text_new(t, 0, 0)->base);
+    ui_show_text_report(u, title, t);
     free(t);
 }
 

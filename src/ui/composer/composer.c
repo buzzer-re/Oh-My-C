@@ -165,7 +165,7 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     case TUI_EV_UNDO:
     case TUI_EV_SEND: tui_editor_field_event(u->editor, ev); return true;
     case TUI_EV_FOCUS: /* a click on the composer while an ask has the keys; a dialog over it keeps them: it could not get them back */
-        if (tui_overlay_visible(u->tui)) break;
+        if (tui_overlay_modal(u->tui)) break;
         if (ui_selector_open(u) && tui_component_floats(ui_selector_top(u))) ui_close_selector(u); /* a menu closes on a click outside */
         if (!ui_selector_open(u)) tui_set_focus(u->tui, &u->editor->base);
         break;
