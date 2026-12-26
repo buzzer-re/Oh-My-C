@@ -16,6 +16,8 @@ json_t *composer_atom_decor(ui_t *u, const char *text, const tui_editor_atom_t *
 
 /* popup.c (completion-popup.tsx and the mention picker of composer.tsx): the open completion, NULL when none is */
 tui_node_t *composer_popup(ui_t *u);
+/* the open completion list of any editor: `field` is the keypath of its field from the popup's parent; NULL when none is open */
+tui_node_t *composer_completion(ui_t *u, tui_editor_t *ed, const char *field, int max_lines);
 
 /* keywordglow.c (magic-keywords.ts): appends the decorations of the draft's magic keywords to `decor` */
 void ui_keywords_decor(const char *text, json_t *decor);
