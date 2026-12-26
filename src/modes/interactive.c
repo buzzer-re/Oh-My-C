@@ -970,6 +970,7 @@ static void fork_term_error(fork_term_t *f, const char *msg) {
     fork_term_free(f);
 }
 
+#ifndef _WIN32 /* it has no `env` */
 /* forkScopeEnvCommand: an `env` prefix pinning each scope variable for the child, since multiplexer servers keep
  * stale environment snapshots: set ones are assigned, absent ones unset with `-u` (before the assignments) */
 static void fork_scope_env(strvec_t *cmd, const char *const (*scope)[2], size_t n) {
@@ -982,6 +983,7 @@ static void fork_scope_env(strvec_t *cmd, const char *const (*scope)[2], size_t 
     for (size_t i = 0; i < n; i++)
         if (scope[i][1] && *scope[i][1]) strvec_push_own(cmd, xasprintf("%s=%s", scope[i][0], scope[i][1]));
 }
+#endif
 
 /* #saveForFork: the file the child reads as it starts, otherwise created only by the first reply; owned, NULL with *err (static) */
 static char *fork_source(ui_t *u, const char **err) {
