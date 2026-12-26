@@ -107,7 +107,20 @@ def estimates(v):
     for c in v.get("c") or []: estimates(c)
 
 
+def side_answer(n):
+    """a /btw note's head or its one line: omp 19.8.14 folds with a chevron of its own beside the question, and says so; omc has no key for
+    that and steers with an answer's request only, not with the whole conversation"""
+    gone = lambda x: x["k"] == "icon" and ((x["p"].get("actions") or {}).get("click") in ("btw-steer", "btw-fold") or x["p"].get("name", "").startswith("chev"))
+    acts = n["p"].get("actions") or {}
+    for menu in ("hold", "menu"):
+        if menu in acts: acts[menu] = [dict(x, label="Minimize") if x != "-" and x["id"] == "btw-fold" else x for x in acts[menu] if x == "-" or x["id"] != "btw-steer"]
+    n["p"].pop("title", None)
+    n["c"] = [dict(x, c=[y for y in x.get("c") or [] if not gone(y)]) for x in n.get("c") or [] if not gone(x)]
+
+
 def lines(n, ids, strip, depth, out):
+    if (n.get("p") or {}).get("role") in ("omp.btw.aside.head", "omp.btw.aside.folded"): side_answer(n)
+    if (n.get("p") or {}).get("role") == "omp.btn" and n["p"].get("text") == "Branch to chat": return  # omp notes the date in the session meanwhile, then cannot
     if (n.get("p") or {}).get("role") == "omp.context": estimates(n)
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
