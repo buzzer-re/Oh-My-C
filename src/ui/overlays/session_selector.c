@@ -115,8 +115,8 @@ void sess_native_open(sess_view_t *v) { pick_current(v); }
 
 static void select_row(sess_view_t *v, size_t row) {
     if (row >= v->vis.n || (row == v->sel && !v->best)) return;
-    v->picked = true; /* later matches must not reorder the list under it */
-    settle_stop(v);
+    v->picked = true;
+    settle_stop(v); /* later matches must not reorder the list under it */
     window_ensure(v, row);
     v->best = false;
     v->sel = row;
@@ -163,6 +163,7 @@ static void switch_scope(sess_view_t *v) {
         window_reset(v, row);
         v->sel = row;
         v->best = false;
+        v->picked = true;
     } else if (v->tokens.n) {
         window_reset(v, 0);
         v->best = true;
@@ -406,6 +407,7 @@ static void clear_error(sess_view_t *v) {
 /* after an act that may have failed: it says so until the next key or click */
 static void acted(sess_view_t *v) {
     v->error_open = v->error != NULL;
+    v->picked = true;
     v->best = false;
     if (v->vis.n) window_ensure(v, v->sel);
 }
@@ -720,7 +722,7 @@ static json_t *actions(const sess_view_t *v) {
 }
 
 static json_t *confirm(const sess_view_t *v) {
-    const session_info_t *s = sess_selected(v);
+    const session_info_t *s = &v->all.v[sess_asked(v)];
     char *label = sess_label(s);
     char *text = xasprintf(s->link ? "Remove \xe2\x80\x9c%s\xe2\x80\x9d from this folder? The session stays in its own."
                                    : "Delete \xe2\x80\x9c%s\xe2\x80\x9d? This removes the session file.", label);
