@@ -124,6 +124,8 @@ bool agents_revive(const char *id, char **err);
 /* prompt(text, steer): revive, then steer a running turn or start a turn of the idle agent (not delivered to its
  * parent); false + *err (owned) */
 bool agents_prompt(const char *id, const char *text, char **err);
+/* the same with composer attachments [{image, path?}] (borrowed, may be NULL) */
+bool agents_prompt_attachments(const char *id, const char *text, const json_t *attachments, char **err);
 /* a live subagent session held by a view (session focus) is not freed until agents_unpin; NULL when not live */
 struct app *agents_pin(const char *id);
 void agents_unpin(struct app *a);

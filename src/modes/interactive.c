@@ -4334,8 +4334,8 @@ static void run_inline_command(ui_t *u, const char *text) {
     } else handle_command(u, text);
 }
 
-/* #submitToFocusedSession: the editor is a plain chat box for the focused subagent */
-static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
+/* #submitToFocusedSession: the editor is a plain chat box for the focused subagent. `attachments` are borrowed */
+static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text, const json_t *attachments) {
     char *t = str_trim(text);
     if (!*t) {
         if (agent_is_running(u->view->agent) && agent_has_interruptible_input(u->view->agent)) agent_abort_deliver_queued(u->view->agent);
@@ -4350,14 +4350,16 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
             return;
         }
         main_session_required(u);
-        tui_editor_set_text(ed, text);
+        if (json_len(attachments)) ui_attach_restore_draft(u, text, json_clone(attachments));
+        else tui_editor_set_text(ed, text);
         free(t);
         tui_request_render(u->tui);
         return;
     }
     tui_editor_add_history(ed, t);
     char *err = NULL;
-    if (!agents_prompt(u->focus_id, t, &err)) {
+    if (!agents_prompt_attachments(u->focus_id, t, attachments, &err)) {
+        if (json_len(attachments)) ui_attach_restore_draft(u, t, json_clone(attachments)); /* #restoreFailedSubmission */
         add_notice(u, "error", err ? err : "prompt failed");
         free(err);
     }
@@ -4378,8 +4380,12 @@ static char *expand_key_label(void) {
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
-        if (composer_send_addressed(u, text)) tui_editor_add_history(ed, text);
-        else focused_submit(u, ed, text);
+        char *draft = NULL;
+        json_t *pictures = ui_attach_take(u, text, &draft);
+        if (composer_send_addressed(u, draft, pictures)) tui_editor_add_history(ed, text);
+        else focused_submit(u, ed, draft, pictures);
+        json_free(pictures);
+        free(draft);
         return;
     }
     char *t = str_trim(text);
@@ -4427,7 +4433,7 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
         }
         free(q);
     }
-    if (composer_send_addressed(u, t)) json_free(attachments); /* the address wins over the view, and takes text only */
+    if (composer_send_addressed(u, t, attachments)) json_free(attachments); /* the address wins over the view */
     else iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
     free(t);
     tui_request_render(u->tui);

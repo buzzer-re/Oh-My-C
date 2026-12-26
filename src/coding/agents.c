@@ -842,15 +842,15 @@ static char *attributed_error(const char *message, const json_t *turn);
 /* run one prompt on a child session; `steps` (task.steps): the step prompts after `prompt`, each sent once the child
  * delivered the previous one (a clean final message), its report going to the spawner as a progress note */
 static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatile sig_atomic_t *cancel, bool *aborted,
-                            char **error, bool executor, const char *assignment, const json_t *steps);
+                            char **error, bool executor, const char *assignment, const json_t *steps, const json_t *attachments);
 
 static char *run_turn_ex(aref_t *r, app_t *child, const char *prompt, volatile sig_atomic_t *cancel, bool *aborted, char **error,
                          bool executor, const char *assignment) {
-    return run_turn_steps(r, child, prompt, cancel, aborted, error, executor, assignment, NULL);
+    return run_turn_steps(r, child, prompt, cancel, aborted, error, executor, assignment, NULL, NULL);
 }
 
 static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatile sig_atomic_t *cancel, bool *aborted,
-                            char **error, bool executor, const char *assignment, const json_t *steps) {
+                            char **error, bool executor, const char *assignment, const json_t *steps, const json_t *attachments) {
     *aborted = false;
     *error = NULL;
     json_t *lc = NULL;
@@ -905,7 +905,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
         json_set_int(d, "sent", 1);
         session_append_custom(child->session, "task-steps", d);
     }
-    bool refused = app_prompt(child, prompt, NULL) == APP_PROMPT_REFUSED;
+    bool refused = (json_len(attachments) ? app_prompt_attachments(child, prompt, json_clone(attachments)) : app_prompt(child, prompt, NULL)) ==
+                   APP_PROMPT_REFUSED;
     settle_owned_jobs(r, child, cancel);
     /* a focused view's empty Enter forced the queue into the continuation */
     while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(r, child, cancel);
@@ -1378,6 +1379,7 @@ static void settle_unstarted(aref_t *r, bool aborted, const char *error) {
     pthread_mutex_lock(&g_mu);
     r->running = false;
     r->aborted = aborted;
+    free(r->run_error);
     r->run_error = error ? xstrdup(error) : NULL;
     r->last_activity = now_ms();
     if (r->progress) {
@@ -1455,7 +1457,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
         agent_append_message(child->agent, m);
     }
     strvec_free(&asides);
-    char *text = run_turn_steps(r, child, up, cancel, &aborted, &error, true, sp->task, sp->steps);
+    char *text = run_turn_steps(r, child, up, cancel, &aborted, &error, true, sp->task, sp->steps, NULL);
     free(up);
     permit_release();
     publish_output(r, text, true, !aborted && !error);
@@ -2960,11 +2962,13 @@ typedef struct {
     aref_t *ref;
     app_t *child;
     char *text;
+    json_t *attachments;
 } chat_t;
 
 static void chat_free(void *p) {
     chat_t *c = p;
     free(c->text);
+    json_free(c->attachments);
     free(c);
 }
 
@@ -2972,7 +2976,7 @@ static char *chat_body(bgjob_t *job, void *ud, bool *failed) {
     chat_t *c = ud;
     bool aborted;
     char *error = NULL;
-    char *text = run_turn_ex(c->ref, c->child, c->text, job_cancel_flag(job), &aborted, &error, true, NULL);
+    char *text = run_turn_steps(c->ref, c->child, c->text, job_cancel_flag(job), &aborted, &error, true, NULL, NULL, c->attachments);
     *failed = aborted || error;
     publish_output(c->ref, text, false, !aborted && !error);
     free(text);
@@ -2983,7 +2987,9 @@ static char *chat_body(bgjob_t *job, void *ud, bool *failed) {
 
 /* session.prompt(text, {streamingBehavior: "steer"}) on a subagent: revive it, then steer a running turn or start an
  * idle one (the user's own message: the reply stays in the agent's transcript, nothing is delivered to its parent) */
-bool agents_prompt(const char *id, const char *text, char **err) {
+bool agents_prompt(const char *id, const char *text, char **err) { return agents_prompt_attachments(id, text, NULL, err); }
+
+bool agents_prompt_attachments(const char *id, const char *text, const json_t *attachments, char **err) {
     *err = NULL;
     if (!agents_revive(id, err)) return false;
     pthread_mutex_lock(&g_mu);
@@ -2996,7 +3002,8 @@ bool agents_prompt(const char *id, const char *text, char **err) {
     app_t *app = r->app;
     if (r->running || agent_is_running(app->agent)) {
         pthread_mutex_unlock(&g_mu);
-        agent_steer(app->agent, msg_user_text(text));
+        if (json_len(attachments)) app_steer_attachments(app, text, json_clone(attachments));
+        else agent_steer(app->agent, msg_user_text(text));
         return true;
     }
     app_t *spawner = r->spawner;
@@ -3009,6 +3016,7 @@ bool agents_prompt(const char *id, const char *text, char **err) {
     c->ref = r;
     c->child = app;
     c->text = xstrdup(text);
+    c->attachments = json_clone(attachments);
     r->running = true; /* claimed before the job thread starts */
     char *rid = xstrdup(r->id);
     pthread_mutex_unlock(&g_mu);

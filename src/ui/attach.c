@@ -718,6 +718,27 @@ void ui_attach_restore(ui_t *u, json_t *attachments) {
     u->att_images = attachments;
 }
 
+void ui_attach_restore_draft(ui_t *u, const char *text, json_t *attachments) {
+    int count = (int)json_len(attachments);
+    ui_attach_restore(u, attachments);
+    tui_editor_set_text(u->editor, "");
+    const char *from = text;
+    for (const char *p = text; *p;) {
+        int num;
+        size_t len;
+        if (!ui_image_marker_at(p, &num, &len) || num > count) {
+            p++;
+            continue;
+        }
+        char *before = xstrndup(from, (size_t)(p - from)), *marker = xstrndup(p, len), *label = ui_chip_label(num), *sgr = ui_attachment_sgr(num);
+        if (*before) tui_editor_insert_text(u->editor, before);
+        tui_editor_insert_atom(u->editor, label, marker, sgr); /* and a blank after it */
+        free(before), free(marker), free(label), free(sgr);
+        from = p += len + (p[len] == ' ');
+    }
+    if (*from) tui_editor_insert_text(u->editor, from);
+}
+
 json_t *ui_attach_take(ui_t *u, const char *text, char **out_text) {
     int count = pending_count(u);
     *out_text = xstrdup(text);

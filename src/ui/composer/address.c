@@ -86,14 +86,14 @@ bool composer_clear_address(ui_t *u) {
     return shown;
 }
 
-void ui_composer_address(ui_t *u, const strvec_t *ids) {
+static void address_to(ui_t *u, const strvec_t *ids, bool anyone) {
     strvec_t old = {0};
     size_t body = field_address(u, &old);
     strvec_free(&old);
     if (body) cut_front(u, body);
     sb_t to = SB_INIT;
     for (size_t i = 0; i < ids->n; i++)
-        if (addressable(ids->v[i])) sb_appendf(&to, "%s" SCHEME "%s", to.len ? " + " : "", ids->v[i]);
+        if (anyone || addressable(ids->v[i])) sb_appendf(&to, "%s" SCHEME "%s", to.len ? " + " : "", ids->v[i]);
     if (to.len) {
         sb_putc(&to, ' ');
         tui_editor_move_to_message_start(u->editor);
@@ -104,6 +104,8 @@ void ui_composer_address(ui_t *u, const strvec_t *ids) {
     sb_free(&to);
     tui_request_render(u->tui);
 }
+
+void ui_composer_address(ui_t *u, const strvec_t *ids) { address_to(u, ids, false); }
 
 /* `omp.composer.to`: whom the draft goes to, what a single one is doing, and the way back */
 void composer_address(tui_node_t *col, ui_t *u) {
@@ -148,21 +150,35 @@ void composer_address(tui_node_t *col, ui_t *u) {
     strvec_free(&ids);
 }
 
-bool composer_send_addressed(ui_t *u, const char *text) {
+/* richTextToPlainCopy: a picture has no text of its own; owned */
+static char *without_pictures(const char *text) {
+    sb_t b = SB_INIT;
+    for (const char *p = text; *p;) {
+        int num;
+        size_t len;
+        if (ui_image_marker_at(p, &num, &len)) p += len;
+        else sb_putc(&b, *p++);
+    }
+    char *plain = str_trim(sb_cstr(&b));
+    sb_free(&b);
+    return plain;
+}
+
+bool composer_send_addressed(ui_t *u, const char *text, const json_t *attachments) {
     strvec_t ids = {0}, failed = {0};
     size_t at = tui_native_rendering() ? draft_address(text, &ids) : 0;
     if (!at || (ids.n == 1 && !addressable(ids.v[0]))) {
         strvec_free(&ids);
         return false;
     }
-    char *body = str_trim(text + at);
+    char *body = str_trim(text + at), *receipt = json_len(attachments) ? without_pictures(body) : xstrdup(body);
     if (!*body) ui_composer_address(u, &ids); /* nothing to send yet: the address stays */
     sb_t errors = SB_INIT;
     for (size_t i = 0; *body && i < ids.n; i++) {
         char *err = NULL;
         if (!addressable(ids.v[i])) err = xstrdup("Agent is no longer available");
-        else if (agents_prompt(ids.v[i], body, &err)) {
-            ui_fleet_sent(u, ids.v[i], body);
+        else if (agents_prompt_attachments(ids.v[i], body, attachments, &err)) {
+            ui_fleet_sent(u, ids.v[i], receipt);
             continue;
         }
         strvec_push(&failed, ids.v[i]);
@@ -170,13 +186,14 @@ bool composer_send_addressed(ui_t *u, const char *text) {
         free(err);
     }
     if (failed.n) {
-        tui_editor_set_text(u->editor, body);
-        ui_composer_address(u, &failed);
+        ui_attach_restore_draft(u, body, json_clone(attachments));
+        address_to(u, &failed, true); /* one that is gone, too: the message was not meant for the main session */
         add_notice(u, "error", errors.s);
     }
     sb_free(&errors);
     strvec_free(&failed);
     strvec_free(&ids);
     free(body);
+    free(receipt);
     return true;
 }
