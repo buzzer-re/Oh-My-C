@@ -168,8 +168,11 @@ typedef struct {
     tui_slot_at_t at;
 } tui_slot_t;
 /* The native order of the root's children after the transcript (copied); in cells they stack as they were added. One that shows
- * nothing has no node. Those no slot names are dialogs in the composer's place: natively they rise over it (`omp.dock.dialog`). */
+ * nothing has no node. Those no slot names are dialogs in the composer's place: natively they rise over it (`omp.dock.dialog`), and one
+ * that is a sheet (tui_component_floats()) stands over the pane instead. */
 void tui_set_native_slots(tui_t *t, const tui_slot_t *slots, size_t n);
+/* natively: the mounted component is a sheet over the pane, and nothing where it stands */
+bool tui_component_floats(const tui_component_t *c);
 /* what `describe` returns when nothing shows now: no rows, and no node in a native slot */
 tui_node_t *tui_describe_nothing(void);
 /* Lets a Tern terminal draw the UI (host.h); call before tui_start(). Without it no byte of the protocol is ever written.

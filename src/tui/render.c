@@ -2,6 +2,7 @@
 #include "tui/render.h"
 #include "tui/fsview.h"
 #include "tui/motion.h"
+#include "tui/native/backend.h"
 #include "tui/native/rows.h"
 #include "tui/notify.h"
 #include "tui/paint.h"
@@ -693,6 +694,10 @@ static tui_slot_at_t slot_of(const tui_t *t, const tui_component_t *c, bool *dia
     return TUI_SLOT_COMPOSER;
 }
 
+bool tui_component_floats(const tui_component_t *c) {
+    return c->node && mount_of(c->node) && mount_of(c->node)->described && tui_native_floats(c->node);
+}
+
 static bool has_child(const tui_container_t *c, const tui_component_t *child) {
     for (size_t i = 0; i < c->children.n; i++)
         if (c->children.v[i] == child) return true;
@@ -746,7 +751,9 @@ static void slots_place(tui_t *t, tui_component_t *const *after, size_t n, size_
     for (size_t i = 0; i < n; i++) {
         bool dialog = false;
         slot_of(t, after[i], &dialog);
-        if (dialog) over = slot_put(t->dialog, over, after[i], false);
+        if (!dialog) continue;
+        if (tui_component_floats(after[i])) at = slot_put(t->composer, at, after[i], false);
+        else over = slot_put(t->dialog, over, after[i], false);
     }
     slots_cut(t->dialog, over);
     if (over) node_put(t->composer, at++, t->dialog, true);
@@ -1039,13 +1046,14 @@ static void native_sync(tui_t *t) {
     while (at < n && !(t->flow && root[at] == &t->flow->base)) native_mount(t, root[at++], main_cols);
     for (size_t i = 0; t->flow && i < t->flow->children.n; i++) native_mount(t, t->flow->children.v[i], main_cols);
     size_t after = at < n ? at + 1 : n;
-    for (size_t i = after; i < n; i++) {
-        bool dialog = false;
-        tui_slot_at_t slot = t->slots.n ? slot_of(t, root[i], &dialog) : TUI_SLOT_DOCK;
-        if (slot == TUI_SLOT_NONE) continue;
-        mount_of(root[i]->node)->stays = slot == TUI_SLOT_COMPOSER && !dialog;
-        native_mount(t, root[i], slot == TUI_SLOT_TAIL ? main_cols : dock_cols);
-    }
+    for (int dialogs = 1; dialogs >= 0; dialogs--) /* the dialogs first: the composer folds under one that is no sheet */
+        for (size_t i = after; i < n; i++) {
+            bool dialog = false;
+            tui_slot_at_t slot = t->slots.n ? slot_of(t, root[i], &dialog) : TUI_SLOT_DOCK;
+            if (slot == TUI_SLOT_NONE || dialog != dialogs) continue;
+            mount_of(root[i]->node)->stays = slot == TUI_SLOT_COMPOSER && !dialog;
+            native_mount(t, root[i], slot == TUI_SLOT_TAIL ? main_cols : dock_cols);
+        }
     if (t->slots.n) {
         size_t main_at = tui_node_count(tui_surface_region(t->surface, TUI_REGION_MAIN));
         for (size_t i = after; i < n; i++) /* what the tail holds already is placed again */

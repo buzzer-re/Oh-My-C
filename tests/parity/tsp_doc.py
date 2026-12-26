@@ -164,7 +164,7 @@ def composer(s, strip, out):
     """the prompt field with its bar, cards and popups; a spacer stands where the facts leave the bar empty"""
     def common(n):
         p = dict(n.get("p") or {})
-        if n["k"] == "picker":
+        if n["k"] == "picker" and "scopes" in p:
             p["scopes"] = [{k: v for k, v in x.items() if (x["id"], k) != ("integrations", "count")} for x in p["scopes"] if x["id"] != "secrets"]
         kept = lambda x: x["k"] != "item" or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
         return dict(n, p=p, c=[common(x) for x in n.get("c") or [] if kept(x)])
