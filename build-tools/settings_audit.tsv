@@ -58,7 +58,6 @@ speechgen.enabled	inert	no tts tool (Kokoro is ⛔; remote xAI voice awaits the 
 # ---------- inert: Appearance / TUI ----------
 tui.maxInlineImages	inert	no inline-image budget (older images are never demoted to text)
 tui.resizeScrollback	partial	settled-resize transaction in src/tui/render.c; `preserve` does not re-emit blocks that no longer fit (no block ledger)
-terminal.showProgress	inert	no OSC 9;4 progress
 tui.renderMermaid	inert	no Mermaid rendering (WP-29 remainder; not advertised)
 tui.renderSvg	inert	no SVG rendering (WP-29 remainder; not advertised)
 tui.autoGraph	inert	no table charts (WP-29 remainder)

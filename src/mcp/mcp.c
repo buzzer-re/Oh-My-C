@@ -706,15 +706,29 @@ static int send_msg(mcp_server_t *s, const json_t *msg, char **err) {
         pthread_mutex_lock(&s->mu);
         size_t off = 0;
         int rc = 0;
+        bool gone = false;
         while (off < b.len) {
             ssize_t w = write(s->child.in_fd, b.s + off, b.len - off);
             if (w < 0) {
                 if (errno == EINTR) continue;
                 rc = -1;
+                gone = errno == EPIPE;
                 *err = xasprintf("write to %s failed: %s", s->name, strerror(errno));
                 break;
             }
             off += (size_t)w;
+        }
+        /* a server that is gone: how it ended is what the reader finds out (StdioUpstream #onExit), not that a write failed */
+        if (gone && s->reader_started && !s->closing) {
+            for (int64_t until = mono_ms() + 250; !s->eof_error && mono_ms() < until;) {
+                pthread_mutex_unlock(&s->mu);
+                sleep_ms(5);
+                pthread_mutex_lock(&s->mu);
+            }
+            if (s->eof_error) {
+                free(*err);
+                *err = xstrdup(s->eof_error);
+            }
         }
         pthread_mutex_unlock(&s->mu);
         sb_free(&b);
@@ -1464,6 +1478,8 @@ static int server_connect(mcp_server_t *s) {
             return -1;
         }
         s->child_started = true;
+        free(s->eof_error); /* how the process before it ended */
+        s->eof_error = NULL;
         s->connected = true;
         if (pthread_create(&s->reader, NULL, stdio_reader, s) == 0) s->reader_started = true;
     } else if (s->transport == T_SSE) {

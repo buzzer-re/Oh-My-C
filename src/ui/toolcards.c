@@ -353,7 +353,8 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             json_set_int(state_of(pv), "startMs", mono_ms());
             json_set_int(state_of(pv), "startedAt", now_ms());
             pv->dirty = true;
-            if (str_eq(name, "ask")) g_ask_draft = pv;
+            /* its draft stands until its form opens; behind another form it waits as a call does */
+            if (str_eq(name, "ask") && !(u && ui_ask_current(u))) g_ask_draft = pv;
             if (str_eq(name, "task") && !g_replaying) hmap_put(&g_bg, id, pv);
             return pv;
         }
