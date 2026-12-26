@@ -78,6 +78,7 @@ typedef struct aref {
     agent_calls_t calls;   /* what the latest executor run is doing, for the tray; kept once agents_fleet() was asked */
     char *run_model, *run_level; /* the model and thinking level that run resolved */
     char *run_error;       /* why it failed, NULL when it did not */
+    volatile sig_atomic_t stop_wait; /* the user stopped the run: it waits for its background jobs no longer */
     int64_t accepted_at;   /* lifecycle.acceptedAt: the last executor run handed its result over (ms; 0 = never) */
 } aref_t;
 
@@ -743,7 +744,7 @@ static void settle_owned_jobs(aref_t *r, app_t *child, volatile sig_atomic_t *ca
     if (!jobs) return;
     bool block = str_eq(settings_str("task.pendingJobs", "handoff"), "block");
     for (;;) {
-        if (cancel && *cancel) return;
+        if ((cancel && *cancel) || r->stop_wait) return;
         const char *stop = json_get_str(last_assistant(child->agent->messages), "stopReason");
         if (str_eq(stop, "aborted")) return;
         if (block && !str_eq(stop, "error") && jobs_running(jobs) > 0) {
@@ -857,6 +858,7 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     r->running = true;
     r->run_started = now_ms();
     r->last_activity = r->run_started;
+    r->stop_wait = 0;
     r->cancel = cancel;
     r->executor_run = executor;
     if (executor) {
@@ -933,7 +935,7 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     const json_t *last = last_assistant(child->agent->messages);
     char *text = last ? ai_message_text(last) : xstrdup("");
     const char *stop = json_get_str(last, "stopReason");
-    *aborted = str_eq(stop, "aborted") || (cancel && *cancel);
+    *aborted = str_eq(stop, "aborted") || (cancel && *cancel) || r->stop_wait;
     if (refused) *error = xstrdup(child->prompt_refusal ? child->prompt_refusal : "error");
     else if (str_eq(stop, "error") && json_get_str(last, "errorMessage")) *error = attributed_error(json_get_str(last, "errorMessage"), last);
     /* executor.ts: the cap refused a request mid-run (the loop stops before the model call without throwing): its
@@ -2783,7 +2785,10 @@ bool agents_stop_turn(const char *id) {
     pthread_mutex_lock(&g_mu);
     aref_t *r = id ? find_locked(id) : NULL;
     bool running = r && !r->is_main && r->app && r->running;
-    if (running) agent_abort_user(r->app->agent);
+    if (running) {
+        r->stop_wait = 1;
+        agent_abort_user(r->app->agent);
+    }
     pthread_mutex_unlock(&g_mu);
     return running;
 }

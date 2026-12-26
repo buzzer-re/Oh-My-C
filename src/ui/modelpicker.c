@@ -871,6 +871,7 @@ static void picker_open(ui_t *u, const strvec_t *ids) {
     if (g_open) picker_close(g_open);
     catalog_refresh_if_stale(); /* model-picker.ts refreshIfStale: pick up a mid-session models.yml edit */
     picker_t *p = xcalloc(1, sizeof *p);
+    p->u = u;
     for (size_t i = 0; ids && i < ids->n; i++) {
         app_t *agent = agents_pin(ids->v[i]);
         if (!agent) continue;
@@ -884,7 +885,6 @@ static void picker_open(ui_t *u, const strvec_t *ids) {
     app_t *a = picker_app(p);
     tui_component_init(&p->base, &PICKER_VT);
     p->base.describe = picker_describe;
-    p->u = u;
     p->b = ui_session_model_browser();
     p->b->picker_names = true; /* the rail names the provider, the detail the exact selector: rows show names */
     for (size_t i = 0; i < p->b->items.n; i++) vec_push(&p->models, p->b->items.v[i].model);

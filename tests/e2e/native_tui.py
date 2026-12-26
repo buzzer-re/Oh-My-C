@@ -1077,7 +1077,7 @@ def dock_working():
     r = Run("dock_working", config="setupVersion: 3\ninput:\n  confirmInterrupt: true\n")
     r.ready()
     idle = r.region("dock")
-    r.expect(dock(r) == ["col", "row", "col"] and not idle[2]["c"] and idle[3]["p"] == {"transition": "layout"}, "the idle dock: %s" % idle)
+    r.expect(dock(r) == ["col", "row", "col"] and not idle[2]["c"] and idle[3]["p"] == {"role": "omp.tray", "hub": True, "hidden": True} and idle[4]["p"] == {"transition": "layout"}, "the idle dock: %s" % idle)
     r.do(*prompt("bash:sleep 20; echo never"), {"wait": {"node": {"k": "tool", "status": "running"}}}, {"sleep": 0.8})
     row = {n["k"]: n["p"] for n in r.inside("dock") if n["id"].startswith(idle[2]["id"])}
     r.expect(row["spinner"] == {"style": "starburst", "tone": "accent"} and 0 <= row["elapsed"]["age"] < 3000, "the row %s" % row)
@@ -1229,6 +1229,96 @@ def dock_pills():
     r.expect(not r.t.holds({"node": {"role": "omp.hud.jobs"}}) and dock(r)[0] == "omp.hud", "dock %s" % dock(r))
     r.do(act("jobs.open", {"role": "omp.hud.seg", "aria": "1 job running"}), {"wait": {"node": {"role": "omp.overlay.jobs"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
     r.quit()
+
+
+def spawn(*agents):
+    """a call that starts these agents in the background: (name, script)"""
+    return ["task", {"i": "Working", "context": "A test", "tasks": [{"name": n, "task": t, "solutionSpace": "any"} for n, t in agents]}]
+
+
+def sleeper(secs, *before): return "seq:" + json.dumps([*before, ["bash", {"command": "sleep %d" % secs}]])
+
+
+def cards(r): return {n["p"]["ref"]: n for n in r.inside("dock") if n["p"].get("role") == "omp.tray.card"}
+
+
+def tray(name, value="", **more): return dict({"event": {"ev": "action", "act": name, "value": value}, "node": {"role": "omp.tray"}}, **more)
+
+
+def card(ref, **more): return {"node": dict({"role": "omp.tray.card", "ref": ref}, **more)}
+
+
+@case
+def tray_cards():
+    """fifty agents: a card each, nothing is sent while nothing happens, and what one does touches its own card only"""
+    names = ["Agent%02d" % i for i in range(50)]
+    r = Run("tray_cards", config="setupVersion: 3\ntask:\n  maxConcurrency: 60\n")
+    r.ready()
+    r.do(*prompt("batch:" + json.dumps([spawn(*((n, sleeper(30)) for n in names[1:]), (names[0], sleeper(30, ["bash", {"command": "sleep 7"}]))), ["bash", {"command": "sleep 25"}]])))
+    r.do({"wait": card(names[49], aria="Agent49, task, running, Bash sleep 30, 1 tool"), "timeout": 30}, {"wait": {"idle": 1}, "timeout": 30})
+    seen = cards(r)
+    r.expect(sorted(seen) == names and all(n["p"]["status"] == "running" for n in seen.values()), "cards %s" % sorted(seen))
+    ids = {ref: n["id"] for ref, n in seen.items()}
+    frames = len(r.sent("f"))
+    r.do({"sleep": 1.5})
+    r.expect(not [o for o in r.ops(frames) if not str(o[1]).startswith("dock/composer")], "sent while nothing happened: %s" % json.dumps(r.ops(frames))[:400])
+    r.do({"wait": card(names[0], aria="Agent00, task, running, Bash sleep 30, 2 tools")}, {"sleep": 0.3})
+    touched = {str(o[1]) for o in r.ops(frames) if str(o[1]).startswith("dock/") and not str(o[1]).startswith("dock/composer")}
+    r.expect(touched and all(t.startswith(ids[names[0]]) for t in touched), "one call touched %s" % sorted(touched)[:8])
+    r.expect({ref: n["id"] for ref, n in cards(r).items()} == ids, "cards were replaced")
+    r.do({"event": {"ev": "features", "features": [f for f in __import__("mock_tern").FEATURES if f != "tray"]}}, {"wait": {"no_node": {"role": "omp.tray.card"}}, "timeout": 5})
+    r.expect("50 agents running" in json.dumps(r.region("dock")[0]) or r.t.holds({"node": {"role": "omp.hud.seg", "aria": "50 agents running"}}), "no pill once the tray is gone")
+    r.do({"event": {"ev": "features", "features": __import__("mock_tern").FEATURES}}, {"wait": card(names[3])})
+    r.quit()
+
+
+@case
+def tray_acts():
+    """every act of a card: look, open, steer, model, stop, retry, dismiss, kill, the hub, the Tape, and the key that goes into the tray"""
+    r = Run("tray_acts", config="setupVersion: 3\nretry:\n  enabled: false\n")
+    r.ready()
+    r.do(*prompt("batch:" + json.dumps([spawn(("Slow", sleeper(60)), ("Broke", "streamerr:invalid request|On it")), ["bash", {"command": "sleep 60"}]])))
+    r.do({"wait": card("Broke", status="failed"), "timeout": 30}, {"wait": card("Slow", status="running")}, {"wait": {"text": "sleep 60"}}, {"sleep": 0.5})
+    r.do({"key": "alt+a"}, {"wait": {"node": {"role": "omp.tray", "focus": 1}}})
+    r.do(tray("tray.peek", "Slow"), {"wait": role("omp.tray.peek", ref="Slow")}, tray("tray.peek", "nobody"), {"wait": {"no_node": {"role": "omp.tray.peek"}}})
+    # opening shows the agent's chat; the way back is the composer's
+    r.do(tray("tray.open", "Slow"), {"wait": role("omp.composer.agent", text="Slow")}, act("focus:Main", {"role": "omp.composer.exit"}), {"wait": {"no_node": {"role": "omp.composer.agent"}}})
+    # Steer addresses the draft, Esc takes the address back and leaves the message
+    r.do({"keys": "faster"}, tray("agent.steer", "Slow"), {"wait": role("omp.composer.to", ref="Slow", status="running")})
+    r.expect(r.draft().endswith(" task faster"), "the draft %r" % r.draft())  # the chip names the type, as omp's
+    r.do({"key": "escape"}, {"wait": {"no_node": {"role": "omp.composer.to"}}})
+    r.expect(r.draft() == "faster" and r.t.holds({"node": {"role": "omp.working"}}), "Esc took %r" % r.draft())
+    r.do(tray("agent.steer", "Slow"), {"wait": role("omp.composer.to")}, {"key": "enter"}, {"wait": role("omp.fleet.sent", ref="Slow")}, {"wait": {"node": {"k": "editor", "text": ""}}})
+    r.do({"wait": {"node": {"k": "text", "text": "faster"}}})
+    r.do(tray("tray.model", "Slow"), {"wait": {"node": {"k": "picker", "placeholder": "Search models…"}}}, {"key": "escape"}, {"wait": {"no_node": {"k": "picker"}}})
+    r.do(tray("fleet.tape", "on"), {"wait": role("omp.tape.lane", ref="Slow")}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.tape"}}})
+    r.do(*prompt("/hub", {"wait": role("omp.tape")}, act("fleet.tape", {"role": "omp.tape"}, value="off"), {"wait": {"no_node": {"role": "omp.tape"}}}))
+    r.do(tray("tray.thread", "Broke"), {"wait": role("omp.agent.acts")}, act("agent.fold=Broke", {"role": "omp.agent.acts"}), {"wait": {"no_node": {"role": "omp.agent.acts"}}})
+    r.do(tray("tray.stop", "Slow"), {"wait": card("Slow", status="stopped"), "timeout": 10}, {"wait": role("omp.fleet.receipt", ref="Slow", status="stopped")})
+    r.do(tray("tray.retry", "Broke"), {"sleep": 0.5}, tray("tray.open", "Broke"), {"wait": {"text": "Run your assignment again from the start."}, "timeout": 10})
+    r.do(act("focus:Main", {"role": "omp.composer.exit"}), {"wait": {"no_node": {"role": "omp.composer.agent"}}})
+    r.do(tray("tray.dismiss_all"), {"wait": {"no_node": {"role": "omp.tray.card", "ref": "Slow"}}}, {"wait": card("done")})
+    r.do(tray("tray.kill", "Slow"), tray("agents.open"), {"sleep": 0.5}, {"key": "escape"}, {"sleep": 0.3})
+    r.quit()
+
+
+@case
+def tray_receipts():
+    """a receipt outlives the session: there after a resume, and never in what the model reads"""
+    r = Run("tray_receipts")
+    r.ready()
+    r.do(*prompt("batch:" + json.dumps([spawn(("Quick", "say:All **good**"))]), {"wait": role("omp.fleet.receipt", ref="Quick"), "timeout": 30}))
+    r.do({"wait": {"no_node": {"role": "omp.working"}, "idle": 1}, "timeout": 20})
+    r.expect("completed" not in json.dumps([n["p"].get("text") for n in r.inside("layer")]), "a toast beside the receipt")
+    r.quit()
+    again = Run("tray_receipts", "--continue", again=True)
+    again.ready()
+    again.expect([n["p"]["aria"].split(" · ")[0] for n in again.inside("main") if n["p"].get("role") == "omp.fleet.receipt"] == ["✓ Quick finished"], "receipts %s" % roles(again))
+    before = again.requests()
+    again.say("say:and on", "and on")
+    log = open(os.environ["MOCK_LOG"]).read().splitlines()[before:]
+    again.expect(log and "Quick finished" not in "".join(log), "the model read a receipt")
+    again.quit()
 
 
 @case
