@@ -1994,7 +1994,7 @@ CHECK_TIMEOUT=280 check "native tern" "native ok"  env MOCK_LOG="$T/req.jsonl" p
 CHECK_TIMEOUT=280 check "native outline" "outlines: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" TSPD_DIR="$T/tspd" \
     bash "$ROOT/tests/parity/tsp_diff.sh" outline
 # the dock: a turn, a queue, a retry, a compaction (dock-jobs takes longer: by hand)
-for tsp in dock-turn dock-queue dock-retry dock-compaction; do
+for tsp in dock-turn dock-queue dock-retry dock-compaction dock-approval; do
     CHECK_TIMEOUT=280 check "native $tsp" "docks: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done

@@ -678,6 +678,84 @@ def ask():
     r.quit()
 
 
+def answers(r):
+    """what the model got back from its tools, in order"""
+    with open(os.environ["MOCK_LOG"]) as f: mine = [l for l in f if r.path("work") in l and l.endswith("\n")]
+    last = json.loads(mine[-1])
+    text = lambda c: c if isinstance(c, str) else "".join(p.get("text", "") for p in c)
+    return [text(m["content"]) for m in last.get("body", last)["messages"] if m["role"] == "tool"]
+
+
+def calls(*c): return "calls:" + json.dumps(list(c))
+
+
+DIALOG = {"role": "omp.dock.dialog"}
+FOLDED = {"k": "col", "role": "omp.editor", "folded": True}
+
+
+def approval_answers(by_keys):
+    """each answer, by key or by click: once, for the session, a remembered scope, denied; the draft stays"""
+    r = Run("approval_keys" if by_keys else "approval_clicks", config="setupVersion: 3\ntools:\n  approvalMode: always-ask-cached\n")
+    r.ready()
+    ask = {"role": "omp.approval"}
+    choice = lambda n: {"event": {"ev": "select"}, "node": {"role": "omp.approval.choices"}, "item_node": {"role": "omp.approval.choice", "label": [{"t": n}]}}
+    long = "\n".join("line %d" % i for i in range(12))
+    r.do(*prompt(calls(["bash", {"command": "echo one"}], ["write", {"path": "a/x.txt", "content": long}], ["write", {"path": "a/y.txt", "content": "y"}],
+                       ["bash", {"command": "echo two"}], ["bash", {"command": "echo three"}], ["glob", {"pattern": "*.txt", "path": "a"}])))
+    r.do({"wait": {"node": ask, "text": "echo one"}}, {"wait": {"node": FOLDED}}, {"sleep": 0.7})
+    r.expect(r.t.live().doc.focus is None, "the focus is on %s" % r.t.live().doc.focus)
+    r.do({"key": "ctrl+enter"} if by_keys else act("approve", ask), {"wait": {"node": ask, "text": "x.txt"}, "timeout": 10}, {"sleep": 0.7})
+    # its details: a page down, all of them, back again; the toggle that keeps a grant
+    r.do({"key": "ctrl+o"} if by_keys else act("expand", {"role": "omp.approval.bar"}), {"wait": {"text": "line 11", "node": {"role": "omp.btn", "text": "Show less"}}})
+    r.do({"key": "pagedown"}, {"sleep": 0.2})
+    if by_keys: r.do({"key": "up"}, {"key": "up"}, {"key": "up"}, {"sleep": 0.1})
+    label = next(n for n in r.inside("dock") if n["p"].get("role") == "omp.approval.choice")["p"]["label"]
+    mark = {"event": {"ev": "select"}, "node": {"role": "omp.approval.choices"}, "item_node": {"role": "omp.approval.choice"}}
+    r.expect(label[1]["t"] == "Remember across sessions", "%s" % label)
+    r.do({"key": "enter"} if by_keys else mark, {"wait": {"text": "Always Approve Directory"}})
+    r.do({"key": "enter"} if by_keys else mark, {"wait": {"no_text": "Always Approve Directory"}})
+    folder = next(n for n in r.inside("dock") if n["p"].get("role") == "omp.approval.choice" and n["p"]["label"][0]["t"].startswith("Approve Directory"))
+    r.do(*([{"key": "down"}, {"key": "enter"}] if by_keys else [choice(folder["p"]["label"][0]["t"])]))  # y.txt is in it: not asked for
+    r.do({"wait": {"node": ask, "text": "echo two"}, "timeout": 10}, {"sleep": 0.7})
+    if not by_keys:  # the composer takes the keys and gives them back
+        r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED, "node": ask}}, {"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft")}})
+        r.expect(r.t.live().doc.focus == r.t.find(FIELD)[1]["id"], "the field did not get the keys")
+    else: r.do({"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft"), "text": "Enter denies and sends your message"}}, {"key": "up"}, {"wait": {"no_text": "Enter denies"}})
+    r.do({"key": "escape"} if by_keys else act("deny", ask), {"wait": {"node": ask, "text": "echo three"}, "timeout": 10}, {"sleep": 0.7})
+    r.expect(r.draft() == "a draft", "the draft is %r" % r.draft())
+    r.do(*([{"key": "ctrl+u"}, {"key": "up"}, {"key": "enter"}] if by_keys else [choice("Approve bash for this session")]))
+    r.do({"wait": {"text": "script done", "no_node": ask}, "timeout": 10}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(r.draft() == ("" if by_keys else "a draft"), "the draft is %r" % r.draft())
+    got = answers(r)
+    want = ["one", "x.txt", "y.txt", "denied by user: bash", "three", "x.txt"]
+    r.expect(len(got) == 6 and all(w in g for w, g in zip(want, got)), "the model got %s" % got)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.1})
+    r.quit()
+
+
+@case
+def approval_keys(): approval_answers(True)
+
+
+@case
+def approval_clicks(): approval_answers(False)
+
+
+@case
+def approval_steers():
+    """a message denies the call and goes first: from under the dialog, and from the composer after a click gave it the keys"""
+    r = Run("approval_steers", config="setupVersion: 3\ntools:\n  approvalMode: always-ask\n")
+    r.ready()
+    ask = {"role": "omp.approval"}
+    for n, click in enumerate((False, True)):
+        r.do(*prompt("bash:echo never%d" % n), {"wait": {"node": ask, "text": "never%d" % n}}, {"sleep": 0.7})
+        if click: r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED}}, {"sleep": 0.1})
+        r.do({"paste": "say:rather %d" % n}, {"wait": {"node": dict(FIELD, text="say:rather %d" % n)}}, {"key": "enter"})
+        r.do({"wait": {"no_node": ask}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+        r.expect(asked(r).endswith("say:rather %d" % n) and "denied by user" in answers(r)[-1], "%r after %s" % (asked(r), answers(r)))
+    r.quit()
+
+
 @case
 def jobs():
     """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
