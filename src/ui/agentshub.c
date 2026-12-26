@@ -1098,7 +1098,7 @@ static char *footer_hint(hub_t *h) {
         free(re);
     } else {
         char *sp = tui_key_hint("space"), *cr = tui_key_hint("ctrl+r");
-        r = xasprintf("%s configure \xc2\xb7 %s enable/disable \xc2\xb7 %s rows \xc2\xb7 type to search \xc2\xb7 %s ahub_reload \xc2\xb7 %s close", enter, sp, ud, cr, cancel);
+        r = xasprintf("%s configure \xc2\xb7 %s enable/disable \xc2\xb7 %s rows \xc2\xb7 type to search \xc2\xb7 %s reload \xc2\xb7 %s close", enter, sp, ud, cr, cancel);
         free(sp), free(cr);
     }
     free(enter), free(cancel), free(ud);
