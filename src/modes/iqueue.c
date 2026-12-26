@@ -632,7 +632,7 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body,
     }
     if (!loop_body && !json_len(attachments) && iq_is_continue_shortcut(u, t)) {
         json_free(attachments);
-        if (u->bg_kind) queue_compaction_message(u, t, "steer");
+        if (iq_busy(u)) queue_compaction_message(u, t, "steer");
         else ix_resume(u);
         return;
     }
@@ -646,7 +646,7 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body,
         /* /skill:<name>: Enter steers like free text; behind a compaction it queues as typed */
         if (loop_body) lp_set_prompt(u, t);
         else lp_capture(u, t);
-        if (u->bg_kind) {
+        if (iq_busy(u)) {
             queue_compaction_message(u, t, "steer");
             json_free(attachments);
         } else ix_invoke_skill(u, t, attachments, false);
@@ -654,11 +654,11 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body,
     } else if (paste_led) local = false; /* a pasted sigil goes out as a message, as the composer showed it */
     else if (t[0] == '!') bang(u, t);
     else if (!python(u, t)) local = false;
-    if (!local && u->bg_kind) {
+    if (!local && iq_busy(u)) {
         queue_compaction_message(u, t, "steer"); /* text-only behind a compaction */
         if (loop_body) lp_set_prompt(u, t);
     }
-    if (local || u->bg_kind) {
+    if (local || iq_busy(u)) {
         json_free(attachments);
         return;
     }
@@ -688,7 +688,7 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body,
  * (owned) says why not when it was refused. */
 bool iq_inject(ui_t *u, const char *text, char **reason) {
     *reason = NULL;
-    if (u->bg_kind) return false; /* a compaction holds the session: the inject key retries */
+    if (iq_busy(u)) return false; /* a compaction holds the session: the inject key retries */
     app_sync_queue_modes(u->app);
     if (!u->worker_running && !u->app->model) {
         *reason = xstrdup("No model selected.");
@@ -896,6 +896,13 @@ static void stop_turn(ui_t *u) {
     app_abort_user(u->app);
 }
 
+/* session.abortRetry: the failed turn stays and the saga ends with "Retry cancelled"; a retried request that already runs is
+ * aborted with it */
+static void cancel_retry(ui_t *u) {
+    if (u->app->retry_waiting) app_abort(u->app);
+    else app_abort_user(u->app);
+}
+
 bool iq_escape(ui_t *u) {
     if (u->bg_kind == BG_HANDOFF) { /* abortCompaction: cancels the background pass, never the live response */
         cmp_bg_abort(u->app);
@@ -905,11 +912,15 @@ bool iq_escape(ui_t *u) {
         agent_abort(u->app->agent);
         return true;
     }
+    if (u->worker_running && u->app->retry_saga > 0) {
+        /* a retry still waiting to send cancels at once; one whose request runs is the turn, so it asks first */
+        if (u->app->retry_waiting) cancel_retry(u);
+        else iq_confirm_turn_stop(u, cancel_retry);
+        return true;
+    }
     if (lp_escape(u)) return true; /* loop mode: Esc suspends the loop (and aborts the live turn) */
     if (u->worker_running) {
-        /* a retry still waiting to send cancels at once; one whose request runs is the turn, so it asks first */
-        if (u->app->retry_waiting) stop_turn(u);
-        else iq_confirm_turn_stop(u, stop_turn);
+        iq_confirm_turn_stop(u, stop_turn);
         return true;
     }
     if (u->bash) {
@@ -1005,13 +1016,13 @@ void iq_flush_deferred(ui_t *u) {
 bool iq_run_end(ui_t *u) {
     strvec_free(&u->optimistic);
     iq_flush_deferred(u);
-    if (u->bg_kind || u->worker_running) return true; /* e.g. an approved plan's execution turn already started */
+    if (iq_busy(u) || u->worker_running) return true; /* e.g. an approved plan's execution turn already started */
     if (u->compact_pending) {
         char *instr = u->compact_pending;
         u->compact_pending = NULL;
         compact_now(u, instr, true);
         free(instr);
-        if (u->bg_kind) return true;
+        if (iq_busy(u)) return true;
         ui_chrome_turn(u, false);
     }
     if (u->resume_pending) { /* `.`/`c` interrupted the turn: continue from where it stopped */
@@ -1045,7 +1056,7 @@ bool iq_run_end(ui_t *u) {
         ui_queue_refresh(u);
         compact_now(u, instr, false);
         free(instr);
-        if (u->bg_kind) return true;
+        if (iq_busy(u)) return true;
         flush_compaction_queue(u);
         return u->worker_running;
     }

@@ -188,7 +188,20 @@ static void budget_steer(app_t *a) {
 
 /* ---------- tool ---------- */
 
+/* completionBudgetReport (goals/runtime.ts), owned; NULL: nothing to report */
+static char *completion_budget_report(const goal_t *g) {
+    char *used = g->budget ? xasprintf("tokens used: %lld of %lld", (long long)g->used, (long long)g->budget) : NULL;
+    char *secs = g->secs > 0 ? xasprintf("time used: %lld seconds", (long long)g->secs) : NULL;
+    char *r = used || secs ? xasprintf("Goal achieved. Report final budget usage to the user: %s%s%s.", used ? used : "",
+                                       used && secs ? "; " : "", secs ? secs : "")
+                           : NULL;
+    free(used);
+    free(secs);
+    return r;
+}
+
 static void tool_text(tool_result_t *out, const goal_t *g, bool completion_report, const char *op) {
+    char *report = NULL;
     if (!g || !g->present) {
         tool_result_text(out, "No active goal.");
     } else {
@@ -196,13 +209,8 @@ static void tool_text(tool_result_t *out, const goal_t *g, bool completion_repor
         sb_appendf(&b, "Goal: %s\nStatus: %s\nTokens: %lld used", g->objective, g->status, (long long)g->used);
         if (g->budget) sb_appendf(&b, " / %lld budget", (long long)g->budget);
         if (g->budget) sb_appendf(&b, "\nRemaining tokens: %lld", (long long)(g->budget > g->used ? g->budget - g->used : 0));
-        if (completion_report && !strcmp(g->status, "complete")) {
-            sb_t p = SB_INIT;
-            if (g->budget) sb_appendf(&p, "tokens used: %lld of %lld", (long long)g->used, (long long)g->budget);
-            if (g->secs > 0) sb_appendf(&p, "%stime used: %lld seconds", p.len ? "; " : "", (long long)g->secs);
-            if (p.len) sb_appendf(&b, "\n\nGoal achieved. Report final budget usage to the user: %s.", sb_cstr(&p));
-            sb_free(&p);
-        }
+        if (completion_report && !strcmp(g->status, "complete")) report = completion_budget_report(g);
+        if (report) sb_appendf(&b, "\n\n%s", report);
         tool_result_text(out, sb_cstr(&b));
         sb_free(&b);
     }
@@ -211,6 +219,8 @@ static void tool_text(tool_result_t *out, const goal_t *g, bool completion_repor
     json_set(out->details, "goal", goal_json(g));
     if (g && g->present && g->budget) json_set_int(out->details, "remainingTokens", g->budget > g->used ? g->budget - g->used : 0);
     else json_set(out->details, "remainingTokens", json_null());
+    json_set(out->details, "completionBudgetReport", report ? json_str(report) : json_null());
+    free(report);
 }
 
 static int goal_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
@@ -236,13 +246,11 @@ static int goal_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     } else if (str_eq(op, "resume")) {
         rc = app_goal_resume(a, &err);
     } else if (str_eq(op, "drop")) {
-        json_t *before = goal_json(a->goal);
         app_goal_drop(a);
-        tool_result_text(out, "Goal dropped.");
-        out->details = json_obj();
-        json_set_str(out->details, "op", "drop");
-        json_set_str(before, "status", "dropped");
-        json_set(out->details, "goal", before);
+        goal_t dropped = *a->goal; /* the result still shows it */
+        dropped.present = true;
+        dropped.updated = now_ms();
+        tool_text(out, &dropped, false, op);
         return 0;
     } else if (str_eq(op, "complete")) {
         rc = app_goal_complete(a, &err);

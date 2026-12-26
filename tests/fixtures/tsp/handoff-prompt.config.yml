@@ -1,0 +1,3 @@
+# so that two short prompts are enough to hand off
+compaction:
+  keepRecentTokens: 1

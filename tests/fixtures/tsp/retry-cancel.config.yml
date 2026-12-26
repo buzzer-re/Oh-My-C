@@ -1,0 +1,3 @@
+# a wait long enough to queue a prompt in and cancel
+retry:
+  baseDelayMs: 6000

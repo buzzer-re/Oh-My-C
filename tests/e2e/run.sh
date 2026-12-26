@@ -1039,6 +1039,17 @@ for l in sys.stdin:
 check "goal spent resume status" "resume status budget-limited"  echo "$GSR"
 # the goal tool's pause op stops continuation while blocked on the user (omp e86bc4fe6e)
 check "goal pause op"  'Status: paused'  bash -c "( echo '{\"id\":\"g\",\"type\":\"goal\",\"op\":\"create\",\"objective\":\"Wait for the user\"}'; sleep 0.5; echo '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"call:goal:{\\\"op\\\":\\\"pause\\\"}\"}'; sleep 3 ) | timeout 20 '$B' --model mock/mock-1 --no-session --mode rpc"
+# goal-tool.ts: a completed goal's budget report is in the details too (the card's Report section); a dropped one is still shown
+GTR=$( ( echo '{"id":"g","type":"goal","op":"create","objective":"Small task","token_budget":5000}'; sleep 0.5; echo '{"id":"1","type":"prompt","message":"call:goal:{\"op\":\"complete\"}"}'; sleep 2; echo '{"id":"h","type":"goal","op":"create","objective":"Never mind"}'; sleep 0.5; echo '{"id":"2","type":"prompt","message":"call:goal:{\"op\":\"drop\"}"}'; sleep 2 ) | timeout 20 "$B" --model mock/mock-1 --no-session --mode rpc 2>&1 | python3 -I -c '
+import json,sys
+for l in sys.stdin:
+    try: o=json.loads(l)
+    except Exception: continue
+    if o.get("type")=="tool_execution_end":
+        r=o["result"]; d=r["details"]; t=r["content"][0]["text"]; rep=d["completionBudgetReport"]
+        print(d["op"], list(d), d["goal"]["status"], bool(rep) and rep.startswith("Goal achieved. Report final budget usage to the user: tokens used: ") and t.endswith("\n\n"+rep), repr(t.split("Tokens")[0]))' )
+check "goal tool results" "complete ['op', 'goal', 'remainingTokens', 'completionBudgetReport'] complete True 'Goal: Small task\\nStatus: complete\\n'
+drop ['op', 'goal', 'remainingTokens', 'completionBudgetReport'] dropped False 'Goal: Never mind\\nStatus: dropped\\n'"  echo "$GTR"
 rm -f "$T/agent/config.yml"
 # advisor: shadow model reviews the turn, its concern continues the run as an <advisory>
 # omp resolves the advisor only through the `advisor` role (no fallback to the session model)
@@ -1987,8 +1998,9 @@ for tsp in dock-turn dock-queue dock-retry dock-compaction; do
     CHECK_TIMEOUT=280 check "native $tsp" "docks: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done
-# the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave
-for tsp in resumed messages; do
+# the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
+# a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
+for tsp in resumed messages retry-cancel handoff-prompt; do
     CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done
