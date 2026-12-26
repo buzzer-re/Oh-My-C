@@ -45,7 +45,7 @@ tern_fork_t tern_fork(const strvec_t *argv, const char *cwd, bool tab, char **wh
     for (size_t i = 0; i < cmd.n; i++) av[i] = cmd.v[i];
     av[cmd.n] = NULL;
     proc_result_t r = {0};
-    int rc = proc_run(av, &(proc_opts_t){.timeout_ms = TIMEOUT_MS, .max_output = 64 << 10}, &r);
+    int rc = proc_run(av, &(proc_opts_t){.timeout_ms = TIMEOUT_MS, .max_output = 64 << 10, .new_session = true}, &r);
     tern_fork_t got = TERN_FORKED;
     if (r.timed_out) {
         got = TERN_UNCONFIRMED;

@@ -971,6 +971,7 @@ static void fork_term_error(fork_term_t *f, const char *msg) {
     fork_term_free(f);
 }
 
+#ifndef _WIN32 /* it has no `env` */
 /* forkScopeEnvCommand: an `env` prefix pinning each scope variable for the child, since multiplexer servers keep
  * stale environment snapshots: set ones are assigned, absent ones unset with `-u` (before the assignments) */
 static void fork_scope_env(strvec_t *cmd, const char *const (*scope)[2], size_t n) {
@@ -983,6 +984,7 @@ static void fork_scope_env(strvec_t *cmd, const char *const (*scope)[2], size_t 
     for (size_t i = 0; i < n; i++)
         if (scope[i][1] && *scope[i][1]) strvec_push_own(cmd, xasprintf("%s=%s", scope[i][0], scope[i][1]));
 }
+#endif
 
 /* #saveForFork: the file the child reads as it starts, otherwise created only by the first reply; owned, NULL with *err (static) */
 static char *fork_source(ui_t *u, const char **err) {
@@ -1119,8 +1121,81 @@ static void fork_term_streaming_confirmed(void *ud, bool yes) {
     else fork_term_free(ud);
 }
 
-/* why Tern could not even be asked (owned), NULL once the fork is Tern's */
-static char *fork_into_tern(ui_t *u, tl_placement_t placement) {
+/* A detached thread that may outlive the loop hands its result over with post_late(); once the loop ended it is dropped with the process */
+static pthread_mutex_t g_late_mu = PTHREAD_MUTEX_INITIALIZER;
+static tui_t *g_late_tui; /* NULL once the loop ended */
+
+static void post_late(void (*fn)(void *), void *arg) {
+    pthread_mutex_lock(&g_late_mu);
+    if (g_late_tui) tui_post(g_late_tui, fn, arg);
+    pthread_mutex_unlock(&g_late_mu);
+}
+
+static void late_posts(tui_t *tui) {
+    pthread_mutex_lock(&g_late_mu);
+    g_late_tui = tui;
+    pthread_mutex_unlock(&g_late_mu);
+}
+
+/* a fork `tern` was asked for: it answers on a thread of its own, the UI goes on */
+typedef struct {
+    ui_t *u;
+    tl_placement_t placement;
+    bool bare; /* `/fork` without a place */
+    strvec_t cmd;
+    char *cwd, *why;
+    tern_fork_t got;
+} tern_job_t;
+
+/* bare /fork without a pane of its own: this process moves on to the fork. A running turn would finish on the new file and leave the
+ * original cut mid-turn: abort it, then fork */
+static void fork_in_place(ui_t *u) {
+    if (u->worker_running) {
+        g_fork_pending = true;
+        app_abort(u->app);
+    } else fork_now(u);
+}
+
+/* Tern does not take it */
+static void tern_refused(ui_t *u, bool bare, const char *why) {
+    if (bare) {
+        fork_in_place(u);
+        return;
+    }
+    char *m = xasprintf("Tern could not open the fork: %s", why);
+    add_notice(u, "error", m);
+    free(m);
+}
+
+static void tern_answered(void *ud) {
+    tern_job_t *j = ud;
+    ui_t *u = j->u;
+    if (j->got == TERN_REFUSED) tern_refused(u, j->bare, j->why);
+    else if (j->got == TERN_UNCONFIRMED) {
+        char *m = xasprintf("Tern did not confirm the fork: %s", j->why);
+        add_notice(u, "error", m);
+        free(m);
+    } else {
+        char *m = xasprintf("Session forked into a new %s%s", j->placement == TL_WINDOW ? "tab" : "pane",
+                            u->worker_running ? " \xc2\xb7 the running response continues here, not in the fork" : "");
+        tui_container_add(u->chat, ui_gap_new(NULL));
+        add_view(u, ui_notice_view("done", m, NULL));
+        free(m);
+    }
+    strvec_free(&j->cmd);
+    free(j->cwd), free(j->why), free(j);
+    tui_request_render(u->tui);
+}
+
+static void *tern_main(void *arg) {
+    tern_job_t *j = arg;
+    j->got = tern_fork(&j->cmd, j->cwd, j->placement == TL_WINDOW, &j->why);
+    post_late(tern_answered, j);
+    return NULL;
+}
+
+/* #forkIntoTern */
+static void fork_into_tern(ui_t *u, tl_placement_t placement, bool bare) {
     strvec_t args = launch_fork_argv();
     char *source = NULL, *refusal = NULL;
     const char *why;
@@ -1133,58 +1208,31 @@ static char *fork_into_tern(ui_t *u, tl_placement_t placement) {
     } else if (!(source = fork_source(u, &why))) {
         refusal = xstrdup(u->app->session && u->app->session->persist ? why : "the current session is not persisted");
     }
-    if (refusal) {
-        strvec_free(&args);
-        return refusal;
+    if (refusal) tern_refused(u, bare, refusal);
+    else {
+        const char *dir = session_cwd(u->app->session);
+        tern_job_t *j = xcalloc(1, sizeof *j);
+        *j = (tern_job_t){.u = u, .placement = placement, .bare = bare, .cmd = fork_command(u, &args, source), .cwd = xstrdup(dir ? dir : u->app->cwd)};
+        pthread_t th;
+        if (pthread_create(&th, NULL, tern_main, j) == 0) pthread_detach(th);
+        else tern_main(j);
     }
-    strvec_t cmd = fork_command(u, &args, source);
-    const char *dir = session_cwd(u->app->session);
-    switch (tern_fork(&cmd, dir ? dir : u->app->cwd, placement == TL_WINDOW, &refusal)) {
-    case TERN_REFUSED: break;
-    case TERN_UNCONFIRMED: {
-        char *m = xasprintf("Tern did not confirm the fork: %s", refusal);
-        add_notice(u, "error", m);
-        free(m), free(refusal);
-        refusal = NULL;
-        break;
-    }
-    case TERN_FORKED: {
-        char *m = xasprintf("Session forked into a new %s%s", placement == TL_WINDOW ? "tab" : "pane",
-                            u->worker_running ? " \xc2\xb7 the running response continues here, not in the fork" : "");
-        tui_container_add(u->chat, ui_gap_new(NULL));
-        add_view(u, ui_notice_view("done", m, NULL));
-        free(m);
-        break;
-    }
-    }
+    free(refusal);
     free(source);
     strvec_free(&args);
-    strvec_free(&cmd);
-    return refusal;
 }
 
 /* bare /fork: in Tern a pane of its own, where this session goes on; else, or when Tern does not take it, this process moves on */
 static void fork_command_bare(ui_t *u) {
     if (tern_pane()) {
-        char *refusal = fork_into_tern(u, TL_PANE);
-        if (!refusal) return;
-        free(refusal);
-    }
-    /* a running turn would finish on the new file and leave the original cut mid-turn: abort it, then fork */
-    if (u->worker_running) {
-        g_fork_pending = true;
-        app_abort(u->app);
-    } else fork_now(u);
+        ui_btw_dispose(u);
+        fork_into_tern(u, TL_PANE, true);
+    } else fork_in_place(u);
 }
 
 static void fork_terminal(ui_t *u, tl_placement_t placement) {
     if (!tl_detect_multiplexer() && tern_pane()) { /* no multiplexer, but it has panes and tabs */
-        char *refusal = fork_into_tern(u, placement);
-        if (refusal) {
-            char *m = xasprintf("Tern could not open the fork: %s", refusal);
-            add_notice(u, "error", m);
-            free(m), free(refusal);
-        }
+        fork_into_tern(u, placement, false);
         return;
     }
     fork_term_t *f = xcalloc(1, sizeof *f);
@@ -3140,8 +3188,6 @@ typedef struct {
     strvec_t warnings;
 } wt_hook_t;
 
-static pthread_mutex_t g_wt_hook_mu = PTHREAD_MUTEX_INITIALIZER;
-static tui_t *g_wt_hook_tui;       /* NULL once the loop ended: nothing more is posted */
 static strvec_t g_wt_in_hook;      /* paths of owned worktrees whose hook still runs (an exit keeps them) */
 static bool g_wt_rescan_pending;   /* the skills/commands rescan waits for the running turn */
 
@@ -3176,10 +3222,8 @@ static void wt_hook_done(void *ud) {
 static void *wt_hook_main(void *arg) {
     wt_hook_t *h = arg;
     session_wt_run_hook(h->path, h->base, &h->warnings);
-    pthread_mutex_lock(&g_wt_hook_mu);
-    if (g_wt_hook_tui) tui_post(g_wt_hook_tui, wt_hook_done, h);
-    pthread_mutex_unlock(&g_wt_hook_mu);
-    return NULL; /* after the loop ended the job is dropped with the process */
+    post_late(wt_hook_done, h);
+    return NULL;
 }
 
 static void wt_hook_start(ui_t *u, const session_wt_t *wt) {
@@ -3187,9 +3231,6 @@ static void wt_hook_start(ui_t *u, const session_wt_t *wt) {
     h->u = u;
     h->path = xstrdup(wt->path);
     h->base = xstrdup(wt->base_commit ? wt->base_commit : "");
-    pthread_mutex_lock(&g_wt_hook_mu);
-    g_wt_hook_tui = u->tui;
-    pthread_mutex_unlock(&g_wt_hook_mu);
     strvec_push(&g_wt_in_hook, wt->path);
     if (!u->worker_running) {
         ui_working_set_message(u, "Running post-checkout hook\xe2\x80\xa6");
@@ -3209,11 +3250,7 @@ static void wt_hook_turn_end(ui_t *u) {
     app_refresh_skills_and_commands(u->app);
 }
 
-/* the loop ended: no hook thread may post into the TUI any more */
 static void wt_hooks_shutdown(void) {
-    pthread_mutex_lock(&g_wt_hook_mu);
-    g_wt_hook_tui = NULL;
-    pthread_mutex_unlock(&g_wt_hook_mu);
     g_wt_rescan_pending = false;
     strvec_free(&g_wt_in_hook); /* libomc can run the TUI again in this process */
 }
@@ -4335,8 +4372,8 @@ static void run_inline_command(ui_t *u, const char *text) {
     } else handle_command(u, text);
 }
 
-/* #submitToFocusedSession: the editor is a plain chat box for the focused subagent */
-static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
+/* #submitToFocusedSession: the editor is a plain chat box for the focused subagent. `attachments` are borrowed */
+static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text, const json_t *attachments) {
     char *t = str_trim(text);
     if (!*t) {
         if (agent_is_running(u->view->agent) && agent_has_interruptible_input(u->view->agent)) agent_abort_deliver_queued(u->view->agent);
@@ -4351,14 +4388,16 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
             return;
         }
         main_session_required(u);
-        tui_editor_set_text(ed, text);
+        if (json_len(attachments)) ui_attach_restore_draft(u, text, json_clone(attachments));
+        else tui_editor_set_text(ed, text);
         free(t);
         tui_request_render(u->tui);
         return;
     }
     tui_editor_add_history(ed, t);
     char *err = NULL;
-    if (!agents_prompt(u->focus_id, t, &err)) {
+    if (!agents_prompt_attachments(u->focus_id, t, attachments, &err)) {
+        if (json_len(attachments)) ui_attach_restore_draft(u, t, json_clone(attachments)); /* #restoreFailedSubmission */
         add_notice(u, "error", err ? err : "prompt failed");
         free(err);
     }
@@ -4379,8 +4418,12 @@ static char *expand_key_label(void) {
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
-        if (composer_send_addressed(u, text)) tui_editor_add_history(ed, text);
-        else focused_submit(u, ed, text);
+        char *draft = NULL;
+        json_t *pictures = ui_attach_take(u, text, &draft);
+        if (composer_send_addressed(u, draft, pictures)) tui_editor_add_history(ed, text);
+        else focused_submit(u, ed, draft, pictures);
+        json_free(pictures);
+        free(draft);
         return;
     }
     char *t = str_trim(text);
@@ -4430,7 +4473,7 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     }
     /* an address wins over the viewed chat or note; a /btw note the composer talks to takes plain drafts as its follow-ups (an
      * empty Enter does nothing) */
-    if (composer_send_addressed(u, t)) json_free(attachments);
+    if (composer_send_addressed(u, t, attachments)) json_free(attachments);
     else if (ui_btw_focused(u) && *t != '/' && !ui_draft_mode(t, NULL, NULL, NULL)) {
         json_t *images = draft_images(attachments);
         if (*t && !ui_btw_follow_up(u, t, images)) {
@@ -5239,6 +5282,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     hmap_init(&u.tools);
     ui_apply_appearance(); /* theme.dark/light (titanium/light), symbolPreset, colorBlindMode */
     u.tui = tui_new(NULL);
+    late_posts(u.tui);
     if (!u.tui) {
         fprintf(stderr, "omc: cannot initialize terminal (not a TTY?). Use -p for print mode.\n");
         return 1;
@@ -5410,6 +5454,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     int code = tui_run(u.tui);
     tui_sym_set_terminal_preset(NULL);
     updatectl_shutdown(); /* nothing more may be posted to the TUI freed below */
+    late_posts(NULL);
     wt_hooks_shutdown();
     ui_model_picker_shutdown();
     /* a tool thread waiting on the ask dialog would block the worker join forever once the loop is gone

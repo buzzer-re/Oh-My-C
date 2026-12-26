@@ -451,7 +451,7 @@ the model (which cards, in which order, what each says, the closer look), `modes
 out what is clicked, `ui/dock/tray.c` draws it, `ui/dock/tape.c` draws the Tape, the log of every agent's calls that `/hub` opens there.
 `modes/fleetthreads.c` and `ui/messages/fleet.c` are the conversation's side: a receipt for each agent that ended, the messages sent to
 agents, and an agent's or a job's thread unfolded in its card. A message can be addressed to agents from the composer
-(`ui/composer/address.c`). Nothing of it is followed before a tray has asked for it, and a card that did not change is not sent again.
+(`ui/composer/address.c`); its pictures go with it, and what an agent did not take comes back into the draft. Nothing of it is followed before a tray has asked for it, and a card that did not change is not sent again.
 A click only ever offers what omc does: there is no `tray.allow`, because a subagent's call that needs approval is refused, as in omp.
 
 **What the terminal is told beside the UI** (`ui/title.c`, `coding/program_resume.c`, called from `ui/signals.c`):
@@ -466,8 +466,8 @@ A click only ever offers what omc does: there is no `tray.allow`, because a suba
 A launcher that wraps omc names itself with `--resume-prefix '["wrapper","--"]'`; its words lead the command of the OSC 7577 record.
 
 **`/fork` in Tern** (`coding/ternfork.c`) opens the fork in a block beside this one, `/fork window|tab` in a tab, and this session goes on.
-When Tern refuses, a bare `/fork` forks in place; when it does not answer in 10 s nothing else is forked, because the block may still
-open. omp asks for it with the `fork` request of Tern's daemon socket. omc must not: Tern answers that request by typing
+`tern` runs on a thread of its own, so the UI goes on meanwhile. When Tern refuses, a bare `/fork` forks in place; when it does not answer
+in 10 s nothing else is forked, because the block may still open. omp asks for it with the `fork` request of Tern's daemon socket. omc must not: Tern answers that request by typing
 `omp --fork FILE` into a shell, whatever program asked, so omc's session would open in omp. omc runs `tern split` or `tern new tab` with
 its own command (this binary by its path, its setup's directories, overlays, model and thinking level: `fork_command()`, the same as in a
 multiplexer). Do not replace it with the socket request in an upstream port.

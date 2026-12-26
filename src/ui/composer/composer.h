@@ -26,7 +26,8 @@ bool composer_bar_action(ui_t *u, const char *act, const char *value);
 /* address.c: a draft that starts with agents' mentions goes to them (Tern only) */
 void ui_composer_address(ui_t *u, const strvec_t *ids);     /* address the draft to these agents, keeping its message */
 bool composer_clear_address(ui_t *u);                       /* Esc: the message stays; false: it had no address */
-bool composer_send_addressed(ui_t *u, const char *text);    /* an expanded draft on Enter; false: it addresses nobody */
+/* an expanded draft on Enter with its attachments (borrowed); false: it addresses nobody */
+bool composer_send_addressed(ui_t *u, const char *text, const json_t *attachments);
 
 void composer_editors_end(void); /* the UI goes: what a paste's editor still saves is dropped */
 

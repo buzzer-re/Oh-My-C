@@ -4,7 +4,7 @@ terminal over, and every way out. After each case the shell must have its termin
 wait in its input, and the fake Tern must have seen no protocol error or warning.
 usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run three at a time, each in a process of its own
 Prints "native ok (N cases)" or what failed."""
-import base64, json, os, re, shutil, signal, struct, subprocess, sys, termios, time, urllib.request, zlib, socket
+import base64, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, termios, time, urllib.request, zlib, socket
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,7 +41,7 @@ def png(w, h):
 class Run:
     """omc in a fresh home, agent and work directory, started from a shell"""
 
-    def __init__(self, name, *args, config="setupVersion: 3\n", env=None, tern=True, again=None, marker=None, **mock):
+    def __init__(self, name, *args, config="setupVersion: 3\n", env=None, tern=True, again=None, marker=None, program=OMC, **mock):
         self.dir = os.path.join(SCRATCH, name)
         if not again:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -58,7 +58,7 @@ class Run:
                  OMC_LOG=self.path("omc.log"), OMC_DEBUG="1", OMC_NO_UPDATE_CHECK="1", OMC_NO_TITLE="1", OMC_NO_LOCAL_DISCOVERY="1")
         for k in ("OMC_SKIP_SETUP", "OMP_SKIP_SETUP", "VISUAL", "EDITOR", "PI_SYMBOL_PRESET"): e.pop(k, None)
         e.update(env or {})
-        self.t = MockTern(["bash", "--norc", "-c", SHELL, "sh", OMC, *args], e, self.path("work"), **mock)
+        self.t = MockTern(["bash", "--norc", "-c", SHELL, "sh", program, *args], e, self.path("work"), **mock)
 
     def path(self, p): return os.path.join(self.dir, p)
 
@@ -137,6 +137,7 @@ class Run:
         errors = [e for e in self.t.errors if not any(x in e["msg"] for x in tolerate)]
         warnings = self.t.warnings + [{"msg": "no upload of blob " + b} for b in self.t.missing_blobs()]
         self.expect(not errors and not warnings, "protocol: %s %s" % (errors[:3], warnings[:3]))
+        standing(self)
         if native:  # not one cell was drawn
             drawn = self.text()[:self.text().rindex("shell rc=")]
             drawn = re.sub(r"Resume this session with\s+omc --resume \S+", "", drawn).strip(" \r\n\a")  # the bell may ring
@@ -1303,6 +1304,49 @@ def tray_acts():
     r.quit()
 
 
+def pictured(who, words):
+    """how many pictures the newest request of agent `who` whose last message holds `words` carries; None: there is none"""
+    with open(os.environ["MOCK_LOG"]) as f: log = [json.loads(l) for l in f]
+    for q in reversed([q.get("body", q) for q in log]):
+        m = q.get("messages") or [{}]
+        last = m[-1].get("content")
+        if who in json.dumps(m[:-1]) and isinstance(last, list) and words in json.dumps(last): return sum(p.get("type") == "image_url" for p in last)
+    return None
+
+
+@case
+def tray_pictures():
+    """a picture goes with an addressed draft and with one sent in an agent's own view; what fails to go comes back whole"""
+    r = Run("tray_pictures")
+    with open(r.path("work/shot.png"), "wb") as f: f.write(png(300, 200))
+    r.ready()
+    chip = {"role": "omp.composer.chip", "kind": "image"}
+    picture = [{"paste": "./shot.png"}, {"wait": {"node": chip}}, {"sleep": 0.2}]
+    gone = {"wait": {"no_node": chip, "node": {"k": "editor", "text": ""}}}
+
+    def arrives(who, words):
+        end = time.time() + 10
+        while pictured(who, words) is None and time.time() < end: r.t.pump(0.1)
+        r.expect(pictured(who, words) == 1, "%s got %s pictures with %r" % (who, pictured(who, words), words))
+    r.do(*prompt("batch:" + json.dumps([spawn(("Slow", "slow:6:mark-slow"), ("Quick", "say:mark-quick"))])))
+    r.do({"wait": card("Quick", status="done"), "timeout": 30}, {"wait": card("Slow", status="running")})
+    # a running agent is steered with it, an idle one starts a turn; a picture alone is a message
+    r.do(tray("agent.steer", "Slow"), {"wait": role("omp.composer.to", ref="Slow")}, {"keys": "say:look "}, *picture, {"key": "enter"}, {"wait": role("omp.fleet.sent", ref="Slow")}, gone)
+    r.expect(r.t.holds({"node": {"k": "text", "text": "say:look"}}), "the sent row: %s" % r.t.find({"role": "omp.fleet.sent"})[1])
+    arrives("mark-slow", "say:look")
+    r.do({"keys": "agent://Quick "}, {"wait": role("omp.composer.to", ref="Quick")}, *picture, {"key": "enter"}, {"wait": role("omp.fleet.sent", ref="Quick")}, gone)
+    arrives("mark-quick", "[Image #1")
+    # one of two is gone: it alone gets the draft back, picture included
+    r.do({"keys": "agent://Quick + agent://Nobody say:both "}, *picture, {"key": "enter"}, {"wait": {"text": "Nobody: Agent is no longer available"}}, {"wait": {"node": chip}})
+    arrives("mark-quick", "say:both")
+    r.expect(re.fullmatch(r"\S+ Nobody say:both \S+ #1 ", r.draft()), "the draft %r" % r.draft())
+    r.do({"key": "ctrl+c"}, gone, {"sleep": 1})
+    r.do(tray("tray.open", "Quick"), {"wait": role("omp.composer.agent", text="Quick")}, {"keys": "say:here "}, *picture, {"key": "enter"}, gone)
+    arrives("mark-quick", "say:here")
+    r.do(act("focus:Main", {"role": "omp.composer.exit"}), {"wait": {"no_node": {"role": "omp.composer.agent"}}})
+    r.quit()
+
+
 @case
 def tray_receipts():
     """a receipt outlives the session: there after a resume, and never in what the model reads"""
@@ -1575,6 +1619,49 @@ def fork_into_tern():
 
 
 @case
+def fork_hangs():
+    """a `tern` that never answers: the UI goes on, Esc and Ctrl+C do what they always do, and after 10 s it is told; nothing else is forked"""
+    d, env, calls = tern_command("fork_hangs")
+    open(os.path.join(d, "hang"), "w").close()
+    r = Run("fork_hangs", env=env)
+    r.ready()
+    r.say("say:hello", "hello")
+    r.do(*prompt("bash:sleep 60"), {"wait": {"node": {"k": "tool", "status": "running"}}})
+    r.do({"paste": "/fork"}, {"sleep": 0.3}, {"key": "enter"})
+    end, start = time.time() + 5, time.time()
+    while not os.path.exists(os.path.join(d, "calls")) and time.time() < end: r.t.pump(0.05)
+    r.expect(calls()[0][0] == "split", "`tern` was not called")
+    r.do({"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}, "timeout": 2})
+    r.do({"key": "ctrl+c"}, {"wait": {"node": {"k": "editor", "text": ""}}, "timeout": 2})
+    r.do({"key": "escape"}, {"wait": {"no_node": {"role": "omp.working"}}, "timeout": 3})  # the turn ends, the fork does not
+    r.say("say:meanwhile", "meanwhile")
+    r.expect(time.time() - start < 9, "that took %.1f s" % (time.time() - start))
+    r.do({"wait": {"text": "Tern did not confirm the fork: Tern fork timed out after 10000ms"}, "timeout": 14})
+    r.expect(9.5 < time.time() - start < 14, "told after %.1f s" % (time.time() - start))
+    r.expect(not r.t.holds({"text": "return to original"}) and len(calls()) == 1, "forked in place as well")
+    r.do({"paste": "/fork tab"}, {"sleep": 0.3}, {"key": "enter"}, {"sleep": 0.5})
+    start = time.time()
+    r.quit()  # does not wait for it
+    r.expect(time.time() - start < 5, "the quit took %.1f s" % (time.time() - start))
+    shutil.rmtree(d)  # lets the stand-in go
+
+
+@case
+def fork_refused():
+    """what Tern refuses while a turn runs: `/fork pane` leaves the turn alone, bare /fork ends it and forks in place"""
+    d, env, calls = tern_command("fork_refused")
+    with open(os.path.join(d, "refuse"), "w") as f: f.write("no\n")
+    r = Run("fork_refused", env=env)
+    r.ready()
+    r.say("say:hello", "hello")
+    r.do(*prompt("bash:sleep 60"), {"wait": {"node": {"k": "tool", "status": "running"}}})
+    r.do({"paste": "/fork pane"}, {"sleep": 0.3}, {"key": "enter"}, {"wait": {"text": "Tern could not open the fork: no"}})
+    r.expect(r.t.holds({"node": {"role": "omp.working"}}), "the turn was ended")
+    r.do({"paste": "/fork"}, {"sleep": 0.3}, {"key": "enter"}, {"wait": {"text": "return to original"}, "timeout": 5}, {"wait": {"no_node": {"role": "omp.working"}}})
+    r.quit()
+
+
+@case
 def paste_in_editor():
     """the pen of a pasted text opens it in a file block of Tern: each save lands in the draft, in that paste only"""
     d, env, calls = tern_command("paste_in_editor")
@@ -1601,6 +1688,9 @@ def paste_in_editor():
 
 # ---------- woken, resumed, set up ----------
 
+TOKEN = "native-token-of-no-terminal"
+
+
 def reported(r, since=0):
     """what the terminal was told beside the surface: (code, text) from report `since` on"""
     out = []
@@ -1608,6 +1698,108 @@ def reported(r, since=0):
         code, _, rest = seq[2:].partition(";")
         out.append((code, rest.rstrip("\x07\x1b\\")))
     return out
+
+
+def standing(r):
+    """what the terminal knows of the session after all reports: (the command that brings it back, its directory, its file). A file without
+    a command must never stand: Tern would start `omp --resume` on it"""
+    argv = cwd = file = None
+    plain = lambda s: base64.b64decode(s).decode()
+    for code, text in reported(r):
+        if code == "7577":
+            body, _, mac = text.partition(":mac=")
+            r.expect(mac == hashlib.sha256((body + ":" + TOKEN).encode()).hexdigest(), "the signature of %s" % text)
+            f = dict(x.split("=", 1) for x in body.split(":"))
+            argv, cwd = (None, None) if "clear" in f else ([plain(w) for w in f["argv"].split(",")], plain(f["cwd"]))
+        elif code == "1337" and text.startswith("SetUserVar="):  # iTerm is asked for other things with it
+            name, _, value = text[len("SetUserVar="):].partition("=")
+            r.expect(name == "omp_session_file", "a variable %s" % name)
+            file = plain(value) if value else None
+            r.expect(not file or argv, "the session file went out without a resume record")
+    r.expect(not file or argv, "the session file outlived the resume record")
+    return argv, cwd, file
+
+
+def told(r):
+    """the reports among OSC 7577, 1337, 7 and 9;4 (progress; other OSC 9 are notifications)"""
+    return {c for c, t in reported(r) if c in ("7577", "7") or c == "1337" and t.startswith("SetUserVar=") or c == "9" and t.startswith("4;")}
+
+
+@case
+def resume_record():
+    """the reported command brings the session back: this very omc by its full path, however it was started and whatever the names hold"""
+    odd = "it's a \"dir\" $HOME `x` Gr\u00f6\u00dfe \u65e5\u672c"
+    full = os.path.join(SCRATCH, "resume_record-bin", odd, "omc")
+    shutil.rmtree(os.path.dirname(os.path.dirname(full)), ignore_errors=True)
+    os.makedirs(os.path.dirname(full))
+    try: os.link(os.path.realpath(OMC), full)
+    except OSError: shutil.copy(OMC, full)
+    name = os.path.join("resume_record", odd)
+    work = os.path.join(SCRATCH, name, "work")
+    for program, path in ((full, None), (os.path.relpath(full, work), None), ("omc", os.path.dirname(full))):
+        env = {"OSC7577_TOKEN": TOKEN}
+        if path: env["PATH"] = path + ":" + os.environ["PATH"]
+        r = Run(name, "--append-system-prompt", odd, env=env, program=program)
+        r.ready()
+        argv, cwd, file = standing(r)
+        r.expect(argv == [full, "--append-system-prompt", odd] and cwd == os.path.realpath(work), "at the start, called as %s: %s in %s" % (program, argv, cwd))
+        r.say("say:kept words", "kept words")
+        argv, cwd, file = standing(r)
+        r.expect(file and os.path.isfile(file) and argv == [full, "--restore", file, "--append-system-prompt", odd], "called as %s: %s, file %s" % (program, argv, file))
+        os.kill(omc_pid(r), signal.SIGHUP)  # the terminal goes away
+        r.end(rc=r"\d+", native=False)
+        r.expect(standing(r) == (argv, cwd, file), "a killed omc took its record back: %s" % (standing(r),))
+        r = Run(name, *argv[1:], env={"OSC7577_TOKEN": TOKEN}, program=argv[0], again=True)
+        r.do({"wait": {"text": "kept words"}})
+        r.ready()
+        r.expect(standing(r) == (argv, cwd, file), "brought back with another record: %s" % (standing(r),))
+        r.quit()
+        r.expect(standing(r) == (None, None, None), "after a quit: %s" % (standing(r),))
+
+
+@case
+def unsaid_record():
+    """a command too long for a record: none goes out, one that stood is taken back, and the session file goes with it"""
+    r = Run("unsaid_record", "--append-system-prompt", "x" * 3000, env={"OSC7577_TOKEN": TOKEN})
+    r.ready()
+    r.say("say:hello", "hello")
+    r.expect(told(r) == {"7", "9"}, "told %s" % told(r))
+    r.quit()
+    pad = 0
+    for _ in range(2):  # the second time as long as goes, so that a longer directory is too much
+        r = Run("unsaid_record", "--append-system-prompt", "x" * pad, env={"OSC7577_TOKEN": TOKEN})
+        r.ready()
+        r.say("say:hello", "hello")
+        before = standing(r)
+        if not pad: r.quit()
+        pad = (1950 - max(len(q) for _, q in r.t.reports if q.startswith("\x1b]7577;"))) * 3 // 4
+    far = r.path("work/" + "d" * 120)
+    os.makedirs(far)
+    for to, there in ((far, False), (r.path("work"), True)):
+        r.do({"paste": "/move " + to}, {"sleep": 0.3}, {"key": "enter"}, {"wait": {"text": "Moved to"}}, {"wait": {"idle": 1}})
+        argv, cwd, file = standing(r)
+        r.expect(bool(argv) == there and bool(file) == there, "moved to %s: %s %s" % (to[-20:], argv, file))
+    r.expect(before[0] and cwd == before[1], "back in %s, from %s" % (cwd, before[1]))
+    r.quit()
+
+
+@case
+def reports_elsewhere():
+    """each report only where omp sends it: Tern gets all, another terminal the record it asked for and the progress it was set to show"""
+    token, bar = {"OSC7577_TOKEN": TOKEN}, "setupVersion: 3\nterminal:\n  showProgress: true\n"
+    tmux = {"TERM": "tmux-256color", "TERM_PROGRAM": "tmux", "TMUX": "/nowhere/tmux,1,0", "TMUX_PANE": "%0"}
+    for env, config, want in (({}, "setupVersion: 3\n", set()), (token, "setupVersion: 3\n", {"7577"}), ({}, bar, {"9"}), (tmux, "setupVersion: 3\n", set())):
+        r = Run("reports_elsewhere", tern=False, hello=False, env=env, config=config)
+        cells(r)
+        r.expect(told(r) == want, "with %s and %s: told %s" % (env, config, told(r)))
+    r = Run("reports_elsewhere", tern=False, env=token)  # Tern at the other end of an ssh connection: drawn natively, yet omp's reports go by the environment
+    r.ready()
+    r.say("say:over ssh", "over ssh")
+    r.expect(told(r) == {"7577"}, "over ssh: told %s" % told(r))
+    r.quit()
+    r = Run("reports_elsewhere", "-p", "say:printed", env=token)
+    r.end(native=False)
+    r.expect("printed" in r.text() and not told(r), "print mode: told %s" % told(r))
 
 
 @case
@@ -1619,7 +1811,7 @@ def terminal_reports():
     seen = [c for c, _ in reported(r)]
     r.expect("7577" not in seen and "1337" not in seen and "7" in seen and "9" in seen, "without a token: %s" % seen)
     r.quit()
-    r = Run("terminal_reports", env={"OSC7577_TOKEN": "native-token-of-no-terminal"})
+    r = Run("terminal_reports", env={"OSC7577_TOKEN": TOKEN})
     r.ready()
     r.say("bash:echo \"token=[$OSC7577_TOKEN]\"", "token=[]")
     n = len(r.t.reports)
@@ -1635,7 +1827,7 @@ def terminal_reports():
     again = [c for c, _ in reported(r, n)]
     r.expect("7577" in again and "1337" not in again, "after a stop: %s" % again)
     r.quit()
-    r = Run("terminal_reports", tern=False, hello=False, env={"OSC7577_TOKEN": "native-token-of-no-terminal"})  # any terminal may ask for the record, the rest is Tern's
+    r = Run("terminal_reports", tern=False, hello=False, env={"OSC7577_TOKEN": TOKEN})  # any terminal may ask for the record, the rest is Tern's
     cells(r)
     seen = [c for c, _ in reported(r)]
     r.expect("7577" in seen and not {"1337", "7", "9"} & set(seen), "outside Tern: %s" % seen)
@@ -1707,6 +1899,16 @@ def crash():
     os.kill(omc_pid(r), signal.SIGSEGV)
     r.end(rc=r"\d+", native=False)
     r.expect([x["id"] for x in r.sent("x")][-2:] == [r.sent("o")[1]["id"], "s:1"], "closed %s" % r.sent("x"))
+    r = Run("crash", env={"OSC7577_TOKEN": TOKEN})  # in a turn: no progress stays, but what brings the session back does
+    r.ready()
+    r.say("say:kept words", "kept words")
+    r.do(*prompt("bash:sleep 30"), {"wait": {"node": {"k": "tool", "status": "running"}}})
+    stood = standing(r)
+    os.kill(omc_pid(r), signal.SIGSEGV)
+    r.end(rc=r"\d+", native=False)
+    r.expect(stood[0] and stood[2] and standing(r) == stood, "a crash took the record back: %s" % (standing(r),))
+    progress = [t for c, t in reported(r) if c == "9" and t.startswith("4;")]
+    r.expect(progress[-2:] == ["4;3", "4;0;"], "the progress %s" % progress)
 
 
 @case

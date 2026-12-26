@@ -73,7 +73,7 @@ static void test_vectors(void) {
           "%s", clear + 1);
     free(clear);
     strvec_t argv = {0};
-    const char *bad[] = {"", "-x", ".", "..", "bin/omc", "a\nb", "a\xc2\x85" "b"};
+    const char *bad[] = {"", "-x", ".", "..", "bin/omc", "a\nb", ("a\xc2\x85" "b")};
     for (size_t i = 0; i < ARRAY_LEN(bad); i++) {
         strvec_push(&argv, bad[i]);
         CHECK(!program_resume_format(&argv, "/w", TOKEN, 1, 1), "a program %s", bad[i]);

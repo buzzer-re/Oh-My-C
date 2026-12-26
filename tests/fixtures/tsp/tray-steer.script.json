@@ -1,0 +1,22 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "batch:[[\"task\", {\"i\": \"Working\", \"context\": \"A test\", \"tasks\": [{\"name\": \"Slow\", \"task\": \"slow:8:the first answer\", \"solutionSpace\": \"any\"}]}], [\"bash\", {\"command\": \"sleep 60\"}]]"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"wait": {"node": {"role": "omp.tray.card", "ref": "Slow", "status": "running"}}, "timeout": 30},
+ {"sleep": 1},
+ {"event": {"ev": "action", "act": "agent.steer", "value": "Slow"}, "node": {"role": "omp.tray"}},
+ {"wait": {"node": {"role": "omp.composer.to"}}, "timeout": 10},
+ {"keys": "say:faster"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"wait": {"node": {"role": "omp.fleet.sent", "ref": "Slow"}}, "timeout": 10},
+ {"sleep": 0.5},
+ {"snapshot": "sent"},
+ {"wait": {"node": {"role": "omp.fleet.receipt", "ref": "Slow"}, "idle": 1}, "timeout": 20},
+ {"snapshot": "and answered"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

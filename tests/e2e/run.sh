@@ -1999,7 +1999,7 @@ for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approv
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done
 # the subagents' tray, their receipts and the Tape
-for tsp in agents states approval tape threads; do
+for tsp in agents states approval tape threads steer; do
     CHECK_TIMEOUT=280 check "native tray $tsp" "trays: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-t-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" tray tray-$tsp
 done
