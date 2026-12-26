@@ -905,11 +905,11 @@ def hook_editor():
     r.quit()
 
 
-def review(r, *steps):
-    """a plan written and proposed: its sheet"""
+def review(r, typed=""):
+    """a plan written and proposed: its sheet, with `typed` in the composer before it opens"""
     plan = "# Retry\n\nWhy \U0001F469 it fails.\n\n## Steps\n\n1. First.\n2. Second.\n\n### Details\n\nMore.\n\n## Risks\n\n- none\n"
-    r.do(*prompt(calls(["write", {"path": "local://retry-plan.md", "content": plan}], ["bash", {"command": "propose --title retry"}])),
-         {"wait": {"node": SHEET}, "timeout": 20}, {"sleep": 0.3})
+    r.do(*prompt(calls(["write", {"path": "local://retry-plan.md", "content": plan}], *([["bash", {"command": "sleep 2"}]] if typed else []), ["bash", {"command": "propose --title retry"}])),
+         *([{"wait": {"text": "sleep 2"}}, {"keys": typed}, {"wait": {"node": dict(FIELD, text=typed)}}] if typed else []), {"wait": {"node": SHEET}, "timeout": 20}, {"sleep": 0.3})
     return plan
 
 
@@ -969,7 +969,7 @@ def plan_save():
     r = Run("plan_save")
     r.ready()
     r.do(*prompt("/plan"), {"sleep": 1})
-    plan = review(r)
+    plan = review(r, "a draft")
     box = {"k": "overlay", "role": "omp.overlay.planSave", "anchor": "bottom", "size": "sm", "head": "Save plan"}
     save = act("save", {"k": "button", "text": "Save", "role": "omp.btn"})
     r.do(save, {"wait": {"node": box}}, {"sleep": 0.2})
@@ -983,7 +983,7 @@ def plan_save():
     r.do(save, {"wait": {"node": box}}, {"wait": {"text": "Empty saves to "}}, {"sleep": 0.5}, act("cancel", {"k": "button", "title": "Cancel  esc"}), {"wait": {"no_node": box}})
     r.do(save, {"wait": {"node": box}}, {"sleep": 1.0}, {"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.3})
     r.expect(len([n for n in os.listdir(r.path("work")) if n.endswith(".md")]) == 2, "saved as %s" % os.listdir(r.path("work")))
-    r.do({"wait": {"node": SHEET}}, act("cancel", {"k": "button", "text": "Cancel"}), {"wait": {"no_node": SHEET}}, {"keys": "typed"}, {"wait": {"node": dict(FIELD, text="typed")}}, {"key": "ctrl+u"})
+    r.do({"wait": {"node": SHEET}}, act("cancel", {"k": "button", "text": "Cancel"}), {"wait": {"no_node": SHEET}}, {"keys": " typed"}, {"wait": {"node": dict(FIELD, text="a draft typed")}}, {"key": "ctrl+u"})
     r.quit()
 
 
