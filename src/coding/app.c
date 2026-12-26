@@ -4339,7 +4339,45 @@ char *app_rewound_turn_parent(const session_t *s, const json_t *entry, const jso
     return parent ? xstrdup(parent) : NULL;
 }
 
-int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const char *custom, app_nav_result_t *out,
+/* #appendCutCopy: a copy of the assistant message `target` cut after its content part `keep` off its parent, then the recorded results
+ * of the calls it keeps; a kept call never goes without its result. The new leaf's id (owned). */
+static char *append_cut_copy(app_t *a, const json_t *target, int keep) {
+    session_t *s = a->session;
+    const char *id = json_get_str(target, "id"), *parent = json_get_str(target, "parentId");
+    char *through = app_resolve_cut_leaf(s, id);
+    json_t *path = session_path_to(s, through), *results = json_obj(), *msg = json_clone(json_get(target, "message")), *content = json_arr();
+    bool after = false;
+    const json_t *e, *part;
+    json_arr_foreach(path, i, e) {
+        const json_t *m = json_get(e, "message");
+        const char *call = json_get_str(m, "toolCallId");
+        if (after && call && str_eq(json_get_str(m, "role"), "toolResult")) json_set(results, call, json_clone(m));
+        after = after || str_eq(json_get_str(e, "id"), id);
+    }
+    const char *last = NULL;
+    json_arr_foreach(json_get_arr(msg, "content"), i, part) {
+        const char *type = json_get_str(part, "type");
+        if ((int)i > keep) break;
+        if (str_eq(type, "toolCall") && !(json_get_str(part, "id") && json_get(results, json_get_str(part, "id")))) continue;
+        json_push(content, json_clone(part));
+        last = type;
+    }
+    bool called = str_eq(last, "toolCall");
+    json_set(msg, "content", content);
+    json_del(msg, "errorMessage");
+    json_set_str(msg, "stopReason", called ? "toolUse" : "stop");
+    if (parent) session_branch(s, parent);
+    else session_reset_leaf(s);
+    const char *leaf = session_append_message(s, msg);
+    json_arr_foreach(json_get_arr(msg, "content"), i, part)
+        if (str_eq(json_get_str(part, "type"), "toolCall")) leaf = session_append_message(s, json_get(results, json_get_str(part, "id")));
+    char *out = xstrdup(leaf);
+    json_free(path), json_free(results), json_free(msg);
+    free(through);
+    return out;
+}
+
+int app_navigate_tree(app_t *a, const char *target_id, int keep_part, bool summarize, const char *custom, app_nav_result_t *out,
                       char **err) {
     memset(out, 0, sizeof *out);
     *err = NULL;
@@ -4359,7 +4397,10 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
     }
     /* a user request always rewinds past itself, even as the leaf; any other pick lands through its batch's results */
     bool user_target = is_user_request_entry(target);
-    char *landing = user_target ? xstrdup(target_id) : app_resolve_cut_leaf(a->session, target_id);
+    bool cut = keep_part >= 0 && str_eq(json_get_str(json_get(target, "message"), "role"), "assistant");
+    char *landing = user_target ? xstrdup(target_id)
+                    : cut       ? xstrdup(json_get_str(target, "parentId") ? json_get_str(target, "parentId") : target_id)
+                                : app_resolve_cut_leaf(a->session, target_id);
     char *old_leaf = a->session->leaf_id ? xstrdup(a->session->leaf_id) : NULL;
     if (str_eq(landing, old_leaf) && !user_target) {
         free(old_leaf);
@@ -4395,6 +4436,9 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
         const json_t *m = str_eq(json_get_str(target, "type"), "message") ? json_get(target, "message") : target;
         leaf = app_rewound_turn_parent(a->session, target, m, &out->attachments);
         out->editor_text = content_text(json_get(m, "content"));
+        free(landing);
+    } else if (cut) {
+        leaf = append_cut_copy(a, target, keep_part);
         free(landing);
     } else leaf = landing;
     if (leaf) session_branch(a->session, leaf);

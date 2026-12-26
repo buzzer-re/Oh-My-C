@@ -1,0 +1,187 @@
+[
+ {
+  "user": "Write the parser\nwith a second line"
+ },
+ {
+  "entry": {
+   "type": "message",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "Think it over."
+     },
+     {
+      "type": "text",
+      "text": "A parser is there.\n\n```c\nint parse(void);\n```"
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "mock",
+    "model": "mock-1",
+    "usage": {
+     "input": 100,
+     "output": 20,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 120,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "stop",
+    "timestamp": 1793534400000
+   }
+  }
+ },
+ {
+  "user": "Add tests for it"
+ },
+ {
+  "entry": {
+   "type": "message",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "Tests first."
+     },
+     {
+      "type": "text",
+      "text": "I run them."
+     },
+     {
+      "type": "toolCall",
+      "id": "c1",
+      "name": "bash",
+      "arguments": {
+       "command": "make test"
+      }
+     },
+     {
+      "type": "toolCall",
+      "id": "c2",
+      "name": "read",
+      "arguments": {
+       "path": "docs/a.md"
+      }
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "mock",
+    "model": "mock-1",
+    "usage": {
+     "input": 100,
+     "output": 20,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 120,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1793534400000
+   }
+  }
+ },
+ {
+  "entry": {
+   "type": "message",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "c1",
+    "toolName": "bash",
+    "content": [
+     {
+      "type": "text",
+      "text": "ok 3"
+     }
+    ],
+    "isError": false,
+    "timestamp": 1793534400000
+   }
+  }
+ },
+ {
+  "entry": {
+   "type": "message",
+   "message": {
+    "role": "toolResult",
+    "toolCallId": "c2",
+    "toolName": "read",
+    "content": [
+     {
+      "type": "text",
+      "text": "1|x"
+     }
+    ],
+    "isError": false,
+    "timestamp": 1793534400000
+   }
+  }
+ },
+ {
+  "say": "Three tests."
+ },
+ {
+  "user": "Now the docs"
+ },
+ {
+  "say": "Documented."
+ },
+ {
+  "parent": "00001008"
+ },
+ {
+  "user": "Benchmark it instead"
+ },
+ {
+  "say": "Fast enough."
+ },
+ {
+  "user": "Faster please"
+ },
+ {
+  "say": "Twice as fast."
+ },
+ {
+  "parent": "00001008"
+ },
+ {
+  "user": "Add a fuzzer"
+ },
+ {
+  "say": "It found a bug."
+ },
+ {
+  "entry": {
+   "type": "message",
+   "message": {
+    "role": "bashExecution",
+    "command": "git status",
+    "output": "clean",
+    "exitCode": 0,
+    "cancelled": false,
+    "truncated": false,
+    "timestamp": 1793534400000
+   }
+  }
+ },
+ {
+  "user": "Fix the bug"
+ },
+ {
+  "say": "Fixed."
+ }
+]

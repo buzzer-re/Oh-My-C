@@ -122,14 +122,16 @@ tui_component_t *ui_tree_selector_new(const json_t *entries, const char *leaf_id
 /* ---------- rewind.c: Esc-Esc / /branch rewind selector (overlays/rewind-selector.ts) ---------- */
 
 typedef struct {
-    void (*on_select)(void *ud, const char *entry_id); /* rewind to that entry */
+    void (*on_select)(void *ud, const char *entry_id, int part); /* rewind to that entry; part >= 0: app_navigate_tree's keep_part */
     void (*on_cancel)(void *ud);
+    void (*on_turn)(void *ud, const char *act, const char *entry_id); /* `retry` or `fork` a turn, from its menu */
     void *ud;
 } ui_rewind_cb_t;
 /* fullscreen transcript replica of the current branch with a dotted outline on the target; NULL when the
  * branch has no rewind target */
 tui_component_t *ui_rewind_selector_new(ui_t *u, const ui_rewind_cb_t *cb);
 void ui_rewind_start_at(tui_component_t *c, const char *entry_id); /* outlines the turn of that entry */
+void ui_rewind_from_escape(tui_component_t *c); /* a double Escape opened it: one more right after it is not Cancel (in a Tern terminal) */
 
 /* The shared engine of the fullscreen transcript selectors (rewind, /copy): chat/transcript-outline.ts and
  * chat/transcript-browser.ts. Entries are session transcript entries (`message` / `custom_message`). */

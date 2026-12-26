@@ -154,6 +154,9 @@ def lines(n, ids, strip, depth, out):
         text = p["text"]
         for d in strip: text = text.replace(d, "<dir>")
         p["cursor"] += len(text) - len(p["text"])
+    if role == "omp.tool.bash.command" and (n["k"] == "shell" or p.get("text") is not None): n, p = dict(n, k="code"), {"text": "<command>"}  # omp's `shell` view
+    if role == "omp.bash" and p.get("took") == 0: del p["took"]  # a replayed `!` run: nobody took its time
+    if role == "omp.run.time" and p.get("stopped") == 0: return
     if role == "omp.approval.shell": n, p = dict(n, k="text"), {"text": "<command>"}  # omp's `shell` view, which omc has not
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt

@@ -67,6 +67,7 @@ void iq_hold(ui_t *u, bool on);
 
 /* treectl.c (SelectorController.showTreeSelector / showUserMessageSelector) */
 void tc_tree_open(ui_t *u);   /* /tree: session tree selector, optional branch summary */
+void tc_rewind_from_escape(void); /* it was a double Escape that just opened the selector */
 void tc_rewind_open(ui_t *u); /* /branch, /rewind, doubleEscapeAction: fullscreen rewind selector */
 /* a turn's `edit`, `retry`, `rewind` or `fork` on the message of `role` sent at `at` (ms) */
 void tc_turn_action(ui_t *u, const char *turn, const char *role, int64_t at);

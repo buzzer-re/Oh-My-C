@@ -173,9 +173,9 @@ def session():
     r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
     r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
     # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
-    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.4}})
+    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"role": "omp.rewind.bar"}, "idle": 0.4}})
     r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the rewind page: %s" % r.t.live().dump())
-    r.do({"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.3}})
+    r.do({"sleep": 0.3}, {"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.3}})
     r.expect(r.t.live().mode == "inline", "the page is still up")
     r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "picker", "anchor": "composer"}}})
     r.do({"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.3}})
@@ -1504,7 +1504,7 @@ def crash():
     r = Run("crash")
     r.ready()
     r.say("say:kept words", "kept words")
-    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.3}})  # both surfaces are open
+    r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"role": "omp.rewind.bar"}, "idle": 0.3}})  # both surfaces are open
     os.kill(omc_pid(r), signal.SIGSEGV)
     r.end(rc=r"\d+", native=False)
     r.expect([x["id"] for x in r.sent("x")][-2:] == [r.sent("o")[1]["id"], "s:1"], "closed %s" % r.sent("x"))
@@ -1884,6 +1884,52 @@ def tree():
     r.quit()
 
 
+PARTS = [{"user": "Write the parser"}, {"say": "A parser is there."}, {"user": "Add tests for it"},
+         {"entry": {"type": "message", "message": {"role": "assistant", "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "toolUse", "timestamp": 1793534400000,
+                                                   "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2, "cost": {"total": 0}},
+                                                   "content": [{"type": "thinking", "thinking": "Tests first."}, {"type": "text", "text": "I run them."},
+                                                               {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "make test"}},
+                                                               {"type": "toolCall", "id": "c2", "name": "bash", "arguments": {"command": "make lint"}}]}}},
+         {"entry": {"type": "message", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": [{"type": "text", "text": "ok 3"}], "isError": False, "timestamp": 1793534400000}}},
+         {"entry": {"type": "message", "message": {"role": "toolResult", "toolCallId": "c2", "toolName": "bash", "content": [{"type": "text", "text": "clean"}], "isError": False, "timestamp": 1793534400000}}},
+         {"say": "Three tests."}, {"user": "Now the docs"}, {"say": "Documented."}, {"parent": "00001008"}, {"user": "Benchmark it"}, {"say": "Fast enough."}]
+
+
+@case
+def rewind():
+    """Esc Esc: the page outlines by key and by click, filters, slides between branches; what is picked is where the session goes on"""
+    r = with_history("rewind", PARTS)
+    bar, picked = {"role": "omp.rewind.bar"}, lambda: (r.t.find({"mark": "pick"}) or (0, {"p": {}}))[1]["p"]
+    leave = {"wait": {"no_node": bar, "surface": "s:1", "idle": 0.4}}
+    escapes = ({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": bar, "idle": 0.4}})
+    r.do(*escapes[:3], {"wait": {"node": bar}}, {"key": "escape"}, {"wait": {"idle": 0.4}})  # the last still belongs to the gesture
+    r.expect(r.t.live().mode == "screen" and r.t.live().role == "omp.rewind" and picked().get("text") == "Fast enough.", "opened on %s" % picked())
+    # a click on a call, then on the fork's note; a branch by key and back; what comes after the outline is dimmed
+    r.do(act("rewind-pick", {"k": "tool", "command": "make test"}), {"wait": {"node": {"k": "tool", "command": "make test", "mark": "pick"}}})
+    r.expect(r.t.holds({"node": {"command": "make lint", "mark": "drop"}}) and not r.t.holds({"node": {"text": "I run them.", "mark": "drop"}}), "the marks after the outline")
+    r.do(act("rewind-fork", {"role": "omp.rewind.fork"}), {"wait": {"node": {"role": "omp.rewind.strip"}}}, {"key": "right"}, {"wait": {"idle": 0.2}}, {"key": "down"}, {"wait": {"node": {"text": "Documented.", "mark": "pick"}}},
+         {"key": "left"}, {"wait": {"no_node": {"text": "Documented.", "mark": "pick"}}}, act("rewind-pick", {"text": "Documented."}), {"wait": {"node": {"text": "Documented.", "mark": "pick"}}})
+    # the filter: typed, edited in place, cleared by its button; folding a thought is not a pick
+    r.do({"keys": "f"}, {"wait": {"node": {"k": "input"}}}, {"keys": "parse"}, {"wait": {"text": "no matches"}},
+         {"event": {"ev": "edit", "from": 5, "to": 5, "text": "r", "cursor": 6, "len": 5}, "node": {"k": "input"}}, {"wait": {"node": {"k": "input", "text": "parser"}, "no_text": "no matches"}},
+         act("cancel", {"k": "button", "text": "Show all"}), {"wait": {"no_node": {"k": "input"}}})
+    r.do({"event": {"ev": "toggle", "collapsed": False}, "node": {"role": "omp.thinking"}}, {"wait": {"node": {"role": "omp.thinking", "collapsed": False}, "idle": 0.2}})
+    r.do(act("cancel", {"k": "button", "text": "Cancel"}), leave)
+    typed(r)
+    # the reply cut after its first call: a copy with that call's result, the rest left on its branch
+    r.do(*escapes, act("rewind-pick", {"k": "tool", "command": "make test"}), {"wait": {"idle": 0.2}}, {"key": "enter"}, leave)
+    r.expect(r.t.holds({"node": {"k": "tool", "command": "make test"}}) and not r.t.holds({"node": {"k": "tool", "command": "make lint"}}) and not r.t.holds({"text": "Three tests."}), "the cut left %s" % roles(r))
+    r.say("say:go on", "go on")
+    with open(os.environ["MOCK_LOG"]) as f: last = json.loads([l for l in f if r.path("work") in l][-1])
+    sent = json.dumps(last.get("body", last)["messages"])
+    r.expect("ok 3" in sent and "make test" in sent and "make lint" not in sent and "Documented" not in sent, "the request holds %s" % sent[-900:])
+    # a prompt goes back to the field: by its Edit, which is a rewind to before it
+    r.do(*escapes, act("edit-turn", {"k": "icon", "title": "Edit & resend: rewind to before this message and put it in the composer"}), leave)
+    r.expect(r.draft() == "Write the parser", "the draft is %r" % r.draft())
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
 @case
 def copy():
     """/copy by clicks and by keys: a turn, a block of it, a section of the preview; the draft stays"""
@@ -1902,6 +1948,27 @@ def copy():
     r.do(click("00001003", "select"), {"key": "right"}, {"wait": {"node": dict(PICKER, noun="blocks")}}, click("copy-block:00001003:1", "select"),
          {"wait": {"node": dict(PICKER, selected="copy-block:00001003:1")}}, act("back", PICKER), {"wait": {"node": dict(PICKER, noun="turns")}}, act("close", PICKER), GONE)
     typed(r)
+    r.quit()
+
+
+@case
+def long_history():
+    """the pages over a long session open on its end and take in the rest when asked, or when a step or a word leads there"""
+    r = with_history("long_history", [x for i in range(400) for x in ({"user": "question %d" % i}, {"say": "Answer **%d**." % i})])
+    bar, picked = {"role": "omp.rewind.bar"}, lambda: (r.t.find({"mark": "pick"}) or (0, {"p": {}}))[1]
+    earlier = {"role": "omp.rewind.earlier"}
+    command(r, "/rewind", bar)
+    r.expect(r.t.holds({"node": earlier}) and r.t.holds({"text": "600/600"}), "all of it was replayed")
+    r.do({"keys": "f"}, {"keys": "77"}, {"wait": {"text": "2/2", "idle": 0.3}})
+    r.do({"key": "escape"}, {"wait": {"no_node": {"k": "input"}, "idle": 0.3}})
+    r.expect(not r.t.holds({"node": earlier}) and picked()["p"].get("text") == "Answer **77**.", "outlined %s" % picked()["p"])
+    begun = time.time()
+    for _ in range(10): r.do({"key": "up"})
+    r.do({"wait": {"node": {"text": "Answer **72**.", "mark": "pick"}}})
+    r.expect(time.time() - begun < 3, "ten steps took %.1f s" % (time.time() - begun))
+    r.do({"key": "escape"}, {"wait": {"no_node": bar, "surface": "s:1", "idle": 0.4}})
+    command(r, "/copy")
+    r.do({"wait": {"node": dict(PICKER, total=600)}}, act("earlier", PICKER), {"wait": {"node": dict(PICKER, total=800), "idle": 0.3}}, {"key": "escape"}, GONE)
     r.quit()
 
 

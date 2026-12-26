@@ -1,0 +1,21 @@
+[
+ {"wait": {"node": {"k": "editor"}, "text": "Fixed.", "idle": 1.5}, "timeout": 60},
+ {"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"role": "omp.rewind.bar"}, "idle": 1.5}, "timeout": 20},
+ {"snapshot": "opened"},
+ {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "prompt"},
+ {"key": "up"}, {"key": "up"}, {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "fork"},
+ {"key": "right"}, {"wait": {"idle": 0.5}}, {"snapshot": "branch"},
+ {"key": "right"}, {"key": "down"}, {"key": "down"}, {"wait": {"idle": 0.5}}, {"snapshot": "branch-down"},
+ {"key": "up"}, {"key": "up"}, {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "above"},
+ {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "call"},
+ {"key": "up"}, {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "part"},
+ {"key": "ctrl+o"}, {"wait": {"idle": 0.8}}, {"snapshot": "expanded"},
+ {"key": "ctrl+o"}, {"key": "left"}, {"key": "left"}, {"wait": {"idle": 0.5}}, {"snapshot": "first"},
+ {"keys": "f"}, {"wait": {"node": {"k": "input"}, "idle": 0.5}}, {"keys": "tests"}, {"wait": {"idle": 0.5}}, {"snapshot": "filtered"},
+ {"keys": "zz"}, {"wait": {"idle": 0.5}}, {"snapshot": "empty"},
+ {"event": {"ev": "action", "act": "cancel"}, "node": {"k": "button", "text": "Show all"}}, {"wait": {"no_node": {"k": "input"}, "idle": 0.5}}, {"snapshot": "all"},
+ {"event": {"ev": "action", "act": "cancel"}, "node": {"k": "button", "text": "Cancel"}}, {"wait": {"no_node": {"role": "omp.rewind.bar"}, "idle": 0.8}},
+ {"snapshot": "closed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]
