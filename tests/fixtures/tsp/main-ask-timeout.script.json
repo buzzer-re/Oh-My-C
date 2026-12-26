@@ -1,0 +1,17 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "calls:[[\"ask\", {\"html\": \"<form><fieldset><legend>First?</legend><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"1\\\"> One</label><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"2\\\" checked> Two</label></fieldset></form>\"}]]"},
+ {"sleep": 0.8},
+ {"key": "enter"},
+ {"wait": {"node": {"role": "omp.ask.card"}, "idle": 0.8}, "timeout": 30},
+ {"sleep": 0.5},
+ {"snapshot": "counting"},
+ {"wait": {"no_node": {"role": "omp.ask.card"}}, "timeout": 30},
+ {"wait": {"text": "script done", "idle": 1.0}, "timeout": 30},
+ {"sleep": 0.5},
+ {"snapshot": "timed-out"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

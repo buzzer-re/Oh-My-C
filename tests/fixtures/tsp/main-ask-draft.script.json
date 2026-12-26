@@ -1,0 +1,22 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"keys": "askhold:381:6:<form><h2>Draft</h2><p>Some <b>context</b>.</p><pre class=\"mermaid\">flowchart LR\\n a --> b</pre><fieldset><legend>Pick</legend><label><input type=\"radio\" name=\"p\" value=\"a\" checked> Alpha</label><label><input type=\"radio\" name=\"p\" value=\"b\"> Beta</label></fieldset><label>Name <input name=\"who\" placeholder=\"you\"></label><label>Last <input name=\"last\"></label></form>"},
+ {"sleep": 0.8},
+ {"key": "enter"},
+ {"wait": {"text": "Alpha", "node": {"k": "tool", "name": "ask"}}, "timeout": 30},
+ {"sleep": 2.5},
+ {"sleep": 0.5},
+ {"snapshot": "streaming"},
+ {"wait": {"node": {"role": "omp.ask.card"}, "idle": 0.8}, "timeout": 30},
+ {"sleep": 0.5},
+ {"snapshot": "asked"},
+ {"event": {"ev": "action", "act": "submit"}, "node": {"role": "omp.ask.card"}},
+ {"wait": {"no_node": {"role": "omp.ask.card"}}, "timeout": 30},
+ {"wait": {"text": "Tool said", "idle": 1.0}, "timeout": 30},
+ {"sleep": 0.5},
+ {"snapshot": "answered"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

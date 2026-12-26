@@ -5,6 +5,7 @@
 #   tests/parity/tsp_diff.sh [script]          both apps, live
 #   tests/parity/tsp_diff.sh check [script]    omc against the saved capture of omp (no omp needed)
 #   tests/parity/tsp_diff.sh main [script]     the same, but only the `main` region: the transcript's documents, props included
+#                                              (the scripts main-* have no other capture)
 #   tests/parity/tsp_diff.sh composer [script]  the same, but only the prompt field with its cards and popups, without the session's
 #                                              facts in its bar (the scripts composer-*)
 #   tests/parity/tsp_diff.sh dock [script]     the same, but only the `dock` region without the insides of the composer and the tray
@@ -142,7 +143,7 @@ outline)
     [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
     part=
-    for p in composer dock layer; do [[ $name == $p-* ]] && part=.$p; done
+    for p in composer dock layer main; do [[ $name == $p-* ]] && part=.$p; done
     run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp$part.txt" "$D/again$part.txt" || exit 1
     if [ -n "$part" ]; then cp "$D/omp$part.txt" "${saved%.txt}$part.txt" && echo "wrote $name.omp$part.txt"; exit; fi
     cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" &&

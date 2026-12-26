@@ -756,6 +756,106 @@ def approval_steers():
     r.quit()
 
 
+FORM = """<form><p>Context</p>
+<fieldset><legend>Channel</legend><label><input type="radio" name="channel" value="beta" checked> Beta</label><label><input type="radio" name="channel" value="stable"> Stable</label></fieldset>
+<fieldset><legend>Targets</legend><label><input type="checkbox" name="os" value="linux"> Linux</label><label><input type="checkbox" name="os" value="mac" checked> macOS</label></fieldset>
+<fieldset><legend>Where</legend><label><input type="radio" name="where" value="here"> Here</label><label><input type="radio" name="where" value="there"> There</label></fieldset>
+<label>Region <select name="region"><option value="eu">Europe</option><option value="us">America</option><option value="as">Asia</option></select></label>
+<label>Title <input name="title" value="old"></label>
+<label>Copies <input type="number" name="n" min="1" max="9"></label>
+<label>Day <input type="date" name="day"></label>
+<label>Token <input type="password" name="token"></label>
+<label>Notes <textarea name="notes"></textarea></label></form>"""
+CARD = {"role": "omp.ask.card"}
+
+
+def form_answers(by_keys):
+    """every control of a form answered by keys alone or by Tern's events alone: the model gets the same"""
+    r = Run("form_keys" if by_keys else "form_clicks")
+    r.ready()
+    options = {"role": "omp.ask.options"}
+    pick = lambda text, role="option": {"event": {"ev": "select"}, "node": options, "item_node": {"role": "omp.ask." + role, "label": [{"t": text}]}}
+    box = lambda: next(n for n in r.inside("main") if n["k"] in ("editor", "input"))
+
+    def step(keys, *events):
+        r.do(*(s for x in (keys if by_keys else events) for s in (x, {"sleep": 0.12})))
+
+    def typed(text, *keys):
+        """types into the open box, by keys or as one edit over all of it"""
+        if by_keys: return r.do(*keys, {"keys": text}, {"sleep": 0.15})
+        n = box()
+        r.do({"event": {"ev": "edit", "from": 0, "to": u16(n["p"]["text"]), "text": text, "cursor": u16(text), "len": u16(n["p"]["text"])}, "node": {"id": n["id"]}}, {"sleep": 0.15})
+    r.do(*prompt(calls(["ask", {"html": FORM}])), {"wait": {"node": CARD}}, {"wait": {"node": FOLDED}}, {"sleep": 0.3})
+    r.expect(r.t.live().doc.focus is None, "a radio group has no caret")
+    step([{"keys": "n"}], {"event": {"ev": "action", "act": "note"}, "node": {"role": "omp.ask.option", "label": [{"t": "Beta"}]}})
+    typed("why \U0001F469 not")
+    r.expect(r.t.live().doc.focus == box()["id"], "the note has no caret")
+    step([{"key": "enter"}], act("save-note", {"role": "omp.ask.note.editor"}))
+    r.do({"wait": {"no_node": {"role": "omp.ask.note.editor"}, "text": "why \U0001F469 not"}})
+    step([{"key": "down"}, {"key": "enter"}], pick("Stable"), act("open:1", CARD))
+    step([{"key": "up"}, {"key": "space"}, {"key": "down"}, {"key": "space"}, {"key": "tab"}], pick("Linux", "check"), pick("macOS", "check"), act("open:2", CARD))
+    step([{"key": "down"}, {"key": "down"}], pick("Other\u2026"))
+    typed("over e\u0301 there")
+    step([{"key": "enter"}, {"key": "right"}, {"key": "right"}, {"key": "enter"}], act("open:3", CARD), pick("Asia"), act("open:4", CARD))
+    typed("a n\u00e9w \U0001F469 one", {"key": "ctrl+k"})
+    step([{"key": "enter"}], act("open:5", CARD))
+    typed("12")
+    step([{"key": "enter"}], act("open:6", CARD))
+    r.do({"wait": {"node": {"role": "omp.ask.error"}}})
+    typed("2026-12-31")
+    step([{"key": "enter"}], act("open:7", CARD))
+    typed("s\u00e9cret")
+    r.expect(box()["p"]["text"] == "\u2022" * 6 and not r.t.holds({"text": "s\u00e9cret"}), "the password shows: %s" % box())
+    step([{"key": "enter"}], act("open:8", CARD))
+    if by_keys: r.do({"keys": "one"}, {"key": "shift+enter"}, {"keys": "two"}, {"sleep": 0.15})
+    else: typed("one\ntwo")
+    r.expect(box()["p"]["text"] == "one\ntwo", "the textarea holds %s" % box())
+    # the composer keeps its draft under all of it, takes the keys on a click and gives them back
+    composer = lambda: next(n for n in r.inside("dock") if n["k"] == "editor")
+    r.do({"key": "escape"} if by_keys else {"event": {"ev": "focus"}, "node": {"id": composer()["id"]}}, {"wait": {"no_node": FOLDED}}, {"keys": "/draft"}, {"sleep": 0.2})
+    r.expect(composer()["p"]["text"] == "/draft" and r.t.live().doc.focus == composer()["id"], "the composer has %s" % composer())
+    r.do({"key": "escape"}, {"sleep": 0.1}) if r.t.find({"k": "overlay"}) else None
+    r.do({"key": "shift+tab"} if by_keys else act("open:8", CARD), {"wait": {"node": FOLDED}})
+    step([{"key": "enter"}, {"key": "enter"}], act("submit", CARD))
+    r.do({"wait": {"text": "script done", "no_node": CARD}, "timeout": 15}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(composer()["p"]["text"] == "/draft" and r.t.live().doc.focus == composer()["id"], "after it the composer has %s" % composer())
+    got = answers(r)[-1]
+    data = json.loads(got[got.index("{"):got.rindex("}") + 1])
+    want = {"channel": "stable", "os": ["linux"], "where": "over e\u0301 there", "region": "as", "title": "a n\u00e9w \U0001F469 one", "n": 12, "day": "2026-12-31",
+            "token": "s\u00e9cret", "notes": "one\ntwo"}
+    r.expect(data == want and "why \U0001F469 not" in got and "not chosen" in got, "the model got %s" % got)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.1})
+    r.quit()
+
+
+@case
+def form_keys(): form_answers(True)
+
+
+@case
+def form_clicks(): form_answers(False)
+
+
+@case
+def form_ends():
+    """a form dismissed by click and by keys, skipped by a message, and events that come after its end"""
+    r = Run("form_ends")
+    r.ready()
+    html = '<form><fieldset><legend>Which</legend><label><input type="radio" name="a" value="1"> One</label><label><input type="radio" name="a" value="2"> Two</label></fieldset></form>'
+    ask = prompt(calls(["ask", {"html": html}])) + ({"wait": {"node": CARD}}, {"sleep": 0.3})
+    r.do(*ask, act("cancel", CARD), {"key": "down"}, {"key": "enter"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.do(*ask, {"key": "escape"}, {"sleep": 0.2}, {"key": "escape"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    # a double click answers once, and what is sent to the closed card goes nowhere
+    r.do(*ask)
+    submit = r.t.find({"role": "omp.btn", "text": "Submit"})[1]["id"]
+    r.do(*[{"event": {"ev": "action", "act": "submit"}, "node": {"id": submit}}] * 2, {"wait": {"text": "script done", "no_node": CARD}, "timeout": 10})
+    r.do({"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.do(*ask, act("pick:0:1", CARD), {"sleep": 0.1}, {"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"sleep": 0.2}, {"keys": "say:rather this"})
+    r.do({"wait": {"node": {"role": "omp.ask.skip"}}}, {"key": "enter"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(asked(r).endswith("say:rather this") and '"a": "2"' in answers(r)[-1], "%r after %s" % (asked(r), answers(r)[-1:]))
+    r.quit()
+
+
 @case
 def jobs():
     """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
@@ -912,7 +1012,7 @@ def dock_order():
     q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
     r.do(*prompt("calls:" + json.dumps([["ask", q]]), {"wait": {"text": "Submit"}}))
     last = r.region("main")[-1]
-    r.expect(last["k"] == "rows" and "Which one?" in "".join(plain(l) for l in last["p"]["lines"]), "the ask is not at the end: %s" % roles(r))
+    r.expect(last["p"].get("role") == "omp.ask.card", "the ask is not at the end: %s" % roles(r))
     r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "no_node": {"role": "omp.working"}, "idle": 0.5}})
     # a dialog in the composer's place rises over it, in its column; the column stays the same node
     r.do(*prompt("/debug", {"wait": role("omp.dock.dialog", motionKey="dialog")}))
