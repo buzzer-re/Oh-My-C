@@ -479,9 +479,8 @@ int64_t tc_look_elapsed(const tui_node_t *tool, tui_paint_t *cx) {
     const json_t *took = tc_look_prop(tool, "took"), *start = tc_look_term(tool, "startedAt");
     if (!tc_look_active(tool)) return json_is_num(took) ? took->u.num.i : -1;
     if (!json_is_num(start)) return -1;
-    /* a static spinner keeps the clocks still, too: the card shows the time of its last change */
-    if (!tui_spinner_animated()) return json_get_int(tui_node_props(tool), "age", 0);
-    return MAX(0, tui_paint_now(cx, false) - start->u.num.i);
+    /* a static spinner asks for no frames, but the clocks go on in those that come, as the status line's every second */
+    return MAX(0, (tui_spinner_animated() ? tui_paint_now(cx, false) : tui_paint_seconds(cx)) - start->u.num.i);
 }
 
 int (*tc_term_rows_fn)(void);

@@ -6,7 +6,7 @@ Both binaries run one after the other in the same directory against a mock model
 that stands still until everything has come to rest (detclock.c): the driver answers the terminal's queries, lets omc's threads run
 one at a time, waits until no thread of omc, of what it spawned or of the mock can run any more, and moves the clock to the next
 deadline. So timing decides nothing and nothing has to be replaced in the output before comparing: one byte of difference fails
-the step. For a step that
+the step, unless the step names the change made since the baseline (its third element). For a step that
 differs, a small terminal emulator (vt.py) says whether the screen and scrollback differ as well."""
 import concurrent.futures, fcntl, json, mmap, os, pty, select, shutil, signal, socket, struct, subprocess, sys, termios, time
 
@@ -19,9 +19,19 @@ SIZES = [(100, 20), (140, 40)]
 MS = 1000000
 QUIET = 450  # ms without output that end a step
 NEWEST_FIRST = os.environ.get("BYTEDIFF_ORDER") == "newest"  # the order omc's threads take turns in: another one is another schedule
+SCREENS = os.environ.get("BYTEDIFF_SCREENS")  # a prefix for files with the new binary's screen after every step: what a scenario reaches
 TRACE = os.environ.get("BYTEDIFF_TRACE")  # a prefix for logs of every move of the clock and what waited then
 
-UP, DOWN, PGUP, PGDN, ESC, ENTER = "\x1b[A", "\x1b[B", "\x1b[5~", "\x1b[6~", "\x1b", "\r"
+UP, DOWN, RIGHT, LEFT, PGUP, PGDN, ESC, ENTER, TAB = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[5~", "\x1b[6~", "\x1b", "\r", "\t"
+CLEAR = "\x15"  # the line of a search or the draft
+
+
+def keys(*presses):
+    return [("key", k) for k in presses]
+
+
+def calls(*tools):
+    return "calls:" + json.dumps([list(t) for t in tools])
 
 
 def words(n, tag):
@@ -90,6 +100,18 @@ MESSAGES = [
     {"entry": {"type": "compaction", "summary": "## Goal\nShip it.", "tokensBefore": 123456, "tokensAfter": 7890, "method": "soft", "warning": "images dropped", "firstKeptEntryId": "00001002"}},
     {"user": "go on"}, {"say": "$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}]
 
+# a form with every kind of control
+FORM = """<form><h3>Release</h3><p>Before <b>Friday</b>, see <code>notes.md</code>.</p><ul><li>one thing</li><li>another thing that is long enough to wrap on a narrow terminal, since nobody keeps it short</li></ul>
+<fieldset><legend>Channel</legend><label><input type=radio name=ch value=s checked> Stable</label><label><input type=radio name=ch value=b> Beta <i>early</i></label></fieldset>
+<fieldset><legend>Checks</legend><label><input type=checkbox name=k value=u> Unit</label><label><input type=checkbox name=k value=e> End to end</label><label><input type=checkbox name=k value=w disabled> Windows</label></fieldset>
+<label>Version <input name=v placeholder="19.8.x" required></label><label>Days <input type=number name=n value=3 min=1 max=5></label>
+<label>Region <select name=r><option>eu</option><option selected>us</option><option>asia</option></select></label><p>Anything else?</p><textarea name=t rows=3></textarea>
+<table><tr><th>Part</th><th>State</th></tr><tr><td>cli</td><td>done</td></tr></table><pre>make release</pre></form>"""
+PLAN = "# Retry\n\nWhy it fails.\n\n## Steps\n\n1. First.\n2. Second `x`.\n\n### Details\n\n" + "More words. " * 30 + "\n\n## Risks\n\n- none\n"
+MODELS = "".join("      - id: %s\n        name: %s\n        contextWindow: %d\n        maxTokens: 4096\n%s" % m for m in (
+    ("mock-think", "Mock Thinker", 200000, "        reasoning: true\n"), ("tiny-model", "Tiny", 8000, ""),
+    ("a-model-with-a-rather-long-id-2026-12-26", "A Model With A Rather Long Name", 1000000, "        reasoning: true\n        input: [text, image]\n")))
+
 STEADY = "display:\n  smoothStreaming: false\n"
 SCENARIOS = {
     "stream": {"steps": [("say", STREAM), ("say", LONG), ("say", "think:a hidden thought\\nwith two lines|short answer"),
@@ -105,6 +127,48 @@ SCENARIOS = {
                            ("say", "say:after the overlays")]},
     "ask": {"steps": [("say", "calls:" + json.dumps([["ask", {"questions": [{"id": "q", "question": "Which one?", "options": [
                           {"label": "Left"}, {"label": "Right"}]}]}]])), ("key", DOWN), ("key", ENTER), ("say", "say:thanks")]},
+    "selectors": {"session": 12, "models": MODELS, "steps": [
+        ("say", "/effort"), *keys(DOWN, UP, ESC), ("say", "/login"), *keys(DOWN, PGDN, "anthropic", DOWN, CLEAR, "zzz", ESC, ESC),
+        ("say", "/logout"), *keys(ESC), ("say", "/resume"), *keys("quest", DOWN, ESC, ESC), ("say", "/tree"), *keys(UP, UP, LEFT, RIGHT, "w3", ESC, ESC),
+        ("key", ESC), ("key", ESC), *keys(UP, DOWN, ESC), ("say", "/move"), *keys(ESC), ("size", (70, 18)),
+        ("say", "/tree"), *keys(UP, ESC), ("say", "say:after the selectors")]},
+    "model-picker": {"models": MODELS, "steps": [
+        ("say", "say:first"), *keys("\x1bp", DOWN, DOWN, RIGHT, LEFT, "think", CLEAR, "nothing like it", CLEAR, "@", CLEAR, TAB, "\x1b[Z", ESC),
+        *keys("\x1bp", "\x1bp", ESC, "\x1bp", DOWN, ENTER), ("say", "say:with another"), ("say", "/switch"), ("size", (72, 18)), *keys(DOWN, ESC)]},
+    "models": {"models": MODELS, "steps": [
+        ("say", "/model"), *keys(DOWN, DOWN, PGDN, PGUP, TAB, TAB, "\x1b[Z", RIGHT, LEFT, "mock", DOWN, CLEAR, "zzz", CLEAR), ("size", (80, 20)), *keys(DOWN, ENTER, DOWN, ESC, ESC, ESC),
+        ("say", "/model"), *keys("think", ENTER, ENTER, ESC, ESC, ESC), ("say", "say:after the models")]},
+    "agents": {"steps": [
+        ("say", "/agents"), *keys(DOWN, DOWN, UP, "sco", CLEAR, "zzz", CLEAR, TAB, DOWN, UP, "\x1b[Z", ENTER, RIGHT, LEFT, ENTER, ESC, ESC), ("size", (80, 20)),
+        *keys(DOWN, ESC, ESC), ("say", "/hub"), *keys(TAB, DOWN, ESC, ESC), ("say", "say:after the agents")]},
+    # Rows, their order and their descriptions follow omp's data since v19.8.11: the pages that changed are named.
+    "settings": {"steps": [
+        ("say", "/settings"), *keys(DOWN, DOWN, ENTER, DOWN, "tit", ESC, PGDN, PGUP, TAB, DOWN, TAB, RIGHT, PGDN, DOWN, ENTER, ESC), ("size", (80, 24)), *keys(DOWN, UP),
+        *keys(LEFT, "border", DOWN, ENTER, CLEAR, "zzzz"), ("size", (100, 30)), *keys(ESC, ESC), ("say", "/settings"), *keys("max in-flight", ENTER, ESC, ESC, ESC),
+        ("say", "/settings"), *keys("hindsight api url", ENTER, "x", ESC, ESC, ESC), ("say", "say:after the settings")]},
+    "settings-data": {"steps": [
+        ("say", "/settings"), *[("key", RIGHT, "rows, sections and descriptions from omp's data") for _ in range(9)], ("key", ESC, "the same page closes"),
+        ("say", "say:after the pages")]},
+    "usage": {"usage": True, "steps": [
+        ("say", "say:first"), ("say", "/usage"), ("wait", 1500), *keys(DOWN, TAB, DOWN, PGDN, TAB, "r"), ("wait", 1500), ("size", (80, 20)), *keys(TAB, ESC, ESC),
+        ("say", "say:after the usage")]},
+    "history": {"steps": [
+        ("say", "say:alpha one"), ("say", "say:beta two"), ("say", "say:alpha three\nover two lines"), *keys("\x12", UP, DOWN, "alpha", "\x12", DOWN, UP, " th", "zzz", CLEAR, ESC),
+        *keys("draft", "\x12", "beta", ENTER, CLEAR, UP, UP, DOWN, CLEAR), ("size", (70, 16)), *keys("\x12", "two", ESC), ("say", "say:after the history")]},
+    "approval": {"config": STEADY + "tools:\n  approvalMode: always-ask\n", "steps": [
+        # the clock beside a waiting call ticks every second: `say` would wait for it to rest
+        ("start", calls(["bash", {"command": "echo one; echo two"}])), ("wait", 900), *keys(DOWN, DOWN, UP, UP), ("wait", 900), ("key", ENTER), ("wait", 900),
+        ("start", calls(["write", {"path": "b.txt", "content": "one\ntwo\n"}], ["edit", {"path": "b.txt", "edits": [{"op": "replace"}]}])), ("wait", 900), ("key", ENTER), ("wait", 900),
+        ("key", ESC), ("wait", 900), ("start", calls(["bash", {"command": "echo " + "long " * 80}])), ("wait", 900), ("size", (70, 18)), *keys("\x0f", "\x0f", DOWN, DOWN, DOWN),
+        *keys("no, do it", CLEAR, DOWN, ENTER), ("wait", 900), ("start", calls(["bash", {"command": "echo of the session"}])), ("wait", 900), ("say", "say:after the approvals")]},
+    "ask-form": {"config": STEADY + "ask:\n  timeout: 90\n", "steps": [
+        ("start", calls(["ask", {"html": FORM}])), ("wait", 900), *keys(DOWN, ENTER, " ", DOWN, " ", "n", "a note", ENTER, TAB, "19", TAB, "\x7f9", TAB, " ", DOWN, ENTER, PGUP, PGDN, TAB),
+        ("size", (64, 18)), *keys(UP, UP, "\x1bh", "\x1bh", ESC, "a draft", "\x1b[Z", TAB), *keys(ESC, CLEAR, UP, PGDN, PGDN, PGDN, TAB, "more", TAB, ENTER), ("wait", 900),
+        ("start", calls(["ask", {"html": "<form><p>Skip?</p><label><input type=checkbox name=a> Yes</label></form>"}])), ("key", ESC), ("start", "say:instead"), ("wait", 900)]},
+    "plan": {"steps": [
+        ("say", "/plan"), ("say", calls(["write", {"path": "local://retry-plan.md", "content": PLAN}], ["bash", {"command": "propose --title retry"}])), ("wait", 900),
+        *keys(DOWN, DOWN, "d", "u", PGDN, PGUP, TAB, DOWN, TAB, "?", RIGHT, LEFT), ("size", (76, 18)), *keys(DOWN, UP, ESC), ("wait", 900),
+        ("say", calls(["bash", {"command": "propose --title retry"}])), ("wait", 900), ("key", ENTER), ("wait", 900), ("say", "say:after the plan")]},
     "resize": {"steps": [("say", LONG), ("say", TOOLS), ("size", (80, 16)), ("size", (120, 30)), ("say", "say:between sizes"),
                          ("say", "/settings"), ("size", (90, 24)), ("key", ESC), ("size", (90, 18)), ("say", LONG)]},
     "resize-append": {"config": STEADY + "tui:\n  resizeScrollback: append\n",
@@ -216,7 +280,7 @@ def switches(pid, tid):
 
 
 class Run:
-    def __init__(self, binary, sc, size, port, d, session):
+    def __init__(self, binary, sc, size, port, usage_port, d, session):
         shutil.rmtree(d, ignore_errors=True)
         self.agent, work, home = d + "/agent", d + "/work", d + "/home"
         for p in (self.agent, work, home, d + "/tmp", work + "/.git"):
@@ -225,7 +289,12 @@ class Run:
             f.write("".join("line %d\n" % i for i in range(1, 60)))
         with open(self.agent + "/models.yml", "w") as f:
             f.write("providers:\n  mock:\n    baseUrl: http://127.0.0.1:%d/v1\n    apiKey: MOCK_KEY\n    api: openai-completions\n"
-                    "    models:\n      - id: mock-1\n        name: Mock One\n        contextWindow: 100000\n        maxTokens: 4096\n" % port)
+                    "    models:\n      - id: mock-1\n        name: Mock One\n        contextWindow: 100000\n        maxTokens: 4096\n" % port + sc.get("models", ""))
+            if sc.get("usage"):
+                f.write("  zai:\n    baseUrl: http://127.0.0.1:%d/api/coding/paas/v4\n" % usage_port)
+        if sc.get("usage"):
+            with open(self.agent + "/auth.json", "w") as f:
+                json.dump({"zai": {"type": "api_key", "key": "zai-mock-key"}}, f)
         with open(self.agent + "/config.yml", "w") as f:
             f.write("setupVersion: 3\nmodelRoles:\n  default: mock/mock-1\nstartup:\n  checkUpdate: false\ncomposer:\n  predictions: false\n"
                     "recap:\n  enabled: false\n" + sc.get("config", STEADY))
@@ -241,17 +310,9 @@ class Run:
         # Threads that wait for the interpreter's lock would ask for it at deadlines of their own: once in a (clock's) day is enough.
         # The kernel works on real time: it tries again when the backlog is full, and holds small writes back for an acknowledgement.
         mock = "import runpy, socketserver, sys; sys.setswitchinterval(86400); socketserver.TCPServer.request_queue_size = 128; socketserver.StreamRequestHandler.disable_nagle_algorithm = True; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
-        self.mock = subprocess.Popen([sys.executable, "-I", "-c", mock, HERE + "/../e2e/mock_openai.py", str(port)], stdin=subprocess.DEVNULL,
-                                     stdout=open(d + "/mock.log", "w"), stderr=subprocess.STDOUT,
-                                     env=dict(base, MOCK_DELAY=os.environ.get("BYTEDIFF_PACE", "0.12"), MOCK_LOG=d + "/req.jsonl"))
-        for _ in range(200):
-            try:
-                socket.create_connection(("127.0.0.1", port), 1).close()
-                break
-            except OSError:
-                time.sleep(0.05)
-        else:
-            raise SystemExit("the mock model did not start")
+        self.mocks = [self.serve(mock, "mock_openai.py", port, d, dict(base, MOCK_DELAY=os.environ.get("BYTEDIFF_PACE", "0.12"), MOCK_LOG=d + "/req.jsonl"))]
+        if sc.get("usage"):
+            self.mocks.append(self.serve(mock, "mock_usage.py", usage_port, d, base))
         env = dict(base, HOME=home, OMC_CODING_AGENT_DIR=self.agent, PI_CODING_AGENT_DIR=home + "/.omp/agent", TERM="xterm-256color",
                    COLORTERM="truecolor", TERM_PROGRAM="ghostty", OMC_NO_UPDATE_CHECK="1", OMC_PLATFORM="linux", PI_NO_DESKTOP_NOTIFY="1",
                    MOCK_KEY="x")
@@ -268,6 +329,18 @@ class Run:
         os.close(go), os.close(start)
         self.screen = vt.Screen(*size)
         self.out, self.read, self.sent, self.asked, self.dead = bytearray(), 0, 0, 0, False
+
+    @staticmethod
+    def serve(run, script, port, d, env):
+        mock = subprocess.Popen([sys.executable, "-I", "-c", run, HERE + "/../e2e/" + script, str(port)], stdin=subprocess.DEVNULL,
+                                stdout=open("%s/%s.log" % (d, script), "w"), stderr=subprocess.STDOUT, env=env)
+        for _ in range(200):
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                return mock
+            except OSError:
+                time.sleep(0.05)
+        raise SystemExit("%s did not start" % script)
 
     def on_its_way(self):
         """input the kernel has not handed to the terminal's other side yet: it does that on its own time"""
@@ -304,7 +377,7 @@ class Run:
     def look(self):
         """every thread's place when all of them wait, else None; and the slots"""
         slots, now, out = self.clock.slots(), self.clock.now, {}
-        for pid, tids in tree(self.pid) + tree(self.mock.pid):
+        for pid, tids in tree(self.pid) + [p for mock in self.mocks for p in tree(mock.pid)]:
             for tid in tids:
                 s = slots.get((pid, tid))
                 if s and s[0] == Clock.HELPER:
@@ -357,7 +430,7 @@ class Run:
             waits = [k for k in after if k in slots and slots[k][0] in (Clock.WAIT, Clock.BLOCKED)]
             self.until = min((slots[k][3] for k in waits), default=Clock.NEVER)
             if TRACE:
-                places = ["%s@%s" % ("ui" if k == (self.pid, self.pid) else "mock" if k[0] == self.mock.pid else "t",
+                places = ["%s@%s" % ("ui" if k == (self.pid, self.pid) else "mock" if any(k[0] == mock.pid for mock in self.mocks) else "t",
                                     "-" if slots[k][3] == Clock.NEVER else (slots[k][3] - self.clock.now) // MS) if k in waits else "sleep" for k in after]
                 print("%d out %d: %s" % (self.clock.now // MS, len(self.out), " ".join(sorted(places))), file=self.trace)
             break
@@ -400,16 +473,17 @@ class Run:
         """[(bytes, the terminal's state after them)] per step"""
         done = []
         try:
-            for kind, arg in [("wait", 1500)] + steps + [("key", "\x15"), ("key", "\x04")]:
+            for kind, arg, *_ in [("wait", 1500)] + steps + [("key", "\x15"), ("key", "\x04")]:
                 done.append((self.step(kind, arg), self.screen.state()))
         finally:
-            for pid in (self.pid, self.mock.pid):
+            for pid in (self.pid, *(mock.pid for mock in self.mocks)):
                 try:
                     os.kill(pid, signal.SIGKILL)
                 except OSError:
                     pass
             os.waitpid(self.pid, 0)
-            self.mock.wait()
+            for mock in self.mocks:
+                mock.wait()
             os.close(self.fd)
             os.close(self.tty)
         return done
@@ -454,20 +528,27 @@ def report(i, step, old, new):
 def compare(base, new, d, name, size):
     """one scenario at one size; prints the verdict, returns whether it passed"""
     sc, label = SCENARIOS[name], "%s %dx%d" % (name, *size)
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    with socket.socket() as s, socket.socket() as u:
+        s.bind(("127.0.0.1", 0)), u.bind(("127.0.0.1", 0))
+        ports = s.getsockname()[1], u.getsockname()[1]
     session = None
     if sc.get("session"):
         os.makedirs(d, exist_ok=True)
         session = d + "/session.jsonl"
         write_session(session, d + "/run/work", sc["session"])
     start = time.monotonic()
-    a, b = (without_hello(Run(binary, sc, size, port, d + "/run", session).play(sc["steps"])) for binary in (base, new))
+    a, b = (without_hello(Run(binary, sc, size, *ports, d + "/run", session).play(sc["steps"])) for binary in (base, new))
     steps = [("start", "")] + sc["steps"] + [("quit", "clear"), ("quit", "")]
-    bad = [i for i in range(len(a)) if a[i] != b[i]]
+    if SCREENS:
+        with open("%s-%s-%dx%d.txt" % (SCREENS, name, *size), "w") as f:
+            for i, (_, state) in enumerate(b):
+                f.write("==== %d: %s %.80r\n%s\n" % (i, steps[i][0], steps[i][1], "\n".join(vt.plain(r) for r in state[1])))
+    named = {i: steps[i][2] for i in range(len(a)) if a[i] != b[i] and len(steps[i]) > 2}
+    bad = [i for i in range(len(a)) if a[i] != b[i] and i not in named]
     total = sum(len(s[0]) for s in b)
     print("%s %-28s %8d bytes, %.0f s" % ("DIFF" if bad else "ok  ", label, total, time.monotonic() - start))
+    for i, why in named.items():
+        print("  step %d differs from the baseline as meant: %s" % (i, why))
     for i in bad[:4]:
         report(i, steps[i], a[i], b[i])
     if len(bad) > 4:

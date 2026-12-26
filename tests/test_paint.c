@@ -966,6 +966,29 @@ static void counting(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
     if (tui_paint_focused(cx, n)) pt_row(out, "focused");
 }
 
+static void counting_seconds(tui_node_t *n, tui_paint_t *cx, tui_block_t *out) {
+    g_paints++;
+    pt_row(out, tui_paint_seconds(cx) >= 2000 ? "late" : "early");
+}
+
+/* a clock that asks for no frames is right in the first one of each second */
+static void test_seconds(void) {
+    tui_painter_define_role("text", "test.seconds", false, counting_seconds);
+    tui_node_t *n = node("{\"k\":\"text\",\"p\":{\"role\":\"test.seconds\"}}");
+    tui_paint_env_t *env = tui_paint_env_new();
+    g_paints = 0;
+    tui_paint_env_set_now(env, 1100);
+    tui_paint_node(env, n, 10, -1);
+    CHECK(tui_paint_env_tick(env) == 0, "it asks for frames");
+    tui_paint_env_set_now(env, 1900);
+    tui_paint_node(env, n, 10, -1);
+    CHECK(g_paints == 1, "painted again within the second");
+    tui_paint_env_set_now(env, 2010);
+    CHECK(str_eq(tui_paint_node(env, n, 10, -1)->rows.v[0], "late") && g_paints == 2, "not painted in the next one");
+    tui_node_unref(n);
+    tui_paint_env_free(env);
+}
+
 static void test_cache(void) {
     tui_painter_define_role("text", "test.count", true, counting);
     tui_node_t *n = node("{\"k\":\"col\",\"c\":[{\"k\":\"text\",\"p\":{\"role\":\"test.count.a\"}},{\"k\":\"text\",\"p\":{\"text\":\"x\"}}]}");
@@ -994,6 +1017,7 @@ int main(void) {
     tui_theme_set(tui_theme_builtin("dark", TUI_COLOR_TRUECOLOR));
     tui_sym_set_preset("unicode");
     test_cache();
+    test_seconds();
     test_widths();
     test_facts();
     test_gauges();
