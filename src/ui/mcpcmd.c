@@ -19,6 +19,7 @@
 #include "tools/toolcmd.h"
 #include "ui/tools/tc.h"
 #include "tools/gh.h"
+#include "ui/messages/messages.h"
 #include "tui/termcaps.h"
 
 #include <ctype.h>
@@ -110,11 +111,45 @@ static void blk_destroy(tui_component_t *c) {
     blk_unref(b);
 }
 
+static void paint_text(tui_node_t *n, int width, strvec_t *out, void *ud) {
+    UNUSED(n);
+    blk_t *b = ud;
+    pthread_mutex_lock(&b->mu);
+    char *t = xstrdup(b->text ? b->text : "");
+    pthread_mutex_unlock(&b->mu);
+    if (b->bordered) strvec_push(out, "");
+    text_rows(out, t, width);
+    if (b->bordered) strvec_push(out, "");
+    free(t);
+}
+
+/* ruledTextView, mcpTestHintBlock, mcpConnectingBlock of modes/controllers: the text stays a terminal's rows, Tern draws the rules and turns
+ * the spinner */
+static tui_node_t *blk_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    blk_t *b = (blk_t *)c;
+    tui_node_t *col = msg_node(NULL, "col", NULL, NULL);
+    pthread_mutex_lock(&b->mu);
+    bool waits = !b->text;
+    pthread_mutex_unlock(&b->mu);
+    msg_node(col, b->bordered ? "rule" : "spacer", b->bordered ? "top" : NULL, NULL);
+    if (waits) {
+        tui_node_t *spin = msg_node(col, "spinner", NULL, NULL);
+        tui_node_set(spin, "label", json_str_own(xasprintf("Connecting to \"%s\"...", b->name ? b->name : "")));
+        tui_node_set_str(spin, "tone", "muted");
+    } else {
+        tui_node_add(col, tui_node_canvas(&(tui_canvas_t){.paint = paint_text, .ud = b}));
+    }
+    if (b->bordered) msg_node(col, "rule", "bottom", NULL);
+    return col;
+}
+
 static const tui_component_vt BLK_VT = {"mcp-block", blk_render, NULL, NULL, blk_destroy};
 
 static blk_t *blk_new(bool bordered, const char *text) {
     blk_t *b = xcalloc(1, sizeof *b);
     tui_component_init(&b->base, &BLK_VT);
+    b->base.describe = blk_describe;
     pthread_mutex_init(&b->mu, NULL);
     b->refs = 1;
     b->bordered = bordered;
@@ -184,7 +219,7 @@ static void post_cb(void *p) {
         x->blk->tui = u->tui;
         __atomic_add_fetch(&x->blk->refs, 1, __ATOMIC_SEQ_CST); /* the transcript's reference */
         present(u, &x->blk->base);
-        x->blk->timer = tui_add_clock_timer(u->tui, NULL, spin_tick, x->blk);
+        if (!tui_native_rendering()) x->blk->timer = tui_add_clock_timer(u->tui, NULL, spin_tick, x->blk);
         blk_unref(x->blk); /* the post's reference */
         break;
     case P_BLK_TEXT:
@@ -646,6 +681,63 @@ static void link_destroy(tui_component_t *c) {
 
 static const tui_component_vt LINK_VT = {"mcp-auth-link", link_render, NULL, NULL, link_destroy};
 
+static void paint_child(tui_node_t *n, int width, strvec_t *out, void *ud) {
+    UNUSED(n);
+    tui_component_render(ud, width, out);
+}
+
+static tui_node_t *url_node(tui_node_t *col, json_t *spans, const char *url, const char *click, const char *other) {
+    tui_node_t *n = msg_spans(col, NULL, NULL, spans);
+    json_t *actions = json_obj(), *menu = json_arr();
+    json_set_str(actions, "click", click);
+    json_push_str(menu, click);
+    json_push_str(menu, other);
+    json_set(actions, "menu", menu);
+    tui_node_set_str(n, "href", url);
+    tui_node_set(n, "actions", actions);
+    return n;
+}
+
+static void copy_row(tui_node_t *col, const char *label, const char *url) {
+    json_t *spans = msg_span(msg_span(NULL, label, "muted"), url, "mono");
+    json_set_str(json_at(spans, 1), "href", url);
+    tui_node_t *n = url_node(col, spans, url, "copy", "open");
+    tui_node_set_str(n, "wrap", "char");
+    tui_node_set_str(n, "title", "Copy URL");
+}
+
+/* McpAuthorizationLink: the link opens on a click, the URLs copy */
+static void link_nodes(tui_node_t *parent, const link_t *l) {
+    tui_node_t *col = msg_node(parent, "col", NULL, "omp.mcp.auth-link");
+    json_t *open = msg_span(NULL, "Click here to authorize", "link");
+    tui_node_set_str(col, "gap", "xs");
+    msg_spans(col, NULL, NULL, msg_span(NULL, "Open authorization URL:", "success"));
+    json_set_str(json_at(open, 0), "href", l->url);
+    url_node(col, open, l->url, "open", "copy");
+    copy_row(col, "Copy URL: ", l->url);
+    if (l->launch) copy_row(col, "Local shortcut (this machine only): ", l->launch);
+}
+
+/* mcpOAuthBlock, mcpNoteBlock: spacers and the lines of a terminal, then the link */
+static tui_node_t *stack_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    const tui_container_t *stack = (const tui_container_t *)c;
+    tui_node_t *col = msg_node(NULL, "col", NULL, NULL);
+    for (size_t i = 0; i < stack->children.n; i++) {
+        tui_component_t *child = stack->children.v[i];
+        if (child->vt == &LINK_VT) link_nodes(col, (const link_t *)child);
+        else if (!strcmp(child->vt->name, "spacer")) msg_node(col, "spacer", NULL, NULL);
+        else tui_node_add(col, tui_node_canvas(&(tui_canvas_t){.paint = paint_child, .ud = child}));
+    }
+    return col;
+}
+
+static tui_container_t *stack_new(void) {
+    tui_container_t *c = tui_container_new();
+    c->base.describe = stack_describe;
+    return c;
+}
+
 static void add_text(tui_container_t *c, tui_tc_t slot, const char *t) {
     char *s = S(slot, t);
     tui_container_add(c, &tui_text_new(s, 1, 0)->base);
@@ -659,7 +751,7 @@ typedef struct {
 static void of_on_auth(void *ud, const char *url, const char *launch, const char *instructions) {
     UNUSED(instructions);
     oflow_t *f = ud;
-    tui_container_t *b = tui_container_new();
+    tui_container_t *b = stack_new();
     add_text(b, TUI_TC_ACCENT, "━━━ OAuth Authorization Required ━━━");
     tui_container_add(b, &tui_spacer_new(1)->base);
     add_text(b, TUI_TC_MUTED, "Preparing browser authorization...");
@@ -688,7 +780,7 @@ static void of_on_auth(void *ud, const char *url, const char *launch, const char
 
 /* present([Spacer(1), Text(muted message, 1, 0)]) */
 static void present_row(ui_t *u, tui_tc_t slot, const char *msg) {
-    tui_container_t *b = tui_container_new();
+    tui_container_t *b = stack_new();
     tui_container_add(b, &tui_spacer_new(1)->base);
     add_text(b, slot, msg);
     post_comp(u, &b->base);

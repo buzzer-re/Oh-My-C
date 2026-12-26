@@ -93,7 +93,7 @@
           icon {"name":"link"}
           text omp.login.url {"lines":1,"spans":[{"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
           button omp.btn {"actions":{"click":"copy"},"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","text":"Copy","title":"Copy the sign-in link"}
-        text omp.login.shortcut {"lines":1,"spans":[{"s":"dim","t":"On this machine  "},{"href":"http://localhost:1455/launch","s":"mono","t":"http://localhost:1455/launch"}],"title":"http://localhost:1455/launch","truncate":"middle"}
+        text omp.login.shortcut {"lines":1,"spans":[{"s":"dim","t":"On this machine  "},{"href":"http://localhost:<port>/launch","s":"mono","t":"http://localhost:<port>/launch"}],"title":"http://localhost:<port>/launch","truncate":"middle"}
         col omp.login.prompt {"gap":"sm"}
           text omp.login.label {"text":"If sign-in didn’t finish, paste the address from your browser (or the code it shows)","wrap":"word"}
           col omp.form.field {"gap":"sm"}
@@ -117,7 +117,7 @@
           icon {"name":"link"}
           text omp.login.url {"lines":1,"spans":[{"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
           button omp.btn {"actions":{"click":"copy"},"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","text":"Copy","title":"Copy the sign-in link"}
-        text omp.login.shortcut {"lines":1,"spans":[{"s":"dim","t":"On this machine  "},{"href":"http://localhost:1455/launch","s":"mono","t":"http://localhost:1455/launch"}],"title":"http://localhost:1455/launch","truncate":"middle"}
+        text omp.login.shortcut {"lines":1,"spans":[{"s":"dim","t":"On this machine  "},{"href":"http://localhost:<port>/launch","s":"mono","t":"http://localhost:<port>/launch"}],"title":"http://localhost:<port>/launch","truncate":"middle"}
         col omp.login.prompt {"gap":"sm"}
           text omp.login.label {"text":"If sign-in didn’t finish, paste the address from your browser (or the code it shows)","wrap":"word"}
           col omp.form.field {"gap":"sm"}

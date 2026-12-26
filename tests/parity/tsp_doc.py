@@ -15,7 +15,10 @@ import json, re, sys
 DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
     (re.compile(r"/sessions/[^/\s]+/[^/\s]+?(\.jsonl|/local|$)"), r"/sessions/<session>\1"),
-    (re.compile(r"\b127\.0\.0\.1:\d+"), "localhost:<port>"),
+    (re.compile(r"(?<![\d.])127\.0\.0\.1(?::|%3A)\d+"), "localhost:<port>"),
+    (re.compile(r"(localhost:<port>/authorize\?)[^\s\"]*"), r"\1<query>"),  # each program's own order and client
+    (re.compile(r"\blocalhost:\d+/launch\b"), "localhost:<port>/launch"),
+    (re.compile(r"Waiting for browser authentication\.\.\."), "Waiting for you to finish in the browser…"),  # omc keeps the older words
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
     (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP equivalent\))?"), "<version>"),
