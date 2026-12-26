@@ -335,15 +335,14 @@ static void draft_field_lines(const hf_field_t *f, int width, strvec_t *out) {
 
 void tc_form_title(const hf_spans_t *title, int width, strvec_t *out) { push_bold_wrapped(out, title, TUI_TC_TEXT, width); }
 
-/* codeLines: indented two cells; a line wider than the room wraps under the indent, or is `cut` */
-static void code_lines(const char *text, int width, bool cut, strvec_t *out) {
+/* codeLines: indented two cells; a line wider than the room wraps under the indent */
+static void code_lines(const char *text, int width, strvec_t *out) {
     char *s = sanitize(text);
     strvec_t ls = str_split(s, "\n");
     for (size_t i = 0; i < ls.n; i++) {
         char *c = tc_fg(TUI_TC_MD_CODE_BLOCK, ls.v[i]);
         strvec_t rows = {0};
-        if (cut) strvec_push_own(&rows, tui_truncate_to_width(c, MAX(1, width - 2), "\xe2\x80\xa6"));
-        else tc_push_wrapped(&rows, c, width - 2);
+        tc_push_wrapped(&rows, c, width - 2);
         for (size_t r = 0; r < rows.n; r++) strvec_push_own(out, xasprintf("  %s", rows.v[r]));
         strvec_free(&rows);
         free(c);
@@ -374,7 +373,7 @@ void tc_form_block_lines(const hf_block_t *b, int width, strvec_t *out) {
             free(bullet), free(s), free(lead);
         }
         break;
-    case HF_B_PRE: code_lines(b->text, width, false, out); break;
+    case HF_B_PRE: code_lines(b->text, width, out); break;
     case HF_B_TABLE: tc_form_table(b, width, out); break;
     case HF_B_IMAGE:
     case HF_B_SVG: {
@@ -413,8 +412,7 @@ static void draft_rows(const hf_form_t *form, int width, strvec_t *lines) {
             }
             PART(keep == KEEP_TITLE);
             size_t before = lines->n;
-            if (blk->kind == HF_B_PRE && !form->cards.n) code_lines(blk->text, width, true, lines);
-            else tc_form_block_lines(blk, width, lines);
+            tc_form_block_lines(blk, width, lines);
             keep = blk->kind == HF_B_TEXT && lines->n - before <= CAPTION_MAX_ROWS ? KEEP_CAPTION : KEEP_NONE;
         }
     }

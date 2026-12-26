@@ -819,6 +819,14 @@ int main(void) {
         CHECK(has_row(&out, "Pick") && has_row(&out, "\xe2\x97\x89 X") && !has_row(&out, "type="), "ask draft cuts a partial tag");
         strvec_free(&out);
         json_free(a);
+        /* code wider than the frame wraps under its indent; nothing of it is cut (blockLines) */
+        a = J("{\"html\":\"<form><pre>int first_argument, int second_argument, int last_argument</pre><p>x\"}");
+        c = call("ask", a, NULL, false);
+        tc_render(&c, 40, &out);
+        CHECK(has_row(&out, "  int first_argument, int") && has_row(&out, "  second_argument, int last_argument") && !has_row(&out, "\xe2\x80\xa6"),
+              "ask draft wraps wide code");
+        strvec_free(&out);
+        json_free(a);
     }
     /* omp 49a85ef0f8 (generic-painters.test.tsx): one renderer for JSON bodies; wide containers open `open` levels,
      * deeper ones preview; long arrays strip, pack and split into index ranges; multi-line strings continue under
