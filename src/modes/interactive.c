@@ -1713,13 +1713,19 @@ static void form_start(void *ud) {
 static void form_abort(void *ud) {
     ui_t *u = ud;
     tui_component_t *ask = ui_ask_current(u);
-    if (!ui_form_is_dialog(ask)) return;
-    json_t *given = ui_form_dialog_given(ask); /* before the close reports the cancel the tool thread waits on */
+    if (!ask) return;
+    json_t *given = ui_ask_given(ask); /* before the close reports the cancel the tool thread waits on */
     pthread_mutex_lock(&u->mu);
     json_free(u->form_given);
     u->form_given = given;
     pthread_mutex_unlock(&u->mu);
     ui_ask_close(u, NULL); /* destroying it reports a cancel */
+}
+
+/* a deck is drawn by a Tern terminal only */
+static bool ui_decks(void *ud) {
+    UNUSED(ud);
+    return tui_native_rendering();
 }
 
 static json_t *ui_form(void *ud, const char *html, int64_t timeout_ms, bool *timed_out, json_t **notes, json_t **given,
@@ -5218,6 +5224,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->reload_task_agents = true; /* reloadTuiPluginState: refreshAgentDiscovery */
     a->env->ui.ask = ui_ask;
     a->env->ui.form = ui_form;
+    a->env->ui.decks = ui_decks;
     a->env->ui.tool_frame = ui_tool_frame;
     a->env->ui.ud = &u;
     ui_approval_install(&u);
@@ -5324,6 +5331,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->wake = NULL;
     a->env->ui.ask = NULL;
     a->env->ui.form = NULL;
+    a->env->ui.decks = NULL;
     a->env->ui.tool_frame = NULL;
     app_set_plan_review_ui(a, false);
     if (g_pr.open) plan_review_hide(&u);

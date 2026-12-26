@@ -80,20 +80,34 @@ typedef struct {
     bool fieldset; /* a top-level `<fieldset>`, legend or not; false for loose content between fieldsets */
 } hf_section_t;
 
+/* One yes/no question of a `<booldeck>`: swiped right (true), left (false) or skipped (no answer). */
+typedef struct {
+    char *name;             /* "" when it has none */
+    VEC(hf_block_t) blocks; /* its content, never fields */
+    char *yes, *no;         /* what the sides mean: the card's own labels, else its deck's, else Yes and No */
+} hf_card_t;
+
 typedef struct {
     VEC(hf_section_t) sections;
     VEC(hf_field_t *) fields; /* document order (owned) */
     strvec_t hidden_names, hidden_values; /* <input type="hidden"> pairs */
+    VEC(hf_card_t) cards;     /* of all its decks, in order; the sections hold the text around them */
 } hf_form_t;
 
 /* parseHtmlForm: content outside the first `<form>` is ignored when one exists. Never fails. */
 hf_form_t *hf_parse(const char *html);
+/* the same, with the cards of its `<booldeck>` decks apart; hf_parse() leaves them as the text they hold, for hosts without decks */
+hf_form_t *hf_parse_deck(const char *html);
 void hf_form_free(hf_form_t *f);
 /* spansText (owned) */
 char *hf_spans_text(const hf_spans_t *s);
 /* text.replace(/\s+/g, " ").trim() with JavaScript's \s (owned) */
 char *hf_one_line(const char *s);
-/* the number of named fields */
+/* cardTitle: the block a card asks its question with, its first text; -1: none */
+int hf_card_title(const hf_card_t *c);
+char *hf_card_question(const hf_card_t *c); /* that text, else its first picture's alt text, else its name (owned) */
+char *hf_card_context(const hf_card_t *c);  /* its other text, parted by blank lines (owned) */
+/* the number of named fields and cards */
 size_t hf_named_count(const hf_form_t *f);
 
 /* ---------- data (data.ts) ---------- */
@@ -119,7 +133,8 @@ strvec_t hf_form_context(const hf_form_t *f);
  * previous named field, text between its own options, after the last field the rest), parts joined by blank lines;
  * "" without context. Owned array of f->fields.n owned strings (NULL for unnamed fields). */
 char **hf_field_contexts(const hf_form_t *f);
-/* formAnswers: [{name, question, answer}] for every named field, option values shown as labels (owned array) */
+/* formAnswers: [{name, question, answer}] for every named field, option values shown as labels, then for every named card, its
+ * verdict as its side's label (owned array) */
 json_t *hf_answers(const hf_form_t *f, const json_t *data);
 /* JSON.stringify(data, null, 2) (owned) */
 char *hf_data_json(const json_t *data);

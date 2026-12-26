@@ -34,6 +34,15 @@ typedef struct {
     struct media_job *job;
 } media_t;
 
+/* The pictures of the ask that is open (one at a time): an <img> loads in the background and is drawn once it lands. */
+typedef struct {
+    VEC(media_t) v;
+    uint64_t id;
+    int version;    /* counts what landed */
+    tui_t *tui;     /* NULL in tests: a picture loads at once */
+    const char *cwd;
+} form_pics_t;
+
 /* blocks [start, end) of one form section */
 typedef struct {
     size_t section, start, end;
@@ -50,7 +59,6 @@ typedef struct fd {
     tui_component_t base;
     ui_form_opts_t o;
     hf_form_t *form;
-    uint64_t id;
     VEC(stop_t) stops;
     bool **checked;          /* per field index (choice) */
     ui_input_t *inputs;      /* per field index (single-line text) */
@@ -78,8 +86,7 @@ typedef struct fd {
     int64_t deadline;
     int remaining;           /* -1: no countdown */
     int timer_id;
-    VEC(media_t) media;
-    int media_version;
+    form_pics_t pics;
     bool hidden, closed;
     int shown_group;          /* natively: the open question last described (+2, 0: none yet), and how often it changed */
     int64_t reveals;
@@ -121,7 +128,6 @@ char *fd_progress(fd_t *v);                        /* `2 of 5 answered`; owned, 
 void fd_fold_summary(fd_t *v, const hf_field_t *f, summary_t *out);
 void fd_summary_free(summary_t *s);
 bool fd_is_fold_caption(const hf_section_t *sec, size_t at, const hf_field_t *focused);
-media_t *fd_media_of(fd_t *v, const hf_block_t *blk);
 
 hf_field_t *fd_field_of_stop(const fd_t *v, int i); /* NULL for Submit */
 int fd_group_of_stop(const fd_t *v, int i);         /* groups.n for Submit */
@@ -135,11 +141,24 @@ void fd_reset_countdown(fd_t *v);
 void fd_submit(fd_t *v); /* these two end the form: `v` is gone */
 void fd_cancel(fd_t *v);
 
+void form_pics_open(form_pics_t *p, tui_t *tui, const char *cwd); /* `cwd` is borrowed */
+void form_pics_load(form_pics_t *p, const hf_block_t *blk);        /* for the two kinds of picture blocks */
+media_t *form_pics_of(form_pics_t *p, const hf_block_t *blk);
+void form_pics_close(form_pics_t *p);
+
+/* the ask at the end of the transcript, over the composer: it has the keys unless there is a draft */
+void ask_mount(ui_t *u, tui_component_t *ask);
+void ask_unmount(ui_t *u, tui_component_t *ask); /* destroys it */
+
 /* ---------- its nodes (forms/html_form.c) ---------- */
 
 /* The card, for the component it is mounted in: that one gets its keys and is given to its events, which go to the ask
  * waiting then. */
 tui_node_t *html_form_describe(fd_t *v, tui_component_t *slot);
+
+/* a content block of a form or a card, its pictures `rows` high at most */
+tui_node_t *form_block(form_pics_t *pics, const hf_block_t *b, int rows);
+int form_picture_rows(tui_t *tui);
 
 /* shared with the deck: an empty card with its head (`moves`: its parts glide to their new places), the warning that sending the
  * draft skips it (NULL: none), and the start of its action bar, the seconds left (-1: no countdown) and a spacer */

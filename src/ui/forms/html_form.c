@@ -44,19 +44,19 @@ static char *mask(const char *s) {
 
 /* ---------- content ---------- */
 
-/* rows a picture may take: fewer when the card (70% of the terminal) is short */
-static int picture_rows(const fd_t *v) {
-    int rows = v->o.tui ? tui_term(v->o.tui)->rows : 40;
+/* pictureRowLimit: fewer when the card (70% of the terminal) is short */
+int form_picture_rows(tui_t *tui) {
+    int rows = tui ? tui_term(tui)->rows : 40;
     return MAX(1, MIN(MAX_PICTURE_ROWS, (int)floor(rows * 0.7) - 4));
 }
 
-static tui_node_t *picture(fd_t *v, const hf_block_t *b) {
-    media_t *m = fd_media_of(v, b);
+static tui_node_t *picture(form_pics_t *pics, const hf_block_t *b, int rows) {
+    media_t *m = form_pics_of(pics, b);
     const char *alt = b->alt ? b->alt : "";
     if (m && m->state == MEDIA_READY && form_media_blob(m)) {
         tui_node_t *n = msg_node(NULL, "image", NULL, NULL);
         json_t *max = json_obj();
-        json_set(max, "h", json_str_own(xasprintf("%dlines", picture_rows(v))));
+        json_set(max, "h", json_str_own(xasprintf("%dlines", rows)));
         tui_node_set(n, "alt", msg_str(alt));
         tui_node_set_str(n, "blob", m->blob);
         if (m->w > 0 && m->h > 0) {
@@ -72,6 +72,10 @@ static tui_node_t *picture(fd_t *v, const hf_block_t *b) {
     tui_node_set_str(n, "truncate", "end");
     free(label);
     return n;
+}
+
+tui_node_t *form_block(form_pics_t *pics, const hf_block_t *b, int rows) {
+    return b->kind == HF_B_IMAGE || b->kind == HF_B_SVG ? picture(pics, b, rows) : tc_form_block(b);
 }
 
 /* ---------- the open field ---------- */
@@ -309,7 +313,7 @@ static void add_parts(fd_t *v, tui_node_t *parent, const parts_t *parts) {
                 tui_node_add(parent, b->field == open ? field_node(v, b->field) : fold_node(v, b->field, key));
             } else if (!fd_is_fold_caption(sec, at, open)) {
                 snprintf(key, sizeof key, "c%zu.%zu", p->section, at);
-                tui_node_t *n = b->kind == HF_B_IMAGE || b->kind == HF_B_SVG ? picture(v, b) : tc_form_block(b);
+                tui_node_t *n = form_block(&v->pics, b, form_picture_rows(v->o.tui));
                 motion(n, key);
                 tui_node_add(parent, n);
             }

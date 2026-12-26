@@ -20,6 +20,7 @@
  *
  * A Tern terminal draws the same state as nodes: ui/forms/html_form.c. */
 #include "ui/forms/html_form.h"
+#include "ui/forms/swipe_deck.h"
 #include "ui/signals.h"
 
 #include "config/settings.h"
@@ -61,7 +62,7 @@
 
 static const tui_component_vt FD_VT;
 static pthread_mutex_t g_live_mu = PTHREAD_MUTEX_INITIALIZER;
-static fd_t *g_live;
+static form_pics_t *g_live; /* the open ask's pictures: what lands for another one is dropped */
 static uint64_t g_next_id = 1;
 
 /* ---------- text helpers ---------- */
@@ -433,7 +434,7 @@ static void media_job_free(media_job_t *j) {
     free(j);
 }
 
-static void media_settle(fd_t *v, media_t *m, media_job_t *j) {
+static void media_settle(form_pics_t *p, media_t *m, media_job_t *j) {
     m->job = NULL;
     if (j->reason) {
         m->state = MEDIA_FAILED;
@@ -446,18 +447,18 @@ static void media_settle(fd_t *v, media_t *m, media_job_t *j) {
         m->svg = j->svg;
         j->b64 = j->mime = j->svg = NULL;
     }
-    v->media_version++;
+    p->version++;
 }
 
 /* UI thread: a background load landed */
 static void media_done(void *ud) {
     media_job_t *j = ud;
     pthread_mutex_lock(&g_live_mu);
-    fd_t *v = g_live && g_live->id == j->owner && !j->cancel ? g_live : NULL;
+    form_pics_t *p = g_live && g_live->id == j->owner && !j->cancel ? g_live : NULL;
     pthread_mutex_unlock(&g_live_mu);
-    if (v && j->slot < v->media.n && v->media.v[j->slot].job == j) {
-        media_settle(v, &v->media.v[j->slot], j);
-        request(v);
+    if (p && j->slot < p->v.n && p->v.v[j->slot].job == j) {
+        media_settle(p, &p->v.v[j->slot], j);
+        tui_request_render(p->tui);
     }
     media_job_free(j);
 }
@@ -469,39 +470,63 @@ static void *media_thread(void *p) {
     return NULL;
 }
 
+void form_pics_open(form_pics_t *p, tui_t *tui, const char *cwd) {
+    p->tui = tui;
+    p->cwd = cwd;
+    pthread_mutex_lock(&g_live_mu);
+    p->id = g_next_id++;
+    g_live = p;
+    pthread_mutex_unlock(&g_live_mu);
+}
+
 /* an inline <svg> is ready at once; an <img> loads in the background and re-renders when it lands */
-static void init_media(fd_t *v, const hf_block_t *blk) {
+void form_pics_load(form_pics_t *p, const hf_block_t *blk) {
     media_t m = {.blk = blk, .state = MEDIA_LOADING};
-    m.key = xasprintf("askform-%llu-%zu", (unsigned long long)v->id, v->media.n);
+    if (blk->kind != HF_B_IMAGE && blk->kind != HF_B_SVG) return;
+    m.key = xasprintf("askform-%llu-%zu", (unsigned long long)p->id, p->v.n);
     if (blk->kind == HF_B_SVG) {
         m.state = MEDIA_READY;
         m.mime = xstrdup("image/svg+xml");
-        vec_push(&v->media, m);
+        vec_push(&p->v, m);
         return;
     }
     media_job_t *j = xcalloc(1, sizeof *j);
-    j->owner = v->id;
-    j->slot = v->media.n;
+    j->owner = p->id;
+    j->slot = p->v.n;
     j->src = xstrdup(blk->src);
-    j->cwd = xstrdup(v->o.cwd ? v->o.cwd : ".");
-    j->tui = v->o.tui;
+    j->cwd = xstrdup(p->cwd ? p->cwd : ".");
+    j->tui = p->tui;
     m.job = j;
-    vec_push(&v->media, m);
+    vec_push(&p->v, m);
     pthread_t th;
-    if (!v->o.tui || pthread_create(&th, NULL, media_thread, j) != 0) {
+    if (!p->tui || pthread_create(&th, NULL, media_thread, j) != 0) {
         /* no UI loop (tests): load inline */
         media_load(j);
-        media_settle(v, &v->media.v[v->media.n - 1], j);
+        media_settle(p, &p->v.v[p->v.n - 1], j);
         media_job_free(j);
         return;
     }
     pthread_detach(th);
 }
 
-media_t *fd_media_of(fd_t *v, const hf_block_t *blk) {
-    for (size_t i = 0; i < v->media.n; i++)
-        if (v->media.v[i].blk == blk) return &v->media.v[i];
+media_t *form_pics_of(form_pics_t *p, const hf_block_t *blk) {
+    for (size_t i = 0; i < p->v.n; i++)
+        if (p->v.v[i].blk == blk) return &p->v.v[i];
     return NULL;
+}
+
+void form_pics_close(form_pics_t *p) {
+    pthread_mutex_lock(&g_live_mu);
+    if (g_live == p) g_live = NULL;
+    pthread_mutex_unlock(&g_live_mu);
+    for (size_t i = 0; i < p->v.n; i++) {
+        media_t *m = &p->v.v[i];
+        if (m->job) m->job->cancel = 1; /* the job frees itself when its load lands */
+        /* the picture's id'd Kitty placement outlives a repaint: it leaves with the form */
+        if (m->state == MEDIA_READY) tui_image_release(m->key);
+        free(m->reason), free(m->b64), free(m->mime), free(m->key), free(m->svg);
+    }
+    vec_free(&p->v);
 }
 
 /* rows one picture may fill: a third of the terminal, within sensible bounds */
@@ -552,8 +577,6 @@ void fd_reset_countdown(fd_t *v) {
 }
 
 static const fd_t *g_closed; /* the dialog a key just closed (compared, never dereferenced) */
-
-static void ask_unmount(ui_t *u, tui_component_t *ask);
 
 static void finish(fd_t *v, json_t *data, json_t *notes, bool timed_out) {
     g_closed = v;
@@ -1543,7 +1566,7 @@ static void context_rows(fd_t *v, const hf_block_t *blk, int width, strvec_t *ou
     }
     case HF_B_IMAGE:
     case HF_B_SVG: {
-        media_t *m = fd_media_of(v, blk);
+        media_t *m = form_pics_of(&v->pics, blk);
         size_t before = out->n;
         if (m) media_rows(v, blk, m, width, out);
         if (out->n > before) *picture = true;
@@ -1978,7 +2001,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
 static int body_rows(fd_t *v, int width) {
     int trows = term_rows(v);
     sb_t key = SB_INIT;
-    sb_appendf(&key, "%d:%d:%d:", width, trows, v->media_version);
+    sb_appendf(&key, "%d:%d:%d:", width, trows, v->pics.version);
     for (size_t i = 0; i < v->form->fields.n; i++) {
         char *e = fd_live_error(v, v->form->fields.v[i]);
         if (e) sb_appendf(&key, "%zu=%s%c", i, e, 1);
@@ -2226,7 +2249,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
         int from = MAX(0, top), to = MIN(rows, bottom);
         strvec_t drawn = {0};
         if (top >= 0 && bottom <= rows) {
-            media_t *m = fd_media_of(v, p->blk);
+            media_t *m = form_pics_of(&v->pics, p->blk);
             if (m) media_rows(v, p->blk, m, L->width, &drawn);
         } else {
             char *alt = media_name(p->blk);
@@ -2413,17 +2436,7 @@ static void fd_destroy(tui_component_t *c) {
     fd_t *v = (fd_t *)c;
     stop_countdown(v);
     if (v->hold) ui_signals_release_blocked(v->hold);
-    pthread_mutex_lock(&g_live_mu);
-    if (g_live == v) g_live = NULL;
-    pthread_mutex_unlock(&g_live_mu);
-    for (size_t i = 0; i < v->media.n; i++) {
-        media_t *m = &v->media.v[i];
-        if (m->job) m->job->cancel = 1; /* the job frees itself when its load lands */
-        /* the picture's id'd Kitty placement outlives a repaint: it leaves with the form */
-        if (m->state == MEDIA_READY) tui_image_release(m->key);
-        free(m->reason), free(m->b64), free(m->mime), free(m->key), free(m->svg);
-    }
-    free(v->media.v);
+    form_pics_close(&v->pics);
     fd_close_note(v);
     size_t n = v->form->fields.n;
     for (size_t i = 0; i < n; i++) {
@@ -2485,10 +2498,7 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
     v->o.cwd = o->cwd ? xstrdup(o->cwd) : NULL;
     v->remaining = -1;
     v->form = hf_parse(html);
-    pthread_mutex_lock(&g_live_mu);
-    v->id = g_next_id++;
-    g_live = v;
-    pthread_mutex_unlock(&g_live_mu);
+    form_pics_open(&v->pics, o->tui, v->o.cwd);
     size_t n = v->form->fields.n;
     v->checked = xcalloc(n + 1, sizeof *v->checked);
     v->inputs = xcalloc(n + 1, sizeof *v->inputs);
@@ -2501,7 +2511,7 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
         const hf_section_t *sec = &v->form->sections.v[si];
         for (size_t bi = 0; bi < sec->blocks.n; bi++) {
             const hf_block_t *blk = &sec->blocks.v[bi];
-            if (blk->kind == HF_B_IMAGE || blk->kind == HF_B_SVG) init_media(v, blk);
+            form_pics_load(&v->pics, blk);
             if (blk->kind != HF_B_FIELD) continue;
             hf_field_t *f = blk->field;
             size_t i = fd_idx(f);
@@ -2643,7 +2653,7 @@ static tui_component_t *g_slot_comp; /* natively the ask's nodes are this compon
 static tui_node_t *slot_describe(tui_component_t *c) {
     if (!tui_native_rendering()) return NULL;
     if (!g_slot.ask) return tui_describe_nothing();
-    return ui_form_is_dialog(g_slot.ask) ? html_form_describe((fd_t *)g_slot.ask, c) : NULL;
+    return ui_form_is_dialog(g_slot.ask) ? html_form_describe((fd_t *)g_slot.ask, c) : deck_describe(g_slot.ask, c);
 }
 
 /* the waiting ask has the keys: its card, below which a Tern terminal finds the open text box */
@@ -2738,7 +2748,7 @@ static char *skip_notice(void *ud) {
 
 tui_component_t *ui_ask_slot_ask(void) { return g_slot.ask; }
 
-static void ask_mount(ui_t *u, tui_component_t *ask) {
+void ask_mount(ui_t *u, tui_component_t *ask) {
     g_slot.ask = ask;
     ask->focus_node = ask_focus_node;
     tui_attach(u->tui, ask);
@@ -2752,7 +2762,7 @@ static void ask_mount(ui_t *u, tui_component_t *ask) {
     else ui_ask_focus(u);
 }
 
-static void ask_unmount(ui_t *u, tui_component_t *ask) {
+void ask_unmount(ui_t *u, tui_component_t *ask) {
     bool had_keys = tui_focus(u->tui) == ask;
     if (g_slot.ask == ask) g_slot.ask = NULL;
     ui_status_set_awaiting_answer(u, g_slot.ask != NULL);
@@ -2762,16 +2772,27 @@ static void ask_unmount(ui_t *u, tui_component_t *ask) {
     tui_request_render(u->tui);
 }
 
+json_t *ui_ask_given(tui_component_t *ask) { return deck_is_dialog(ask) ? deck_given(ask) : ui_form_dialog_given(ask); }
+
 void ui_ask_close(ui_t *u, json_t **given) {
     if (given) *given = NULL;
     if (!g_slot.ask) return;
-    if (given) *given = ui_form_dialog_given(g_slot.ask);
+    if (given) *given = ui_ask_given(g_slot.ask);
     ask_unmount(u, g_slot.ask); /* destroying it reports a cancel */
 }
 
 void ui_form_dialog_show(ui_t *u, const char *html, int64_t timeout_ms, const char *cwd, ui_form_done_fn done, void *ud) {
     ui_form_opts_t o = {.ui = u, .tui = u->tui, .draft = u->editor, .timeout_ms = timeout_ms, .cwd = (char *)cwd,
                         .done = done, .ud = ud, .skip_notice = skip_notice, .release_keys = focus_composer, .hook_ud = u};
+    hf_form_t *form = hf_parse_deck(html);
+    size_t named = 0;
+    for (size_t i = 0; i < form->fields.n; i++) named += *form->fields.v[i]->name != 0;
+    if (form->cards.n && !named) { /* the tool asks a deck only where one can be shown (ui.decks) */
+        if (g_slot.ask) ui_ask_close(u, NULL);
+        ask_mount(u, deck_new(form, &o));
+        return;
+    }
+    hf_form_free(form);
     tui_component_t *c = ui_form_dialog_new(html, &o);
     /* #presentDialog: blocked on the question of the form's first named field while it is shown */
     fd_t *v = (fd_t *)c;

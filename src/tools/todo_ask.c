@@ -1270,6 +1270,41 @@ static json_t *split_radio_fieldsets(const hf_form_t *form) {
     return split;
 }
 
+/* deckProblems: what keeps a `<booldeck>` form from being asked, as the reason's template values: named controls beside its
+ * cards, cards without a name, names two cards share; NULL for a sound deck or a form without one */
+static json_t *deck_problems(const hf_form_t *form) {
+    if (!form->cards.n) return NULL;
+    json_t *fields = json_arr(), *unnamed = json_arr(), *twice = json_arr(), *x;
+    for (size_t i = 0; i < form->fields.n; i++) {
+        const char *name = form->fields.v[i]->name;
+        bool seen = !*name;
+        json_arr_foreach(fields, k, x) seen |= str_eq(json_sv(x), name);
+        if (!seen) json_push_str(fields, name);
+    }
+    for (size_t i = 0; i < form->cards.n; i++) {
+        const hf_card_t *c = &form->cards.v[i];
+        if (!*c->name) {
+            char *q = hf_card_question(c);
+            json_push(unnamed, *q ? json_str(q) : json_str_own(xasprintf("card %zu", i + 1)));
+            free(q);
+            continue;
+        }
+        bool before = false, told = false;
+        for (size_t k = 0; k < i && !before; k++) before = !strcmp(form->cards.v[k].name, c->name);
+        json_arr_foreach(twice, k, x) told |= str_eq(json_sv(x), c->name);
+        if (before && !told) json_push_str(twice, c->name);
+    }
+    if (!json_len(fields) && !json_len(unnamed) && !json_len(twice)) {
+        json_free(fields), json_free(unnamed), json_free(twice);
+        return NULL;
+    }
+    json_t *c = json_obj();
+    json_set(c, "fields", fields);
+    json_set(c, "unnamed", unnamed);
+    json_set(c, "duplicates", twice);
+    return c;
+}
+
 static int ask_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
@@ -1284,7 +1319,19 @@ static int ask_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, 
         json_set(out->details, "answers", json_arr());
         return 0;
     }
-    hf_form_t *form = hf_parse(html);
+    hf_form_t *form = env->ui.form && env->ui.decks && env->ui.decks(env->ui.ud) ? hf_parse_deck(html) : hf_parse(html);
+    json_t *unsound = deck_problems(form);
+    if (unsound) {
+        char *t = tool_prompt("ask-booldeck-invalid", unsound);
+        json_free(unsound);
+        free(html);
+        hf_form_free(form);
+        tool_result_text(out, t ? t : "");
+        free(t);
+        out->details = json_obj();
+        json_set(out->details, "answers", json_arr());
+        return 0;
+    }
     if (!hf_named_count(form)) {
         free(html);
         hf_form_free(form);

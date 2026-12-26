@@ -661,13 +661,41 @@ static tui_node_t *draft_block(const hf_block_t *b, bool open) {
 
 tui_node_t *tc_form_block(const hf_block_t *b) { return draft_block(b, false); }
 
-/* the form as it streams in: its sections in order (legends, content, fields); nothing is answerable */
+/* only a Tern terminal is asked decks: elsewhere their text shows as before */
+static hf_form_t *parse_form(const char *html) { return !html ? NULL : tui_native_rendering() ? hf_parse_deck(html) : hf_parse(html); }
+
+/* a draft deck card: its content over its swipe directions */
+static tui_node_t *draft_card(const hf_card_t *c, size_t k, const hf_block_t *open) {
+    char *id = xasprintf("k%zu", k);
+    tui_node_t *col = stack(id, "omp.ask.field", "xs");
+    free(id);
+    for (size_t b = 0; b < c->blocks.n; b++) {
+        const hf_block_t *blk = &c->blocks.v[b];
+        id = xasprintf("k%zu.%zu", k, b);
+        tui_node_t *n = tc_keyed(draft_block(blk, blk == open), id, NULL);
+        if (blk->kind != HF_B_SVG) tui_node_set_str(n, "motionKey", id);
+        tui_node_add(col, n);
+        free(id);
+    }
+    char *no = xasprintf("\xe2\x86\x90 %s", c->no), *yes = xasprintf("%s \xe2\x86\x92", c->yes);
+    json_t *spans = tc_spans(no, "error");
+    json_push(spans, tc_span("   ", "muted"));
+    json_push(spans, tc_span(yes, "success"));
+    tui_node_add(col, tc_keyed(tc_spans_role("omp.ask.text", spans, NULL), "swipe", NULL));
+    free(no), free(yes);
+    return col;
+}
+
+/* the form as it streams in: its sections in order (legends, content, fields), then its deck's cards; nothing is answerable */
 static tui_node_t *draft_form(const hf_form_t *form, bool streaming) {
     tui_node_t *root = stack(NULL, NULL, "md");
     const hf_block_t *last_svg = NULL;
     for (size_t s = 0; s < form->sections.n; s++)
         for (size_t b = 0; b < form->sections.v[s].blocks.n; b++)
             if (form->sections.v[s].blocks.v[b].kind == HF_B_SVG) last_svg = &form->sections.v[s].blocks.v[b];
+    for (size_t k = 0; k < form->cards.n; k++)
+        for (size_t b = 0; b < form->cards.v[k].blocks.n; b++)
+            if (form->cards.v[k].blocks.v[b].kind == HF_B_SVG) last_svg = &form->cards.v[k].blocks.v[b];
     for (size_t s = 0; s < form->sections.n; s++) {
         const hf_section_t *sec = &form->sections.v[s];
         char *key = xasprintf("s%zu", s);
@@ -688,18 +716,31 @@ static tui_node_t *draft_form(const hf_form_t *form, bool streaming) {
         }
         tui_node_add(root, col);
     }
+    for (size_t k = 0; k < form->cards.n; k++) tui_node_add(root, draft_card(&form->cards.v[k], k, streaming ? last_svg : NULL));
     return root;
+}
+
+/* deckHead: the form's text above the deck, else its first card's question, and how many cards; false without a deck */
+static bool deck_head(tc_view_t *v, const hf_form_t *form) {
+    if (!form || !form->cards.n) return false;
+    strvec_t context = hf_form_context(form);
+    char *question = hf_card_question(&form->cards.v[0]), *n = tc_format_count("card", (int64_t)form->cards.n);
+    ask_head(v, context.n ? context.v[0] : question, 0, NULL);
+    tc_head_meta(v, n);
+    free(question), free(n);
+    strvec_free(&context);
+    return true;
 }
 
 static void call_view(const tc_call_t *c, tc_view_t *v) {
     char *html = args_html(c->args, !c->args_complete);
-    hf_form_t *form = html ? hf_parse(html) : NULL;
+    hf_form_t *form = parse_form(html);
     size_t n;
     const char *question = first_question(form, &n);
-    ask_head(v, question, n, "field");
+    if (!deck_head(v, form)) ask_head(v, question, n, "field");
     v->inline_ = 1;
     if (c->exec_started) tc_view_add(v, tc_spans_node(tc_spans("Waiting for your answer\xe2\x80\xa6", "muted"), NULL));
-    else if (form && form->sections.n) {
+    else if (form && (form->sections.n || form->cards.n)) {
         tc_view_add(v, draft_form(form, !c->args_complete && !c->sealed));
         json_set_str(tc_view_term(v), "draft", html);
     }
@@ -750,13 +791,18 @@ static json_t *answer_notes(const json_t *notes, const char *name, const char *q
 
 static void result_view(const tc_call_t *c, tc_view_t *v) {
     char *html = args_html(c->args, false);
-    hf_form_t *form = html ? hf_parse(html) : NULL;
+    hf_form_t *form = parse_form(html);
     const json_t *answers = json_get_arr(c->details, "answers"), *a;
     json_t *term = tc_view_term(v);
     if (!answers) {
         char *all = tc_result_text(c->content), *clean_all = clean(all), *first = tc_text_of(c->content), *fallback = clean(first);
         size_t n;
-        ask_head(v, first_question(form, &n), 0, NULL);
+        const char *question = first_question(form, &n);
+        char *card = NULL;
+        for (size_t i = 0; !question && !card && form && i < form->cards.n; i++)
+            if (*form->cards.v[i].name) card = hf_card_question(&form->cards.v[i]);
+        ask_head(v, question ? question : card, 0, NULL);
+        free(card);
         v->tone = "warning";
         if (*clean_all) tc_view_add(v, tc_spans_node(tc_spans(clean_all, "muted"), "word"));
         json_set_str(term, "fallback", fallback);
@@ -777,7 +823,7 @@ static void result_view(const tc_call_t *c, tc_view_t *v) {
             json_push(shown_answers, o);
             free(shown), free(q);
         }
-        ask_head(v, first, json_len(shown_answers), "question");
+        if (!deck_head(v, form)) ask_head(v, first, json_len(shown_answers), "question");
         json_set(term, "answers", shown_answers);
         if (json_get_bool(c->details, "timedOut", false)) {
             v->tone = "warning";
