@@ -419,6 +419,8 @@ static void install_callbacks(ui_t *u) {
     mcp_set_notifications(u->app->mcp, settings_bool("mcp.notifications", false));
 }
 
+#define MCP_STATUS_ERROR_WIDTH 80 /* TRUNCATE_LENGTHS.CONTENT */
+
 /* formatMCPConnectionStatusMessage over the manager's servers (#handleMcpConnectionStatusEvent's status) */
 static void connection_status(ui_t *u) {
     mcp_manager_t *m = u->app->mcp;
@@ -441,8 +443,9 @@ static void connection_status(ui_t *u) {
             char *flat = xstrdup(err ? err : "failed");
             for (char *q = flat; *q; q++)
                 if (*q == '\n' || *q == '\r' || *q == '\t') *q = ' ';
-            sb_appendf(&fail, "%s%s%s%s%s: %s", nf++ ? "; " : "", nm, src ? " [config: " : "", src ? src : "", src ? "]" : "", flat);
-            free(flat);
+            char *cut = tui_truncate_to_width(flat, MCP_STATUS_ERROR_WIDTH, NULL);
+            sb_appendf(&fail, "%s%s%s%s%s: %s", nf++ ? "; " : "", nm, src ? " [config: " : "", src ? src : "", src ? "]" : "", cut);
+            free(flat), free(cut);
             free(src);
             json_free(c);
         }

@@ -793,9 +793,8 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
         launch = xasprintf("http://localhost:%d/launch", port);
     bool read_stdin = hooks && hooks->read_stdin;
     actx_auth(c, sb_cstr(&u), launch, json_get_str(login, "instructions"));
-    actx_progress(c, read_stdin ? "Waiting for the browser redirect (or paste the code / redirect URL and press Enter)..."
-                     : lfd >= 0 ? "Waiting for browser authentication..."
-                                : "Waiting for pasted authorization code...");
+    actx_progress(c, lfd >= 0 ? "Waiting for you to finish in the browser\xe2\x80\xa6"
+                              : "Waiting for you to paste the address or code from your browser\xe2\x80\xa6");
     char *code = NULL, *got_state = NULL;
     int64_t deadline = mono_ms() + (json_get_int(cb, "timeoutMs", 0) > 0 ? json_get_int(cb, "timeoutMs", 0) : 300000);
     bool denied = false; /* the provider's consent screen was canceled (`error=access_denied` on the callback) */

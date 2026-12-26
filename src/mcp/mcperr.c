@@ -7,7 +7,6 @@
 #include <ctype.h>
 #include <pthread.h>
 
-#define MAX_MESSAGE_CHARS 1000
 #define MAX_DATA_CHARS 2000
 #define MAX_TRACE_ID_CHARS 128
 #define MAX_DATA_STRING_CHARS 256
@@ -33,7 +32,7 @@ void mcp_fail_set(mcp_fail_t *f, const char *transport, const char *stage, const
     f->stage = stage;
     f->failure = failure;
     f->retryable = retryable;
-    f->message = mcp_sanitize_diag(message ? message : "", MAX_MESSAGE_CHARS);
+    f->message = mcp_sanitize_diag(message ? message : "", MCP_MAX_MESSAGE_CHARS);
     f->code = code ? xstrdup(code) : NULL;
 }
 
@@ -251,7 +250,7 @@ static bool has_word(const char *msg, const char *const *words) {
 
 void mcp_fail_normalize(mcp_fail_t *f, const char *transport, const char *stage, const char *message, const char *code) {
     if (!f) return;
-    char *m = mcp_sanitize_diag(message ? message : "", MAX_MESSAGE_CHARS);
+    char *m = mcp_sanitize_diag(message ? message : "", MCP_MAX_MESSAGE_CHARS);
     char *uc = code ? str_lower(code) : NULL;
     for (char *p = uc; p && *p; p++) *p = (char)toupper((unsigned char)*p);
     static const char *const CONNECT[] = {"ECONNREFUSED", "ConnectionRefused", "ENETUNREACH", "EHOSTUNREACH", "ENOTFOUND",
@@ -342,8 +341,8 @@ static const char *next_step(const mcp_fail_t *f) {
 }
 
 char *mcp_format_tool_failure(const mcp_fail_t *f, const char *server, const char *tool) {
-    char *sv = mcp_sanitize_diag(server ? server : "", MAX_MESSAGE_CHARS);
-    char *tv = mcp_sanitize_diag(tool ? tool : "", MAX_MESSAGE_CHARS);
+    char *sv = mcp_sanitize_diag(server ? server : "", MCP_MAX_MESSAGE_CHARS);
+    char *tv = mcp_sanitize_diag(tool ? tool : "", MCP_MAX_MESSAGE_CHARS);
     sb_t b = SB_INIT;
     sb_appendf(&b, "MCP failure\nserver: %s\ntool: %s\ntransport: %s\nstage: %s\nfailure: %s\nretryable: %s\nmessage: %s", sv, tv,
                f->transport, f->stage, f->failure, f->retryable ? "yes" : "no", f->message ? f->message : "");

@@ -5,6 +5,8 @@
 #include "core/core.h"
 #include "core/json.h"
 
+#define MCP_MAX_MESSAGE_CHARS 1000 /* of a transport error's message */
+
 typedef struct {
     bool set;
     const char *transport; /* "stdio" | "http" | "unknown" (static) */

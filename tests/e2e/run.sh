@@ -877,7 +877,7 @@ rm -f "$T/agent/mcp.json"
 OPORT=$((PORT + 1)); python3 -I "$ROOT/tests/e2e/mock_mcp_oauth.py" $OPORT & OPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$OPORT) 2>/dev/null && break; sleep 0.1; done
 printf '{"mcpServers":{"oa":{"type":"http","url":"http://127.0.0.1:%s/mcp"}}}' $OPORT > "$T/agent/mcp.json"
-check "mcp oauth needed" "omc mcp login oa"  bash -c "'$B' --model mock/mock-1 -p 'say:x' >/dev/null; OMC_LOG=/dev/stderr '$B' --model mock/mock-1 -p 'call:mcp__oa_whoami:{}' 2>&1 | grep -o 'omc mcp login oa' | head -1"
+check "mcp oauth needed" "Warning: MCP server \"oa\" failed to connect: HTTP 401: {\"error\": \"unauthorized\"} [WWW-Authenticate: Bearer resource_metadata=\"http://127.0.0.1:$OPORT/.well-known/oauth-protected-resource/mcp\", scope=\"mcp.read offline_access\"]"  bash -c "'$B' --model mock/mock-1 -p 'say:x' </dev/null 2>&1"
 ( sleep 20 | OMC_NO_BROWSER=1 "$B" mcp login oa > "$T/mcplogin.log" 2>&1 ) & LPID=$!
 for _ in $(seq 100); do grep -q "authorize?" "$T/mcplogin.log" 2>/dev/null && break; sleep 0.1; done
 curl -s -L -o /dev/null "$(grep -o 'http://127.0.0.1:[0-9]*/authorize?[^ ]*' "$T/mcplogin.log" | head -1)"
