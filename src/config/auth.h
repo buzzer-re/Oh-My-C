@@ -65,6 +65,7 @@ typedef struct {
     void (*on_auth)(void *ud, const char *url, const char *launch_url, const char *instructions);
     void (*on_progress)(void *ud, const char *msg);
     char *(*poll_code)(void *ud);
+    void (*bad_code)(void *ud); /* what poll_code gave carries no code: another may come (optional) */
     char *(*prompt)(void *ud, const auth_prompt_t *p);
     volatile int *abort;
     bool read_stdin;

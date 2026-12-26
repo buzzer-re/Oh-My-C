@@ -1,10 +1,10 @@
-/* login.c - provider sign-in UI shared by the setup wizard and /login (ports of omp
- * overlays/oauth-selector.ts and overlays/login-dialog.ts, v18.14.2): a searchable provider list in a
- * "Select provider to login" panel, then a "Login to <provider>" dialog that shows the authorize URL,
- * instructions (device codes: "Enter code: XXXX-XXXX"), progress, and the flow's prompts (API keys, enterprise
- * domains, regions, OTP codes) while a worker thread runs the provider's login from src/config/auth.c. */
+/* login.c - provider sign-in shared by the setup wizard and /login (port of omp coding-agent/src/ui/overlays/panels/login-dialog.tsx):
+ * the provider list (ui/overlays/oauth_selector.c), then a dialog that shows the authorize URL, instructions (device codes: "Enter code:
+ * XXXX-XXXX"), progress, and the flow's prompts (API keys, enterprise domains, regions, OTP codes) while a worker thread runs the
+ * provider's login from src/config/auth.c. A text terminal gets the flow's transcript in a box, a Tern terminal a sheet. */
 #include "tui/native/backend.h"
 #include "ui/overlays.h"
+#include "ui/overlays/common.h"
 #include "ui/ui.h"
 
 #include "config/auth.h"
@@ -24,12 +24,21 @@ static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 /* login dialog + worker                                                                     */
 /* ======================================================================================= */
 
+#define BROWSER_WAIT "Waiting for you to finish in the browser\xe2\x80\xa6"
+
 typedef enum { DI_TEXT, DI_INPUT, DI_URL } ditem_kind_t;
 
 typedef struct {
     ditem_kind_t kind;
     char *text; /* styled text (wrapped at render); "" = Spacer(1); DI_URL: the bare link */
 } ditem_t;
+
+/* What a Tern terminal shows of the flow (LoginStep): a question, answered or not, or a stage of it */
+typedef struct {
+    bool question, secret;
+    char *message, *placeholder;
+    char *answer; /* NULL: the field still waits */
+} lstep_t;
 
 struct ui_login {
     ui_t *u;
@@ -39,7 +48,11 @@ struct ui_login {
     /* active input */
     bool input_open, input_secret, input_is_code, manual_pending;
     long input_idx;         /* item index of the mounted input field, -1 when none */
-    sb_t input;
+    ui_input_t input;
+    /* for the sheet: the flow's stages, and what showAuth said */
+    VEC(lstep_t) steps;
+    char *url, *launch, *instructions, *device;
+    bool retry;             /* the last paste carried no code */
     char *pasted;           /* handed to the worker (code paste) */
     /* worker prompt (OAuthPrompt) waiting for an answer */
     pthread_cond_t cv;
@@ -60,6 +73,30 @@ static void dpush(ui_login_t *l, ditem_kind_t kind, char *text_owned) {
     vec_push(&l->items, d);
 }
 
+static lstep_t *open_question(ui_login_t *l) {
+    for (size_t i = l->steps.n; i-- > 0;)
+        if (l->steps.v[i].question && !l->steps.v[i].answer) return &l->steps.v[i];
+    return NULL;
+}
+
+static void step(ui_login_t *l, bool question, const char *message, const char *placeholder, bool secret) {
+    lstep_t s = {.question = question, .secret = secret, .message = tui_strip_ansi(message), .placeholder = placeholder && *placeholder ? tui_strip_ansi(placeholder) : NULL};
+    vec_push(&l->steps, s);
+}
+
+static void answer(lstep_t *s, const char *text) {
+    if (!s) return;
+    free(s->answer);
+    s->answer = xstrdup(text);
+}
+
+static void drop_steps(ui_login_t *l) {
+    for (size_t i = 0; i < l->steps.n; i++) free(l->steps.v[i].message), free(l->steps.v[i].placeholder), free(l->steps.v[i].answer);
+    vec_free(&l->steps);
+    free(l->url), free(l->launch), free(l->instructions), free(l->device);
+    l->url = l->launch = l->instructions = l->device = NULL;
+}
+
 static void dspacer(ui_login_t *l) { dpush(l, DI_TEXT, xstrdup("")); }
 
 static void login_release(ui_login_t *l) {
@@ -69,7 +106,8 @@ static void login_release(ui_login_t *l) {
     if (rc > 0) return;
     for (size_t i = 0; i < l->items.n; i++) free(l->items.v[i].text);
     vec_free(&l->items);
-    sb_free(&l->input);
+    ui_input_free(&l->input);
+    drop_steps(l);
     free(l->pasted);
     free(l->prompt_answer);
     pthread_cond_destroy(&l->cv);
@@ -152,6 +190,19 @@ void ui_open_in_browser(const char *url) {
 #endif
 }
 
+/* DEVICE_CODE_INSTRUCTIONS, /^(.*\bcode:?\s+)([A-Za-z0-9][A-Za-z0-9-]{3,})\s*$/s: the code of "Enter code: ABCD-1234" (owned), or NULL */
+static char *device_code(const char *text) {
+    size_t end = strlen(text), at;
+    while (end && isspace((unsigned char)text[end - 1])) end--;
+    for (at = end; at && (isalnum((unsigned char)text[at - 1]) || text[at - 1] == '-'); at--) {}
+    size_t lead = at;
+    while (lead && isspace((unsigned char)text[lead - 1])) lead--;
+    if (lead == at || end - at < 4 || text[at] == '-') return NULL;
+    if (text[lead - 1] == ':') lead--;
+    if (lead < 4 || strncmp(text + lead - 4, "code", 4) || (lead > 4 && (isalnum((unsigned char)text[lead - 5]) || text[lead - 5] == '_'))) return NULL;
+    return xstrndup(text + at, end - at);
+}
+
 /* LoginDialogComponent.showAuth */
 static void show_auth(ui_login_t *l, const char *url, const char *instructions, const char *launch) {
     for (size_t i = 0; i < l->items.n; i++) free(l->items.v[i].text);
@@ -174,6 +225,13 @@ static void show_auth(ui_login_t *l, const char *url, const char *instructions, 
         dspacer(l);
         dpush(l, DI_TEXT, S(TUI_TC_WARNING, instructions));
     }
+    drop_steps(l);
+    l->url = xstrdup(url);
+    if (launch && strcmp(launch, url)) l->launch = xstrdup(launch);
+    if (instructions && *instructions) {
+        l->instructions = tui_strip_ansi(instructions);
+        l->device = device_code(l->instructions);
+    }
     if (l->u && l->u->tui) tui_term_copy_osc52(tui_term(l->u->tui), url, strlen(url));
     ui_open_in_browser(url);
 }
@@ -182,7 +240,8 @@ static void open_input(ui_login_t *l, bool secret, bool code) {
     l->input_open = true;
     l->input_secret = secret;
     l->input_is_code = code;
-    sb_clear(&l->input);
+    ui_input_set(&l->input, "");
+    l->retry = false;
     l->input_idx = (long)l->items.n;
     dpush(l, DI_INPUT, xstrdup(""));
 }
@@ -190,7 +249,12 @@ static void open_input(ui_login_t *l, bool secret, bool code) {
 /* showPrompt: multi-step flows keep prior answers visible ("> value", secrets masked), then the new question */
 static void show_prompt(ui_login_t *l, const char *message, const char *placeholder, bool secret) {
     if (l->input_idx >= 0 && (size_t)l->input_idx < l->items.n && l->items.v[l->input_idx].kind == DI_INPUT) {
-        char *ans = xasprintf("> %s", l->input_secret ? "********" : sb_cstr(&l->input));
+        char *ans = xasprintf("> %s", l->input_secret ? "********" : ui_input_value(&l->input));
+        for (size_t i = l->steps.n; i-- > 0;)
+            if (l->steps.v[i].question) {
+                answer(&l->steps.v[i], ans + 2);
+                break;
+            }
         free(l->items.v[l->input_idx].text);
         l->items.v[l->input_idx].kind = DI_TEXT;
         l->items.v[l->input_idx].text = S(TUI_TC_DIM, ans);
@@ -204,6 +268,7 @@ static void show_prompt(ui_login_t *l, const char *message, const char *placehol
         dpush(l, DI_TEXT, S(TUI_TC_DIM, t));
         free(t);
     }
+    step(l, true, message, placeholder, secret);
     open_input(l, secret, false);
     char *c = ui_editor_key("tui.select.cancel"), *s = ui_editor_key("tui.input.submit");
     char *t = xasprintf("(%s to cancel, %s to submit)", c, s);
@@ -219,6 +284,7 @@ static void show_manual_input(ui_login_t *l) {
     char *p = xasprintf("Paste the authorization code (or full redirect URL), then press %s:", sk);
     dspacer(l);
     dpush(l, DI_TEXT, S(TUI_TC_DIM, p));
+    step(l, true, "If sign-in didn\xe2\x80\x99t finish, paste the address from your browser (or the code it shows)", NULL, false);
     open_input(l, false, true);
     char *c = ui_editor_key("tui.select.cancel");
     char *t = xasprintf("(%s to cancel)", c);
@@ -240,6 +306,9 @@ static void on_progress_cb(void *ud, const char *msg) {
     pthread_mutex_lock(&l->mu);
     if (!l->closed) {
         dpush(l, DI_TEXT, S(TUI_TC_DIM, msg));
+        if (l->input_is_code) answer(open_question(l), ""); /* the browser came back, or the paste is on its way */
+        /* callback-server.ts words it so; the box in a text terminal keeps the older words */
+        step(l, false, str_eq(msg, "Waiting for browser authentication...") ? BROWSER_WAIT : msg, NULL, false);
         if (l->manual_pending) { /* onManualCodeInput starts after the first progress report */
             l->manual_pending = false;
             show_manual_input(l);
@@ -267,6 +336,17 @@ static char *poll_code_cb(void *ud) {
     l->pasted = NULL;
     pthread_mutex_unlock(&l->mu);
     return p;
+}
+
+static void bad_code_cb(void *ud) {
+    ui_login_t *l = ud;
+    pthread_mutex_lock(&l->mu);
+    if (tui_native_rendering() && open_question(l)) {
+        ui_input_set(&l->input, "");
+        l->retry = true;
+    }
+    pthread_mutex_unlock(&l->mu);
+    request(l);
 }
 
 /* OAuthController.onPrompt: blocks the worker until the dialog submits or closes */
@@ -318,6 +398,7 @@ static void *login_worker(void *ud) {
     h.on_auth = on_auth_cb;
     h.on_progress = on_progress_cb;
     h.poll_code = poll_code_cb;
+    h.bad_code = bad_code_cb;
     h.prompt = prompt_cb;
     h.abort = &l->abort_flag;
     h.ud = l;
@@ -383,7 +464,7 @@ void ui_login_render(ui_login_t *l, int width, int max, strvec_t *out) {
         if (d->kind == DI_INPUT) {
             sb_t in = SB_INIT;
             sb_append(&in, "> ");
-            const char *v = sb_cstr(&l->input);
+            const char *v = ui_input_value(&l->input);
             if (l->input_secret) {
                 for (const char *p = v; *p; p++)
                     if (((unsigned char)*p & 0xC0) != 0x80) sb_append(&in, "\xe2\x80\xa2");
@@ -434,44 +515,269 @@ void ui_login_render(ui_login_t *l, int width, int max, strvec_t *out) {
     strvec_free(&body);
 }
 
+static void cancel_login(ui_login_t *l) {
+    /* LoginDialogComponent#cancel: abort, close; no outcome */
+    l->abort_flag = 1;
+    l->closed = true;
+    wake_worker(l);
+    if (l->done) l->done(l->done_ud, UI_LOGIN_CANCELLED, l->name, NULL);
+}
+
+/* the answer goes to the worker; call with the lock */
+static void submit_login(ui_login_t *l) {
+    if (l->input_is_code) {
+        free(l->pasted);
+        l->pasted = str_trim(ui_input_value(&l->input));
+    } else if (l->prompt_waiting) {
+        /* prompt answered: the field stays mounted until the next question replaces it */
+        free(l->prompt_answer);
+        l->prompt_answer = xstrdup(ui_input_value(&l->input));
+        l->prompt_waiting = false;
+        l->input_open = false;
+        answer(open_question(l), ""); /* not echoed */
+        pthread_cond_broadcast(&l->cv);
+    }
+}
+
 bool ui_login_key(ui_login_t *l, const tui_key_t *k) {
     if (l->closed) return false;
     if (tui_kb(k, "tui.select.cancel")) {
-        /* LoginDialogComponent#cancel: abort, close; no outcome */
-        l->abort_flag = 1;
-        l->closed = true;
-        wake_worker(l);
-        if (l->done) l->done(l->done_ud, UI_LOGIN_CANCELLED, l->name, NULL);
+        cancel_login(l);
         return true;
     }
     if (!l->input_open) return true;
     const char *txt = tui_key_text(k);
     pthread_mutex_lock(&l->mu);
     if (tui_kb(k, "tui.input.submit")) {
-        if (l->input_is_code) {
-            free(l->pasted);
-            l->pasted = str_trim(sb_cstr(&l->input));
-        } else if (l->prompt_waiting) {
-            /* prompt answered: the field stays mounted until the next question replaces it */
-            free(l->prompt_answer);
-            l->prompt_answer = xstrdup(sb_cstr(&l->input));
-            l->prompt_waiting = false;
-            l->input_open = false;
-            pthread_cond_broadcast(&l->cv);
-        }
+        submit_login(l);
         pthread_mutex_unlock(&l->mu);
         return true;
     }
-    if (k->kind == TUI_KEY_PASTE && k->text) sb_append(&l->input, k->text);
-    else if (tui_kb(k, "tui.editor.deleteCharBackward")) {
-        size_t n = l->input.len;
-        while (n > 0 && ((unsigned char)l->input.s[n - 1] & 0xC0) == 0x80) n--;
-        if (n > 0) n--;
-        sb_truncate(&l->input, n);
-    } else if (tui_kb(k, "tui.editor.deleteToLineStart")) sb_clear(&l->input);
-    else if (k->kind == TUI_KEY_CHAR && txt && *txt) sb_append(&l->input, txt);
+    sb_t *v = &l->input.v;
+    if (tui_native_rendering()) {
+        ui_input_key(&l->input, k);
+    } else {
+        if (k->kind == TUI_KEY_PASTE && k->text) sb_append(v, k->text);
+        else if (tui_kb(k, "tui.editor.deleteCharBackward")) {
+            size_t n = v->len;
+            while (n > 0 && ((unsigned char)v->s[n - 1] & 0xC0) == 0x80) n--;
+            if (n > 0) n--;
+            sb_truncate(v, n);
+        } else if (tui_kb(k, "tui.editor.deleteToLineStart")) sb_clear(v);
+        else if (k->kind == TUI_KEY_CHAR && txt && *txt) sb_append(v, txt);
+        l->input.cur = v->len;
+    }
     pthread_mutex_unlock(&l->mu);
     return true;
+}
+
+/* ---------- the sheet of a Tern terminal ---------- */
+
+/* sheetText: plain text, a trailing `...` as `…` */
+static char *sheet_text(const char *s) {
+    char *t = str_trim(s);
+    size_t n = strlen(t);
+    if (n < 3 || strcmp(t + n - 3, "...")) return t;
+    char *r = xasprintf("%.*s\xe2\x80\xa6", (int)(n - 3), t);
+    free(t);
+    return r;
+}
+
+/* the first `word` in `s`, without case, that starts and ends a word (`open_end`: it may go on) */
+static const char *find_word(const char *s, const char *word, bool open_end) {
+    size_t n = strlen(word);
+    for (const char *p = s; *p; p++)
+        if (!strncasecmp(p, word, n) && (p == s || !isalnum((unsigned char)p[-1])) && (open_end || !isalnum((unsigned char)p[n]))) return p;
+    return NULL;
+}
+
+/* PROGRESS_PROBLEM: progress that reports a problem rather than a finished stage */
+static bool problem(const char *s) {
+    static const char *const WORDS[] = {"fail", "failed", "failure", "error", "unavailable", "in use", "couldn't", "could not", "unable"};
+    for (size_t i = 0; i < ARRAY_LEN(WORDS); i++)
+        if (find_word(s, WORDS[i], false)) return true;
+    return false;
+}
+
+/* a question without its `, then press Enter:` (the button says it) and without a last colon */
+static char *question_text(const char *message) {
+    char *t = str_trim(message);
+    const char *p = find_word(t, "then press", true);
+    if (p) {
+        const char *key = p + 10 + strspn(p + 10, " \t\n"), *rest = key + strcspn(key, " \t\n");
+        rest += strspn(rest, " \t\n");
+        rest += *rest == ':';
+        if (*key && !*rest) {
+            size_t n = (size_t)(p - t);
+            while (n && isspace((unsigned char)t[n - 1])) n--;
+            if (n && t[n - 1] == ',') n--;
+            t[n] = 0;
+        }
+    }
+    size_t n = strlen(t);
+    if (n && t[n - 1] == ':') t[n - 1] = 0;
+    return t;
+}
+
+static tui_node_t *row_of(tui_node_t *parent, const char *key, const char *role, const char *gap, const char *align) {
+    tui_node_t *n = msg_node(parent, "row", key, role);
+    if (gap) tui_node_set_str(n, "gap", gap);
+    tui_node_set_str(n, "align", align);
+    return n;
+}
+
+static tui_node_t *cut(tui_node_t *n, const char *truncate) {
+    tui_node_set_str(n, "truncate", truncate);
+    tui_node_set_int(n, "lines", 1);
+    return n;
+}
+
+static json_t *linked(json_t *spans, const char *text, const char *href) {
+    spans = msg_span(spans, text, "mono");
+    json_set_str(json_at(spans, json_len(spans) - 1), "href", href);
+    return spans;
+}
+
+static void status_row(tui_node_t *status, const char *key, const char *message, bool live) {
+    char *text = sheet_text(message);
+    if (live) {
+        tui_node_t *spinner = msg_node(row_of(status, key, "omp.login.waiting", "sm", "center"), "spinner", NULL, NULL);
+        tui_node_set_str(spinner, "style", "orbit");
+        tui_node_set_str(spinner, "label", text);
+        tui_node_set_str(spinner, "tone", "muted");
+    } else {
+        bool bad = problem(message);
+        tui_node_t *row = row_of(status, key, "omp.login.done", "sm", "baseline");
+        size_t n = strlen(text);
+        if (n >= 3 && !strcmp(text + n - 3, "\xe2\x80\xa6")) text[n - 3] = 0;
+        if (bad) tui_node_set_str(row, "tone", "warning");
+        tui_node_set_str(msg_node(row, "icon", "icon", NULL), "name", bad ? "warn" : "check");
+        tui_node_set_str(msg_text(row, "text", NULL, text), "wrap", "word");
+    }
+    free(text);
+}
+
+static void auth_rows(tui_node_t *body, const ui_login_t *l, bool named) {
+    char *said = l->instructions && !l->device ? sheet_text(l->instructions) : NULL;
+    tui_node_t *n = msg_text(body, "lead", "omp.login.lead", l->device ? "Enter this code on the sign-in page to connect your account."
+                                                             : said    ? said
+                                                                       : "Continue in your browser. If it didn't open, open or copy the link below.");
+    tui_node_set_str(n, "wrap", "word");
+    free(said);
+    if (l->device) {
+        n = row_of(body, "code", "omp.login.code", NULL, "center");
+        msg_click(n, "copy");
+        tui_node_set_str(n, "href", l->device);
+        tui_node_set_str(n, "title", "Copy code");
+        msg_spans(n, "value", NULL, msg_span(NULL, l->device, "mono"));
+        tui_node_set_str(msg_node(n, "icon", "icon", NULL), "name", "copy");
+    }
+    const char *label = named ? "Open sign-in page" : l->url;
+    n = row_of(body, "link", "omp.login.link", "sm", "center");
+    tui_node_set_str(msg_node(n, "icon", "icon", NULL), "name", "link");
+    tui_node_set_str(cut(msg_spans(n, "url", "omp.login.url", linked(NULL, label, l->url)), "middle"), "title", label);
+    ov_button(n, "copy", "Copy", &(ov_button_t){.key = "copyLink", .href = l->url, .title = "Copy the sign-in link"});
+    if (l->launch)
+        tui_node_set_str(cut(msg_spans(body, "shortcut", "omp.login.shortcut", linked(msg_span(NULL, "On this machine  ", "dim"), l->launch, l->launch)), "middle"),
+                         "title", l->launch);
+}
+
+static void open_button(tui_node_t *actions, const ui_login_t *l, bool accent) {
+    /* urlPlace: `github.com/login/device` */
+    const char *at = strstr(l->url, "://");
+    size_t n = at ? strcspn(at + 3, "?#") : 0;
+    if (n && at[3 + n - 1] == '/' && strcspn(at + 3, "/") == n - 1) n--;
+    char *title = at ? xasprintf("Open %.*s in your browser", (int)n, at + 3) : xasprintf("Open %s in your browser", l->url);
+    ov_button(actions, "open", "Open sign-in page", &(ov_button_t){.key = "openLink", .href = l->url, .title = title, .icon = "open", .tone = accent ? "accent" : NULL});
+    free(title);
+}
+
+/* The steps between showAuth's part and the buttons; true while a field waits */
+static bool step_rows(tui_node_t *body, ui_login_t *l) {
+    const lstep_t *field = open_question(l);
+    size_t live = l->steps.n, last_question = 0, stages = 0;
+    for (size_t i = 0; i < l->steps.n; i++) {
+        if (l->steps.v[i].question) last_question = i + 1;
+        else live = i, stages++;
+    }
+    char key[24];
+    for (size_t i = 0; i < l->steps.n; i++) {
+        const lstep_t *s = &l->steps.v[i];
+        if (!s->question) continue;
+        char *label = question_text(s->message);
+        snprintf(key, sizeof key, "%c%zu", s->answer ? 'a' : 'i', i);
+        if (s->answer) {
+            tui_node_t *row = row_of(body, key, "omp.login.answer", "sm", "baseline");
+            cut(msg_text(row, "label", NULL, label), "end");
+            cut(msg_text(row, "value", NULL, *s->answer ? s->answer : "\xe2\x80\x94"), "end");
+        } else {
+            tui_node_t *col = msg_node(body, "col", key, "omp.login.prompt"), *input;
+            tui_node_set_str(col, "gap", "sm");
+            tui_node_set_str(msg_text(col, "label", "omp.login.label", label), "wrap", "word");
+            col = msg_node(col, "col", NULL, "omp.form.field");
+            tui_node_set_str(col, "gap", "sm");
+            input = ov_input(col, NULL, &l->input, s->placeholder, s->secret);
+            tui_node_set_str(input, "prompt", "> ");
+            tui_node_set_bool(input, "sendable", false);
+            if (l->retry)
+                msg_spans(col, NULL, NULL, msg_span(NULL, "Couldn't complete sign-in with that. Paste the address from your browser or the code it shows.", "error"));
+            else tui_node_set_bool(msg_text(col, NULL, NULL, ""), "hidden", true);
+        }
+        free(label);
+    }
+    bool browser = l->url && !stages && !field;
+    if (!stages && !browser) return field;
+    tui_node_t *status = msg_node(body, "col", "status", "omp.login.status");
+    tui_node_set_str(status, "gap", "xs");
+    for (size_t i = 0; i < l->steps.n; i++) {
+        const lstep_t *s = &l->steps.v[i];
+        snprintf(key, sizeof key, "p%zu", i);
+        if (!s->question) status_row(status, key, s->message, i == live && !field && last_question <= live && !problem(s->message));
+    }
+    if (browser) status_row(status, "browser", BROWSER_WAIT, true);
+    return field;
+}
+
+tui_node_t *ui_login_describe(ui_login_t *l, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud)) {
+    tui_node_t *root = msg_node(NULL, "col", NULL, NULL), *sheet = msg_node(root, "overlay", "sheet", "omp.overlay.login");
+    bool named = json_get(find_provider(l->provider), "loginGroup") != NULL;
+    ov_handle(root, c, on_event);
+    tui_node_set(sheet, "head", named ? json_str(l->name) : json_str_own(xasprintf("Sign in to %s", l->name)));
+    tui_node_set_str(sheet, "anchor", "center");
+    tui_node_set_str(sheet, "size", "md");
+    tui_node_set_bool(sheet, "modal", true);
+    tui_node_t *col = msg_node(sheet, "col", NULL, NULL), *body = msg_node(col, "col", "body", "omp.login.body");
+    tui_node_set_str(col, "gap", "lg");
+    tui_node_set_str(body, "gap", "md");
+    pthread_mutex_lock(&l->mu);
+    if (l->url) auth_rows(body, l, named);
+    bool field = step_rows(body, l);
+    tui_node_t *actions = row_of(col, "actions", "omp.actions", "sm", "center");
+    if (l->url && field) open_button(actions, l, false);
+    tui_node_set_int(msg_node(actions, "spacer", NULL, NULL), "grow", 1);
+    const char *cancel = dock_key("tui.select.cancel", "escape"), *submit = dock_key("tui.input.submit", "enter");
+    char *title = dock_tooltip("Cancel", cancel);
+    ov_button(actions, "cancel", "Cancel", &(ov_button_t){.title = title, .keycap = cancel});
+    free(title);
+    title = dock_tooltip("Continue", submit);
+    if (field) ov_button(actions, "submit", "Continue", &(ov_button_t){.title = title, .tone = "accent", .keycap = submit});
+    else if (l->url) open_button(actions, l, true);
+    free(title);
+    pthread_mutex_unlock(&l->mu);
+    return root;
+}
+
+bool ui_login_event(ui_login_t *l, const tui_event_t *ev) {
+    if (l->closed) return false;
+    if (dock_click(ev, "cancel")) {
+        cancel_login(l);
+        return true;
+    }
+    pthread_mutex_lock(&l->mu);
+    bool took = open_question(l) && (dock_click(ev, "submit") || ov_input_event(&l->input, ev, l->input_secret));
+    if (took && ev->type == TUI_EV_ACTION) submit_login(l);
+    pthread_mutex_unlock(&l->mu);
+    return took;
 }
 
 /* ======================================================================================= */
@@ -605,17 +911,22 @@ static bool login_view_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     login_view_t *v = ud;
     const char *picked = NULL;
     (void)n;
-    if (v->login) return false;
+    if (v->login) {
+        bool took = ui_login_event(v->login, ev);
+        if (took) tui_component_request_render(&v->base);
+        return took;
+    }
     int r = ui_oauth_sel_event(v->sel, ev, &picked);
     if (r == UI_SEL_IGNORED) return false;
     login_selected(v, r, picked);
     return true;
 }
 
-/* natively the provider list is a sheet */
+/* natively the provider list and the dialog are sheets */
 static tui_node_t *login_view_describe(tui_component_t *c) {
     login_view_t *v = (login_view_t *)c;
-    return v->login || !tui_native_rendering() ? NULL : ui_oauth_sel_describe(v->sel, c, login_view_event);
+    if (!tui_native_rendering()) return NULL;
+    return v->login ? ui_login_describe(v->login, c, login_view_event) : ui_oauth_sel_describe(v->sel, c, login_view_event);
 }
 
 static void login_view_destroy(tui_component_t *c) {
@@ -647,6 +958,7 @@ void ui_overlay_login_provider(ui_t *u, const char *provider, bool reopen_hub) {
     login_view_t *v = xcalloc(1, sizeof *v);
     tui_component_init(&v->base, &LOGIN_VIEW_VT);
     v->u = u;
+    v->base.describe = login_view_describe;
     v->sel = ui_oauth_sel_new(false);
     if (reopen_hub) v->reopen_hub = xstrdup(provider);
     char *st = xasprintf("Logging in to %s\xe2\x80\xa6", provider);

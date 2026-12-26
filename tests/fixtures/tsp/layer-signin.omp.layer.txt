@@ -1,0 +1,147 @@
+== key asked
+  overlay omp.overlay.login {"anchor":"center","head":"Cloudflare AI Gateway","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        text omp.login.lead {"text":"Create an AI Gateway token with Run permission, then copy it here.","wrap":"word"}
+        row omp.login.link {"align":"center","gap":"sm"}
+          icon {"name":"link"}
+          text omp.login.url {"lines":1,"spans":[{"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+          button omp.btn {"actions":{"click":"copy"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","text":"Copy","title":"Copy the sign-in link"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"Paste your Cloudflare AI Gateway token/API key","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":0,"placeholder":"cfut_...","prompt":"> ","sendable":false,"text":""}
+            text {"hidden":true,"text":""}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"open"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","icon":"open","text":"Open sign-in page","title":"Open developers.cloudflare.com/ai-gateway/configuration/authentication/ in your browser"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== typed
+  overlay omp.overlay.login {"anchor":"center","head":"Cloudflare AI Gateway","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        text omp.login.lead {"text":"Create an AI Gateway token with Run permission, then copy it here.","wrap":"word"}
+        row omp.login.link {"align":"center","gap":"sm"}
+          icon {"name":"link"}
+          text omp.login.url {"lines":1,"spans":[{"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+          button omp.btn {"actions":{"click":"copy"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","text":"Copy","title":"Copy the sign-in link"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"Paste your Cloudflare AI Gateway token/API key","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":3,"placeholder":"cfut_...","prompt":"> ","sendable":false,"text":"toXk"}
+            text {"hidden":true,"text":""}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"open"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","icon":"open","text":"Open sign-in page","title":"Open developers.cloudflare.com/ai-gateway/configuration/authentication/ in your browser"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== next question
+  overlay omp.overlay.login {"anchor":"center","head":"Cloudflare AI Gateway","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        text omp.login.lead {"text":"Create an AI Gateway token with Run permission, then copy it here.","wrap":"word"}
+        row omp.login.link {"align":"center","gap":"sm"}
+          icon {"name":"link"}
+          text omp.login.url {"lines":1,"spans":[{"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+          button omp.btn {"actions":{"click":"copy"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","text":"Copy","title":"Copy the sign-in link"}
+        row omp.login.answer {"align":"baseline","gap":"sm"}
+          text {"lines":1,"text":"Paste your Cloudflare AI Gateway token/API key","truncate":"end"}
+          text {"lines":1,"text":"toXk","truncate":"end"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"Enter your Cloudflare account ID","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":0,"placeholder":"32-character account ID","prompt":"> ","sendable":false,"text":""}
+            text {"hidden":true,"text":""}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"open"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","icon":"open","text":"Open sign-in page","title":"Open developers.cloudflare.com/ai-gateway/configuration/authentication/ in your browser"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== third question
+  overlay omp.overlay.login {"anchor":"center","head":"Cloudflare AI Gateway","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        text omp.login.lead {"text":"Create an AI Gateway token with Run permission, then copy it here.","wrap":"word"}
+        row omp.login.link {"align":"center","gap":"sm"}
+          icon {"name":"link"}
+          text omp.login.url {"lines":1,"spans":[{"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+          button omp.btn {"actions":{"click":"copy"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","text":"Copy","title":"Copy the sign-in link"}
+        row omp.login.answer {"align":"baseline","gap":"sm"}
+          text {"lines":1,"text":"Paste your Cloudflare AI Gateway token/API key","truncate":"end"}
+          text {"lines":1,"text":"toXk","truncate":"end"}
+        row omp.login.answer {"align":"baseline","gap":"sm"}
+          text {"lines":1,"text":"Enter your Cloudflare account ID","truncate":"end"}
+          text {"lines":1,"text":"acc","truncate":"end"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"Enter your Cloudflare AI Gateway ID","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":0,"placeholder":"default","prompt":"> ","sendable":false,"text":""}
+            text {"hidden":true,"text":""}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"open"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","icon":"open","text":"Open sign-in page","title":"Open developers.cloudflare.com/ai-gateway/configuration/authentication/ in your browser"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== cancelled
+== in the browser
+  overlay omp.overlay.login {"anchor":"center","head":"ChatGPT Plus/Pro (Codex Subscription)","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        text omp.login.lead {"text":"A browser window should open. Complete login to finish.","wrap":"word"}
+        row omp.login.link {"align":"center","gap":"sm"}
+          icon {"name":"link"}
+          text omp.login.url {"lines":1,"spans":[{"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+          button omp.btn {"actions":{"click":"copy"},"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","text":"Copy","title":"Copy the sign-in link"}
+        text omp.login.shortcut {"lines":1,"spans":[{"s":"dim","t":"On this machine  "},{"href":"http://localhost:1455/launch","s":"mono","t":"http://localhost:1455/launch"}],"title":"http://localhost:1455/launch","truncate":"middle"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"If sign-in didn’t finish, paste the address from your browser (or the code it shows)","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":0,"prompt":"> ","sendable":false,"text":""}
+            text {"hidden":true,"text":""}
+        col omp.login.status {"gap":"xs"}
+          row omp.login.done {"align":"baseline","gap":"sm"}
+            icon {"name":"check"}
+            text {"text":"Waiting for you to finish in the browser","wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"open"},"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","icon":"open","text":"Open sign-in page","title":"Open auth.openai.com/oauth/authorize in your browser"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== no code in it
+  overlay omp.overlay.login {"anchor":"center","head":"ChatGPT Plus/Pro (Codex Subscription)","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        text omp.login.lead {"text":"A browser window should open. Complete login to finish.","wrap":"word"}
+        row omp.login.link {"align":"center","gap":"sm"}
+          icon {"name":"link"}
+          text omp.login.url {"lines":1,"spans":[{"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+          button omp.btn {"actions":{"click":"copy"},"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","text":"Copy","title":"Copy the sign-in link"}
+        text omp.login.shortcut {"lines":1,"spans":[{"s":"dim","t":"On this machine  "},{"href":"http://localhost:1455/launch","s":"mono","t":"http://localhost:1455/launch"}],"title":"http://localhost:1455/launch","truncate":"middle"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"If sign-in didn’t finish, paste the address from your browser (or the code it shows)","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":0,"prompt":"> ","sendable":false,"text":""}
+            text {"spans":[{"s":"error","t":"Couldn't complete sign-in with that. Paste the address from your browser or the code it shows."}],"text":""}
+        col omp.login.status {"gap":"xs"}
+          row omp.login.done {"align":"baseline","gap":"sm"}
+            icon {"name":"check"}
+            text {"text":"Waiting for you to finish in the browser","wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"open"},"href":"https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+api.connectors.read+api.connectors.invoke&code_challenge=<random>&code_challenge_method=S256&state=<id>&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=omp","icon":"open","text":"Open sign-in page","title":"Open auth.openai.com/oauth/authorize in your browser"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== before the browser
+  overlay omp.overlay.login {"anchor":"center","head":"Sign in to GitHub Copilot","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      col omp.login.body {"gap":"md"}
+        col omp.login.prompt {"gap":"sm"}
+          text omp.login.label {"text":"GitHub Enterprise URL/domain (blank for github.com)","wrap":"word"}
+          col omp.form.field {"gap":"sm"}
+            input {"cursor":0,"placeholder":"company.ghe.com","prompt":"> ","sendable":false,"text":""}
+            text {"hidden":true,"text":""}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}

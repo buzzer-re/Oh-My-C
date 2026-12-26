@@ -1,0 +1,221 @@
+== name
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Name the server","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"A unique name: it labels the server in /mcp and prefixes its tools.","wrap":"word"}
+      col omp.mcpAdd.field {"gap":"xs"}
+        input {"cursor":0,"placeholder":"github","prompt":"> ","sendable":false,"text":""}
+        text omp.mcpAdd.note {"text":"Letters, numbers, dash, underscore, dot and colon","wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== a bad name
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Name the server","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"A unique name: it labels the server in /mcp and prefixes its tools.","wrap":"word"}
+      col omp.mcpAdd.field {"gap":"xs","tone":"error"}
+        input {"cursor":3,"placeholder":"github","prompt":"> ","sendable":false,"text":"a/b"}
+        text omp.mcpAdd.note {"spans":[{"s":"error","t":"Server name can only contain letters, numbers, dash, underscore, dot, colon, and single spaces"}],"text":"","wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== transport
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"How does omp reach it?","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"Pick how a-b talks to omp.","wrap":"word"}
+      list omp.mcpAdd.choices {"selected":"@item"}
+        item {"detail":"omp starts it on this machine","icon":"terminal","label":"Local command","value":[{"s":"mono","t":"stdio"}]}
+        item {"detail":"Streamable HTTP endpoint","icon":"globe","label":"Remote server","value":[{"s":"mono","t":"http"}]}
+        item {"detail":"Older HTTP servers","icon":"broadcast","label":"Server-sent events","value":[{"s":"mono","t":"sse"}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["ctrl","c"],"text":"Cancel","title":"Cancel  Ctrl+C"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"keys":["escape"],"text":"Back","title":"Back  esc"}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== a bad url
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Server URL","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"Where a-b listens. omp tries the connection next.","wrap":"word"}
+      col omp.mcpAdd.field {"gap":"xs","tone":"error"}
+        input {"cursor":7,"placeholder":"https://mcp.example.com/mcp","prompt":"> ","sendable":false,"text":"ftp://x"}
+        text omp.mcpAdd.note {"spans":[{"s":"error","t":"URL must use http:// or https:// scheme"}],"text":"","wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["ctrl","c"],"text":"Cancel","title":"Cancel  Ctrl+C"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"keys":["escape"],"text":"Back","title":"Back  esc"}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== command
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Command","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"The program omp starts for this server.","wrap":"word"}
+      col omp.mcpAdd.field {"gap":"xs"}
+        input {"cursor":4,"placeholder":"npx","prompt":"> ","sendable":false,"text":"true"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["ctrl","c"],"text":"Cancel","title":"Cancel  Ctrl+C"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"keys":["escape"],"text":"Back","title":"Back  esc"}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== arguments
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Arguments","wrap":"word"}
+          text omp.mcpAdd.tag {"text":"Optional"}
+        text omp.mcpAdd.lead {"text":"Passed to true, separated by spaces. omp tries the connection next.","wrap":"word"}
+      col omp.mcpAdd.field {"gap":"xs"}
+        input {"cursor":0,"placeholder":"-y @modelcontextprotocol/server-github","prompt":"> ","sendable":false,"text":""}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["ctrl","c"],"text":"Cancel","title":"Cancel  Ctrl+C"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"keys":["escape"],"text":"Back","title":"Back  esc"}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== scope
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"title":"Auth · not needed","tone":"neutral"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"muted"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Where should it live?","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"Saved for you everywhere, or only in this project's config.","wrap":"word"}
+      list omp.mcpAdd.choices {"selected":"@item"}
+        item {"detail":[{"s":"mono","t":"<dir>/agent/mcp.json"}],"icon":"home","label":"Every project"}
+        item {"detail":[{"s":"mono","t":".omp/mcp.json"}],"icon":"folder","label":"This project"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["ctrl","c"],"text":"Cancel","title":"Cancel  Ctrl+C"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"keys":["escape"],"text":"Back","title":"Back  esc"}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Continue","title":"Continue  󰌑","tone":"accent","variant":"primary"}
+== review
+  overlay omp.overlay.mcpAdd {"anchor":"center","head":"Add MCP server","modal":true,"size":"md"}
+    col {"gap":"lg"}
+      row omp.mcpAdd.progress {"gap":"xs"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Name"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Transport"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Connection"}
+        col omp.mcpAdd.phase {"title":"Auth · not needed","tone":"neutral"}
+          text {"text":"Auth"}
+        col omp.mcpAdd.phase {"tone":"success"}
+          text {"text":"Scope"}
+        col omp.mcpAdd.phase {"tone":"accent"}
+          text {"text":"Review"}
+      col omp.mcpAdd.head {"gap":"xs"}
+        row {"align":"center","gap":"sm"}
+          text omp.mcpAdd.title {"text":"Review and save","wrap":"word"}
+        text omp.mcpAdd.lead {"text":"omp connects to the server as soon as it is saved.","wrap":"word"}
+      kv omp.mcpAdd.summary {"items":[{"k":"Name","v":[{"s":"strong","t":"a-b"}]},{"k":"Transport","v":[{"t":"Local command  "},{"s":"mono muted","t":"stdio"}]},{"k":"Command","v":[{"s":"mono","t":"true"}]},{"k":"Auth","v":[{"s":"muted","t":"None"}]},{"k":"Saved in","v":[{"t":"This project  "},{"s":"mono muted","t":".omp/mcp.json"}]}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["ctrl","c"],"text":"Cancel","title":"Cancel  Ctrl+C"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"back"},"keys":["escape"],"text":"Back","title":"Back  esc"}
+        button omp.btn {"actions":{"click":"next"},"keys":["enter"],"text":"Save server","title":"Save server  󰌑","tone":"accent","variant":"primary"}
+== cancelled

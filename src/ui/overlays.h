@@ -455,6 +455,9 @@ void ui_login_free(ui_login_t *l); /* aborts a running flow */
 bool ui_login_active(const ui_login_t *l);
 void ui_login_render(ui_login_t *l, int width, int max, strvec_t *out); /* max < 0: no row budget */
 bool ui_login_key(ui_login_t *l, const tui_key_t *k);
+/* its sheet in a Tern terminal; keys go to `c`, what its nodes send to `on_event`, which passes it on to ui_login_event() */
+tui_node_t *ui_login_describe(ui_login_t *l, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
+bool ui_login_event(ui_login_t *l, const tui_event_t *ev);
 
 /* ---------- slash.c ---------- */
 
