@@ -46,10 +46,11 @@ def names(n, ids):
 
 
 def joined(spans):
-    """neighbours of one style as one span: newer versions of omp split a price off the text around it"""
+    """a price as one span with its neighbours of the same style, which newer versions of omp split it off"""
     out = []
     for x in spans:
-        if out and set(x) <= {"s", "t"} and set(out[-1]) <= {"s", "t"} and x.get("s") == out[-1].get("s"): out[-1] = dict(x, t=out[-1]["t"] + x["t"])
+        if out and "$" in out[-1]["t"] + x["t"] and set(x) | set(out[-1]) <= {"s", "t"} and x.get("s") == out[-1].get("s"):
+            out[-1] = dict(x, t=out[-1]["t"] + x["t"])
         else: out.append(x)
     return out
 
