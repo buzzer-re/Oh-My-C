@@ -45,8 +45,18 @@ def names(n, ids):
     for c in n.get("c") or []: names(c, ids)
 
 
+def joined(spans):
+    """neighbours of one style as one span: newer versions of omp split a price off the text around it"""
+    out = []
+    for x in spans:
+        if out and set(x) <= {"s", "t"} and set(out[-1]) <= {"s", "t"} and x.get("s") == out[-1].get("s"): out[-1] = dict(x, t=out[-1]["t"] + x["t"])
+        else: out.append(x)
+    return out
+
+
 def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
+    if n["k"] == "text" and isinstance(p.get("spans"), list): p["spans"] = joined(p["spans"])
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
     if n["k"] == "input" and any(d in p.get("text", "") for d in strip):  # the caret counts the scratch directory's name
