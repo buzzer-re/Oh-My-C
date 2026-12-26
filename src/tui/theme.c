@@ -111,17 +111,12 @@ const char *tui_detect_theme_name(void) {
     return "dark";
 }
 
+/* Bun.color(…, "ansi-256") (tmux's colour_find_rgb): the nearest cube level, the upper one halfway between two; a gray
+ * only when it is nearer */
 int tui_rgb_to_256(int r, int g, int b) {
     static const int lv[6] = {0, 95, 135, 175, 215, 255};
     int ci[3], comp[3] = {r, g, b};
-    for (int k = 0; k < 3; k++) {
-        int best = 0, bd = 1 << 30;
-        for (int i = 0; i < 6; i++) {
-            int d = abs(comp[k] - lv[i]);
-            if (d < bd) bd = d, best = i;
-        }
-        ci[k] = best;
-    }
+    for (int k = 0; k < 3; k++) ci[k] = comp[k] < 48 ? 0 : comp[k] < 115 ? 1 : (comp[k] - 35) / 40;
     int cr = lv[ci[0]], cg = lv[ci[1]], cb = lv[ci[2]];
     long dc = (long)(r - cr) * (r - cr) + (long)(g - cg) * (g - cg) + (long)(b - cb) * (b - cb);
     int avg = (r + g + b) / 3;

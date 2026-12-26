@@ -407,6 +407,11 @@ static void test_theme(void) {
     tui_theme_free(th);
     CHECK(tui_rgb_to_256(255, 0, 0) == 196);
     CHECK(tui_rgb_to_256(128, 128, 128) == 244);
+    /* halfway between two cube levels: the upper one, as Bun.color has it (captured from omp with a theme of these) */
+    CHECK(tui_rgb_to_256(155, 235, 0) == 16 + 36 * 3 + 6 * 5);
+    CHECK(tui_rgb_to_256(115, 195, 0) == 16 + 36 * 2 + 6 * 4);
+    CHECK(tui_rgb_to_256(114, 194, 0) == 16 + 36 * 1 + 6 * 3);
+    CHECK(tui_rgb_to_256(47, 48, 255) == 16 + 6 * 1 + 5);
     CHECK(tui_theme_slot_from_name("mdHeading") == TUI_TC_MD_HEADING);
     char *err = NULL;
     json_t *j = json_parse_str("{\"name\":\"x\",\"colors\":{\"accent\":\"#ff0000\"}}");
