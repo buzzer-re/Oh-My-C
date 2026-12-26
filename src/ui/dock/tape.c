@@ -35,6 +35,7 @@ static tui_node_t *tape_describe(tui_component_t *c) {
     ui_t *u = ((tape_t *)c)->u;
     const json_t *t = tray_model(u)->tape, *l;
     tui_node_t *sheet = msg_node(NULL, "overlay", NULL, "omp.overlay.tape");
+    tui_node_set_str(sheet, "anchor", "center");
     tui_node_set_str(sheet, "size", "full");
     tui_node_set_bool(sheet, "modal", true);
     if (!t) return sheet;

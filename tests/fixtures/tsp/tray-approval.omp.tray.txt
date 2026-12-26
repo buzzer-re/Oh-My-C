@@ -1,0 +1,52 @@
+== asked
+  col omp.fleet.receipt {"aria":"✓ Asker finished · <duration>, Tool said: Tool \"bash\" requires approval but no interactive UI available.","gap":"xs","ref":"Asker","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Asker","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"Tool said: Tool \"bash\" requires approval but no interactive UI available.","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Asker"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"idle","quiet":true}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Asker","label":"Switch model"}]},"aria":"Asker, task, done, Use an interactive UI to approve the tool call, 2 tools","item":"agent","ref":"Asker","status":"done","switchModel":true,"tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Asker","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"Use an interactive UI to approve the tool call"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.thread=Asker"},"size":"sm","text":"Result","variant":"default"}
+== answered
+  col omp.fleet.receipt {"aria":"✓ Asker finished · <duration>, Tool said: Tool \"bash\" requires approval but no interactive UI available.","gap":"xs","ref":"Asker","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Asker","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"Tool said: Tool \"bash\" requires approval but no interactive UI available.","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Asker"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"idle","quiet":true}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Asker","label":"Switch model"}]},"aria":"Asker, task, done, Use an interactive UI to approve the tool call, 2 tools","item":"agent","ref":"Asker","status":"done","switchModel":true,"tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Asker","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"Use an interactive UI to approve the tool call"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.thread=Asker"},"size":"sm","text":"Result","variant":"default"}

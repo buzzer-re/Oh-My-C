@@ -1,2 +1,3 @@
 tools:
-  approvalMode: always-ask
+  approval:
+    bash: prompt

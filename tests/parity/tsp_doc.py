@@ -286,6 +286,9 @@ def tray_region(s, strip, out):
             found = []
             lines(n, ids, strip, 1, found)
             out.extend(re.sub(r"(?<=mock-1 · )\w+", "<level>", x) for x in found)  # omp picks the task agent's effort with a request of its own
+        elif n["k"] == "picker":  # the model picker for an agent: how it is set up, not the models
+            (p.get("level") or {}).pop("value", None)  # the agent's effort, as above
+            lines(dict(n, p={k: v for k, v in p.items() if k in ("noun", "placeholder", "actions", "selected", "scopeStyle", "level", "icon")}, c=[]), ids, strip, 1, out)
         else:
             for c in n.get("c") or []: find(c)
     find(s["doc"])
