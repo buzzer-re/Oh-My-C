@@ -23,6 +23,7 @@ STRINGS = [
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b(?: \d+s\b)?"), "<duration>"),
     (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
     (re.compile(r"\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?\b"), "<day>"),
+    (re.compile(r"\b(state|code_challenge)=[\w-]+"), r"\1=<random>"),
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
@@ -166,7 +167,7 @@ def composer(s, strip, out):
         p = dict(n.get("p") or {})
         if n["k"] == "picker" and "scopes" in p:
             p["scopes"] = [{k: v for k, v in x.items() if (x["id"], k) != ("integrations", "count")} for x in p["scopes"] if x["id"] != "secrets"]
-        kept = lambda x: x["k"] != "item" or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
+        kept = lambda x: x["k"] != "item" or isinstance(x["p"]["label"], str) or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
         return dict(n, p=p, c=[common(x) for x in n.get("c") or [] if kept(x)])
     ids = {}
     names(s["doc"], ids)
