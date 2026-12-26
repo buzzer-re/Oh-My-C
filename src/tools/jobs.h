@@ -186,8 +186,8 @@ char *jobs_owned_service_list(jobs_t *j);
 /* mark a service watcher's next settlement as expected (explicit stop): it is not delivered */
 void jobs_service_stopping(jobs_t *j, const char *name);
 
-/* rewrite top-level pipes of a shell command to tap each pipe into fifo `<dir>/<n>`; owned or NULL (no taps);
- * producers/consumers receive the stage texts. Exposed for tests. */
+/* rewrite the pipes of a shell command, also inside `{ }`, `if` and loops, to tap each into fifo `<dir>/<n>`; owned or NULL (no taps, or a
+ * script whose stages cannot be told); producers/consumers receive the source of their stages, a compound command whole. Exposed for tests. */
 char *pipe_tap_rewrite(const char *cmd, const char *dir, strvec_t *producers, strvec_t *consumers);
 
 #endif

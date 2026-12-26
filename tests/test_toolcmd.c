@@ -24,6 +24,76 @@ static int fails;
         }                                                                                                              \
     } while (0)
 
+/* ---------- the stages of tapped pipes (named as omp names them: the source of each) ---------- */
+
+#if defined(__linux__)
+static char *bash_says(const char *cmd) {
+    int fd[2];
+    if (pipe(fd)) return xstrdup("?");
+    pid_t pid = fork();
+    if (!pid) {
+        dup2(fd[1], 1), dup2(fd[1], 2), close(fd[0]);
+        execlp("bash", "bash", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(fd[1]);
+    sb_t out = SB_INIT;
+    char buf[512];
+    for (ssize_t n; (n = read(fd[0], buf, sizeof buf)) > 0;) sb_appendn(&out, buf, (size_t)n);
+    close(fd[0]);
+    int st;
+    waitpid(pid, &st, 0);
+    sb_appendf(&out, "[%d]", WEXITSTATUS(st));
+    return sb_detach(&out);
+}
+#endif
+
+static void test_pipe_stages(void) {
+    static const struct {
+        const char *cmd, *want; /* `producer > consumer` lines in the order of their numbers, NULL: left alone */
+    } CASES[] = {
+        {"{ echo a; echo b; } | cat", "{ echo a; echo b; } > cat\n"},
+        {"{ echo a; echo b >&2; } 2>&1 | cat -n", "{ echo a; echo b >&2; } 2>&1 > cat -n\n"},
+        {"for i in 2 1; do echo $i; done | while read l; do echo \"$l;\"; done | sort",
+         "for i in 2 1; do echo $i; done > while read l; do echo \"$l;\"; done\nwhile read l; do echo \"$l;\"; done > sort\n"},
+        {"{ echo b; echo a | tr a c; } | sort", "{ echo b; echo a | tr a c; } > sort\necho a > tr a c\n"},
+        {"if echo x | grep -q x; then echo y | cat; else echo n; fi | tr y z",
+         "if echo x | grep -q x; then echo y | cat; else echo n; fi > tr y z\necho x > grep -q x\necho y > cat\n"},
+        {"cd . && (echo x; echo y | cat) | sort -r; echo z | cat # end", "(echo x; echo y | cat) > sort -r\necho z > cat\n"},
+        {"! echo a | grep b", "echo a > grep b\n"},
+        {"echo a |\n  cat |& cat\necho b &>/dev/null | cat", "echo a > cat\ncat > cat\necho b &>/dev/null > cat\n"},
+        {"f() { echo $1 | cat; }; f q | cat", "echo $1 > cat\nf q > cat\n"},
+        {"function f { { echo r; }; }; f | cat", "f > cat\n"},
+        {"echo } {a,b} done '|' | cat", "echo } {a,b} done '|' > cat\n"},
+        {"[[ a == b || a == a ]] && echo ok | cat", "echo ok > cat\n"},
+        {"x=() ; echo ${#x[@]} \"a|b\" a\\|b | cat", "echo ${#x[@]} \"a|b\" a\\|b > cat\n"},
+        {"{ :; { echo n; } } | cat", "{ :; { echo n; } } > cat\n"},
+        {"until true; do :; done < /dev/null | cat", "until true; do :; done < /dev/null > cat\n"},
+        {"echo a || echo b", NULL}, {"case a in a) echo x;; esac | cat", NULL}, {"cat <<E | cat\nx\nE", NULL}, {"echo `echo a | cat`", NULL},
+        {"echo a | cat )", NULL}, {"{ echo a | cat", NULL}, {"done | cat", NULL}, {"", NULL}, {"|", " > \n"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(CASES); i++) {
+        strvec_t from = {0}, to = {0};
+        char *tapped = pipe_tap_rewrite(CASES[i].cmd, "/nonexistent-omc/p", &from, &to);
+        sb_t got = SB_INIT;
+        for (size_t k = 0; k < from.n; k++) sb_appendf(&got, "%s > %s\n", from.v[k], to.v[k]);
+        bool same = CASES[i].want ? tapped && !strcmp(sb_cstr(&got), CASES[i].want) : !tapped;
+        if (!same) fprintf(stderr, "stages of: %s\n%s\n", CASES[i].cmd, tapped ? sb_cstr(&got) : "(left alone)");
+        CHECK(same);
+#if defined(__linux__)
+        if (tapped && *CASES[i].cmd != '|') { /* what it does stays the same */
+            char *a = bash_says(CASES[i].cmd), *b = bash_says(tapped);
+            if (strcmp(a, b)) fprintf(stderr, "%s\n%s\nsays %s, not %s\n", CASES[i].cmd, tapped, b, a);
+            CHECK(!strcmp(a, b));
+            free(a), free(b);
+        }
+#endif
+        sb_free(&got);
+        strvec_free(&from), strvec_free(&to);
+        free(tapped);
+    }
+}
+
 /* ---------- wake: "all" waves (omp job-manager.ts deliveryGroup) ---------- */
 
 static volatile int g_gate[4];
@@ -440,6 +510,7 @@ int main(void) {
     free(j3);
     jobs_free(jm);
     test_waves();
+    test_pipe_stages();
 
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     else printf("test_toolcmd ok\n");
