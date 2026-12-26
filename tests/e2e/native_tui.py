@@ -1858,6 +1858,27 @@ def session_asked():
     r.quit()
 
 
+@case
+def session_link():
+    """/switch-folder opens another folder's session here; removing it from this folder's list leaves the session itself"""
+    r = with_sessions("session_link")
+    r.ready()
+    command(r, "/switch-folder")
+    there = named(r, "Alpha fixes")
+    r.expect(picker_of(r)["title"] == "Switch Session Folder" and "scope" not in [a["id"] for a in picker_of(r)["actions"]], "not that picker: %s" % picker_of(r)["actions"])
+    r.do(click(there), GONE, {"wait": {"text": "Session linked to this folder", "idle": 0.4}})
+    links = lambda: [f for d, _, fs in os.walk(r.path("agent/sessions")) for f in fs if f.endswith(".link.json")]
+    r.expect(len(links()) == 1, "links: %s" % links())
+    command(r, "/resume")
+    r.do(click(there, "select"), act("delete", PICKER), {"wait": {"idle": 0.3}})
+    ask = picker_of(r)["confirm"]
+    r.expect(ask["label"] == "Remove" and "Alpha fixes" in ask["text"] and "stays in its own" in ask["text"], "asks %s" % ask)
+    r.do(act("delete-confirm", PICKER), {"wait": {"idle": 0.4}})
+    r.expect(not links() and os.path.exists(there) and there not in listed(r), "links %s, the session %s" % (links(), os.path.exists(there)))
+    r.do({"key": "escape"}, GONE)
+    r.quit()
+
+
 BRANCHES = [{"user": "Write the parser"}, {"say": "A parser is there.\n\n```c\nint parse(void);\n```\n\nSee https://example.com/spec"},
             {"user": "Add tests for it"}, {"tool": "bash", "args": {"command": "make test"}, "text": "ok 3\n", "details": {}}, {"say": "Three tests."},
             {"user": "Now the docs"}, {"say": "Documented."}, {"parent": "00001006"}, {"user": "Benchmark it instead"}, {"say": "Fast enough."},
