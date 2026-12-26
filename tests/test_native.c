@@ -970,6 +970,23 @@ static void test_props_and_order(void) {
     EXPECT_JSON(heads(take_ops(h), 1), "[[\"move\"],[\"move\"],[\"move\"]]");
     EXPECT_STR(kid_ids(h, "main/0"), "main/0/c main/0/b main/0/x main/0/d");
     close_h(h);
+
+    /* rows the program keeps and hands over again (json_ref): nothing to send, and either may let go of them first */
+    h = open_h("shared rows", (opt_t){0});
+    json_t *rows = json_parse_str("[{\"id\":\"a\"},{\"id\":\"b\"}]");
+    tui_node_t *picker = N("picker", NULL, "{\"size\":\"screen\",\"query\":\"\"}");
+    tui_node_set(picker, "items", json_ref(rows));
+    tui_node_add(MAIN(h), picker);
+    start(h, false);
+    tui_node_t *fresh = N("picker", NULL, "{\"size\":\"screen\",\"query\":\"b\"}");
+    tui_node_set(fresh, "items", json_ref(rows));
+    tui_node_patch(picker, fresh);
+    EXPECT_OPS(h, "[[\"set\",\"main/0\",{\"query\":\"b\"}]]");
+    json_free(rows);
+    EXPECT_JSON(json_clone(json_get(tui_node_props(picker), "items")), "[{\"id\":\"a\"},{\"id\":\"b\"}]");
+    tui_node_set(picker, "items", json_parse_str("[{\"id\":\"b\"}]"));
+    EXPECT_OPS(h, "[[\"set\",\"main/0\",{\"items\":[{\"id\":\"b\"}]}]]");
+    close_h(h);
 }
 
 static void test_identity(void) {
