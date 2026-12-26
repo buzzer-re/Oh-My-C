@@ -5,7 +5,7 @@
  * GitHub index lives in memory for the process (omp keeps it in its SQLite github-cache.db across launches). */
 #define _GNU_SOURCE
 #include "ui/ui.h"
-#include "ui/modelbrowser.h"
+#include "ui/modelrank.h"
 #include "tui/mention.h"
 #include "tui/fuzzy.h"
 #include "tui/symbols.h"
@@ -112,22 +112,12 @@ typedef struct {
     ui_model_browser_t *b;
     int64_t at;
     strvec_t known;
-    /* ModelItemRanker keys, per item */
-    long *maff, *paff, *group;
-    char **cid, **csel, **cprov;
+    ui_model_rank_t *rank;
 } models_t;
-
-static char *compact(const char *v) { /* compactModelSearchText */
-    sb_t b = SB_INIT;
-    for (const unsigned char *p = (const unsigned char *)(v ? v : ""); *p; p++)
-        if (*p >= 0x80 || isalnum(*p)) sb_putc(&b, (char)tolower(*p));
-    return sb_detach(&b);
-}
 
 static void models_drop(models_t *m) {
     if (!m->b) return;
-    for (size_t i = 0; i < m->b->items.n; i++) free(m->cid[i]), free(m->csel[i]), free(m->cprov[i]);
-    free(m->maff), free(m->paff), free(m->group), free(m->cid), free(m->csel), free(m->cprov);
+    ui_model_rank_free(m->rank);
     ui_model_browser_free(m->b);
     m->b = NULL;
     strvec_free(&m->known);
@@ -139,225 +129,16 @@ static const ui_role_assign_t *role_of(const ui_model_browser_t *b, const char *
     return NULL;
 }
 
-static long index_of(const strvec_t *v, const char *s) {
-    for (size_t i = 0; i < v->n; i++)
-        if (!strcmp(v->v[i], s)) return (long)i;
-    return LONG_MAX;
-}
-
-static void push_unique_lower(strvec_t *v, const char *s) {
-    char *t = str_trim(s), *l = lower(t);
-    free(t);
-    if (*l && !strvec_contains(v, l)) strvec_push(v, l);
-    free(l);
-}
-
-/* buildSessionModelScope + ModelItemRanker's query-independent keys (search affinity, order groups) */
+/* buildSessionModelScope with its ranker */
 static models_t *models_scope(models_t *m) {
     int64_t now = mono_ms();
     if (m->b && now - m->at < 2000) return m;
     models_drop(m);
     m->b = ui_session_model_browser();
+    m->rank = ui_model_rank_new(m->b, false);
     m->at = now;
     m->known = mr_known_roles();
-    ui_model_browser_t *b = m->b;
-    size_t n = b->items.n ? b->items.n : 1;
-    m->maff = xcalloc(n, sizeof(long)), m->paff = xcalloc(n, sizeof(long)), m->group = xcalloc(n, sizeof(long));
-    m->cid = xcalloc(n, sizeof(char *)), m->csel = xcalloc(n, sizeof(char *)), m->cprov = xcalloc(n, sizeof(char *));
-    /* buildSearchAffinity(modelProviderOrder, roles, mruOrder) */
-    strvec_t models = {0}, providers = {0};
-    json_t *po = settings_get("modelProviderOrder"), *x;
-    json_arr_foreach(po, i, x) if (json_is_str(x)) push_unique_lower(&providers, json_sv(x));
-    static const char *const ROLE_IDS[] = {"default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory",
-                                           "task", "advisor", "widget", "image", "web", "speech", "dictation", "judge"};
-    strvec_t seen_roles = {0}, prov_names = {0};
-    VEC(int) prov_count = {0}, prov_first = {0};
-    int role_index = 0;
-    for (size_t pass = 0; pass < 2; pass++) {
-        size_t cnt = pass == 0 ? ARRAY_LEN(ROLE_IDS) : b->nroles;
-        for (size_t r = 0; r < cnt; r++) {
-            const char *role = pass == 0 ? ROLE_IDS[r] : b->roles[r].role;
-            if (strvec_contains(&seen_roles, role)) continue;
-            strvec_push(&seen_roles, role);
-            const ui_role_assign_t *a = role_of(b, role);
-            if (a && a->model && !a->auto_selected) {
-                char *sel = xasprintf("%s/%s", a->model->provider, a->model->id);
-                push_unique_lower(&models, sel);
-                free(sel);
-                char *pl = lower(a->model->provider);
-                long k = index_of(&prov_names, pl);
-                if (k == LONG_MAX) {
-                    strvec_push(&prov_names, pl);
-                    vec_push(&prov_count, 1);
-                    vec_push(&prov_first, role_index);
-                } else
-                    prov_count.v[k]++;
-                free(pl);
-            }
-            role_index++;
-        }
-    }
-    for (size_t i = 0; i < b->mru.n; i++) push_unique_lower(&models, b->mru.v[i]);
-    size_t np = prov_names.n;
-    size_t *order = xcalloc(np ? np : 1, sizeof *order);
-    for (size_t i = 0; i < np; i++) order[i] = i;
-    for (size_t a = 1; a < np; a++)
-        for (size_t c = a; c > 0; c--) {
-            size_t p = order[c - 1], q = order[c];
-            int d = prov_count.v[q] - prov_count.v[p];
-            if (!d) d = prov_first.v[p] - prov_first.v[q];
-            if (d <= 0) break;
-            order[c - 1] = q, order[c] = p;
-        }
-    for (size_t i = 0; i < np; i++) push_unique_lower(&providers, prov_names.v[order[i]]);
-    free(order);
-    for (size_t i = 0; i < b->mru.n; i++) {
-        const char *s = strchr(b->mru.v[i], '/');
-        if (s && s > b->mru.v[i]) {
-            char *p = xstrndup(b->mru.v[i], (size_t)(s - b->mru.v[i]));
-            push_unique_lower(&providers, p);
-            free(p);
-        }
-    }
-    strvec_free(&seen_roles);
-    strvec_free(&prov_names);
-    vec_free(&prov_count);
-    vec_free(&prov_first);
-    /* order groups: the display order without role rank, comparator-equal items sharing one */
-    size_t *idx = xcalloc(n, sizeof *idx);
-    for (size_t i = 0; i < b->items.n; i++) idx[i] = i;
-    for (size_t a = 1; a < b->items.n; a++)
-        for (size_t c = a; c > 0 && ui_model_order_cmp(b->items.v[idx[c - 1]].model, b->items.v[idx[c]].model, &b->mru) > 0; c--) {
-            size_t t = idx[c - 1];
-            idx[c - 1] = idx[c], idx[c] = t;
-        }
-    long g = 0;
-    for (size_t i = 0; i < b->items.n; i++) {
-        if (i > 0 && ui_model_order_cmp(b->items.v[idx[i - 1]].model, b->items.v[idx[i]].model, &b->mru) != 0) g++;
-        m->group[idx[i]] = g;
-    }
-    free(idx);
-    for (size_t i = 0; i < b->items.n; i++) {
-        const ai_model_t *md = b->items.v[i].model;
-        m->cid[i] = compact(md->id);
-        m->csel[i] = compact(b->items.v[i].selector);
-        m->cprov[i] = compact(md->provider);
-        char *sl = lower(b->items.v[i].selector), *pl = lower(md->provider);
-        m->maff[i] = index_of(&models, sl);
-        m->paff[i] = index_of(&providers, pl);
-        free(sl), free(pl);
-    }
-    strvec_free(&models);
-    strvec_free(&providers);
     return m;
-}
-
-typedef struct {
-    size_t i;
-    int scope, tier;
-    double score;
-} rank_row_t;
-
-static int search_tier(const char *q, const char *id, const char *sel) {
-    if (!*q) return 2;
-    if (!strcmp(q, id) || !strcmp(q, sel)) return 0;
-    return strstr(id, q) || strstr(sel, q) ? 1 : 2;
-}
-
-/* parseProviderScopedQuery: the provider prefix before the first `/` (NULL when blank or spanning words) */
-static char *scoped_provider(const char *query, const char **model) {
-    char *t = str_trim(query);
-    const char *slash = strchr(t, '/');
-    if (!slash || slash == t) {
-        free(t);
-        return NULL;
-    }
-    char *prov = xstrndup(t, (size_t)(slash - t));
-    char *key = compact(prov);
-    bool ws = false;
-    for (const char *p = prov; *p; p++) ws = ws || isspace((unsigned char)*p);
-    *model = query + (strchr(query, '/') - query) + 1;
-    free(prov), free(t);
-    if (ws || !*key) {
-        free(key);
-        return NULL;
-    }
-    return key;
-}
-
-static bool is_free_model(const ai_model_t *m) { return ui_model_is_free(m); }
-
-/* ModelItemRanker.rank: indices of matching items, best first */
-static size_t *models_rank(models_t *m, const char *query, size_t *nout) {
-    ui_model_browser_t *b = m->b;
-    size_t n = b->items.n;
-    char *tq = str_trim(query);
-    size_t *out = xcalloc(n ? n : 1, sizeof *out);
-    if (!*tq) {
-        free(tq);
-        for (size_t i = 0; i < n; i++) out[i] = i;
-        *nout = n;
-        return out;
-    }
-    free(tq);
-    VEC(rank_row_t) rows = {0};
-    bool *have = xcalloc(n ? n : 1, sizeof *have);
-    const char *mpart = NULL;
-    char *pkey = scoped_provider(query, &mpart);
-    if (pkey) { /* #rankScoped */
-        char *mkey = compact(mpart);
-        for (size_t i = 0; i < n; i++) {
-            int scope = !strcmp(m->cprov[i], pkey) ? 0 : str_starts(m->cprov[i], pkey) ? 1 : 2;
-            if (scope == 2) continue;
-            double score = 0;
-            if (*mkey) {
-                const ai_model_t *md = b->items.v[i].model;
-                char *text = is_free_model(md) ? xasprintf("%s free", md->id) : xstrdup(md->id);
-                bool ok = fuzzy_hit(mpart, text, &score);
-                free(text);
-                if (!ok) continue;
-            }
-            rank_row_t r = {i, scope, search_tier(mkey, m->cid[i], m->cid[i]), score};
-            vec_push(&rows, r);
-            have[i] = true;
-        }
-        free(mkey);
-        free(pkey);
-    }
-    char *qkey = compact(query);
-    tui_fuzzy_query_t *fq = tui_fuzzy_query_new(query);
-    for (size_t i = 0; i < n; i++) {
-        if (have[i]) continue;
-        const ai_model_t *md = b->items.v[i].model;
-        char *text = is_free_model(md) ? xasprintf("%s/%s free", md->provider, md->id) : xasprintf("%s/%s", md->provider, md->id);
-        double score;
-        bool ok = tui_fuzzy_query_match(fq, text, &score);
-        free(text);
-        if (!ok) continue;
-        rank_row_t r = {i, 2, search_tier(qkey, m->cid[i], m->csel[i]), score};
-        vec_push(&rows, r);
-    }
-    tui_fuzzy_query_free(fq);
-    free(qkey);
-    free(have);
-    for (size_t a = 1; a < rows.n; a++)
-        for (size_t c = a; c > 0; c--) {
-            rank_row_t *x = &rows.v[c - 1], *y = &rows.v[c];
-            double d = x->scope - y->scope;
-            if (!d) d = x->tier - y->tier;
-            if (!d) d = m->maff[x->i] < m->maff[y->i] ? -1 : m->maff[x->i] > m->maff[y->i];
-            if (!d) d = m->paff[x->i] < m->paff[y->i] ? -1 : m->paff[x->i] > m->paff[y->i];
-            if (!d) d = (double)(lround(x->score / 10) - lround(y->score / 10));
-            if (!d) d = (double)(m->group[x->i] - m->group[y->i]);
-            if (!d) d = x->score - y->score;
-            if (d <= 0) break;
-            rank_row_t t = *x;
-            *x = *y, *y = t;
-        }
-    for (size_t i = 0; i < rows.n; i++) out[i] = rows.v[i].i;
-    *nout = rows.n;
-    vec_free(&rows);
-    return out;
 }
 
 static char *context_short(int64_t tokens) { /* formatContextShort */
@@ -442,15 +223,15 @@ static int classify_model(models_t *m, const char *query, size_t i) {
     const ui_model_item_t *bi = &m->b->items.v[i];
     const ai_model_t *md = bi->model;
     const char *mpart = NULL;
-    char *pkey = scoped_provider(t, &mpart);
+    char *pkey = ui_model_scoped_query(t, &mpart);
     int tier;
     if (pkey) {
-        char *cm = compact(mpart), *ci = compact(md->id);
+        char *cm = ui_model_compact(mpart), *ci = ui_model_compact(md->id);
         tier = !*cm || !strcmp(ci, cm) ? MTIER_EXACT : strstr(ci, cm) ? MTIER_STRONG : MTIER_MEDIUM;
         free(cm), free(ci), free(pkey), free(t);
         return tier;
     }
-    char *qk = compact(t), *ik = compact(md->id), *sk = compact(bi->selector), *nk = compact(md->name ? md->name : "");
+    char *qk = ui_model_compact(t), *ik = ui_model_compact(md->id), *sk = ui_model_compact(bi->selector), *nk = ui_model_compact(md->name ? md->name : "");
     char *lq = lower(t), *li = lower(md->id), *ln = lower(md->name ? md->name : "");
     char *d1 = xasprintf("-%s", lq), *d2 = xasprintf("/%s", lq), *d3 = xasprintf(" %s", lq);
     if (!strcmp(qk, ik) || !strcmp(qk, sk) || !strcmp(qk, nk)) tier = MTIER_EXACT;
@@ -480,7 +261,7 @@ static void models_sync(mention_source_t *s, const mention_query_t *q, mention_r
     if (q->effort) { /* typed `:effort`, literal colon ids first */
         mention_items_t level = {0}, literal = {0};
         size_t nr = 0;
-        size_t *ranked = *trimmed ? models_rank(m, trimmed, &nr) : NULL;
+        size_t *ranked = *trimmed ? ui_model_rank_query(m->rank, trimmed, &nr) : NULL;
         size_t base_n = ranked ? nr : n;
         for (size_t k = 0; k < base_n && k < 3; k++) {
             size_t i = ranked ? ranked[k] : k;
@@ -496,7 +277,7 @@ static void models_sync(mention_source_t *s, const mention_query_t *q, mention_r
         free(ranked);
         char *full = xasprintf("%s:%s", trimmed, q->effort), *fl = lower(full);
         size_t nf = 0;
-        size_t *fr = models_rank(m, full, &nf);
+        size_t *fr = ui_model_rank_query(m->rank, full, &nf);
         for (size_t k = 0; k < nf && literal.n < MAX_ITEMS; k++) {
             char *sl = lower(b->items.v[fr[k]].selector);
             bool hit = strstr(sl, fl) != NULL;
@@ -543,16 +324,16 @@ static void models_sync(mention_source_t *s, const mention_query_t *q, mention_r
         free(tag), free(tl), free(rl);
     }
     bool expl = q->trigger == '^' || q->lock == MCAT_MODELS || strchr(trimmed, '/');
-    char *qc = compact(trimmed);
+    char *qc = ui_model_compact(trimmed);
     size_t nr = 0;
-    size_t *ranked = models_rank(m, trimmed, &nr);
+    size_t *ranked = ui_model_rank_query(m->rank, trimmed, &nr);
     for (size_t k = 0; k < nr && out->items.n < MAX_ITEMS; k++) {
         size_t i = ranked[k];
         if (role_hit[i]) continue;
         if (!expl && *qc) {
-            char *nk = compact(b->items.v[i].model->name ? b->items.v[i].model->name : "");
-            bool keep = strstr(m->cid[i], qc) || strstr(nk, qc);
-            free(nk);
+            char *ik = ui_model_compact(b->items.v[i].model->id), *nk = ui_model_compact(b->items.v[i].model->name);
+            bool keep = strstr(ik, qc) || strstr(nk, qc);
+            free(ik), free(nk);
             if (!keep) continue;
         }
         int tier = classify_model(m, trimmed, i);
@@ -571,9 +352,13 @@ static bool models_async(mention_source_t *s, const mention_query_t *q, mention_
 /* hasProviderPrefix */
 static bool models_known_provider(void *ud, const char *head) {
     models_t *m = models_scope(ud);
-    char *key = compact(head);
+    char *key = ui_model_compact(head);
     bool hit = false;
-    for (size_t i = 0; *key && i < m->b->items.n && !hit; i++) hit = str_starts(m->cprov[i], key);
+    for (size_t i = 0; *key && i < m->b->items.n && !hit; i++) {
+        char *provider = ui_model_compact(m->b->items.v[i].model->provider);
+        hit = str_starts(provider, key);
+        free(provider);
+    }
     free(key);
     return hit;
 }

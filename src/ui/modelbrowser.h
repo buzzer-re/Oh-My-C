@@ -3,6 +3,7 @@
 #define OMC_UI_MODELBROWSER_H
 
 #include "ai/ai.h"
+#include "tui/fuzzy.h"
 #include "tui/keys.h"
 
 typedef struct {
@@ -57,8 +58,9 @@ void ui_model_browser_set_roles(ui_model_browser_t *b, const ui_role_assign_t *r
 /* omp sortModelItems: role rank (MODEL_ROLE_IDS order), MRU, provider, priority, version, date */
 void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles,
                          const strvec_t *mru);
-/* modelItemComparator with skipRoleRank (MRU, provider, priority, version, recency, id): ModelItemRanker's order groups */
-int ui_model_order_cmp(const ai_model_t *a, const ai_model_t *b, const strvec_t *mru);
+/* each model's place in the same order without roles (modelItemComparator with skipRoleRank); models it does not tell apart
+ * share one: ModelItemRanker's order groups */
+void ui_model_order_groups(const ai_model_t *const *models, size_t n, const strvec_t *mru, long *groups);
 /* priceWith(model, sep): `$3·15` (sep "·"), `free`, the credit badge (owned) */
 char *ui_model_price(const ai_model_t *m, const char *sep);
 /* getRoleInfo(role): its chip text (`tag ?? role`, owned) and whether modelTags hides it (modelhub.c) */
