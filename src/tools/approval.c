@@ -521,6 +521,18 @@ static void edit_inspect(const approval_call_t *c, edit_inspection_t *x) {
     edit_inspect_mode(c, c->env && c->env->edit_mode ? c->env->edit_mode : "sloppy", x);
 }
 
+void edit_input_paths(const char *mode, const json_t *args, strvec_t *out) {
+    approval_call_t c = {.args = args};
+    edit_inspection_t x;
+    edit_inspect_mode(&c, mode ? mode : "sloppy", &x);
+    for (size_t i = 0; i < x.paths.n; i++) {
+        if (!strvec_contains(out, x.paths.v[i])) strvec_push(out, x.paths.v[i]);
+        for (size_t k = 0; k < x.move_from.n; k++)
+            if (str_eq(x.move_from.v[k], x.paths.v[i]) && !strvec_contains(out, x.move_to.v[k])) strvec_push(out, x.move_to.v[k]);
+    }
+    edit_inspection_free(&x);
+}
+
 /* ---------- search roots (search-approval-targets.ts) ---------- */
 
 /* toPathList: a JSON-encoded string array, else the string itself; arrays keep their strings */

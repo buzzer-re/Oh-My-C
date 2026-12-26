@@ -1,9 +1,10 @@
 /* activity.c - background work the session reports into the transcript, hidden with tool activity (port of ui/transcript/
  * messages/async-cards.tsx and ui/fleet/thread.tsx FleetReceipt): a row per finished job, or the output running jobs were
  * asked to report under a head per source. In Tern each job other than a task leaves a receipt (its task card settled the
- * agent); omp's Show and Re-run buttons need its tray, which omc does not have yet. */
+ * agent, which leaves one of its own). */
 #include "ui/messages/messages.h"
 
+#include "tools/jobtext.h"
 #include "ui/tools/tc.h"
 
 #include <ctype.h>
@@ -37,62 +38,25 @@ static tui_node_t *status_done(tui_node_t *block, json_t *rows) {
 
 /* the receipt's one line: what the job was for in the model's words, else its label */
 static char *receipt_line(const json_t *job, const char *name) {
-    const char *intent = json_get_str(job, "intent"), *label = json_get_str(job, "label");
-    char *text = pt_sanitize(intent ? intent : label ? label : "");
-    if (intent)
-        for (char *p = strchr(text, ':'); p; p = strchr(p + 1, ':'))
-            if (!p[1] || isspace((unsigned char)p[1])) {
-                if (p > text) *p = 0;
-                break;
-            }
-    sb_t b = SB_INIT;
-    size_t chars = 0;
-    bool gap = false;
-    for (const char *p = text; *p && chars < 240;) {
-        if (isspace((unsigned char)*p)) {
-            gap = b.len > 0;
-            p++;
-            continue;
-        }
-        size_t k = pt_cluster(p, strlen(p));
-        if (gap) sb_putc(&b, ' '), chars++;
-        gap = false;
-        if (++chars >= 240 && p[k]) sb_append(&b, PT_ELLIPSIS);
-        else sb_appendn(&b, p, k);
-        p += k;
-    }
-    free(text);
-    if (!strcmp(sb_cstr(&b), name)) sb_clear(&b);
-    return sb_detach(&b);
+    char *label = job_display_label(json_get_str(job, "intent"), json_get_str(job, "label")), *clean = pt_sanitize(label), *line = msg_receipt_line(clean);
+    if (!strcmp(line, name)) *line = 0;
+    free(label);
+    free(clean);
+    return line;
 }
 
 static void receipt(tui_node_t *block, const json_t *job) {
     const char *name = json_get_str(job, "jobId") ? json_get_str(job, "jobId") : "unknown", *how = json_get_str(job, "status");
-    bool failed = str_eq(how, "failed"), stopped = str_eq(how, "cancelled");
-    const char *status = failed ? "failed" : stopped ? "stopped" : "done";
-    const char *glyph = failed ? "\xe2\x96\xb2" : stopped ? "\xe2\x96\xa0" : "\xe2\x9c\x93", *verb = failed ? "failed" : stopped ? "stopped" : "finished";
-    strvec_t meta = {0};
-    double ms = json_get_num(job, "durationMs", 0);
-    int64_t exit_code = json_get_int(job, "exitCode", 0);
-    if (ms > 0) strvec_push_own(&meta, fmt_duration(ms));
-    if (exit_code) strvec_push_own(&meta, xasprintf("exit %lld", (long long)exit_code));
-    char *facts = strvec_join(&meta, " \xc2\xb7 "), *line = receipt_line(job, name);
-    char *aria = xasprintf("%s %s %s%s%s%s%s", glyph, name, verb, *facts ? " \xc2\xb7 " : "", facts, *line ? ", " : "", line);
-    tui_node_t *col = msg_node(block, "col", NULL, "omp.fleet.receipt");
-    tui_node_set_str(col, "ref", name);
-    tui_node_set_str(col, "status", status);
-    tui_node_set_str(col, "gap", "xs");
-    tui_node_set(col, "aria", msg_str(aria));
-    tui_node_t *head = msg_node(col, "row", "head", "omp.fleet.receipt.head");
-    tui_node_set_str(head, "gap", "xs");
-    tui_node_set_str(head, "align", "baseline");
-    tui_node_set_str(msg_text(head, "glyph", "omp.fleet.receipt.glyph", glyph), "wrap", "none");
-    tui_node_set_str(msg_text(head, "name", "omp.fleet.receipt.name", name), "wrap", "none");
-    tui_node_set_str(msg_text(head, "verb", "omp.fleet.receipt.verb", verb), "wrap", "none");
-    if (*facts) tui_node_set_str(msg_spans(head, "meta", "omp.fleet.receipt.meta", msg_span(NULL, facts, "dim")), "wrap", "none");
-    if (*line) tui_node_set_str(msg_text(col, "line", "omp.fleet.receipt.line", line), "wrap", "none");
-    free(aria), free(line), free(facts);
-    strvec_free(&meta);
+    json_t *d = json_obj();
+    json_set_str(d, "ref", name);
+    json_set_str(d, "kind", "job");
+    json_set_str(d, "name", name);
+    json_set_str(d, "status", str_eq(how, "failed") ? "failed" : str_eq(how, "cancelled") ? "stopped" : "done");
+    if (json_get(job, "durationMs")) json_set(d, "durationMs", json_clone(json_get(job, "durationMs")));
+    if (json_get(job, "exitCode")) json_set(d, "exitCode", json_clone(json_get(job, "exitCode")));
+    json_set(d, "summary", json_str_own(receipt_line(job, name)));
+    msg_fleet_receipt(block, d);
+    json_free(d);
 }
 
 tui_node_t *msg_job_results(msgview_t *v) {

@@ -1,0 +1,50 @@
+== chip
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"s":"strong icon","t":""},{"s":"strong","t":"#1"}],"kind":"paste","tone":"accent"}
+      text {"lines":4,"spans":[{"s":"muted","t":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste"}],"wrap":"none"}
+      text {"spans":[{"s":"dim","t":"+14 lines"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":9,"decor":[{"atom":true,"from":4,"plain":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste\nline 4 of the paste\nline 5 of the paste\nline 6 of the paste\nline 7 of the paste\nline 8 of the paste\nline 9 of the paste\nline 10 of the paste\nline 11 of the paste\nline 12 of the paste\nline 13 of the paste","richAtom":{"content":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste\nline 4 of the paste\nline 5 of the paste\nline 6 of the paste\nline 7 of the paste\nline 8 of the paste\nline 9 of the paste\nline 10 of the paste\nline 11 of the paste\nline 12 of the paste\nline 13 of the paste","n":1,"type":"paste"},"s":"accent strong","to":8}],"maxLines":18,"sendable":true,"text":"see  #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+== preview
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"s":"strong icon","t":""},{"s":"strong","t":"#1"}],"kind":"paste","tone":"accent"}
+      text {"lines":4,"spans":[{"s":"muted","t":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste"}],"wrap":"none"}
+      text {"spans":[{"s":"dim","t":"+14 lines"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":9,"decor":[{"atom":true,"from":4,"plain":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste\nline 4 of the paste\nline 5 of the paste\nline 6 of the paste\nline 7 of the paste\nline 8 of the paste\nline 9 of the paste\nline 10 of the paste\nline 11 of the paste\nline 12 of the paste\nline 13 of the paste","richAtom":{"content":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste\nline 4 of the paste\nline 5 of the paste\nline 6 of the paste\nline 7 of the paste\nline 8 of the paste\nline 9 of the paste\nline 10 of the paste\nline 11 of the paste\nline 12 of the paste\nline 13 of the paste","n":1,"type":"paste"},"s":"accent strong","to":8}],"maxLines":18,"sendable":true,"text":"see  #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+overlay omp.composer.chipPreview {"actions":{"outside":"close"},"anchor":{"node":"@omp.composer.chip","side":"above"},"end":"@button","head":[{"s":"icon","t":""},{"t":"#1"}],"meta":"+14 lines","modal":true,"size":"md"}
+  button {"actions":{"click":"open-editor"},"aria":"Edit in editor","icon":"pen","size":"sm","title":"Edit in editor","variant":"quiet"}
+  doc {"edit":true,"max":{"w":"80ch"},"text":"line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste\nline 4 of the paste\nline 5 of the paste\nline 6 of the paste\nline 7 of the paste\nline 8 of the paste\nline 9 of the paste\nline 10 of the paste\nline 11 of the paste\nline 12 of the paste\nline 13 of the paste","title":"Double-click to edit"}
+== open in the editor
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"s":"strong icon","t":""},{"s":"strong","t":"#1"}],"kind":"paste","tone":"accent"}
+      text {"lines":4,"spans":[{"s":"muted","t":"saved once"}],"wrap":"none"}
+      text {"spans":[{"s":"dim","t":"10 chars"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":9,"decor":[{"atom":true,"from":4,"plain":"saved once","richAtom":{"content":"saved once","n":1,"type":"paste"},"s":"accent strong","to":8}],"maxLines":18,"sendable":true,"text":"see  #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+overlay omp.composer.chipPreview {"actions":{"outside":"close"},"anchor":{"node":"@omp.composer.chip","side":"above"},"end":"@button","head":[{"s":"icon","t":""},{"t":"#1"}],"meta":"10 chars","modal":true,"size":"md"}
+  button {"actions":{"click":"open-editor"},"aria":"Edit in editor","disabled":"Open in an editor","icon":"pen","size":"sm","title":"Edit in editor","variant":"quiet"}
+  doc {"edit":true,"max":{"w":"80ch"},"text":"saved once","title":"Double-click to edit"}
+== preview closed
+focus=editor
+col omp.editor
+  row omp.composer.chips {"gap":"sm","hidden":false,"wrap":true}
+    card omp.composer.chip {"actions":{"click":"preview"},"head":[{"s":"strong icon","t":""},{"s":"strong","t":"#1"}],"kind":"paste","tone":"accent"}
+      text {"lines":4,"spans":[{"s":"muted","t":"saved once"}],"wrap":"none"}
+      text {"spans":[{"s":"dim","t":"10 chars"}],"wrap":"none"}
+  row omp.composer.line {"align":"start","gap":"sm"}
+    editor {"cursor":9,"decor":[{"atom":true,"from":4,"plain":"saved once","richAtom":{"content":"saved once","n":1,"type":"paste"},"s":"accent strong","to":8}],"maxLines":18,"sendable":true,"text":"see  #1 "}
+  row omp.composer.bar {"align":"center","gap":"sm"}
+    kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}

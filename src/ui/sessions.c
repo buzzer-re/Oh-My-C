@@ -7,6 +7,7 @@
  * one row per family; Alt+E unfolds the selected family into its conversation tree (omp dbafb047bc, 31c194f115). A Tern terminal
  * draws the same state as a picker (overlays/session_selector.c). */
 #include "ui/sessions.h"
+#include "ui/signals.h"
 
 #include "core/fs.h"
 
@@ -1235,6 +1236,7 @@ void sess_delete(sess_view_t *v) {
     /* a linked row's delete removes only this folder's link: the session stays in its own folder */
     if (!link && cur && !strcmp(cur, path)) { /* #detachActiveSessionBeforeDeletion: move to a fresh session */
         app_new_session(u->app);
+        ui_signals_session_new();
         tui_container_clear(u->chat);
     }
     if (unlink(link ? link : path) != 0 && errno != ENOENT) {

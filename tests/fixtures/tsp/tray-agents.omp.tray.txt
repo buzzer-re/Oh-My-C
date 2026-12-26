@@ -1,0 +1,189 @@
+== one running
+  col omp.tray {"batch":true,"hub":true,"main":"idle"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 9, 3 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"3"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 9"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+== peeked
+  col omp.tray {"batch":true,"hub":true,"main":"idle","peek":"Scout"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 9, 3 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"3"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 9"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.peek {"ref":"Scout"}
+      row omp.tray.peek.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"shrink":1,"text":"Scout","truncate":"end","wrap":"none"}
+        text omp.tray.peek.meta {"grow":1,"shrink":1,"text":"task · mock-1 · <level> · 3 tools · 0%","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        button {"actions":{"click":"tray.open=Scout"},"keys":["enter"],"size":"sm","text":"Open"}
+        button {"actions":{"click":"tray.stop=Scout"},"size":"sm","text":"Stop turn","tone":"error"}
+        button {"actions":{"click":"tray.peek="},"aria":"Close","icon":"x","size":"sm","text":"","title":"Close"}
+      text omp.tray.peek.task {"text":"seq:[[\"bash\", {\"i\": \"Listing files\", \"command\": \"ls\"}], [\"read\", {\"path\": \"note…","truncate":"end","wrap":"none"}
+      col omp.tray.tail
+        row omp.tray.ev {"align":"center","gap":"xs","state":"ok"}
+          text omp.tray.ev.tool {"text":"bash","wrap":"none"}
+          text omp.tray.ev.text {"grow":1,"text":"Listing files","truncate":"end","wrap":"none"}
+        row omp.tray.ev {"align":"center","gap":"xs","state":"ok"}
+          text omp.tray.ev.tool {"text":"read","wrap":"none"}
+          text omp.tray.ev.text {"grow":1,"text":"notes.txt","truncate":"end","wrap":"none"}
+        row omp.tray.ev {"align":"center","gap":"xs","state":"run"}
+          text omp.tray.ev.tool {"text":"bash","wrap":"none"}
+          text omp.tray.ev.text {"grow":1,"text":"Waiting a while","truncate":"end","wrap":"none"}
+== a call that lasts
+  col omp.tray {"batch":true,"hub":true,"main":"idle","peek":"Scout"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 9, 3 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"3"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 9"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+    col omp.tray.peek {"ref":"Scout"}
+      row omp.tray.peek.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"shrink":1,"text":"Scout","truncate":"end","wrap":"none"}
+        text omp.tray.peek.meta {"grow":1,"shrink":1,"text":"task · mock-1 · <level> · 3 tools · 0%","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        button {"actions":{"click":"tray.open=Scout"},"keys":["enter"],"size":"sm","text":"Open"}
+        button {"actions":{"click":"tray.stop=Scout"},"size":"sm","text":"Stop turn","tone":"error"}
+        button {"actions":{"click":"tray.peek="},"aria":"Close","icon":"x","size":"sm","text":"","title":"Close"}
+      text omp.tray.peek.task {"text":"seq:[[\"bash\", {\"i\": \"Listing files\", \"command\": \"ls\"}], [\"read\", {\"path\": \"note…","truncate":"end","wrap":"none"}
+      col omp.tray.tail
+        row omp.tray.ev {"align":"center","gap":"xs","state":"ok"}
+          text omp.tray.ev.tool {"text":"bash","wrap":"none"}
+          text omp.tray.ev.text {"grow":1,"text":"Listing files","truncate":"end","wrap":"none"}
+        row omp.tray.ev {"align":"center","gap":"xs","state":"ok"}
+          text omp.tray.ev.tool {"text":"read","wrap":"none"}
+          text omp.tray.ev.text {"grow":1,"text":"notes.txt","truncate":"end","wrap":"none"}
+        row omp.tray.ev {"align":"center","gap":"xs","state":"run"}
+          text omp.tray.ev.tool {"text":"bash","wrap":"none"}
+          text omp.tray.ev.text {"grow":1,"text":"Waiting a while","truncate":"end","wrap":"none"}
+          elapsed omp.tray.time {"age":"<n>","format":"short"}
+== look closed
+  col omp.tray {"batch":true,"hub":true,"main":"idle"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 9, 3 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"3"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 9"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+== steered
+  col omp.tray {"batch":true,"hub":true,"main":"idle"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 9, 3 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"3"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 9"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+  row omp.composer.to {"align":"center","gap":"xs","ref":"Scout","status":"running","title":"Sending to Scout without leaving this view  ·  esc clears it"}
+    text omp.composer.to.name {"text":"Scout","wrap":"none"}
+    text omp.composer.to.doing {"text":"running · Bash sleep 9","truncate":"end","wrap":"none"}
+    button {"actions":{"click":"composer.to.clear"},"keys":["escape"],"size":"sm","text":"Main","title":"Back to the main session: clear the address  esc","variant":"quiet"}
+== finished
+  col omp.fleet.receipt {"aria":"✓ Scout finished · <duration>, Tool said: (no output, exit code 0)","gap":"xs","ref":"Scout","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Scout","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"Tool said: (no output, exit code 0)","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Scout"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"idle","quiet":true}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"}]},"aria":"Scout, task, done, [took <duration>], 3 tools","item":"agent","ref":"Scout","status":"done","switchModel":true,"tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short","stopped":"<n>"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"3"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"t":"[took <duration>]"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+      row omp.tray.acts {"align":"center","gap":"xs"}
+        button {"actions":{"click":"tray.thread=Scout"},"size":"sm","text":"Result","variant":"default"}
+== dismissed
+  col omp.fleet.receipt {"aria":"✓ Scout finished · <duration>, Tool said: (no output, exit code 0)","gap":"xs","ref":"Scout","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Scout","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"Tool said: (no output, exit code 0)","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Scout"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"idle","quiet":true}
+    col omp.tray.card {"aria":"1 more done, finished and delivered, Scout","count":1,"item":"done","ref":"done","status":"done","tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"1 more done","truncate":"end","wrap":"none"}
+      text omp.tray.doing {"spans":[{"t":"Scout"}],"truncate":"end","wrap":"none"}
+== done peeked
+  col omp.fleet.receipt {"aria":"✓ Scout finished · <duration>, Tool said: (no output, exit code 0)","gap":"xs","ref":"Scout","status":"done"}
+    row omp.fleet.receipt.head {"align":"baseline","gap":"xs"}
+      text omp.fleet.receipt.glyph {"text":"✓","wrap":"none"}
+      text omp.fleet.receipt.name {"text":"Scout","wrap":"none"}
+      text omp.fleet.receipt.verb {"text":"finished","wrap":"none"}
+      text omp.fleet.receipt.meta {"spans":[{"s":"dim","t":"<duration>"}],"wrap":"none"}
+    text omp.fleet.receipt.line {"text":"Tool said: (no output, exit code 0)","wrap":"none"}
+    row omp.fleet.receipt.acts {"align":"center","gap":"xs"}
+      button {"actions":{"click":"tray.open=Scout"},"size":"sm","text":"Show"}
+  col omp.tray {"batch":true,"hub":true,"main":"idle","peek":"done","quiet":true}
+    col omp.tray.card {"aria":"1 more done, finished and delivered, Scout","count":1,"item":"done","ref":"done","status":"done","tone":"success"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"1 more done","truncate":"end","wrap":"none"}
+      text omp.tray.doing {"spans":[{"t":"Scout"}],"truncate":"end","wrap":"none"}
+    col omp.tray.peek {"ref":"done"}
+      row omp.tray.peek.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+        text omp.tray.name {"shrink":1,"text":"1 more done","truncate":"end","wrap":"none"}
+        button {"actions":{"click":"tray.peek="},"aria":"Close","icon":"x","size":"sm","text":"","title":"Close"}
+      col omp.tray.done
+        row omp.tray.done.item {"actions":{"click":"tray.open=Scout"},"align":"center","aria":"Scout, done, mock-1 · <level> · <duration> · 3 tools, [took <duration>]","gap":"xs","ref":"Scout","status":"done"}
+          text omp.tray.dot {"spans":[{"s":"success","t":"✓"}],"wrap":"none"}
+          text omp.tray.name {"shrink":1,"text":"Scout","truncate":"end","wrap":"none"}
+          text omp.tray.meta {"spans":[{"s":"dim","t":"mock-1 · <level> · <duration> · 3 tools"}],"wrap":"none"}
+          text omp.tray.line {"grow":1,"shrink":1,"text":"[took <duration>]","truncate":"end","wrap":"none"}

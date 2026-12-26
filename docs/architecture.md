@@ -255,6 +255,10 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `ui/composer/chips.c` | `ui/composer/chips.tsx`, `ui/composer/atom-decor.ts` |
 | `ui/composer/popup.c` | `ui/composer/completion-popup.tsx`, the mention picker of `composer.tsx` |
 | `ui/dock/*.c` | `ui/dock/*.tsx`, `ui/styles/dock/*.ts`, `ui/shell/dock.ts` |
+| `modes/tray.c`, `modes/trayfeed.c`, `modes/fleetthreads.c` | `modes/tray.ts` (model, `TrayFeed`), `modes/fleet-threads.ts` |
+| `ui/title.c`, `coding/program_resume.c` | `utils/title-generator.ts` (its Tern part), `utils/program-resume.ts`, `utils/program-resume-token.ts` |
+| `coding/ternfork.c` | `#forkIntoTern` in `modes/controllers/command-controller.ts`; not `tools/browser/tern/wire.ts`, see "`/fork` in Tern" in [tui.md](tui.md) |
+| `coding/external_editor.c` | the live part of `utils/external-editor.ts` |
 | `ui/toolcards.c`, `ui/tools/tc_*.c` | `chat/tool-execution.ts`, `chat/read-tool-group.ts`, `tui/src/tools/*`, `render/*` |
 | `ui/status/*.c` | `ui/status/*.ts`, `modes/interactive/status-line.ts`, `view-model/status-line/*.ts` |
 | `ui/statusline.c` | `ui/status/status-line.tsx`, `ui/styles/status/*.ts`, `prompt/composer-hints.ts` |

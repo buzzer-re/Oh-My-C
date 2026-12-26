@@ -8,6 +8,10 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
                                             without what omc leaves out on purpose
   tsp_doc.py <dump.json> --dock [--strip DIR]...  the `dock` region only, without what is in the composer and the tray
   tsp_doc.py <dump.json> --layer [--strip DIR]...  the overlays, and all of a page
+  tsp_doc.py <dump.json> --tray [--strip DIR]...  the tray with the row over it, the fleet's receipts in `main`, the Tape's sheet and the
+                                            composer's address
+  tsp_doc.py <dump.json> --reports [--strip DIR]...  what the terminal is told beside the surface: titles, the directory, progress, the
+                                            session to resume, in order, with the snapshots between them
   tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
@@ -326,6 +330,72 @@ def layer_region(s, strip, out):
         for n in region.get("c") or []: lines(both_have(n), ids, strip, 1 + page, out)
 
 
+def tray_region(s, strip, out):
+    """what shows the subagents: the tray, its caption in the row over it, their receipts, the Tape, and whom a draft goes to"""
+    ids = {}
+    names(s["doc"], ids)
+    ids = {k: v for k, v in ids.items() if "/" in k}
+    if s["mode"] == "screen": return
+
+    def find(n):
+        p = n.get("p") or {}
+        acts = [c for c in n.get("c") or [] if (c.get("p") or {}).get("role") == "omp.job.acts"]
+        if acts: n = dict(n, p={k: p[k] for k in ("role", "collapsed", "key")}, c=acts)  # a job's thread; omp's card goes on following the job
+        if n["k"] == "agent" and p.get("open") or acts:
+            p.pop("thinking", None)
+            found = []
+            lines(n, ids, strip, 1, found)
+            out.extend(found)
+        elif p.get("role") in ("omp.tray", "omp.tray.caption", "omp.fleet.receipt", "omp.fleet.sent", "omp.overlay.tape", "omp.composer.to"):
+            found = []
+            lines(n, ids, strip, 1, found)
+            out.extend(re.sub(r"(?<=mock-1 · )\w+", "<level>", x) for x in found)  # omp picks the task agent's effort with a request of its own
+        elif n["k"] == "picker":  # the model picker for an agent: how it is set up, not the models
+            (p.get("level") or {}).pop("value", None)  # the agent's effort, as above
+            lines(dict(n, p={k: v for k, v in p.items() if k in ("noun", "placeholder", "actions", "selected", "scopeStyle", "level", "icon")}, c=[]), ids, strip, 1, out)
+        else:
+            for c in n.get("c") or []: find(c)
+    find(s["doc"])
+
+
+def reports(d, strip, out):
+    """the OSC reports byte for byte, payloads decoded; the program's name and path, times, pids and signatures replaced"""
+    import base64, hashlib
+    plain = lambda b: base64.b64decode(b, validate=True).decode()
+
+    def text(s):
+        for x in strip: s = s.replace(x, "<dir>")
+        s = re.sub(r"(/sessions/-)[\w-]*-om[pc]-", r"\1", s)
+        return re.sub(r"[^/\s]+\.jsonl", "<session>.jsonl", s)
+    for _, seq in d["reports"]:
+        if seq.startswith("== "):
+            out.append(seq)
+            continue
+        code = seq[2:].split(";")[0]
+        if code == "0" and re.match("\x1b]0;\u03c0 [\u2800-\u28ff]", seq): continue  # a killed omp's surface is gone a moment before its title
+        if code == "7577":
+            body, mac = re.fullmatch("\x1b\\]7577;(.*):mac=([0-9a-f]{64})\x1b\\\\", seq).groups()
+            if hashlib.sha256((body + ":" + TOKEN).encode()).hexdigest() != mac: raise SystemExit("a signature of another token: " + seq)
+            f = dict(x.split("=", 1) for x in body.split(":"))
+            if "argv" in f:
+                argv = [plain(w) for w in f["argv"].split(",")]
+                if not argv[0].startswith("/"): raise SystemExit("no absolute program: " + argv[0])
+                f["argv"], f["cwd"] = json.dumps(["<program>"] + [text(w) for w in argv[1:]]), text(plain(f["cwd"]))
+            f.update(pid="<pid>", time="<n>")
+            seq = "\x1b]7577;" + ":".join(k + "=" + v for k, v in f.items()) + ":mac=<mac>\x1b\\"
+        elif code == "1337" and "=" in seq.split("=", 1)[1]:
+            head, value = seq[:-1].rsplit("omp_session_file=", 1)
+            seq = head + "omp_session_file=" + text(plain(value)) + seq[-1]
+        elif code == "7501":
+            if "?" in seq: continue  # omp asks whether the terminal keeps them, twice
+            seq = seq.replace("app=omc", "app=omp")
+        elif code in ("10", "11", "12", "4", "99", "133"): continue  # queries, notifications
+        out.append(text(seq).replace("\x1b", "<ESC>").replace("\a", "<BEL>"))
+
+
+TOKEN = "parity-token-of-no-terminal"
+
+
 def words(v):
     """every letter and digit a node or prop shows"""
     if isinstance(v, str): return re.sub(r"\W|_", "", re.sub(r"\x1b\[[0-9;:]*m", "", v))
@@ -364,14 +434,18 @@ def main():
             out.append("== " + name)
             for s in found: outline(s, prompts, out)
         return print("\n".join(out))
-    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--layer": layer_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
+    only = {"--main": main_region, "--composer": composer, "--dock": dock_region, "--layer": layer_region, "--tray": tray_region, "--facts": lambda s, strip, out: facts(s["doc"], {}, strip, out)}
     region = next((only[a] for a in args if a in only), None)
-    args = [a for a in args if a not in only]
+    args = [a for a in args if a not in only and a != "--reports"]
     while "--strip" in args:
         at = args.index("--strip")
         strip.append(args[at + 1])
         del args[at:at + 2]
     d = json.load(open(args[0], encoding="utf-8"))
+    if "--reports" in sys.argv:
+        out = []
+        reports(d, strip, out)
+        return print("\n".join(out))
     if region:
         out = []
         for name, found in d["snapshots"].items():

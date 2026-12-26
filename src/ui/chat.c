@@ -5,6 +5,8 @@
  *     framed custom messages, compaction/branch summary dividers, TTSR rule notices
  *   - transcript replay from the session tree on resume/branch */
 #include "tui/motion.h"
+#include "modes/tray.h"
+#include "ui/title.h"
 #include "ui/messages/messages.h"
 #include "ui/ui.h"
 #include "tui/mention.h"
@@ -384,6 +386,10 @@ void mv_drop_folds(msgview_t *v) {
     v->dirty = true;
 }
 
+msgview_t *toolcard_of(tui_component_t *c) {
+    return c->vt == &MV_VT && ((msgview_t *)c)->kind == MV_TOOL ? (msgview_t *)c : NULL;
+}
+
 msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));
     tui_component_init(&v->base, &MV_VT);
@@ -664,6 +670,7 @@ void ui_retry_ended(ui_t *u, int attempts, const char *final_error) {
 
 /* event-controller.ts #handleAutoCompactionStart / #handleAutoCompactionEnd (the event JSON from compaction.c) */
 static void auto_compaction_event(ui_t *u, bool start, const char *text) {
+    ui_title_busy(u, UI_BUSY_COMPACTION, start);
     json_t *ev = json_parse(text, strlen(text), NULL);
     if (!json_is_obj(ev)) {
         json_free(ev);
@@ -1008,7 +1015,7 @@ static bool task_job_toast(ui_t *u, const json_t *m) {
         free(name);
         free(took);
     }
-    add_notice(u, "hint", t);
+    if (!tray_shown()) add_notice(u, "hint", t); /* there each agent left a receipt */
     free(t);
     return true;
 }

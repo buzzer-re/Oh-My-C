@@ -91,6 +91,11 @@ bool tui_term_tsp_expected(const tui_term_t *t);
 #define TUI_TERM_CLOSING_MAX 512
 void tui_term_set_closing(const char *seq);
 
+/* The terminal's busy indicator (setProgress): indeterminate OSC 9;4 progress, taken back by whatever gives the terminal back, a
+ * fatal signal included. */
+void tui_term_set_progress(tui_term_t *t, bool on);
+bool tui_term_progress_beat(tui_term_t *t); /* sends it again, for terminals that drop it; false: it is not shown (any more) */
+
 /* async-signal-safe: undo the started terminal's modes and termios (a fatal-signal handler, before it reports) */
 void tui_term_emergency_restore(void);
 

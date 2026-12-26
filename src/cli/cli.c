@@ -3,6 +3,7 @@
  * extra commands (migrate, mcp, export, sessions, logout, glob, bash). */
 #include "cli/args.h"
 #include "cli/cli_int.h"
+#include "coding/program_resume.h"
 #include "coding/modelpreset.h"
 #include "ui/tools/tc.h"
 #include "tui/ansi.h"
@@ -51,6 +52,7 @@
  * PID and the terminal); prints the failure and returns when the exec fails */
 static void restart_exec(const char *resume, const char *cwd) {
     strvec_t args = launch_restart_argv(resume, cwd);
+    if (program_resume_token()) setenv("OSC7577_TOKEN", program_resume_token(), 1); /* only for the omc that takes over this terminal */
     char exe[4096];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n <= 0) n = 0;
@@ -1443,6 +1445,7 @@ int omc_main(int argc, char **argv) {
     /* a session tool command run inside a bash call (toolcmd.h): hand it to the omc process, nothing else */
     if (argc >= 2 && !strcmp(argv[1], "__tool-command")) return toolcmd_client_main(argc, argv);
     tui_capture_hibernation_wake(); /* before anything can start a child */
+    program_resume_capture_token();
     proc_ignore_sigpipe();
     launch_remember_argv(argc, argv);
     install_crash_handler();

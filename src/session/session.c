@@ -1287,6 +1287,7 @@ static void emit_entry(json_t *out, const json_t *e) {
         /* one-run directives never return from persisted history (buildSessionContext): the prewalk nudge, and the plan
          * and Vibe mode rules a legacy session persisted, which would read as live after the mode ended (omp #20375) */
         const char *ct = json_get_str(e, "customType");
+        if (json_get_bool(e, "excludeFromContext", false)) return; /* display only (a fleet receipt) */
         if (str_eq(ct, "prewalk-plan") || str_eq(ct, "vibe-mode-context") || str_eq(ct, "plan-mode-context")) return;
         json_t *m = json_obj();
         /* attributed custom messages (image-attachment notices) replay as omp's developer turns */

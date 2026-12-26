@@ -13,6 +13,7 @@
 #include "coding/jobcaption.h"
 #include "coding/transcript_view.h"
 #include "coding/reqtrace.h"
+#include "coding/agentcalls.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -74,6 +75,10 @@ typedef struct aref {
     json_t *model_override; /* progress.modelOverride: the spawn's model patterns (agent definition or request) */
     int pins;              /* a UI view holds `app` (session focus): never freed underneath it */
     json_t *handed_off;    /* bash jobs the current run passed to its spawner (task.pendingJobs: handoff), or NULL */
+    agent_calls_t calls;   /* what the latest executor run is doing, for the tray; kept once agents_fleet() was asked */
+    char *run_model, *run_level; /* the model and thinking level that run resolved */
+    char *run_error;       /* why it failed, NULL when it did not */
+    volatile sig_atomic_t stop_wait; /* the user stopped the run: it waits for its background jobs no longer */
     int64_t accepted_at;   /* lifecycle.acceptedAt: the last executor run handed its result over (ms; 0 = never) */
 } aref_t;
 
@@ -271,6 +276,7 @@ typedef struct {
     void *ud;
     bool events;
 } observer_t;
+static volatile bool g_fleet_asked; /* a tray shows the agents: follow what each is doing */
 static pthread_mutex_t g_lmu = PTHREAD_MUTEX_INITIALIZER; /* guards the two lists; never held with g_mu */
 static VEC(listener_t) g_listeners;
 static VEC(observer_t) g_observers;
@@ -426,6 +432,8 @@ static aref_t *find_app_locked(const app_t *a) {
 }
 
 __attribute__((unused)) static void ref_free(aref_t *r) {
+    agent_calls_free(&r->calls);
+    free(r->run_model), free(r->run_level), free(r->run_error);
     task_card_release(r->card);
     json_free(r->progress);
     free(r->description);
@@ -655,6 +663,7 @@ static void on_child_event(void *ud, const agent_event_t *ev) {
         }
     }
     pthread_mutex_lock(&g_mu);
+    bool doing = g_fleet_asked && r->executor_run && agent_calls_event(&r->calls, ev, r->app && r->app->env ? r->app->env->edit_mode : NULL);
     if (r->progress && r->executor_run && ev->message && str_eq(json_get_str(ev->message, "role"), "assistant") &&
         (ev->type == AGENT_EV_MESSAGE_START || ev->type == AGENT_EV_MESSAGE_END)) {
         /* replaceRecentOutputFromContent / resetRecentOutput */
@@ -680,7 +689,7 @@ static void on_child_event(void *ud, const agent_event_t *ev) {
     pthread_mutex_unlock(&g_mu);
     if (pp) emit_obs("progress", pp);
     if (evp) emit_obs("event", evp);
-    if (progress || ev->type == AGENT_EV_TOOL_START || ev->type == AGENT_EV_TURN_START) notify_change();
+    if (progress || doing || ev->type == AGENT_EV_TOOL_START || ev->type == AGENT_EV_TURN_START) notify_change();
 }
 
 typedef struct {
@@ -735,7 +744,7 @@ static void settle_owned_jobs(aref_t *r, app_t *child, volatile sig_atomic_t *ca
     if (!jobs) return;
     bool block = str_eq(settings_str("task.pendingJobs", "handoff"), "block");
     for (;;) {
-        if (cancel && *cancel) return;
+        if ((cancel && *cancel) || r->stop_wait) return;
         const char *stop = json_get_str(last_assistant(child->agent->messages), "stopReason");
         if (str_eq(stop, "aborted")) return;
         if (block && !str_eq(stop, "error") && jobs_running(jobs) > 0) {
@@ -828,6 +837,7 @@ static bool unanswered_tool_result(const json_t *msgs) {
 /* run one prompt on a child session; returns the last assistant text (owned). `executor`: a task spawn or IRC wake
  * run (lifecycle + progress are reported); a user chat turn from the hub (agents_prompt) is not. */
 static void deliver_step_report(aref_t *r, const char *report);
+static char *attributed_error(const char *message, const json_t *turn);
 
 /* run one prompt on a child session; `steps` (task.steps): the step prompts after `prompt`, each sent once the child
  * delivered the previous one (a clean final message), its report going to the spawner as a progress note */
@@ -848,6 +858,7 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     r->running = true;
     r->run_started = now_ms();
     r->last_activity = r->run_started;
+    r->stop_wait = 0;
     r->cancel = cancel;
     r->executor_run = executor;
     if (executor) {
@@ -865,6 +876,11 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
         if (r->model) json_set_str(r->progress, "resolvedModel", r->model);
         free(r->recent_tail);
         r->recent_tail = NULL;
+        agent_calls_free(&r->calls);
+        free(r->run_model), free(r->run_level), free(r->run_error);
+        r->run_model = child->model ? xstrdup(child->model->id) : NULL;
+        r->run_level = child->model && child->model->reasoning ? xstrdup(child->auto_thinking ? "auto" : effort_name(child->thinking)) : NULL;
+        r->run_error = NULL;
         r->active_ms = 0; /* progress (and its active time) is per executor run */
         r->lifecycle_open = true;
         if (has_observers()) lc = lifecycle_payload_locked(r, "started");
@@ -919,9 +935,9 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     const json_t *last = last_assistant(child->agent->messages);
     char *text = last ? ai_message_text(last) : xstrdup("");
     const char *stop = json_get_str(last, "stopReason");
-    *aborted = str_eq(stop, "aborted") || (cancel && *cancel);
+    *aborted = str_eq(stop, "aborted") || (cancel && *cancel) || r->stop_wait;
     if (refused) *error = xstrdup(child->prompt_refusal ? child->prompt_refusal : "error");
-    else if (str_eq(stop, "error") && json_get_str(last, "errorMessage")) *error = xstrdup(json_get_str(last, "errorMessage"));
+    else if (str_eq(stop, "error") && json_get_str(last, "errorMessage")) *error = attributed_error(json_get_str(last, "errorMessage"), last);
     /* executor.ts: the cap refused a request mid-run (the loop stops before the model call without throwing): its
      * message is why the run produced no result */
     else if (child->cost_refusal && !*aborted) *error = xstrdup(child->cost_refusal);
@@ -933,6 +949,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     int64_t now = now_ms();
     if (executor) {
         r->active_ms += now - r->run_started;
+        agent_calls_end(&r->calls);
+        if (*error) r->run_error = xstrdup(*error);
         const char *st = *aborted || r->killed ? "aborted" : *error ? "failed" : "completed";
         if (r->progress) {
             json_set_str(r->progress, "status", st);
@@ -1017,6 +1035,18 @@ static char *run_duration(int64_t ms) {
     return xasprintf("%lldh %lldm", (long long)(s / 3600), (long long)((s % 3600) / 60));
 }
 
+/* attributeSubagentError: which provider and model a failed turn ran on, unless the message names the provider */
+static char *attributed_error(const char *message, const json_t *turn) {
+    char *text = str_trim(message);
+    const char *provider = json_get_str(turn, "provider"), *model = json_get_str(turn, "model");
+    bool named = provider && *provider;
+    for (const char *p = text; named && *p; p++)
+        if (!strncasecmp(p, provider, strlen(provider))) named = false;
+    char *r = named && model && *model ? xasprintf("[%s/%s] %s", provider, model, message) : xstrdup(message);
+    free(text);
+    return r;
+}
+
 #define INLINE_OUTPUT_CHARS 7500
 #define PREVIEW_CHARS 5000
 
@@ -1024,20 +1054,21 @@ static char *run_duration(int64_t ms) {
  * 2f908adfab) */
 static char *render_summary_ex(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
                                const char *error, const char *abort_reason, const char *model, bool fallback,
-                               const json_t *handed) {
+                               const json_t *handed, int64_t requests) {
     json_t *c = json_obj();
     json_set_str(c, "id", id);
     json_set_str(c, "agentName", agent);
-    json_set_str(c, "status", status);
+    json_set_str(c, "status", str_eq(status, "failed") ? "failed (exit 1)" : str_eq(status, "aborted") ? "cancelled" : status);
     if (model && *model) json_set_str(c, "model", model);
     json_set_bool(c, "fallback", fallback);
     char *d = run_duration(dur_ms);
     json_set_str(c, "duration", d);
     free(d);
     char *out = str_trim(output ? output : "");
-    if (!*out) {
+    if (!*out) { /* formatResultOutputFallback: without output the error is what there is to read */
         free(out);
-        out = xstrdup("(no output)");
+        out = error && *error ? xstrdup(error) : requests ? xasprintf("(no output) after %lld req", (long long)requests) : xstrdup("(no output)");
+        error = NULL;
     }
     size_t olen = utf8_strlen(out);
     bool truncated = olen > INLINE_OUTPUT_CHARS;
@@ -1087,7 +1118,7 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
 
 static char *render_summary(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
                             const char *error) {
-    return render_summary_ex(id, agent, status, dur_ms, output, error, NULL, NULL, false, NULL);
+    return render_summary_ex(id, agent, status, dur_ms, output, error, NULL, NULL, false, NULL, 0);
 }
 
 /* the serving model of a finished run: the child's current model, a fallback when it is not the one the run began on */
@@ -1342,11 +1373,12 @@ static void enforce_idle_cap(void) {
 
 /* a task run that never reached its first turn (aborted waiting for a permit, or its session failed to start) settles
  * its pending progress row and stops counting as running (omp 72eaa5c790) */
-static void settle_unstarted(aref_t *r, bool aborted) {
+static void settle_unstarted(aref_t *r, bool aborted, const char *error) {
     json_t *pp = NULL;
     pthread_mutex_lock(&g_mu);
     r->running = false;
     r->aborted = aborted;
+    r->run_error = error ? xstrdup(error) : NULL;
     r->last_activity = now_ms();
     if (r->progress) {
         json_set_str(r->progress, "status", aborted ? "aborted" : "failed");
@@ -1367,7 +1399,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     job_set_output(job, "queued");
     if (!permit_acquire(cancel)) {
         *failed = true;
-        settle_unstarted(r, true);
+        settle_unstarted(r, true, NULL);
         return xasprintf("%s was aborted before it started.", r->id);
     }
     job_set_output(job, "starting");
@@ -1387,7 +1419,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     if (!child) {
         permit_release();
         *failed = true;
-        settle_unstarted(r, false);
+        settle_unstarted(r, false, err);
         char *s = render_summary(r->id, sp->agent, "failed", mono_ms() - t0, "", err ? err : "failed to start");
         free(err);
         return s;
@@ -1440,8 +1472,9 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     pthread_mutex_lock(&g_mu);
     json_t *handed = r->handed_off ? json_clone(r->handed_off) : NULL;
     char *why = aborted && r->abort_reason ? xstrdup(r->abort_reason) : NULL;
+    int64_t requests = json_get_int(r->progress, "requests", 0);
     pthread_mutex_unlock(&g_mu);
-    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, why, served, fb, handed);
+    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, why, served, fb, handed, requests);
     free(why);
     json_free(handed);
     free(served);
@@ -1643,9 +1676,10 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
         pthread_mutex_lock(&g_mu);
         json_t *handed = w->ref->handed_off ? json_clone(w->ref->handed_off) : NULL;
         char *why = aborted && w->ref->abort_reason ? xstrdup(w->ref->abort_reason) : NULL;
+        int64_t requests = json_get_int(w->ref->progress, "requests", 0);
         pthread_mutex_unlock(&g_mu);
         char *sum = render_summary_ex(w->ref->id, w->ref->agent, aborted ? "aborted" : error ? "failed" : "completed",
-                                      mono_ms() - t0, text, error, why, served, fb, handed);
+                                      mono_ms() - t0, text, error, why, served, fb, handed, requests);
         free(why);
         json_free(handed);
         free(served);
@@ -2680,6 +2714,83 @@ json_t *agents_list(void) {
         if (listed_locked(g_refs.v[i])) json_push(arr, ref_json_locked(g_refs.v[i]));
     pthread_mutex_unlock(&g_mu);
     return arr;
+}
+
+json_t *agents_fleet(void) {
+    json_t *arr = json_arr();
+    g_fleet_asked = true;
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_refs.n; i++) {
+        const aref_t *r = g_refs.v[i];
+        if (!listed_locked(r)) continue;
+        json_t *o = json_obj();
+        const json_t *p = r->progress;
+        const char *status = ref_status_locked(r), *run = json_get_str(p, "status"), *text;
+        bool active = str_eq(run, "running") || str_eq(run, "pending");
+        json_set_str(o, "id", r->id);
+        json_set_str(o, "status", status);
+        json_set_str(o, "type", r->agent);
+        json_set_int(o, "createdAt", r->started_at);
+        json_set_int(o, "lastActivity", r->last_activity ? r->last_activity : r->started_at);
+        if (r->parent_id) json_set_str(o, "parentId", r->parent_id);
+        if (r->parent_call) json_set_str(o, "parentToolCallId", r->parent_call);
+        if (r->job_id) json_set_str(o, "jobId", r->job_id);
+        if (r->gist && r->running) json_set_str(o, "activity", r->gist);
+        json_set_bool(o, "live", r->app != NULL);
+        json_set_bool(o, "openable", r->app || r->session_file || r->transcript);
+        bool consumed;
+        char *why = NULL;
+        const char *job = r->job_id && r->spawner && r->spawner->env ? jobs_outcome(r->spawner->env->jobs, r->job_id, &consumed, &why) : NULL;
+        if (job) {
+            json_set_str(o, "job", job);
+            json_set_bool(o, "consumed", consumed);
+        }
+        if (why || r->run_error) json_set_str(o, "error", why ? why : r->run_error);
+        free(why);
+        size_t unread = json_len(r->inbox) + r->pending.n + r->early_asides.n + r->early_peers.n / 2;
+        if (unread) json_set_int(o, "unread", (int64_t)unread);
+        if (r->app && r->app->model) {
+            json_set_str(o, "model", r->app->model->id);
+            if (r->app->model->reasoning) json_set_str(o, "level", effort_name(r->app->thinking));
+        }
+        if (r->run_model) json_set_str(o, "runModel", r->run_model);
+        if (r->run_level) json_set_str(o, "runLevel", r->run_level);
+        if (run) {
+            json_set_str(o, "run", active ? "active" : run);
+            json_set_bool(o, "queued", str_eq(run, "pending"));
+            json_set_int(o, "durationMs", r->executor_run && r->running ? r->active_ms + now_ms() - r->run_started : json_get_int(p, "durationMs", 0));
+            json_set_int(o, "tools", json_get_int(p, "toolCount", 0));
+            json_set_int(o, "tokens", json_get_int(p, "tokens", 0));
+            json_set_int(o, "contextTokens", json_get_int(p, "contextTokens", 0));
+            json_set_int(o, "contextWindow", json_get_int(p, "contextWindow", 0));
+            json_set_num(o, "cost", json_get_num(p, "cost", 0));
+            if (json_len(json_get_arr(p, "recentOutput"))) json_set(o, "said", json_clone(json_get_arr(p, "recentOutput")));
+            text = r->description ? r->description : json_get_str(p, "assignment") ? json_get_str(p, "assignment") : json_get_str(p, "task");
+            if (text) json_set_str(o, "task", text);
+        }
+        if (r->calls.added || r->calls.removed) {
+            json_set_int(o, "added", r->calls.added);
+            json_set_int(o, "removed", r->calls.removed);
+        }
+        json_set(o, "calls", agent_calls_json(&r->calls));
+        json_push(arr, o);
+    }
+    pthread_mutex_unlock(&g_mu);
+    return arr;
+}
+
+void agents_touch(void) { notify_change(); }
+
+bool agents_stop_turn(const char *id) {
+    pthread_mutex_lock(&g_mu);
+    aref_t *r = id ? find_locked(id) : NULL;
+    bool running = r && !r->is_main && r->app && r->running;
+    if (running) {
+        r->stop_wait = 1;
+        agent_abort_user(r->app->agent);
+    }
+    pthread_mutex_unlock(&g_mu);
+    return running;
 }
 
 void agents_each_request(agents_request_fn fn, void *ud) {

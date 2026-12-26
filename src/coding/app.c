@@ -311,6 +311,7 @@ static void maybe_title(app_t *a);
 /* a background job settled: running sessions pick it up at the next turn boundary, idle ones are woken */
 static void app_job_settled(void *ud) {
     app_t *a = ud;
+    agents_touch();
     if (!agent_is_running(a->agent) && a->wake) a->wake(a->wake_ud);
 }
 
@@ -324,6 +325,7 @@ static json_t *job_batch_details(const json_t *done) {
         if (json_get_str(j, "status")) json_set_str(e, "status", json_get_str(j, "status"));
         if (json_get_str(j, "agentId")) json_set_str(e, "agentId", json_get_str(j, "agentId"));
         if (json_get_str(j, "label")) json_set_str(e, "label", json_get_str(j, "label"));
+        if (json_get_str(j, "intent")) json_set_str(e, "intent", json_get_str(j, "intent"));
         if (json_get(j, "exitCode")) json_set_int(e, "exitCode", json_get_int(j, "exitCode", 0));
         if (json_get(j, "durationMs")) json_set_int(e, "durationMs", json_get_int(j, "durationMs", 0));
         json_push(jobs, e);

@@ -1,0 +1,66 @@
+== tape open
+  col omp.tray {"batch":true,"hub":true,"main":"working"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 20, 2 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 20"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+  overlay omp.overlay.tape {"anchor":"center","modal":true,"size":"full"}
+    col omp.tape {"follow":true,"now":"<n>","start":"<n>"}
+      col omp.tape.lane {"kind":"agent","meta":"<duration>","name":"Scout","ref":"Scout","status":"running"}
+        row omp.tape.span {"label":"Read notes.txt","state":"ok","t0":"<n>","t1":"<n>","target":{"kind":"file","value":"notes.txt"},"tool":"read"}
+        row omp.tape.span {"label":"Bash sleep 20","state":"run","t0":"<n>","tool":"bash"}
+== tape closed
+  col omp.tray {"batch":true,"hub":true,"main":"working"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 20, 2 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 20"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+== keys into the tray
+  col omp.tray {"batch":true,"focus":1,"hub":true,"main":"working"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 20, 2 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 20"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+== model picker
+  col omp.tray {"batch":true,"focus":1,"hub":true,"main":"working"}
+    col omp.tray.card {"acted":"<n>","actions":{"menu":[{"danger":false,"id":"tray.model=Scout","label":"Switch model"},{"danger":false,"id":"agent.steer=Scout","label":"Steer"},{"danger":false,"id":"tray.stop=Scout","label":"Stop turn"},{"danger":true,"id":"tray.kill=Scout","label":"Kill"}]},"aria":"Scout, task, running, Bash sleep 20, 2 tools","item":"agent","ref":"Scout","status":"running","switchModel":true,"tone":"accent"}
+      row omp.tray.head {"align":"center","gap":"xs"}
+        text omp.tray.dot {"spans":[{"fx":"pulse","s":"accent","t":"●"}],"wrap":"none"}
+        text omp.tray.name {"grow":1,"text":"Scout","truncate":"end","wrap":"none"}
+        elapsed omp.tray.time {"age":"<n>","format":"short"}
+        row omp.tray.tools {"align":"center"}
+          text {"spans":[{"s":"dim","t":"/"},{"t":"2"}],"wrap":"none"}
+          icon {"name":"gear","tone":"muted"}
+      row omp.tray.doing {"align":"center","gap":"sm"}
+        text omp.tray.call {"grow":1,"shrink":1,"spans":[{"s":"strong","t":"Bash"},{"t":" sleep 20"}],"truncate":"end","wrap":"none"}
+      row omp.tray.meta {"align":"center","gap":"sm"}
+        text omp.tray.model {"grow":1,"shrink":1,"text":"mock-1 · <level>","truncate":"end","wrap":"none"}
+        text omp.tray.stats {"text":"0%","wrap":"none"}
+  picker {"actions":[],"icon":"cpu","level":{"detail":"mock/mock-1","icon":"brain","keys":["left","right"],"label":"Thinking","steps":[{"id":"auto","label":"Auto"},{"id":"off","label":"Off"},{"id":"minimal","label":"Min"},{"id":"low","label":"Low"},{"id":"medium","label":"Med"},{"id":"high","label":"High"},{"id":"xhigh","label":"XHigh"}]},"noun":"models","placeholder":"Search models…","scopeStyle":"rail","selected":"mock/mock-1"}

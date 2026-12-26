@@ -18,9 +18,11 @@
 #include "ui/overlays/model_frontier.h"
 #include "ui/ui.h"
 
+#include "coding/agents.h"
 #include "coding/compaction.h"
 #include "config/settings.h"
 #include "modes/interactive.h"
+#include "modes/tray.h"
 
 #define CHROME_ROWS 4
 #define BROWSER_FRAME_ROWS 5
@@ -47,7 +49,12 @@ typedef struct {
     model_rows_t rows;
     model_frontier_t frontier;
     json_t *scopes;
+    /* the subagents the pick is for (the tray's Switch model), their sessions held while it is open; none: the main session */
+    strvec_t targets;
+    VEC(app_t *) sessions;
 } picker_t;
+
+static app_t *picker_app(const picker_t *p) { return p->sessions.n ? p->sessions.v[0] : p->u->app; }
 
 /* ----- the thinking slider (model-picker.ts thinkingSteps / thinkingStep / #slider) ----- */
 
@@ -122,7 +129,7 @@ static const char *configured_level(app_t *a) { return a->auto_thinking ? "auto"
  * it per model (omp 01985becf3, 081b4fbf8b, 5b4fb78a55) */
 static const char *thinking_level_for(const picker_t *p, const ai_model_t *m) {
     UNUSED(m);
-    app_t *a = p->u->app;
+    app_t *a = picker_app(p);
     if (a->auto_thinking && a->auto_resolved >= 0) return effort_name((ai_effort_t)a->auto_resolved);
     return configured_level(a);
 }
@@ -205,7 +212,7 @@ static void add_items(picker_t *p, bool roles) {
 
 /* #syncItemsForQuery: swap model rows for quick-role rows when a leading `@` toggles the search mode */
 static void sync_items(picker_t *p, bool refresh) {
-    bool role_mode = query_of(p)[0] == '@' && !p->task_mode;
+    bool role_mode = query_of(p)[0] == '@' && !p->task_mode && !p->targets.n;
     bool changed = role_mode != p->role_mode;
     if (!changed && !refresh) return;
     p->role_mode = role_mode;
@@ -378,6 +385,19 @@ typedef struct {
     bool native_overrun; /* compacting first only because the target cannot read the native compaction */
 } pending_t;
 
+/* a pick for the tray's agents: the view and the configured roles stay */
+static void apply_to_agents(picker_t *p, const ai_model_t *m, const char *level) {
+    sb_t errors = SB_INIT;
+    for (size_t i = 0; i < p->targets.n; i++) {
+        char *err = NULL;
+        if (app_set_model_temporary(p->sessions.v[i], m, level, NULL, &err) != 0) sb_appendf(&errors, "%sAgent %s: %s", errors.len ? "\n" : "", p->targets.v[i], err ? err : "model change failed");
+        free(err);
+    }
+    if (errors.len) add_notice(p->u, "error", errors.s);
+    sb_free(&errors);
+    tray_schedule(p->u);
+}
+
 static void apply_now(ui_t *u, const ai_model_t *m, const char *level) {
     app_t *a = u->app;
     /* without a slider level, the session's level carries over (clamped to the model) */
@@ -466,6 +486,12 @@ static void activate(picker_t *p, const ui_model_item_t *it) {
     bool over = ui_model_browser_over_context(p->b, it);
     const char *pend = pending_thinking(p, m);
     char *level = pend ? xstrdup(pend) : NULL;
+    if (p->targets.n) {
+        apply_to_agents(p, m, level);
+        picker_close(p);
+        free(level);
+        return;
+    }
     picker_close(p); /* an over-context pick closes first so the compaction loader shows */
     (void)over;
     ui_switch_session_model(u, m, level);
@@ -493,7 +519,7 @@ static void picker_leave(picker_t *p) {
     const ui_model_item_t *sel = ui_model_browser_selected(p->b);
     const char *kept = sel && sel->model && p->current && str_eq(sel->selector, p->current) ? pending_thinking(p, sel->model) : NULL;
     app_t *a = p->u->app;
-    if (kept && !str_eq(kept, configured_level(a))) {
+    if (!p->targets.n && kept && !str_eq(kept, configured_level(a))) {
         ai_effort_t e;
         if (str_eq(kept, "auto")) app_set_thinking_auto(a);
         else if (effort_parse(kept, &e) == 0) app_set_thinking(a, e);
@@ -504,7 +530,7 @@ static void picker_leave(picker_t *p) {
 static bool picker_key(tui_component_t *c, const tui_key_t *k) {
     picker_t *p = (picker_t *)c;
     if (k->kind == TUI_KEY_MOUSE) return true; /* keyboard-only outside fullscreen overlays */
-    if (tui_kb(k, "app.model.selectTemporary")) {
+    if (tui_kb(k, "app.model.selectTemporary") && !p->targets.n) {
         toggle_task(p);
         return true;
     }
@@ -630,7 +656,7 @@ static bool picker_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
         ui_model_browser_clear_query(p->b);
         query_changed(p);
     } else if (!strcmp(ev->act, "task")) {
-        if (!p->role_mode) toggle_task(p);
+        if (!p->role_mode && !p->targets.n) toggle_task(p);
     } else if (!strcmp(ev->act, "scope")) {
         const char *id = ev->value;
         if (str_eq(id, "all")) set_scope(p, NULL);
@@ -652,7 +678,7 @@ static bool picker_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
 static json_t *task_action(const picker_t *p) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.model.selectTemporary");
     json_t *bar = json_arr(), *a, *caps;
-    if (p->role_mode || !keys || !keys->n) return bar;
+    if (p->role_mode || p->targets.n || !keys || !keys->n) return bar;
     a = ov_action("task", "Task / Main", NULL);
     caps = json_arr();
     strvec_t parts = str_split(keys->v[0], "+");
@@ -677,7 +703,7 @@ static tui_node_t *picker_describe(tui_component_t *c) {
     for (size_t i = 0; i < ARRAY_LEN(FIXED); i++) tui_node_set_str(n, FIXED[i][0], FIXED[i][1]);
     tui_node_set_str(n, "noun", p->role_mode ? "roles" : "models");
     tui_node_set_str(n, "preview", p->role_mode ? "none" : "aside");
-    tui_node_set_str(n, "placeholder", p->task_mode ? "Search Task models\xe2\x80\xa6" : "Search, @ for roles\xe2\x80\xa6");
+    tui_node_set_str(n, "placeholder", p->task_mode ? "Search Task models\xe2\x80\xa6" : p->targets.n ? "Search models\xe2\x80\xa6" : "Search, @ for roles\xe2\x80\xa6");
     char *query = str_trim(query_of(p));
     model_rows_describe(n, &p->rows, p->b, (model_grouping_t){.rest = p->role_mode ? NULL : *query ? "Matches" : "All"},
                         p->role_mode ? p->current_role : p->task_mode ? p->task_selector : p->current);
@@ -729,6 +755,9 @@ static void picker_destroy(tui_component_t *c) {
     free(p->last_query);
     free(p->scope);
     free(p->thinking);
+    for (size_t i = 0; i < p->sessions.n; i++) agents_unpin(p->sessions.v[i]);
+    vec_free(&p->sessions);
+    strvec_free(&p->targets);
     free(p);
 }
 
@@ -833,29 +862,45 @@ void ui_model_picker_shutdown(void) {
     g_rediscovering = false;
 }
 
-void ui_overlay_model_picker(ui_t *u) {
-    if (g_open) {
+static void picker_open(ui_t *u, const strvec_t *ids) {
+    if (g_open && ids) picker_close(g_open);
+    if (g_open && !g_open->targets.n) {
         tui_set_focus(u->tui, &g_open->base);
         return;
     }
+    if (g_open) picker_close(g_open);
     catalog_refresh_if_stale(); /* model-picker.ts refreshIfStale: pick up a mid-session models.yml edit */
-    app_t *a = u->app;
     picker_t *p = xcalloc(1, sizeof *p);
+    p->u = u;
+    for (size_t i = 0; ids && i < ids->n; i++) {
+        app_t *agent = agents_pin(ids->v[i]);
+        if (!agent) continue;
+        strvec_push(&p->targets, ids->v[i]);
+        vec_push(&p->sessions, agent);
+    }
+    if (ids && !p->targets.n) {
+        free(p);
+        return;
+    }
+    app_t *a = picker_app(p);
     tui_component_init(&p->base, &PICKER_VT);
     p->base.describe = picker_describe;
-    p->u = u;
     p->b = ui_session_model_browser();
     p->b->picker_names = true; /* the rail names the provider, the detail the exact selector: rows show names */
     for (size_t i = 0; i < p->b->items.n; i++) vec_push(&p->models, p->b->items.v[i].model);
     p->b->ctx_tokens = ui_context_used(a);
     p->b->mark_over_context = true;
-    p->order = app_cycle_order();
     int cur = 0;
-    p->nroles = app_role_cycle(a, &p->roles, &cur);
+    if (!p->targets.n) {
+        p->order = app_cycle_order();
+        p->nroles = app_role_cycle(a, &p->roles, &cur);
+    }
     if (p->nroles) p->current_role = xasprintf("@%s", p->roles[cur].role);
-    if (a->model) p->current = xasprintf("%s/%s", a->model->provider, a->model->id);
+    bool same = a->model != NULL; /* agents on different models have no current one */
+    for (size_t i = 0; i < p->sessions.n; i++) same &= p->sessions.v[i]->model == a->model;
+    if (same) p->current = xasprintf("%s/%s", a->model->provider, a->model->id);
     /* the effective Task model: the configured override, else the session model */
-    json_t *ov = json_get(settings_get("task.agentModelOverrides"), "task");
+    json_t *ov = p->targets.n ? NULL : json_get(settings_get("task.agentModelOverrides"), "task");
     const char *ts = json_is_str(ov) ? json_sv(ov) : json_is_arr(ov) && json_len(ov) ? json_sv(json_at(ov, 0)) : NULL;
     p->task_selector = ts ? xstrdup(ts) : p->current ? xstrdup(p->current) : NULL;
     p->last_query = xstrdup("");
@@ -871,3 +916,7 @@ void ui_overlay_model_picker(ui_t *u) {
     tui_request_render(u->tui);
     ui_model_catalog_revalidate(u);
 }
+
+void ui_overlay_model_picker(ui_t *u) { picker_open(u, NULL); }
+
+void ui_agent_model_picker(ui_t *u, const strvec_t *ids) { picker_open(u, ids); }

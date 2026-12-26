@@ -396,7 +396,8 @@ shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, 
 **In a Tern terminal** the same editor describes itself as omp's composer (`ui/composer/`, `composer_attach()`): the session's
 facts (`composer_facts()`), the header of a viewed subagent, a card per attachment, the mode chip of a shell or side-question
 draft, the `editor` field, the bar with Send, Stop or Skip & send, and the open completion as a list or a `picker`. A click on
-a card opens a popover with the whole attachment, where a pasted text can be edited. Tern edits the field itself and sends
+a card opens a popover with the whole attachment, where a pasted text can be edited. Its pen opens the text in a file block of Tern (`$TERN_EXE open --wait`,
+`coding/external_editor.c`), and every save lands in the draft while the block is open. Tern edits the field itself and sends
 `edit`, `undo` and `send` events; keys it leaves to the program go through the field's widget (`tui/term/w_editor.c`) and
 become the same events, so both end in `tui_editor_field_event()`. Selections, whole characters (an emoji, a letter with its
 marks) and the hidden sigil exist only there. An edit names the length of the text it was made on; one made on another text is
@@ -436,7 +437,7 @@ startup) gets its first frame once the resumed transcript is in it, after 10 s a
 
 **The dock** (`ui/dock/`, omp's `ui/dock` and `ui/shell/dock.ts`). `ui_dock_mount()` adds every slot to the root in the text
 terminal's order and gives a Tern terminal another one with `tui_set_native_slots()`: pills, `/btw`, a docked report, the pinned
-error, the role track, queued messages, progress, the status row, job lines, the list of subagents (where omp has its tray), and
+error, the role track, queued messages, progress, the status row, job lines, the agent tray, and
 the composer last, in a column whose contents glide; a `!` run and a waiting ask stand at the end of `main` instead. A slot that
 shows nothing (`tui_describe_nothing()`) has no node. A selector that takes the composer's place in cells is a dialog over it
 (`omp.dock.dialog`), and the composer keeps its node. What the slots show is `ui_t.dock`.
@@ -444,6 +445,32 @@ shows nothing (`tui_describe_nothing()`) has no node. A selector that takes the 
 A Tern terminal animates the dock itself: its working row is a `spinner`, an `elapsed` and a `shimmer` node that go out once,
 with the age the row had then. Only a retry's countdown is looked at every 500 ms and the jobs' newest output every 100 ms, and a
 frame goes out only when what they show changed. In cells the slots share one spinner clock (`dock_clock()`).
+
+**The agent tray.** A Tern with the `tray` feature shows the session's subagents beside the conversation, as omp does. `modes/tray.c` is
+the model (which cards, in which order, what each says, the closer look), `modes/trayfeed.c` feeds it from the agent registry and carries
+out what is clicked, `ui/dock/tray.c` draws it, `ui/dock/tape.c` draws the Tape, the log of every agent's calls that `/hub` opens there.
+`modes/fleetthreads.c` and `ui/messages/fleet.c` are the conversation's side: a receipt for each agent that ended, the messages sent to
+agents, and an agent's or a job's thread unfolded in its card. A message can be addressed to agents from the composer
+(`ui/composer/address.c`). Nothing of it is followed before a tray has asked for it, and a card that did not change is not sent again.
+A click only ever offers what omc does: there is no `tray.allow`, because a subagent's call that needs approval is refused, as in omp.
+
+**What the terminal is told beside the UI** (`ui/title.c`, `coding/program_resume.c`, called from `ui/signals.c`):
+
+| Sequence | Sent to | When |
+|---|---|---|
+| OSC 7577, the command that brings the session back (`<omc> --restore FILE …`), signed with `OSC7577_TOKEN` | any terminal that set the token | at the start, when the session gets its file, changes, moves or was stopped with Ctrl+Z; cleared by a quit only, so a killed omc can come back |
+| OSC 1337 `omp_session_file` | Tern | with the same changes, and only while an OSC 7577 record stands: Tern would otherwise start `omp --resume` on omc's session |
+| OSC 7, the directory | Tern | at the start and after `/move` |
+| OSC 9;4, busy | Tern, elsewhere with `terminal.showProgress` | while a run or an automatic compaction goes on; cleared on every exit, a crash too |
+
+A launcher that wraps omc names itself with `--resume-prefix '["wrapper","--"]'`; its words lead the command of the OSC 7577 record.
+
+**`/fork` in Tern** (`coding/ternfork.c`) opens the fork in a block beside this one, `/fork window|tab` in a tab, and this session goes on.
+When Tern refuses, a bare `/fork` forks in place; when it does not answer in 10 s nothing else is forked, because the block may still
+open. omp asks for it with the `fork` request of Tern's daemon socket. omc must not: Tern answers that request by typing
+`omp --fork FILE` into a shell, whatever program asked, so omc's session would open in omp. omc runs `tern split` or `tern new tab` with
+its own command (this binary by its path, its setup's directories, overlays, model and thinking level: `fork_command()`, the same as in a
+multiplexer). Do not replace it with the socket request in an upstream port.
 
 ### Native drawing (`native/reconcile.c`, `backend.c`, `screens.c`)
 

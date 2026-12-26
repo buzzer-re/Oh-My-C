@@ -183,6 +183,7 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
         break;
     case TUI_EV_ACTION:
         if (str_eq(ev->act, "submit")) tui_editor_submit(u->editor);
+        else if (str_eq(ev->act, "composer.to.clear")) composer_clear_address(u);
         else if (str_eq(ev->act, "interrupt")) ui_interrupt(u);
         else if (ev->act && str_starts(ev->act, FOCUS_ACTION)) focus_agent(u, ev->act + strlen(FOCUS_ACTION));
         else if (!ev->act || !composer_bar_action(u, ev->act, ev->value)) return false;
@@ -232,6 +233,7 @@ static tui_node_t *describe(tui_component_t *c) {
 
     slot(col, slots.context);
     if (u->focus_id) viewing_header(col, u);
+    composer_address(col, u);
     tui_node_add(col, composer_chips(u, text, &atoms));
 
     tui_node_t *line = msg_node(col, "row", "line", "omp.composer.line");

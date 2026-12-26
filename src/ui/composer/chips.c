@@ -7,9 +7,12 @@
 #include "ui/composer/view.h"
 
 #include "coding/discovery.h"
+#include "coding/external_editor.h"
 #include "img/imgpipe.h"
 #include "text/regex.h"
 #include "tui/mention.h"
+
+#include <pthread.h>
 
 #define PREVIEW_LINES 4
 
@@ -215,18 +218,87 @@ static char *doc_text(const char *source, const char *format) {
     return xstrndup(body + 1, end > body + 1 ? (size_t)(end - body - 1) : 0);
 }
 
+static void set_paste(ui_t *u, const tui_editor_paste_t *p, const atom_info_t *a, const char *text) {
+    char *sent = a->wrapped ? xasprintf("<attachment>\n%s\n</attachment>", text) : NULL;
+    tui_editor_set_text_attachment(u->editor, p->marker, text, sent);
+    free(sent);
+}
+
 static void edit_paste(ui_t *u, const tui_editor_paste_t *p, atom_info_t a, const char *source) {
     if (a.kind != ATOM_PASTE || !g_preview.format) return;
     free(g_preview.typed);
     g_preview.typed = xstrdup(source);
     char *text = doc_text(source, g_preview.format);
     /* clearing it while typing keeps the chip: only the draft removes one */
-    if (*text) {
-        char *sent = a.wrapped ? xasprintf("<attachment>\n%s\n</attachment>", text) : NULL;
-        tui_editor_set_text_attachment(u->editor, p->marker, text, sent);
-        free(sent);
-    }
+    if (*text) set_paste(u, p, &a, text);
     free(text);
+}
+
+/* ---------- a paste in an editor ---------- */
+
+/* What opens and saves in a Tern file block beside this pane: the paste is known by its atom, whose label a later draft uses again. */
+typedef struct {
+    uint64_t uid;
+    char *text; /* NULL: the editor is closed */
+} edited_t;
+
+static VEC(uint64_t) g_in_editor; /* the pen waits for these to close */
+static pthread_mutex_t g_editor_mu = PTHREAD_MUTEX_INITIALIZER;
+static ui_t *g_editor_ui; /* where saves go; NULL: nowhere */
+
+static bool in_editor(uint64_t uid) {
+    for (size_t i = 0; i < g_in_editor.n; i++)
+        if (g_in_editor.v[i] == uid) return true;
+    return false;
+}
+
+static void apply_edited(void *ud) {
+    edited_t *e = ud;
+    ui_t *u = g_editor_ui;
+    for (size_t i = 0; u && e->text && *e->text && i < u->editor->pastes.n; i++) {
+        const tui_editor_paste_t *p = &u->editor->pastes.v[i];
+        if (p->uid != e->uid) continue;
+        atom_info_t a = atom_info(u, p);
+        if (a.kind == ATOM_PASTE) set_paste(u, p, &a, e->text);
+        break;
+    }
+    if (!e->text)
+        for (size_t i = 0; i < g_in_editor.n; i++)
+            if (g_in_editor.v[i] == e->uid) g_in_editor.v[i--] = g_in_editor.v[--g_in_editor.n];
+    if (u) tui_request_render(u->tui);
+    free(e->text), free(e);
+}
+
+static void on_saved(void *ud, char *text) { /* the editor's thread */
+    uint64_t *uid = ud;
+    edited_t *e = xcalloc(1, sizeof *e);
+    *e = (edited_t){*uid, text};
+    if (!text) free(uid);
+    pthread_mutex_lock(&g_editor_mu);
+    if (g_editor_ui) tui_post(g_editor_ui->tui, apply_edited, e);
+    else free(e->text), free(e);
+    pthread_mutex_unlock(&g_editor_mu);
+}
+
+void composer_editors_end(void) {
+    pthread_mutex_lock(&g_editor_mu);
+    g_editor_ui = NULL;
+    pthread_mutex_unlock(&g_editor_mu);
+    g_in_editor.n = 0;
+}
+
+static void open_in_editor(ui_t *u, const tui_editor_paste_t *p, const atom_info_t *a) {
+    const char *f = g_preview.format, *ext = str_eq(f, "json") ? ".json" : str_eq(f, "md") ? ".md" : ".txt"; /* PASTE_EXTENSION */
+    char *cmd = a->kind == ATOM_PASTE && !in_editor(p->uid) ? editor_tern_command() : NULL;
+    if (!cmd) return;
+    pthread_mutex_lock(&g_editor_mu);
+    g_editor_ui = u;
+    pthread_mutex_unlock(&g_editor_mu);
+    uint64_t *uid = xmalloc(sizeof *uid);
+    *uid = p->uid;
+    if (editor_open_live(cmd, a->content, ext, on_saved, uid)) vec_push(&g_in_editor, p->uid);
+    else free(uid);
+    free(cmd);
 }
 
 static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
@@ -247,6 +319,8 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
             g_preview.draft = draft_state(u, text);
             free(text);
         }
+    } else if (ev->type == TUI_EV_ACTION && str_eq(ev->act, "open-editor")) {
+        open_in_editor(u, p, &a);
     } else if (ev->type == TUI_EV_CHANGE && ev->json) {
         replace_image(u, p, a, ev->json);
     } else if (ev->type == TUI_EV_DOC_CHANGE) {
@@ -421,6 +495,18 @@ tui_node_t *composer_chip_preview(ui_t *u, const char *text, const tui_editor_at
         return n;
     }
     if (!g_preview.format) g_preview.format = xstrdup(paste_format(a.content));
+    char *editor = editor_tern_command();
+    if (editor) {
+        tui_node_t *pen = msg_node(n, "button", "end", NULL);
+        tui_node_set_str(pen, "icon", "pen");
+        tui_node_set_str(pen, "variant", "quiet");
+        tui_node_set_str(pen, "size", "sm");
+        tui_node_set_str(pen, "title", "Edit in editor");
+        tui_node_set_str(pen, "aria", "Edit in editor");
+        msg_click(pen, "open-editor");
+        if (in_editor(p->uid)) tui_node_set_str(pen, "disabled", "Open in an editor");
+        free(editor);
+    }
     bool doc = tui_native_supports("doc"), md = !strcmp(g_preview.format, "md"), json = !strcmp(g_preview.format, "json");
     tui_node_t *body = msg_node(n, doc ? "doc" : md ? "md" : "code", "body", NULL);
     tui_node_set(body, "max", extent("80ch", NULL));

@@ -8,17 +8,13 @@
 #include "ui/overlays/jobs.h"
 
 #include "tools/jobs.h"
-#include "tools/outsink.h"
 #include "tui/native/backend.h"
+#include "ui/cardtext.h"
 #include "ui/tools/tc.h"
-
-#include <ctype.h>
 
 #define SHOWN 2       /* JOB_LINES_SHOWN */
 #define MIN_TAIL 8    /* narrowest tail worth showing after a name */
 #define CLOCK_GAP 2   /* cells kept between a row's words and its clock */
-#define NAME_WIDTH 60 /* TRUNCATE_LENGTHS.TITLE */
-#define TAIL_WIDTH 110 /* TRUNCATE_LENGTHS.LINE */
 #define NATIVE_MS 100 /* SUBAGENT_OBSERVER_UI_COALESCE_MS: how soon new output shows */
 
 typedef struct {
@@ -31,29 +27,6 @@ typedef struct {
 } joblines_t;
 
 /* ---------- the lines ---------- */
-
-/* rowText: one line of job text, sanitised, flattened and cut to `width` */
-static char *row_text(const char *value, int width) {
-    char *t = tui_replace_tabs(value ? value : ""), *s = out_sanitize(t, strlen(t), NULL), *sh = tc_shorten_embedded_paths(s);
-    free(t);
-    free(s);
-    sb_t f = SB_INIT; /* flattenLine */
-    bool sp = false;
-    for (const char *p = sh; *p; p++) {
-        if (isspace((unsigned char)*p)) {
-            if (f.len && !sp) sb_putc(&f, ' ');
-            sp = true;
-        } else {
-            sb_putc(&f, *p);
-            sp = false;
-        }
-    }
-    while (f.len && f.s[f.len - 1] == ' ') f.s[--f.len] = 0;
-    free(sh);
-    char *r = tui_truncate_to_width(sb_cstr(&f), width, NULL);
-    sb_free(&f);
-    return r;
-}
 
 static int by_start(const void *a, const void *b) {
     int64_t x = json_get_int(*(const json_t *const *)a, "start", 0), y = json_get_int(*(const json_t *const *)b, "start", 0);
@@ -82,9 +55,9 @@ static json_t *job_lines(ui_t *u, size_t *more) {
     for (size_t i = 0; i < shown; i++) {
         json_t *l = json_obj();
         json_set_str(l, "id", json_get_str(rank[i], "id"));
-        json_set(l, "name", json_str_own(row_text(json_get_str(rank[i], "name"), NAME_WIDTH)));
+        json_set(l, "name", json_str_own(card_line(json_get_str(rank[i], "name"), CARD_TITLE)));
         json_set(l, "label", json_str_own(tc_clean_text(json_get_str(rank[i], "label"))));
-        json_set(l, "tail", json_str_own(row_text(json_get_str(rank[i], "tail"), TAIL_WIDTH)));
+        json_set(l, "tail", json_str_own(card_line(json_get_str(rank[i], "tail"), CARD_LINE)));
         json_set_int(l, "start", json_get_int(rank[i], "start", 0));
         json_push(out, l);
     }

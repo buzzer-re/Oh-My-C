@@ -9,6 +9,7 @@
  * (with undo, mirrored through on_plan_edited) and annotates them (feedback for Refine). Focus
  * regions (toc / body / actions) cycle with Tab / Shift+Tab. A Tern terminal draws it as a sheet around the plan's
  * document: overlays/plan_review.c. */
+#include "ui/cardtext.h"
 #include "ui/overlays/hook_selector.h"
 #include "ui/overlays/plan_review.h"
 #include "tui/fuzzy.h"
@@ -16,7 +17,6 @@
 
 #include <ctype.h>
 #include <math.h>
-#include <regex.h>
 
 #define OVERLAY_TITLE "Plan Review"
 #define MIN_BODY_ROWS 3
@@ -37,74 +37,6 @@ typedef struct {
 } plan_sec_t;
 
 static bool is_ws(char c) { return c == ' ' || c == '\t'; }
-
-/* stripInlineMarkdown: images/links/refs to their text, autolinks, code, emphasis; collapse whitespace */
-static char *strip_inline_md(const char *text) {
-    static const char *const PATS[][2] = {
-        {"!\\[([^]]*)\\]\\([^)]*\\)", "\\1"}, {"\\[([^]]*)\\]\\([^)]*\\)", "\\1"}, {"\\[([^]]*)\\]\\[[^]]*\\]", "\\1"},
-        {"<([^> \t\n]+)>", "\\1"},            {"`([^`]+)`", "\\1"},
-    };
-    char *out = xstrdup(text);
-    for (size_t p = 0; p < ARRAY_LEN(PATS); p++) {
-        regex_t re;
-        if (regcomp(&re, PATS[p][0], REG_EXTENDED) != 0) continue;
-        sb_t b = SB_INIT;
-        const char *s = out;
-        regmatch_t m[2];
-        while (*s && regexec(&re, s, 2, m, s == out ? 0 : REG_NOTBOL) == 0) {
-            sb_appendn(&b, s, (size_t)m[0].rm_so);
-            sb_appendn(&b, s + m[1].rm_so, (size_t)(m[1].rm_eo - m[1].rm_so));
-            if (m[0].rm_eo == 0) {
-                sb_putc(&b, *s);
-                s++;
-            } else s += m[0].rm_eo;
-        }
-        sb_append(&b, s);
-        free(out);
-        out = sb_detach(&b);
-        regfree(&re);
-    }
-    /* (\*\*|__)(.+?)\1, then (\*|_)(.+?)\1, then ~~(.+?)~~: lazy pairs, scanned left to right */
-    static const char *const DELIMS[] = {"**", "__", "*", "_", "~~"};
-    for (int pass = 0; pass < 3; pass++) {
-        sb_t b = SB_INIT;
-        const char *s = out;
-        while (*s) {
-            const char *hit = NULL;
-            size_t dl = 0;
-            for (size_t d = 0; d < ARRAY_LEN(DELIMS); d++) {
-                size_t l = strlen(DELIMS[d]);
-                bool want = pass == 0 ? l == 2 && DELIMS[d][0] != '~' : pass == 1 ? l == 1 : DELIMS[d][0] == '~';
-                if (!want || strncmp(s, DELIMS[d], l) != 0) continue;
-                const char *close = strstr(s + l + 1, DELIMS[d]);
-                if (close && close > s + l) {
-                    hit = close;
-                    dl = l;
-                    break;
-                }
-            }
-            if (hit) {
-                sb_appendn(&b, s + dl, (size_t)(hit - s - dl));
-                s = hit + dl;
-            } else sb_putc(&b, *s++);
-        }
-        free(out);
-        out = sb_detach(&b);
-    }
-    sb_t b = SB_INIT;
-    bool sp = false;
-    for (const char *s = out; *s; s++) {
-        if (isspace((unsigned char)*s)) {
-            sp = b.len > 0;
-            continue;
-        }
-        if (sp) sb_putc(&b, ' ');
-        sp = false;
-        sb_putc(&b, *s);
-    }
-    free(out);
-    return sb_detach(&b);
-}
 
 /* HEADING_RE = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/ */
 static bool parse_heading(const char *line, size_t len, int *level, char **title) {
@@ -128,7 +60,7 @@ static bool parse_heading(const char *line, size_t len, int *level, char **title
         if (e > len) return false;
     }
     char *t = xstrndup(line + s, e - s);
-    *title = strip_inline_md(t);
+    *title = card_strip_markdown(t, false);
     free(t);
     *level = (int)i;
     return true;

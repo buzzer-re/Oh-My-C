@@ -11,6 +11,9 @@
 #   tests/parity/tsp_diff.sh dock [script]     the same, but only the `dock` region without the insides of the composer and the tray
 #                                              (the scripts dock-*)
 #   tests/parity/tsp_diff.sh layer [script]    the same, but only the overlays, and pages as a whole (the scripts layer-*)
+#   tests/parity/tsp_diff.sh tray [script]     the same, but only the subagents' tray, receipts and Tape (the scripts tray-*)
+#   tests/parity/tsp_diff.sh reports [script]  the same, but only what the terminal is told beside the surface: titles, directory, progress,
+#                                              the session to resume (the scripts reports-*)
 #   tests/parity/tsp_diff.sh outline [script]  the same, but only what surrounds the contents: surfaces, regions, the order of
 #                                              the blocks and when they settle (the capture's .outline.txt)
 #   tests/parity/tsp_diff.sh facts [script]    the same, but only the composer's facts: the context meter, the model, effort and rate
@@ -29,7 +32,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
 mode=both
-case "${1:-}" in check | main | composer | dock | layer | outline | facts | record) mode=$1; shift ;; esac
+case "${1:-}" in check | main | composer | dock | layer | tray | reports | outline | facts | record) mode=$1; shift ;; esac
 name=${1:-session}
 script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
 [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
@@ -83,9 +86,14 @@ YML
     mkdir -p "$R/bin" # a sign-in opens no browser
     for p in xdg-open open; do printf '#!/bin/sh\n' > "$R/bin/$p"; chmod +x "$R/bin/$p"; done
     # shellcheck disable=SC2086 # TSPD_ARGS is a word list
+    local given=()
+    case $name in
+    reports-*) given=(--env OSC7577_TOKEN=parity-token-of-no-terminal) ;; # what a terminal that resumes programs hands them (tsp_doc.py TOKEN)
+    composer-paste-editor) mkdir -p "$R/tern"; given=(--env "TERN_EXE=$ROOT/tests/e2e/fake_tern.sh" --env "FAKE_TERN=$R/tern") ;;
+    esac
     # shellcheck disable=SC2086
     (cd "$R/work" && env -u LM_STUDIO_BASE_URL PATH="$R/bin:$PATH" HOME="$R/home" "$var=$R/agent" MOCK_KEY=x SHELL=/bin/bash TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \
-        OMC_NO_UPDATE_CHECK=1 PI_NO_DESKTOP_NOTIFY=1 timeout 240 python3 -I "$ROOT/tests/e2e/mock_tern.py" --tern-env --cols "${size%x*}" \
+        OMC_NO_UPDATE_CHECK=1 PI_NO_DESKTOP_NOTIFY=1 timeout 240 python3 -I "$ROOT/tests/e2e/mock_tern.py" --tern-env "${given[@]}" --cols "${size%x*}" \
         --rows "${size#*x}" --timeout 200 ${TSPD_ARGS:-} --script "$script" --dump "$D/$1.json" -- "$3" "${resume[@]}" </dev/null) >"$D/$1.log" 2>&1
     rc=$?
     kill $mp 2>/dev/null; wait $mp 2>/dev/null
@@ -102,6 +110,8 @@ YML
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --facts --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.facts.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --dock --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.dock.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --layer --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.layer.txt" || return 1
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --tray --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.tray.txt" || return 1
+    [[ $name != reports-* ]] || python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --reports --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.reports.txt" || return 1
     return $rc
 }
 
@@ -123,6 +133,8 @@ both)
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.facts.txt" "$D/omc.facts.txt" facts || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.dock.txt" "$D/omc.dock.txt" docks || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.layer.txt" "$D/omc.layer.txt" layers || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.tray.txt" "$D/omc.tray.txt" trays || bad=1
+    [ ! -s "$D/omp.reports.txt" ] || compare "$D/omp.reports.txt" "$D/omc.reports.txt" reports || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
 check)
     run omc omc "$OMC" || bad=1
@@ -142,12 +154,18 @@ dock)
 layer)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.layer.txt" ] && compare "${saved%.txt}.layer.txt" "$D/omc.layer.txt" layers || bad=1 ;;
+tray)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.tray.txt" ] && compare "${saved%.txt}.tray.txt" "$D/omc.tray.txt" trays || bad=1 ;;
+reports)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.reports.txt" ] && compare "${saved%.txt}.reports.txt" "$D/omc.reports.txt" reports || bad=1 ;;
 outline)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
     part=
-    for p in composer dock layer main; do [[ $name == $p-* ]] && part=.$p; done
+    for p in composer dock layer main tray reports; do [[ $name == $p-* ]] && part=.$p; done
     run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp$part.txt" "$D/again$part.txt" || exit 1
     if [ -n "$part" ]; then cp "$D/omp$part.txt" "${saved%.txt}$part.txt" && echo "wrote $name.omp$part.txt"; exit; fi
     cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" &&

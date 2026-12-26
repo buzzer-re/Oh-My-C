@@ -23,6 +23,13 @@ void composer_facts(ui_t *u, composer_slots_t *s);
 /* ui/status: a click on one of the bar's controls (`status.*`, `thinking.*`, `session.move`); false: not one of them */
 bool composer_bar_action(ui_t *u, const char *act, const char *value);
 
+/* address.c: a draft that starts with agents' mentions goes to them (Tern only) */
+void ui_composer_address(ui_t *u, const strvec_t *ids);     /* address the draft to these agents, keeping its message */
+bool composer_clear_address(ui_t *u);                       /* Esc: the message stays; false: it had no address */
+bool composer_send_addressed(ui_t *u, const char *text);    /* an expanded draft on Enter; false: it addresses nobody */
+
+void composer_editors_end(void); /* the UI goes: what a paste's editor still saves is dropped */
+
 /* ui/composer: makes the prompt's editor describe itself natively; once, after ui_chrome_setup() */
 void composer_attach(ui_t *u);
 

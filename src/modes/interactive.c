@@ -1,6 +1,9 @@
 /* interactive mode: TUI chat (port of omp's InteractiveMode, core feature set). */
 #include "tools/toolcmd.h"
 #include "modes.h"
+#include "coding/ternfork.h"
+#include "modes/tray.h"
+#include "ui/title.h"
 #include "modes/interactive.h"
 #include "tools/jobtext.h"
 #include "coding/schedule.h"
@@ -474,6 +477,7 @@ static void ui_apply_event(void *ud) {
         toolcard_run_end();
         toolcard_wait_resolve(u); /* nothing else lands this run: the open wait card is final history */
         /* a run that only waits on background jobs keeps its activity window (markActivityEnd runs at the settle) */
+        if (u->view) ui_title_busy(u, UI_BUSY_VIEW, false);
         u->async_hold = !u->view && app_pending_async_work(u->app) &&
                         !str_eq(json_get_str(last_assistant(u->app->agent->messages), "stopReason"), "aborted");
         if (!u->compact_pending && !u->async_hold) ui_chrome_turn(u, false); /* a /compact that interrupted the turn resumes it */
@@ -502,6 +506,7 @@ static void ui_apply_event(void *ud) {
         toolcard_break_group(u);
         ui_chrome_turn(u, true);
         ui_agent_start(u);
+        if (u->view) ui_title_busy(u, UI_BUSY_VIEW, true);
         active_model_notice(u); /* a session that started on a plan model has had no switch to announce it */
         break;
     default: break;
@@ -521,24 +526,34 @@ static char *result_display(const char *tool, const tool_result_t *r) {
 /* event-controller.ts #dispatchMainEvent (omp 955aaf7e29): the program's run status (terminal title state, OSC 7501)
  * follows the main session's run, whichever session the view shows, on a subscription that survives focus changes */
 typedef struct {
-    bool start;
+    agent_event_type_t type;
     json_t *messages; /* agent_end's run messages (owned) */
+    char *id, *tool;  /* a call's, for the tray */
 } main_run_ev_t;
 
 static void main_run_apply(void *p) {
     main_run_ev_t *e = p;
-    if (e->start) ui_signals_agent_start();
-    else ui_signals_agent_end(e->messages); /* settled when the worker ends (worker_done) */
+    if (e->type == AGENT_EV_AGENT_START) ui_signals_agent_start();
+    else if (e->type == AGENT_EV_AGENT_END) ui_signals_agent_end(e->messages); /* settled when the worker ends (worker_done) */
+    if (e->type != AGENT_EV_TOOL_START && e->type != AGENT_EV_TOOL_END) ui_title_session_changed(); /* the turn may have written the session */
+    if (g_ui) tray_follow_main(g_ui, e->type, e->id, e->tool);
     json_free(e->messages);
+    free(e->id);
+    free(e->tool);
     free(e);
 }
 
 static void main_run_listener(void *ud, const agent_event_t *ev) {
     ui_t *u = ud;
-    if (ev->type != AGENT_EV_AGENT_START && ev->type != AGENT_EV_AGENT_END) return;
+    bool run = ev->type == AGENT_EV_AGENT_START || ev->type == AGENT_EV_AGENT_END;
+    if (!run && ev->type != AGENT_EV_TOOL_START && ev->type != AGENT_EV_TOOL_END) return;
     main_run_ev_t *e = xcalloc(1, sizeof *e);
-    e->start = ev->type == AGENT_EV_AGENT_START;
-    if (!e->start && ev->messages) e->messages = json_clone(ev->messages);
+    e->type = ev->type;
+    if (ev->type == AGENT_EV_AGENT_END && ev->messages) e->messages = json_clone(ev->messages);
+    if (!run) {
+        e->id = xstrdup(ev->tool_call_id ? ev->tool_call_id : "");
+        e->tool = xstrdup(ev->tool_name ? ev->tool_name : "");
+    }
     tui_post(u->tui, main_run_apply, e);
 }
 
@@ -902,6 +917,7 @@ static void fork_now(ui_t *u) {
         tui_container_add(u->chat, ui_gap_new(NULL));
         add_view(u, ui_notice_view("done", label, NULL));
         free(label);
+        ui_title_session_changed();
     }
     free(prev);
     free(err);
@@ -968,27 +984,31 @@ static void fork_scope_env(strvec_t *cmd, const char *const (*scope)[2], size_t 
         if (scope[i][1] && *scope[i][1]) strvec_push_own(cmd, xasprintf("%s=%s", scope[i][0], scope[i][1]));
 }
 
-static void fork_term_launch(fork_term_t *f) {
-    ui_t *u = f->u;
-    app_t *a = u->app;
-    session_t *s = a->session;
-    /* #saveForFork: the file the child reads as it starts, otherwise created only by the first reply */
+/* #saveForFork: the file the child reads as it starts, otherwise created only by the first reply; owned, NULL with *err (static) */
+static char *fork_source(ui_t *u, const char **err) {
+    session_t *s = u->app->session;
     if (s && session_ensure_on_disk(s) != 0) {
         LOGE("Failed to flush the session before opening a terminal fork: %s", s->file);
-        fork_term_error(f, "Cannot open a fork in another terminal: failed to save the current session.");
-        return;
+        *err = "failed to save the current session.";
+        return NULL;
     }
     if (!s || !s->persist || !s->on_disk || !s->file) {
-        fork_term_error(f, "Cannot open a fork in another terminal: the current session is no longer persisted.");
-        return;
+        *err = "the current session is no longer persisted.";
+        return NULL;
     }
     char *source = path_abs(s->file, NULL);
-    if (access(source, F_OK) != 0) {
-        free(source);
-        fork_term_error(f, "Cannot open a fork in another terminal: the persisted session transcript is unavailable.");
-        return;
-    }
+    if (access(source, F_OK) == 0) return source;
+    free(source);
+    *err = "the persisted session transcript is unavailable.";
+    return NULL;
+}
+
+/* The command of a fork in another terminal, which starts it without our environment: this binary, the flags it was started with
+ * (`child_args`) and what of the live state decides its setup */
+static strvec_t fork_command(ui_t *u, const strvec_t *child_args, const char *source) {
+    app_t *a = u->app;
     strvec_t cmd = {0};
+#ifndef _WIN32
     /* only non-secret scope variables, under omc's names; the `--config` overlays go on the command line */
     const char *const scope[][2] = {
         {"OMC_CODING_AGENT_DIR", omc_agent_dir()},
@@ -999,9 +1019,10 @@ static void fork_term_launch(fork_term_t *f) {
         {"XDG_CACHE_HOME", env_get("XDG_CACHE_HOME")},
     };
     fork_scope_env(&cmd, scope, sizeof scope / sizeof *scope);
+#endif
     char *exe = su_self_exe(); /* resolveCliEntryCmd: this binary */
     strvec_push_own(&cmd, exe ? exe : xstrdup(CLI_BIN));
-    for (size_t i = 0; i < f->child_args.n; i++) strvec_push(&cmd, f->child_args.v[i]);
+    for (size_t i = 0; i < child_args->n; i++) strvec_push(&cmd, child_args->v[i]);
     const strvec_t *overlays = settings_overlay_paths();
     for (size_t i = 0; i < overlays->n; i++) {
         strvec_push(&cmd, "--config");
@@ -1017,7 +1038,24 @@ static void fork_term_launch(fork_term_t *f) {
         strvec_push(&cmd, thinking);
     }
     strvec_push(&cmd, "--fork");
-    strvec_push_own(&cmd, source);
+    strvec_push(&cmd, source);
+    return cmd;
+}
+
+static void fork_term_launch(fork_term_t *f) {
+    ui_t *u = f->u;
+    app_t *a = u->app;
+    const char *why;
+    char *source = fork_source(u, &why);
+    if (!source) {
+        char *m = xasprintf("Cannot open a fork in another terminal: %s", why);
+        fork_term_error(f, m);
+        free(m);
+        return;
+    }
+    session_t *s = a->session;
+    strvec_t cmd = fork_command(u, &f->child_args, source);
+    free(source);
     const char *cwd = session_cwd(s) ? session_cwd(s) : a->cwd;
     tl_request_t req = {.multiplexer = f->info.multiplexer, .placement = f->placement, .command = &cmd, .cwd = cwd,
                         .posix_grammar = f->info.posix_grammar};
@@ -1081,7 +1119,74 @@ static void fork_term_streaming_confirmed(void *ud, bool yes) {
     else fork_term_free(ud);
 }
 
+/* why Tern could not even be asked (owned), NULL once the fork is Tern's */
+static char *fork_into_tern(ui_t *u, tl_placement_t placement) {
+    strvec_t args = launch_fork_argv();
+    char *source = NULL, *refusal = NULL;
+    const char *why;
+    if (launch_argv_has_api_key(&args)) {
+        refusal = xstrdup("--api-key was supplied at startup; the key cannot be forwarded without exposing it on a command line");
+#ifdef _WIN32
+    } else if (env_get("OMC_CODING_AGENT_DIR") || env_get("OMC_CONFIG_DIR") || env_get("PI_CODING_AGENT_SESSION_DIR")) {
+        refusal = xstrdup("a new pane would not get this one's OMC_CODING_AGENT_DIR, OMC_CONFIG_DIR or PI_CODING_AGENT_SESSION_DIR");
+#endif
+    } else if (!(source = fork_source(u, &why))) {
+        refusal = xstrdup(u->app->session && u->app->session->persist ? why : "the current session is not persisted");
+    }
+    if (refusal) {
+        strvec_free(&args);
+        return refusal;
+    }
+    strvec_t cmd = fork_command(u, &args, source);
+    const char *dir = session_cwd(u->app->session);
+    switch (tern_fork(&cmd, dir ? dir : u->app->cwd, placement == TL_WINDOW, &refusal)) {
+    case TERN_REFUSED: break;
+    case TERN_UNCONFIRMED: {
+        char *m = xasprintf("Tern did not confirm the fork: %s", refusal);
+        add_notice(u, "error", m);
+        free(m), free(refusal);
+        refusal = NULL;
+        break;
+    }
+    case TERN_FORKED: {
+        char *m = xasprintf("Session forked into a new %s%s", placement == TL_WINDOW ? "tab" : "pane",
+                            u->worker_running ? " \xc2\xb7 the running response continues here, not in the fork" : "");
+        tui_container_add(u->chat, ui_gap_new(NULL));
+        add_view(u, ui_notice_view("done", m, NULL));
+        free(m);
+        break;
+    }
+    }
+    free(source);
+    strvec_free(&args);
+    strvec_free(&cmd);
+    return refusal;
+}
+
+/* bare /fork: in Tern a pane of its own, where this session goes on; else, or when Tern does not take it, this process moves on */
+static void fork_command_bare(ui_t *u) {
+    if (tern_pane()) {
+        char *refusal = fork_into_tern(u, TL_PANE);
+        if (!refusal) return;
+        free(refusal);
+    }
+    /* a running turn would finish on the new file and leave the original cut mid-turn: abort it, then fork */
+    if (u->worker_running) {
+        g_fork_pending = true;
+        app_abort(u->app);
+    } else fork_now(u);
+}
+
 static void fork_terminal(ui_t *u, tl_placement_t placement) {
+    if (!tl_detect_multiplexer() && tern_pane()) { /* no multiplexer, but it has panes and tabs */
+        char *refusal = fork_into_tern(u, placement);
+        if (refusal) {
+            char *m = xasprintf("Tern could not open the fork: %s", refusal);
+            add_notice(u, "error", m);
+            free(m), free(refusal);
+        }
+        return;
+    }
     fork_term_t *f = xcalloc(1, sizeof *f);
     f->u = u;
     f->placement = placement;
@@ -1249,6 +1354,8 @@ static void job_wake_flush(void *ud) {
 
 static void job_wake_schedule(void *ud) {
     ui_t *u = ud;
+    tray_receipts(u);
+    tray_schedule(u);
     if (!g_wake_timer) g_wake_timer = tui_add_timer(u->tui, IDLE_DELIVERY_WINDOW_MS, false, job_wake_flush, u);
 }
 
@@ -1608,6 +1715,7 @@ static bool resume_at(ui_t *u, const char *path) {
     bool ok = app_switch_session(u->app, path, &err) == 0;
     if (!ok) add_notice(u, "error", err);
     else {
+        ui_signals_session_replaced();
         toolcard_frames_reset();
         reload_chat(u);
         add_notice(u, "info", "Session resumed");
@@ -3805,7 +3913,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "agents")) { /* builtin-session.ts agents: the agent-definitions hub */
         ui_agents_hub_open(u);
     } else if (!strcmp(cmd, "hub")) { /* builtin-session.ts hub: the live Agent Hub on its Activity tab */
-        ui_agent_hub_open(u, true, false, false);
+        if (!tray_open_tape(u)) ui_agent_hub_open(u, true, false, false);
     } else if (!strcmp(cmd, "advisor")) { /* builtin-collaboration.ts advisor handleTui */
         char *verb, *rest;
         slash_subcommand(arg, &verb, &rest);
@@ -3891,6 +3999,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             ui_btw_dispose(u);
             char *path = xstrdup(app_session_file(a));
             app_new_session(a);
+            ui_signals_session_new();
             unlink(path);
             free(path);
             ui_session_banner(u, "Session deleted");
@@ -3971,6 +4080,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "new")) {
         ui_btw_dispose(u);
         app_new_session(a);
+        ui_signals_session_new();
         sched_reload(u);
         ui_transcript_reset(u);
         ui_sync_retry_hint(u); /* clearTransientSessionUi */
@@ -4023,13 +4133,8 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "fork")) {
         char *t = str_trim(arg ? arg : ""), *how = str_lower(t);
         free(t);
-        if (!*how) {
-            /* a running turn would finish on the new file and leave the original cut mid-turn: abort it, then fork */
-            if (u->worker_running) {
-                g_fork_pending = true;
-                app_abort(a);
-            } else fork_now(u);
-        } else if (!strcmp(how, "pane")) fork_terminal(u, TL_PANE);
+        if (!*how) fork_command_bare(u);
+        else if (!strcmp(how, "pane")) fork_terminal(u, TL_PANE);
         else if (!strcmp(how, "window") || !strcmp(how, "tab")) fork_terminal(u, TL_WINDOW);
         else add_notice(u, "error", "Usage: /fork [pane|window|tab]");
         free(how);
@@ -4274,7 +4379,8 @@ static char *expand_key_label(void) {
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
-        focused_submit(u, ed, text);
+        if (composer_send_addressed(u, text)) tui_editor_add_history(ed, text);
+        else focused_submit(u, ed, text);
         return;
     }
     char *t = str_trim(text);
@@ -4322,8 +4428,10 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
         }
         free(q);
     }
-    /* a /btw note the composer talks to takes plain drafts as its follow-ups (an empty Enter does nothing) */
-    if (ui_btw_focused(u) && *t != '/' && !ui_draft_mode(t, NULL, NULL, NULL)) {
+    /* an address wins over the viewed chat or note; a /btw note the composer talks to takes plain drafts as its follow-ups (an
+     * empty Enter does nothing) */
+    if (composer_send_addressed(u, t)) json_free(attachments);
+    else if (ui_btw_focused(u) && *t != '/' && !ui_draft_mode(t, NULL, NULL, NULL)) {
         json_t *images = draft_images(attachments);
         if (*t && !ui_btw_follow_up(u, t, images)) {
             tui_editor_set_text(ed, t);
@@ -4844,8 +4952,12 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
     }
     if (tui_focus(t) != &u->editor->base) return false;
 
-    /* the hub keys (app.agents.hub, app.session.observe) open the Agent Hub */
-    if (tui_kb(k, "app.agents.hub") || tui_kb(k, "app.session.observe")) {
+    /* app.agents.hub goes into Tern's tray where there is one, app.session.observe always opens the Agent Hub */
+    if (tui_kb(k, "app.agents.hub")) {
+        ui_agent_hub_key(u, false, false);
+        return true;
+    }
+    if (tui_kb(k, "app.session.observe")) {
         ui_agent_hub_open(u, false, false, false);
         return true;
     }
@@ -4901,6 +5013,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         return true;
     }
     if (tui_kb(k, "app.interrupt") && !tui_editor_autocomplete_open(u->editor)) {
+        if (composer_clear_address(u)) return true;
         on_escape(u);
         return true;
     }
@@ -5309,7 +5422,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     pthread_mutex_unlock(&u.mu);
     ui_approval_shutdown(&u); /* likewise for a call waiting on an approval prompt: denied */
-    ui_signals_dispose();
+    composer_editors_end();
+    ui_signals_dispose(g_restart ? UI_END_RESTART : code > 128 ? UI_END_KILLED : UI_END_QUIT);
     ui_mcp_uninstall(); /* a settings listener outlives this run and must not reach this stack frame */
     /* AgentSession.dispose records the session's exit before it stops the turn; a termination signal reaches every live
      * session's postmortem exit recorder (SIGQUIT, which omp leaves to its default death, records nothing) */
@@ -5350,6 +5464,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (u.picker && tui_overlay_visible(u.tui)) tui_overlay_hide(u.tui, &u.picker->base);
     ui_mentions_free(mentions);
     tui_free(u.tui);
+    tray_free(&u);
     ui_dock_free(&u);
     tui_ac_default_free(ac);
     hmap_free(&u.tools, NULL);

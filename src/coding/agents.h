@@ -109,6 +109,13 @@ json_t *agents_get(const char *id);                     /* one listed ref (owned
 /* lifecycle.acceptedAt: when the agent's last executor run handed its result over (ms), 0 = never */
 int64_t agents_accepted_at(const char *id);
 void agents_counts(size_t *running, size_t *inspectable); /* running subagents / listed subagents */
+/* What a tray shows of each listed agent (omp TrayInput: the registry's ref with its observer session), registration order:
+ * {id, status, type, createdAt, lastActivity, parentId?, parentToolCallId?, jobId?, job? and consumed? (jobs_outcome), activity?, live,
+ *  openable, unread?, model?, level? (now), runModel?, runLevel? (its run's), calls (agent_calls_json)}, and of its latest run {run: active|completed|failed|aborted,
+ *  queued, durationMs, tools, tokens, contextTokens, contextWindow, cost, added? and removed? (lines of its edits), said?: [newest lines first], task?, error?}. Owned. The first
+ *  call starts the following of calls. */
+json_t *agents_fleet(void);
+bool agents_stop_turn(const char *id); /* abort the running turn as the user would; the agent stays. False: none runs */
 json_t *agents_messages(const char *id);                /* transcript messages (owned clone) or NULL */
 /* `x`: abort a running turn and release the agent as an `aborted` tombstone; false + *err (owned) when unknown */
 bool agents_kill(const char *id, char **err);
@@ -142,6 +149,7 @@ void agents_request_job_captions(struct app *root);
 typedef void (*agents_change_fn)(void *ud);
 void agents_listen(agents_change_fn fn, void *ud);
 void agents_unlisten(agents_change_fn fn, void *ud);
+void agents_touch(void); /* a job settled: what the listeners show of its agent may change */
 /* RPC subagent channels: "lifecycle" (SubagentLifecyclePayload), "progress" (SubagentProgressPayload) and, when
  * `events`, "event" ({id, event}); payload borrowed for the call. Any thread. */
 typedef void (*agents_observe_fn)(void *ud, const char *channel, const json_t *payload);

@@ -18,6 +18,7 @@
 #ifndef OMC_UI_SIGNALS_H
 #define OMC_UI_SIGNALS_H
 
+#include "ui/title.h"
 #include "core/core.h"
 #include "core/json.h"
 
@@ -28,7 +29,7 @@ typedef enum { RUN_IDLE, RUN_WORKING, RUN_BLOCKED, RUN_DONE, RUN_ERROR } run_sta
 /* pushTerminalTitle + initTerminalTitleState + initProgramStatus + the first session title */
 void ui_signals_init(ui_t *u);
 /* disposeTerminalTitleState + disposeProgramStatus + popTerminalTitle (UI teardown) */
-void ui_signals_dispose(void);
+void ui_signals_dispose(ui_end_t how);
 /* setSessionTerminalTitle from the live session name / cwd (rename, new session, resume, title generated) */
 void ui_signals_session_title(void);
 /* before ui_signals_init: a command-line prompt runs once startup ends, so report `working` from the first frame */
@@ -45,6 +46,8 @@ void ui_signals_run_status(run_state_t state, const char *kind, const char *msg)
 void ui_signals_resumed(void);
 /* the UI is drawn natively by a Tern terminal from now on, or by omc again (tui_native_rendering()) */
 void ui_signals_renderer_changed(void);
+void ui_signals_session_replaced(void); /* resetMainRun: another session is resumed */
+void ui_signals_session_new(void);      /* the same for an empty one: /new, a deleted session */
 /* setTerminalTitleHandoff: another program has the terminal, or gave it back. No surface shows meanwhile, so a Tern tab gets the
  * title of a plain terminal */
 void ui_signals_handoff(bool on);

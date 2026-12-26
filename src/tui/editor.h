@@ -135,6 +135,7 @@ typedef struct {
     char *marker;
     char *content;
     char *style;
+    uint64_t uid; /* no other atom ever has it, though a later draft counts its pastes from 1 again */
 } tui_editor_paste_t;
 
 /* A staged text paste (CustomEditor.pendingTexts): its chip label (`📄 #N`) sits in the buffer as an atom; the

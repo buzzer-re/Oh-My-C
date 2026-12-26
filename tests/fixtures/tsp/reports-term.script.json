@@ -1,0 +1,16 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "say:hello"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"wait": {"text": "hello"}, "timeout": 30},
+ {"wait": {"idle": 2, "no_node": {"role": "omp.working"}}, "timeout": 30},
+ {"paste": "bash:sleep 30"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"wait": {"node": {"k": "tool", "status": "running"}}, "timeout": 30},
+ {"sleep": 1},
+ {"snapshot": "working"},
+ {"signal": "TERM"},
+ {"wait": {"exit": true}, "timeout": 20}
+]
