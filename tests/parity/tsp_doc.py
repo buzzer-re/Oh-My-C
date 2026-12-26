@@ -83,6 +83,17 @@ def calendar(p):
     return p
 
 
+# omc has no links of extensions, dictation, live calls or asides
+OWN_SHORTCUTS = ("Pick an extension link", "Speech-to-text", "Start/stop live voice", "Minimize", "Fold")
+
+
+def shortcuts(rows):
+    """the rows of /hotkeys both have; a chord's modifiers in one order"""
+    kept = [r["cells"] for r in rows if not r["cells"]["action"][0]["t"].startswith(OWN_SHORTCUTS)]
+    for c in kept: c["keys"] = [dict(k, t="+".join(sorted(k["t"].split("+")[:-1]) + k["t"].split("+")[-1:])) if k.get("s") == "key" else k for k in c["keys"]]
+    return kept
+
+
 def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
@@ -98,6 +109,8 @@ def lines(n, ids, strip, depth, out):
             seg["p"].pop("actions", None)
             for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
     if n["k"] == "chart": p = calendar(p)
+    if role == "omp.hotkeys.table": p["rows"] = shortcuts(p["rows"])
+    if str(p.get("text")).startswith("| Tool | Description |"): p["text"] = "<each program's tools>"
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
