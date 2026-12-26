@@ -514,7 +514,7 @@ def turns():
     r.do({"key": "ctrl+u"}, {"sleep": 0.2}, {"event": {"ev": "action", "act": "retry-turn", "id": reply}}, {"sleep": 0.8}, {"wait": {"text": "answer 1 here", "idle": 0.7}})
     r.expect(r.requests() > asked and roles(r).count("omp.user") == 2, "retry: %s" % roles(r))
     first = [n for n in r.region("main") if n["p"].get("role") == "omp.user"][0]["id"]
-    r.do({"event": {"ev": "action", "act": "rewind-turn", "id": first}}, {"wait": {"text": "Rewind", "node": {"k": "rows", "cols": 120}, "idle": 0.4}})
+    r.do({"event": {"ev": "action", "act": "rewind-turn", "id": first}}, {"wait": {"node": {"role": "omp.rewind.bar"}, "idle": 0.4}})
     r.expect(r.t.live().mode == "screen", "no rewind page")
     r.do({"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.4}})
     reply = [n for n in r.region("main") if n["p"].get("role") == "omp.assistant"][0]["id"]
@@ -1306,7 +1306,7 @@ def facts():
     r.do({"wait": {"text": "Tool said:", "idle": 1}, "timeout": 20})
     r.expect(any(n["k"] == "elapsed" and n["p"].get("stopped") for n in r.t.live().doc.nodes.values()), "the clock goes on after the turn")
     r.do(act("status.cache", bar), {"wait": {"node": {"role": "omp.overlay.sessionInfo"}, "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.sessionInfo"}, "idle": 0.3}})
-    r.do(act("status.tree", bar), {"wait": {"text": "Session Tree", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Session Tree", "idle": 0.3}})
+    r.do(act("status.tree", bar), {"wait": {"node": dict(PICKER, title="Session tree"), "idle": 0.3}}, {"key": "escape"}, GONE)
     # the folder picked on Tern's chip
     r.do(act("session.move", bar, value=r.path("work/else where")), {"wait": {"text": "Moved to", "idle": 0.5}})
     r.quit()
