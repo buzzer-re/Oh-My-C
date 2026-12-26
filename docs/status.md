@@ -61,6 +61,37 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
 
+## Tern support (2026-12-26)
+
+In a Tern terminal omc draws omp v19.8.11's native UI over the Tern Surface Protocol: the same nodes, roles, props and keys, compared
+document by document with omp under a fake Tern (`tests/parity/tsp_diff.sh`, `tests/e2e/mock_tern.py`). Every other terminal gets the rows it
+got before (`tests/tui/bytediff.sh` against v19.8.11). How it is built: [tui.md](tui.md); how to port upstream changes to it:
+[porting.md](porting.md), "Tern".
+
+| Area | Status |
+|---|---|
+| Protocol: hello, frames, credits, blobs, resync, tmux, ConPTY's OSC 877, fallback to rows, hibernation wake | ✅ |
+| Transcript: messages, thinking, every tool card, notices, receipts, `/btw` notes, welcome, `/mcp` output (`/ssh` output is still drawn as rows) | ✅ |
+| Prompt field: Tern's editing, chips and previews, `/` and `@` popups, bar with meter, model, effort, cost and facts | ✅ |
+| Dock: working row, queue, jobs, retry, compaction, pills, agent tray with threads and Tape, toasts | ✅ |
+| Models, agents, sessions, tree, rewind, copy, running agents with their transcripts, history, `/move`, small selectors | ✅ |
+| Settings, usage, context, session info, jobs, shortcuts and other reports, sign-in, MCP wizard, setup | ✅ |
+| Asks, `<booldeck>` cards, approvals, hook dialogs, plan review | ✅ |
+| Reports: OSC 7, 9;4, 7577 (with omc's own command), 1337 only beside a 7577 record; `/fork` into a pane or tab; `tern open --wait` as editor | ✅ |
+
+Not there, because omc lacks what is behind it: dictation and live voice, the browser tab, the git screen, the shell diagram in command cards
+(`shell` nodes), `/tan` tangents, asides, job widgets, SVG rasters in cells, secrets, Vim mode, the pull request number, the Plugins page,
+pictures pasted into notes. `/fork` runs `tern split` instead of the daemon's `fork` request, which would start omp ([tui.md](tui.md)).
+
+**Changed in every terminal on the way**, each towards omp: `<booldeck>` is drawn in cells and answered over RPC and ACP; cancelling a retry
+keeps the failed turn ("Retry cancelled"); a prompt sent during a background `/handoff` starts at once; the goal tool's completion report
+is in its details and a dropped goal in its result; Shift+Tab changes the viewed session's level; `composer.bar` and
+`composer.providerIcon`; settings conditions and section order; names of tapped pipes; the browser sign-in and MCP 401 wording; `time_spent`
+past a day.
+
+**Fixed:** `/usage` crashed with accounts that belong to an organization; over RPC a prompt sent while a built-in command ran, or right at
+its reply, could be lost.
+
 ## omp v19.8.11 update (2026-12-23)
 
 Ported from v19.7.0 to v19.8.11, covering v19.7.1 through v19.8.11 (1,145 non-merge upstream commits in two waves:
@@ -73,13 +104,13 @@ Sonnet 5.6, subq, sarvam, fireworks-nexus; factory-droid removed upstream; stenc
 kept), compat rules, providers, symbols, settings tables, slash commands (`/reload`), changelog, export viewer (hosted
 19.8.11 build, checked by sha256).
 
-Not ported this pass (each with its reason in the stream notes): Tern-native rendering (planned separately), OSC 5522 /
+Not ported this pass (each with its reason in the stream notes): Tern-native rendering (done since, see above), OSC 5522 /
 HTML rich paste with images, composer text selection and Vim mode, SVG figures, `steeringTarget: aside` and the
 per-session model presets behind `modelRoleStorage: session` (hidden in /settings; `session` acts as `global`), JSON
 query reads, audio/video reads and audio budgets, OpenRouter grounded search, keyless Exa, office converters,
 format-on-write, secrets masking, credential pools and quota blocks, online model discovery (Anthropic, OpenCode, Sarvam,
 Neuralwatt, Fireworks Nexus, SubQ, models.dev), OpenAI V2 compaction and wire-prefix cursors, per-request output fitting,
-`/todo` over ACP/RPC, OSC 7577 resume reports and `--resume-prefix`, snapcompact, redirected-file job output on
+`/todo` over ACP/RPC, snapcompact, redirected-file job output on
 bash/wait cards (omc's bash sees pipes, not `> file`).
 
 **Providers and models:**
@@ -315,7 +346,7 @@ moving to the background after the 60 s foreground window (omc's cells stay in t
   20 s delay, hidden on recovery, restored on focus; settled replies keep notes on retries, long silences and slow
   first tokens; F5 mid-request aborts and retries; `/debug request`.
 - Background job lines under the working row; the subagent dock as a tree; frozen task cards stop their clocks.
-- The `ask` form streams into the transcript as a draft while the model writes it (no SVG rasters, no decks).
+- The `ask` form streams into the transcript as a draft while the model writes it (no SVG rasters).
 - Tool JSON bodies use omp's JSON painter layout. `statusLine.segmentOptions.path.truncate: end`. /tree key help wraps.
 - Step captions (`display.stepSummaries`, omp 19.4.11): a tool-calling step's `› caption` above its usage row from one
   `tiny`-role side request, journaled and redrawn on resume (main session only).
