@@ -15,6 +15,7 @@ import json, re, sys
 DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
+    (re.compile(r"\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}(?=, \d\d:)"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
     (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP equivalent\))?"), "<version>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
@@ -48,6 +49,10 @@ def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
+    if n["k"] == "input" and any(d in p.get("text", "") for d in strip):  # the caret counts the scratch directory's name
+        text = p["text"]
+        for d in strip: text = text.replace(d, "<dir>")
+        p["cursor"] += len(text) - len(p["text"])
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
         p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]
@@ -93,7 +98,7 @@ def composer(s, strip, out):
         p = dict(n.get("p") or {})
         if n["k"] == "picker" and "scopes" in p:
             p["scopes"] = [{k: v for k, v in x.items() if (x["id"], k) != ("integrations", "count")} for x in p["scopes"] if x["id"] != "secrets"]
-        kept = lambda x: x["k"] != "item" or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
+        kept = lambda x: x["k"] != "item" or not isinstance(x["p"].get("label"), list) or "".join(t["t"] for t in x["p"]["label"]) not in COMMANDS
         return dict(n, p=p, c=[common(x) for x in n.get("c") or [] if kept(x)])
     ids = {}
     names(s["doc"], ids)
