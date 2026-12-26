@@ -7,6 +7,7 @@
  * branch's pull request (pr) and, while Tern shows the checkout (the facts then carry none), the branch and changes (git). */
 #include "ui/status/status.h"
 
+#include "coding/agents.h"
 #include "coding/loop.h"
 #include "coding/slashcmd.h"
 #include "config/keybindings.h"
@@ -491,4 +492,78 @@ bool composer_bar_action(ui_t *u, const char *act, const char *value) {
         return true;
     }
     return false;
+}
+
+/* ---------- the settings window's preview (StatusBarPreview) ---------- */
+
+static void preview_seg(tui_node_t *bar, const char *key, bool right, int order, const status_facts_t *f, status_view_t *v) {
+    static const char *const PINNED[] = {"model", "mode", "context_pct", "context_total", "git", "tree"};
+    char *role = xasprintf("omp.status.%s", key);
+    tui_node_t *n = msg_node(bar, "seg", key, role);
+    free(role);
+    for (size_t i = 0; i < ARRAY_LEN(PINNED); i++)
+        if (!strcmp(key, PINNED[i])) order += 1000;
+    tui_node_set_str(n, "side", right ? "right" : "left");
+    tui_node_set_int(n, "priority", order);
+    if (!strcmp(key, "path")) {
+        json_t *min = json_obj();
+        json_set_str(min, "w", "12ch");
+        tui_node_set(n, "min", min);
+    }
+    tui_node_set(n, "spans", dimmed(f, v->spans));
+    v->spans = NULL;
+    tui_node_set_str(n, "icon", v->icon);
+    tui_node_set_str(n, "tone", v->tone);
+    tui_node_set_str(n, "title", v->title);
+    if (!v->elapsed) return;
+    tui_node_t *timer = msg_node(n, "elapsed", "timer", NULL);
+    tui_node_set_int(timer, "age", clock_age(f, v->age));
+    if (v->stopped) tui_node_set_int(timer, "stopped", v->age);
+    tui_node_set_str(timer, "format", "short");
+}
+
+/* a count of live work: it leads the right group and drops first */
+static void preview_badge(tui_node_t *bar, const char *key, const char *icon, size_t n, const status_facts_t *f) {
+    char count[24];
+    snprintf(count, sizeof count, "%zu", n);
+    status_view_t v = {.spans = msg_span(NULL, count, "statusLineSubagents"), .icon = icon};
+    if (n) preview_seg(bar, key, true, 0, f, &v);
+}
+
+tui_node_t *status_bar_preview(ui_t *u) {
+    status_settings_t set;
+    status_facts_t f;
+    status_settings(&set);
+    status_facts(u, &set, &f);
+    tui_node_t *bar = msg_node(NULL, "status", "bar", "omp.status");
+    tui_node_set_bool(bar, "transparent", settings_bool("statusLine.transparent", false));
+    size_t agents = 0;
+    agents_counts(&agents, NULL);
+    for (int right = 0; right < 2; right++) {
+        const strvec_t *ids = right ? &set.right : &set.left;
+        if (right) {
+            preview_badge(bar, "subagent-badge", "agents", agents, &f);
+            preview_badge(bar, "jobs", "job", ui_background_job_count(u), &f);
+        }
+        for (size_t i = 0; i < ids->n; i++) {
+            status_view_t v;
+            if ((agents && !strcmp(ids->v[i], "subagents")) || !status_segment(ids->v[i], &f, &set, true, &v)) continue;
+            preview_seg(bar, ids->v[i], right, (int)(right ? i + 1 : ids->n - i), &f, &v);
+            status_view_free(&v);
+        }
+    }
+    if (f.hooks->n && settings_bool("statusLine.showHookStatus", true)) {
+        tui_node_t *panel = msg_node(NULL, "col", NULL, "omp.status.panel");
+        tui_node_add(panel, bar);
+        for (size_t i = 0; i < f.hooks->n; i++) {
+            char *t = status_text(f.hooks->v[i]), key[32];
+            snprintf(key, sizeof key, "hook-%zu", i);
+            if (*t) tui_node_set_str(msg_text(panel, key, "omp.status.hook", t), "wrap", "none");
+            free(t);
+        }
+        bar = panel;
+    }
+    status_facts_free(&f);
+    status_settings_free(&set);
+    return bar;
 }

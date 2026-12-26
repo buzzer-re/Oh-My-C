@@ -1180,6 +1180,57 @@ def pause():
     r.quit()
 
 
+def config(r):
+    with open(r.path("agent/config.yml")) as f: return f.read()
+
+
+@case
+def settings():
+    """the settings window beside the session: values by click and by key reach config.yml, the session under it stays usable"""
+    r = Run("settings")
+    prefs = {"k": "prefs"}
+    now = lambda: r.t.find(prefs)[1]["p"]
+    page = lambda what, **more: ({"event": dict({"ev": what}, **more), "node": prefs}, {"wait": {"idle": 0.2}})
+    r.ready()
+    r.do({"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": prefs, "idle": 0.3}})
+    r.expect(r.t.live().mode == "inline" and not r.t.holds({"node": {"k": "rows"}}), "not a window of nodes: %s" % r.t.live().dump())
+    frames = len(r.sent("f"))
+    r.do({"sleep": 0.6})
+    r.expect(len(r.sent("f")) == frames, "an idle window is sent again: %s" % r.sent("f")[frames:])
+    r.do(*page("change", item="colorBlindMode", value=True))
+    r.expect("colorBlindMode: true" in config(r), "the switch is not stored: %s" % config(r))
+    r.do(*page("change", item="colorBlindMode", value=None))
+    r.expect("colorBlindMode" not in config(r), "the reset is not stored: %s" % config(r))
+    # the session beside it: a click takes the keys to the prompt, another one back
+    r.do({"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"sleep": 0.2}, {"keys": "a draft"}, {"wait": {"node": {"k": "editor", "text": "a draft"}}})
+    r.expect("query" not in now(), "the window took the prompt's keys: %s" % now().get("query"))
+    r.do({"event": {"ev": "focus"}, "node": {"role": "omp.prefs.search"}}, {"sleep": 0.2}, {"keys": "steer"}, {"wait": {"idle": 0.3}})
+    r.expect(now().get("query") == "steer" and r.draft() == "a draft", "typed %s, %s" % (now().get("query"), r.draft()))
+    r.do({"key": "escape"}, {"wait": {"idle": 0.2}})
+    r.expect(now()["page"] == "interaction" and now()["focus"] == "steeringMode", "found %s, %s" % (now()["page"], now()["focus"]))
+    r.do({"key": "enter"}, {"wait": {"idle": 0.2}})  # a plain choice takes its next value
+    r.expect("steeringMode: all" in config(r), "Enter stored nothing: %s" % config(r))
+    # keys that arrive together act one after the other
+    r.do({"key": "down"}, {"key": "down"}, {"key": "enter"}, {"wait": {"idle": 0.2}})
+    r.expect("interruptMode: wait" in config(r), "quick keys: %s" % config(r))
+    # a text, by its field; a limit, by a click in the list
+    r.do(*page("activate", item="tools.restrictedFolders"), {"key": "left"}, {"keys": "\"~/s\""}, {"key": "enter"}, {"wait": {"idle": 0.2}})
+    r.expect("~/s" in config(r) and "editing" not in now(), "the text: %s" % config(r))
+    r.do(*page("action", act="page", value="providers"), *page("action", act="edit", value="providers.maxInFlightRequests"))
+    r.do({"event": {"ev": "activate"}, "node": {"k": "list"}, "item_node": {"k": "item"}}, {"wait": {"node": {"k": "input"}, "idle": 0.2}})
+    r.do({"event": {"ev": "edit", "from": 0, "to": 0, "text": "2", "cursor": 1, "len": 0}, "node": {"k": "input"}}, {"key": "enter"}, {"wait": {"idle": 0.2}})
+    r.expect("mock: 2" in config(r), "the limit: %s" % config(r))
+    # `/settings` again only gives the open window the keys
+    r.do({"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"key": "ctrl+u"}, {"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"idle": 0.3}})
+    r.expect(len([n for n in r.region("layer") if n["k"] == "prefs"]) == 1, "two windows")
+    r.do({"key": "escape"}, {"wait": {"no_node": prefs, "idle": 0.2}}, {"keys": "typed"}, {"wait": {"node": {"k": "editor", "text": "typed"}}})
+    # closed by a click while the prompt has the keys, the draft stays
+    r.do({"key": "ctrl+u"}, {"paste": "/settings"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": prefs, "idle": 0.3}},
+         {"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"keys": "kept"}, {"event": {"ev": "action", "act": "close"}, "node": prefs},
+         {"wait": {"no_node": prefs, "idle": 0.2}}, {"keys": "!"}, {"wait": {"node": {"k": "editor", "text": "kept!"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
 def main():
     names = sys.argv[4:] or list(CASES)
     if len(names) == 1:
