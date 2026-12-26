@@ -42,7 +42,7 @@ static tui_node_t *lay(tui_node_t *n, const char *gap, const char *align) {
 static void grow(tui_node_t *parent) { tui_node_set_int(msg_node(parent, "spacer", NULL, NULL), "grow", 1); }
 
 /* a span whose text is printed */
-static json_t *spanf(json_t *spans, const char *style, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static json_t *spanf(json_t *spans, const char *style, const char *fmt, ...) PRINTF_LIKE(3, 4);
 static json_t *spanf(json_t *spans, const char *style, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

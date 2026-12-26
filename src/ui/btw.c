@@ -1,7 +1,8 @@
 /* btw.c - `/btw` side questions in the TUI: the controller (port of omp
  * coding-agent/src/modes/controllers/btw-controller.ts), the inline answer panel above the editor
  * (tui/src/overlays/btw-panel.ts on chrome/streaming-panel.ts + chrome/overlay-box.ts) and the fullscreen
- * BTW history (tui/src/overlays/btw-history-panel.ts) with its follow-up composer.
+ * BTW history (tui/src/overlays/btw-history-panel.ts) with its follow-up composer. A Tern terminal shows each topic as a note in the
+ * transcript instead of the panel, and the history as a sheet (ui/overlays/btw.h).
  *
  * The side turn runs on a worker thread (coding/btw.c); text deltas are coalesced and applied on the UI
  * thread, which owns every record, the panels and the history store. Checkpoints are synchronous writes on
@@ -14,6 +15,8 @@
 #include "core/fs.h"
 #include "img/imgpipe.h"
 #include "modes/interactive.h"
+#include "tui/native/backend.h"
+#include "ui/overlays/btw.h"
 #include "tools/artifacts.h"
 
 #include <ctype.h>
@@ -70,8 +73,19 @@ struct btw_req {
     json_t *assistant;
 };
 
+/* A topic's note: its state outlives the transcript block, which a rebuild drops */
+typedef struct {
+    int refs; /* the controller and the block */
+    json_t *record;
+    bool folded, user_expanded; /* reopened by the user: nothing minimizes it by itself */
+    tui_component_t *block;     /* NULL: not in the transcript */
+    uint32_t rev;
+} note_t;
+
 struct btw_ctl {
     ui_t *u;
+    VEC(note_t *) notes; /* natively: the store's topics on the shown branch */
+    char *focus;         /* the topic the composer's drafts go to, NULL: the chat */
     tui_component_t *box; /* btwContainer: shows the active request's panel while visible */
     btw_req_t *active;
     bool visible, starting, branch_in_flight, copy_in_flight;
@@ -92,6 +106,7 @@ static void hist_close(btw_ctl_t *c);
 static void hist_refresh(btw_ctl_t *c);
 static hist_t *hist_show(btw_ctl_t *c);
 static bool hist_open_follow_up(hist_t *h, const char *record_id);
+static void hist_show_record(hist_t *h, const char *record_id);
 static void hist_mark_copied(hist_t *h, const char *record_id, const char *text);
 static bool can_branch(btw_ctl_t *c);
 static bool can_follow_up(btw_ctl_t *c);
@@ -124,7 +139,7 @@ static char *collapse_ws(const char *s) {
 }
 
 /* sanitizeErrorLine: plain one-line error, home paths as ~, at most 110 cells */
-static char *sanitize_error_line(const char *msg) {
+char *btw_error_line(const char *msg) {
     char *t = tui_replace_tabs(msg ? msg : "");
     const char *home = home_dir();
     if (home && *home && strcmp(home, "/")) {
@@ -428,7 +443,7 @@ static void panel_render(btw_ctl_t *c, panel_t *p, const json_t *images, int wid
     strvec_t body = {0};
     strvec_push(&body, ""); /* StreamingPanelContent: Spacer(1), each section + Spacer(1), the footer */
     if (p->state == PS_ERROR) {
-        char *e = sanitize_error_line(p->error ? p->error : "Unknown error"), *s = sfg(TUI_TC_ERROR, e);
+        char *e = btw_error_line(p->error ? p->error : "Unknown error"), *s = sfg(TUI_TC_ERROR, e);
         ui_push_text(&body, s, inner);
         free(e), free(s);
     } else if (*p->visible && panel_inject_parts(p, &ip)) {
@@ -502,7 +517,7 @@ static void req_drop(btw_req_t *r) {
 /* #isActiveRequest: current, and its own session is still loaded */
 static bool is_active(btw_ctl_t *c, btw_req_t *r) { return c->active == r && str_eq(r->session_id, session_sid(c->u)); }
 
-static const char *latest_status(btw_req_t *r) { return btw_latest_status(r->record); }
+static const char *latest_status(const btw_req_t *r) { return btw_latest_status(r->record); }
 
 static void clear_completed(btw_ctl_t *c) {
     free(c->last_question), free(c->last_reply), free(c->last_copy), free(c->last_leaf), free(c->last_sid);
@@ -510,6 +525,129 @@ static void clear_completed(btw_ctl_t *c) {
     json_free(c->last_assistant);
     c->last_question = c->last_reply = c->last_copy = c->last_leaf = c->last_sid = NULL;
     c->last_images = c->last_assistant = NULL;
+}
+
+/* ---------- notes in a Tern terminal's transcript ---------- */
+
+typedef struct {
+    tui_component_t base;
+    ui_t *u;
+    note_t *note;
+} block_t;
+
+static void note_unref(note_t *n) {
+    if (--n->refs) return;
+    json_free(n->record);
+    free(n);
+}
+
+static note_t *note_of(const btw_ctl_t *c, const char *id) {
+    for (size_t i = 0; id && i < c->notes.n; i++)
+        if (str_eq(json_get_str(c->notes.v[i]->record, "id"), id)) return c->notes.v[i];
+    return NULL;
+}
+
+/* what the notes say or offer changed */
+static void notes_changed(btw_ctl_t *c) {
+    for (size_t i = 0; i < c->notes.n; i++) c->notes.v[i]->rev++;
+    tui_request_render(c->u->tui);
+}
+
+static void set_focus(btw_ctl_t *c, const char *id) {
+    if (str_eq(c->focus, id)) return;
+    char *next = id ? xstrdup(id) : NULL;
+    free(c->focus);
+    c->focus = next;
+    notes_changed(c);
+}
+
+static void drop_notes(btw_ctl_t *c) {
+    for (size_t i = 0; i < c->notes.n; i++) note_unref(c->notes.v[i]);
+    vec_free(&c->notes);
+    free(c->focus);
+    c->focus = NULL;
+}
+
+/* #setEntryFolded */
+static void note_fold(btw_ctl_t *c, note_t *n, bool fold, bool by_user) {
+    n->folded = fold;
+    if (by_user) n->user_expanded = !fold;
+    if (fold && str_eq(c->focus, json_get_str(n->record, "id"))) set_focus(c, NULL); /* it no longer takes the composer's drafts */
+    notes_changed(c);
+}
+
+static const char *topic_state(void *ud, const json_t *record, size_t turn);
+static bool note_event(tui_node_t *node, const tui_event_t *ev, void *ud);
+static const char *branch_unavailable(btw_ctl_t *c);
+static bool can_send(btw_ctl_t *c, const json_t *record);
+static char *inject_title_key(void);
+
+static tui_node_t *block_describe(tui_component_t *cp) {
+    block_t *b = (block_t *)cp;
+    btw_ctl_t *c = b->u->btw;
+    const json_t *rec = b->note->record;
+    if (!tui_native_rendering() || !c) return NULL;
+    bool mine = c->active && str_eq(json_get_str(c->active->record, "id"), json_get_str(rec, "id")), running = str_eq(btw_latest_status(rec), "running");
+    char *key = inject_title_key();
+    btw_note_view_t v = {.topic = {rec, topic_state, c, can_send(c, rec), key},
+                         .folded = b->note->folded,
+                         .active = str_eq(c->focus, json_get_str(rec, "id")),
+                         .stoppable = mine && running,
+                         .can_branch = mine && str_eq(btw_latest_status(rec), "complete") && btw_turn_count(rec) == 1};
+    tui_node_t *n = btw_note(&v);
+    tui_node_set_handlers(n, &(tui_handlers_t){.on_event = note_event, .ud = b});
+    free(key);
+    return n;
+}
+
+static uint64_t block_version(tui_component_t *cp, int width) {
+    UNUSED(width);
+    return tui_native_rendering() ? (uint64_t)((block_t *)cp)->note->rev + 1 : 0;
+}
+
+static void block_render(tui_component_t *cp, int width, strvec_t *out) { UNUSED(cp), UNUSED(width), UNUSED(out); }
+
+static void block_destroy(tui_component_t *cp) {
+    block_t *b = (block_t *)cp;
+    b->note->block = NULL;
+    note_unref(b->note);
+    free(b);
+}
+
+static const tui_component_vt BLOCK_VT = {"btw-note", block_render, NULL, NULL, block_destroy};
+
+bool ui_btw_is_note(const tui_component_t *cp) { return cp->vt == &BLOCK_VT; }
+
+/* #createNote */
+static note_t *note_new(btw_ctl_t *c, const json_t *record, bool folded) {
+    note_t *n = xcalloc(1, sizeof *n);
+    n->refs = 1;
+    n->record = json_clone(record);
+    n->folded = folded;
+    vec_push(&c->notes, n);
+    return n;
+}
+
+/* #mountNote: before the transcript's `at`-th block */
+static void note_mount(btw_ctl_t *c, note_t *n, size_t at) {
+    block_t *b = xcalloc(1, sizeof *b);
+    tui_component_init(&b->base, &BLOCK_VT);
+    b->base.describe = block_describe;
+    b->base.version = block_version;
+    b->u = c->u;
+    b->note = n;
+    n->refs++;
+    n->block = &b->base;
+    tui_container_insert(c->u->chat, at, &b->base);
+}
+
+/* #publish: the note of the request's topic shows its record as it is now */
+static void note_publish(btw_ctl_t *c, const btw_req_t *r) {
+    note_t *n = note_of(c, json_get_str(r->record, "id"));
+    if (!n) return;
+    json_free(n->record);
+    n->record = json_clone(r->record);
+    notes_changed(c);
 }
 
 /* #hideInline: a panel on screen is dismissed (Shell.dismissDock: its rows don't stay blank over a dock held at the
@@ -534,7 +672,7 @@ static bool persist(btw_ctl_t *c, btw_req_t *r, bool retry) {
     log_msg(LOG_ERROR, "BTW history save failed: %s", err ? err : "");
     if (str_eq(r->session_id, session_sid(c->u))) {
         char *m = xasprintf("Could not save /btw history: %s", err ? err : "write failed");
-        char *s = sanitize_error_line(m);
+        char *s = btw_error_line(m);
         add_notice(c->u, "error", s);
         free(s), free(m);
     }
@@ -577,6 +715,7 @@ static void apply_deltas(void *ud) {
         if (is_active(c, r)) {
             if (c->visible) panel_append(&r->panel, d);
             hist_refresh(c);
+            note_publish(c, r);
         }
         tui_request_render(c->u->tui);
     }
@@ -639,6 +778,7 @@ static void inject_set(btw_ctl_t *c, const json_t *record, const char *state) {
     char *key = btw_turn_key(record, -1);
     json_set_str(c->injects, key, state);
     free(key);
+    notes_changed(c);
 }
 
 /* #runRequest's settlement, on the UI thread */
@@ -682,6 +822,10 @@ static void run_done(void *ud) {
                     c->last_leaf = r->leaf_id ? xstrdup(r->leaf_id) : NULL;
                     c->last_sid = xstrdup(r->session_id);
                 } else clear_completed(c);
+                if (tui_native_rendering() && !c->hist) { /* one minimized, or left only in the history, says it is ready */
+                    const note_t *n = note_of(c, json_get_str(r->record, "id"));
+                    if (!n || n->folded) add_notice(c->u, "hint", n ? "/btw answer ready" : "/btw answer ready \xc2\xb7 /btw to read it");
+                }
             }
         } else {
             bool cancelled = r->cancel != 0;
@@ -690,7 +834,10 @@ static void run_done(void *ud) {
         }
     }
     persist(c, r, false);
-    if (is_active(c, r)) hist_refresh(c);
+    if (is_active(c, r)) {
+        hist_refresh(c);
+        note_publish(c, r);
+    }
     tui_request_render(c->u->tui);
 }
 
@@ -718,13 +865,18 @@ static btw_ctl_t *ctl(ui_t *u) {
     return u->btw;
 }
 
-/* hasActiveRequest: the inline panel owns Escape */
-static bool has_active(btw_ctl_t *c) { return c->visible; }
+/* hasActiveRequest: the inline panel, or a note the composer talks to, owns Escape */
+static bool has_active(btw_ctl_t *c) { return c->visible || c->focus; }
+
+/* #answerShown: in the inline panel, or natively in the open history or a note */
+static bool answer_shown(btw_ctl_t *c) {
+    return c->visible || (tui_native_rendering() && (c->hist || (c->active && note_of(c, json_get_str(c->active->record, "id")))));
+}
 
 static const char *branch_unavailable(btw_ctl_t *c) {
     if (c->branch_in_flight) return "a branch is already in progress";
     if (c->transition > 0) return "a session operation is in progress";
-    if (!c->visible || !c->active || !panel_copyable(&c->active->panel)) return "the answer is not ready";
+    if (!c->active || !answer_shown(c) || !panel_copyable(&c->active->panel)) return "the answer is not ready";
     /* inline branch promotion carries one pair; earlier side turns stay in BTW history */
     if (json_len(c->active->history)) return "multi-turn side conversations remain in BTW history";
     if (!c->last_question || !c->last_reply || !c->last_assistant) return "the answer is unavailable";
@@ -771,7 +923,7 @@ static bool can_send(btw_ctl_t *c, const json_t *record) {
 
 static bool can_inject(btw_ctl_t *c) {
     btw_req_t *r = c->active;
-    return c->visible && r && r->inject_on && is_active(c, r) && can_send(c, r->record);
+    return r && answer_shown(c) && r->inject_on && is_active(c, r) && can_send(c, r->record);
 }
 
 /* #injectState: how a turn's block shows: "sent", "pending" on the latest turn, or NULL for plain text */
@@ -799,7 +951,7 @@ static void send_inject(btw_ctl_t *c, const json_t *record) {
     hist_refresh(c);
     if (!sent) {
         if (reason) {
-            char *m = xasprintf("Cannot inject /btw prompt: %s", reason), *s = sanitize_error_line(m);
+            char *m = xasprintf("Cannot inject /btw prompt: %s", reason), *s = btw_error_line(m);
             add_notice(u, "error", s);
             free(s), free(m);
         } else {
@@ -814,7 +966,7 @@ static void send_inject(btw_ctl_t *c, const json_t *record) {
     tui_request_render(u->tui);
 }
 
-static void copy_answer(btw_ctl_t *c, const char *answer, const char *history_record_id) {
+static void copy_what(btw_ctl_t *c, const char *answer, const char *history_record_id, const char *what) {
     if (c->copy_in_flight || !answer) return;
     char *t = tui_replace_tabs(answer), *tr = str_trim(t);
     free(t);
@@ -825,7 +977,9 @@ static void copy_answer(btw_ctl_t *c, const char *answer, const char *history_re
     c->copy_in_flight = true;
     btw_req_t *inline_req = history_record_id ? NULL : c->active;
     tui_term_copy_osc52(tui_term(c->u->tui), tr, strlen(tr));
-    add_notice(c->u, "receipt", "Copied /btw answer to clipboard");
+    char *done = xasprintf("Copied /btw %s to clipboard", what);
+    add_notice(c->u, "receipt", done);
+    free(done);
     if (history_record_id) {
         if (c->hist) hist_mark_copied(c->hist, history_record_id, answer);
     } else if (inline_req && c->visible && c->active == inline_req && panel_copyable(&inline_req->panel)) {
@@ -836,6 +990,8 @@ static void copy_answer(btw_ctl_t *c, const char *answer, const char *history_re
     tui_request_render(c->u->tui);
 }
 
+static void copy_answer(btw_ctl_t *c, const char *answer, const char *history_record_id) { copy_what(c, answer, history_record_id, "answer"); }
+
 static bool handle_cancel(btw_ctl_t *c) {
     btw_req_t *r = c->active;
     if (!r || !str_eq(latest_status(r), "running")) return false;
@@ -844,6 +1000,7 @@ static bool handle_cancel(btw_ctl_t *c) {
     panel_mark(&r->panel, PS_ABORTED, NULL);
     persist(c, r, false);
     hist_refresh(c);
+    note_publish(c, r);
     tui_request_render(c->u->tui);
     return true;
 }
@@ -851,6 +1008,10 @@ static bool handle_cancel(btw_ctl_t *c) {
 static bool handle_escape(btw_ctl_t *c) {
     if (c->branch_in_flight) {
         add_notice(c->u, "info", "/btw branch is in progress");
+        return true;
+    }
+    if (c->focus) {
+        set_focus(c, NULL);
         return true;
     }
     if (!c->visible) return false;
@@ -881,6 +1042,7 @@ static void dispose(btw_ctl_t *c) {
         req_drop(r);
     }
     clear_completed(c);
+    drop_notes(c);
     btw_store_free(c->store);
     c->store = NULL;
     free(c->store_sid);
@@ -943,19 +1105,21 @@ static bool start(btw_ctl_t *c, const char *question, const char *record_id, con
     char *err = NULL;
     btw_store_t *store = load_history(c, &err);
     if (!store) {
-        char *m = xasprintf("Cannot open /btw history: %s", err ? err : "unavailable"), *s = sanitize_error_line(m);
+        char *m = xasprintf("Cannot open /btw history: %s", err ? err : "unavailable"), *s = btw_error_line(m);
         add_notice(u, "error", s);
         free(s), free(m), free(err);
         goto starting;
     }
     if (!*q) {
-        hist_show(c);
+        hist_t *h = hist_show(c);
+        /* natively: reopening lands on the side question put away while it answered */
+        if (tui_native_rendering() && act && act == c->active && act->store == store && is_active(c, act)) hist_show_record(h, json_get_str(act->record, "id"));
         ok = true;
         goto starting;
     }
     /* a just-cancelled/completed turn may still hold an unsaved checkpoint */
     if (!flush(c, &err)) {
-        char *m = xasprintf("Cannot open /btw history: %s", err), *s = sanitize_error_line(m);
+        char *m = xasprintf("Cannot open /btw history: %s", err), *s = btw_error_line(m);
         add_notice(u, "error", s);
         free(s), free(m), free(err);
         goto starting;
@@ -998,7 +1162,7 @@ static bool start(btw_ctl_t *c, const char *question, const char *record_id, con
     /* the in-flight streaming reply is part of the context the side question sees */
     if (u->cur_assistant && u->cur_assistant->msg) r->streaming = json_clone(u->cur_assistant->msg);
     c->active = r;
-    c->visible = !previous || !c->hist;
+    c->visible = !tui_native_rendering() && (!record_id || !c->hist);
     tui_request_render(u->tui);
     if (!persist(c, r, false)) {
         if (c->active == r) {
@@ -1014,6 +1178,15 @@ static bool start(btw_ctl_t *c, const char *question, const char *record_id, con
         goto starting;
     }
     hist_refresh(c);
+    if (tui_native_rendering()) {
+        note_t *n = note_of(c, json_get_str(r->record, "id"));
+        if (n) {
+            n->folded = false;
+            note_publish(c, r);
+        } else if (!record_id) {
+            note_mount(c, note_new(c, r->record, false), c->u->chat->children.n);
+        }
+    }
     run_request(c, r);
     ok = true;
 starting:
@@ -1043,16 +1216,18 @@ static void handle_branch(btw_ctl_t *c) {
     btw_req_t *r = c->active;
     c->branch_in_flight = true;
     panel_mark(&r->panel, PS_BRANCHING, NULL);
+    notes_changed(c);
     tui_render_now(u->tui);
     char *err = NULL;
     char *q = xstrdup(c->last_question), *leaf = xstrdup(c->last_leaf), *sid = xstrdup(c->last_sid);
     json_t *msg = json_clone(c->last_assistant), *imgs = c->last_images ? json_clone(c->last_images) : NULL;
     if (!flush(c, &err) || app_branch_from_btw(u->app, q, imgs, msg, leaf, sid, &err) != 0) {
-        char *m = xasprintf("Cannot branch /btw: %s", err ? err : "failed"), *s = sanitize_error_line(m);
+        char *m = xasprintf("Cannot branch /btw: %s", err ? err : "failed"), *s = btw_error_line(m);
         add_notice(u, "error", s);
         free(s), free(m);
         c->branch_in_flight = false;
         if (c->active == r) panel_mark(&r->panel, PS_COMPLETE, NULL);
+        notes_changed(c);
     } else {
         c->branch_in_flight = false;
         dispose(c);
@@ -1067,6 +1242,140 @@ static void handle_branch(btw_ctl_t *c) {
     json_free(msg);
     json_free(imgs);
     tui_request_render(u->tui);
+}
+
+/* ---------- what a note does ---------- */
+
+static char *inject_title_key(void) {
+    const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.btw.inject");
+    return keys && keys->n ? tui_key_hint_in(keys->v[0], "unicode", omc_platform_darwin()) : NULL;
+}
+
+/* #noteInjectState, injectBlock: pending while a turn asked with the instruction streams, else as #injectState says */
+static const char *topic_state(void *ud, const json_t *record, size_t turn) {
+    btw_ctl_t *c = ud;
+    if (turn + 1 != btw_turn_count(record) || !str_eq(btw_latest_status(record), "running")) return inject_state(c, record, turn);
+    return c->active && c->active->inject_on && str_eq(json_get_str(c->active->record, "id"), json_get_str(record, "id")) ? "pending" : NULL;
+}
+
+/* #runNoteAction */
+static bool note_event(tui_node_t *node, const tui_event_t *ev, void *ud) {
+    UNUSED(node);
+    block_t *b = ud;
+    btw_ctl_t *c = b->u->btw;
+    if (ev->type != TUI_EV_ACTION || !ev->act || !c || !str_starts(ev->act, "btw-")) return false;
+    note_t *n = b->note;
+    n->refs++; /* what runs may rebuild the transcript */
+    const char *act = ev->act + 4, *id = json_get_str(n->record, "id");
+    bool focused = str_eq(c->focus, id), known = note_of(c, id) == n;
+    if (!strcmp(act, "focus")) {
+        if (known) set_focus(c, focused ? NULL : id);
+    } else if (!strcmp(act, "blur")) {
+        if (focused) set_focus(c, NULL);
+    } else if (!strcmp(act, "expand") || !strcmp(act, "reply")) {
+        note_fold(c, n, false, true);
+        if (known) set_focus(c, id);
+    } else if (!strcmp(act, "fold")) {
+        note_fold(c, n, true, true);
+    } else if (!strcmp(act, "copy") || !strcmp(act, "copy-conversation")) {
+        bool all = act[4];
+        char *text = all ? btw_conversation(n->record) : btw_copy_text(n->record);
+        copy_what(c, text, NULL, all ? "conversation" : "answer");
+        free(text);
+    } else if (!strcmp(act, "inject")) {
+        if (can_send(c, n->record)) send_inject(c, n->record);
+    } else if (!strcmp(act, "branch")) {
+        handle_branch(c);
+    } else if (!strcmp(act, "stop")) {
+        if (c->active && str_eq(json_get_str(c->active->record, "id"), id)) handle_cancel(c);
+    } else if (!strcmp(act, "history") && c->store) {
+        hist_show_record(hist_show(c), id);
+    }
+    note_unref(n);
+    return true;
+}
+
+static int by_created(const void *a, const void *b) {
+    int64_t x = json_get_int((*(note_t *const *)a)->record, "createdAt", 0), y = json_get_int((*(note_t *const *)b)->record, "createdAt", 0);
+    return x < y ? -1 : x > y;
+}
+
+/* when a transcript block's message was created, 0: it is none */
+static int64_t block_time(const tui_component_t *cp) {
+    const msgview_t *v = ui_message_view(cp);
+    if (!v) return 0;
+    return v->kind == MV_USER ? v->at : v->kind == MV_ASSISTANT ? json_get_int(v->msg, "timestamp", 0) : 0;
+}
+
+/* #placeNotes: after the transcript was built again, the branch's topics stand before the first newer message, minimized unless they
+ * were shown already */
+void ui_btw_place_notes(ui_t *u) {
+    btw_ctl_t *c = ctl(u);
+    app_t *a = u->app;
+    if (!tui_native_rendering() || u->view || !a->session || c->starting || c->transition) return;
+    if (c->active && str_eq(latest_status(c->active), "running") && !str_eq(c->active->session_id, session_sid(u))) return;
+    char *err = NULL;
+    if (!load_history(c, &err)) {
+        log_msg(LOG_WARN, "BTW notes not restored: %s", err ? err : "");
+        free(err);
+        return;
+    }
+    json_t *path = session_current_path(a->session), *records = history_records(c), *rec, *e;
+    VEC(note_t *) kept = {0};
+    json_arr_foreach(records, i, rec) {
+        const char *leaf = json_get_str(rec, "leafId");
+        bool on_branch = !leaf;
+        json_arr_foreach(path, k, e) on_branch = on_branch || str_eq(json_get_str(e, "id"), leaf);
+        if (!on_branch) continue;
+        note_t *n = note_of(c, json_get_str(rec, "id"));
+        if (n) {
+            json_free(n->record);
+            n->record = json_clone(rec);
+            n->rev++;
+            n->refs++;
+        } else {
+            n = note_new(c, rec, true);
+            n->refs++;
+        }
+        vec_push(&kept, n);
+    }
+    char *focus = c->focus;
+    c->focus = NULL;
+    drop_notes(c);
+    for (size_t i = 0; i < kept.n; i++) vec_push(&c->notes, kept.v[i]);
+    vec_free(&kept);
+    if (focus && note_of(c, focus)) c->focus = focus;
+    else free(focus);
+    if (c->notes.n) qsort(c->notes.v, c->notes.n, sizeof *c->notes.v, by_created); /* those before one message keep their order */
+    for (size_t i = 0; i < c->notes.n; i++) {
+        note_t *n = c->notes.v[i];
+        if (n->block) continue;
+        size_t at = 0;
+        while (at < u->chat->children.n && block_time(u->chat->children.v[at]) <= json_get_int(n->record, "createdAt", 0)) at++;
+        note_mount(c, n, at);
+    }
+    json_free(path);
+    json_free(records);
+}
+
+void ui_btw_run_ended(ui_t *u) {
+    btw_ctl_t *c = u->btw;
+    for (size_t i = 0; c && i < c->notes.n; i++) {
+        note_t *n = c->notes.v[i];
+        if (!n->folded && !n->user_expanded && !str_eq(c->focus, json_get_str(n->record, "id")) && !str_eq(btw_latest_status(n->record), "running"))
+            note_fold(c, n, true, false);
+    }
+}
+
+bool ui_btw_focused(const ui_t *u) { return u->btw && u->btw->focus; }
+
+bool ui_btw_follow_up(ui_t *u, const char *question, const json_t *images) {
+    btw_ctl_t *c = u->btw;
+    if (!c || !c->focus) return false;
+    char *id = xstrdup(c->focus);
+    bool ok = start(c, question, id, images, NULL);
+    free(id);
+    return ok;
 }
 
 /* ---------- inline container ---------- */
@@ -1162,6 +1471,7 @@ struct hist {
     char *detail_id;
     bool detail_dirty;
     bool inject_on; /* `btw.inject` hooks: given only while it is on for this view */
+    tui_scroll_req_t scrolled; /* the reader's last scroll key in a Tern terminal */
     /* the last frame's body geometry, for wheel hit-testing: first body row, height, split, left pane columns */
     int body_top, body_h_last, left_col, left_w;
     bool wide;
@@ -1257,7 +1567,21 @@ static void hist_mark_copied(hist_t *h, const char *record_id, const char *text)
     tui_request_render(h->c->u->tui);
 }
 
-static void h_jump_to_end(hist_t *h) { h->follow_latest = true; }
+static void h_jump_to_end(hist_t *h) {
+    h->follow_latest = true;
+    h->scrolled = (tui_scroll_req_t){"end", h->scrolled.n + 1};
+}
+
+/* showRecord: a topic with its reader focused, from the top */
+static void hist_show_record(hist_t *h, const char *record_id) {
+    for (size_t i = 0; h && i < h_count(h); i++) {
+        if (!str_eq(json_get_str(json_at(h->records, i), "id"), record_id)) continue;
+        h_select(h, (int)i);
+        h->focus = 1;
+        tui_request_render(h->c->u->tui);
+        return;
+    }
+}
 
 static void h_open_composer(hist_t *h, const json_t *rec) {
     sb_free(&h->input.v);
@@ -1374,6 +1698,90 @@ static void hist_mouse(hist_t *h, const tui_key_t *k) {
     tui_request_render(h->c->u->tui);
 }
 
+static bool h_active(const hist_t *h, const json_t *rec) {
+    const btw_req_t *r = h->c->active;
+    return r && rec && str_eq(json_get_str(r->record, "id"), json_get_str(rec, "id"));
+}
+
+static void h_copy(hist_t *h, const json_t *rec) {
+    char *t = rec ? btw_copy_text(rec) : NULL;
+    if (t) {
+        char *id = xstrdup(json_get_str(rec, "id"));
+        copy_answer(h->c, t, id);
+        free(id);
+    }
+    free(t);
+}
+
+static bool hist_event(tui_node_t *node, const tui_event_t *ev, void *ud) {
+    UNUSED(node);
+    hist_t *h = ud;
+    btw_ctl_t *c = h->c;
+    json_t *rec = h_selected(h);
+    if (dock_click(ev, "close")) {
+        hist_close(c);
+        return true;
+    }
+    if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) {
+        if (h->composing) return true;
+        hist_show_record(h, ev->item);
+        h->focus = 0;
+        if (ev->type == TUI_EV_ACTIVATE) hist_open_follow_up(h, ev->item);
+    } else if (dock_click(ev, "copy-answer")) h_copy(h, rec);
+    else if (dock_click(ev, "branch")) {
+        if (h_active(h, rec)) handle_branch(c); /* closes the sheet once it went through */
+    } else if (dock_click(ev, "inject")) {
+        if (rec && can_send(c, rec)) send_inject(c, rec);
+    } else if (dock_click(ev, "follow-up")) {
+        if (rec) hist_open_follow_up(h, json_get_str(rec, "id"));
+    } else if (dock_click(ev, "stop")) {
+        if (h_active(h, rec)) handle_cancel(c);
+    } else if (dock_click(ev, "send")) h_submit(h);
+    else if (dock_click(ev, "discard")) h->composing = false;
+    else if (!h->composing || !ov_input_event(&h->input, ev, false)) return false;
+    tui_request_render(c->u->tui);
+    return true;
+}
+
+static tui_node_t *hist_describe(tui_component_t *cp) {
+    if (!tui_native_rendering()) return NULL;
+    hist_t *h = (hist_t *)cp;
+    btw_ctl_t *c = h->c;
+    const json_t *rec = h_selected(h);
+    char *copy = rec ? btw_copy_text(rec) : NULL;
+    btw_history_view_t v = {.records = h->records,
+                            .selected = (size_t)h_selected_index(h),
+                            .topic = {rec, topic_state, c, h->inject_on && rec && can_send(c, rec), dock_key("app.btw.inject", NULL)},
+                            .list_focus = !h->focus,
+                            .running = rec && str_eq(btw_latest_status(rec), "running"),
+                            .copied = h_is_copied(h, rec),
+                            .can_branch = h_active(h, rec) && can_branch(c),
+                            .can_copy = copy != NULL,
+                            .can_follow_up = h_can_follow_up(h, rec),
+                            .draft = h->composing ? &h->input : NULL,
+                            .notice = h->notice,
+                            .pending = h->follow_pending,
+                            .scroll = h->scrolled,
+                            .now = now_ms()};
+    tui_node_t *n = btw_history_sheet(&v);
+    ov_handle(n, cp, hist_event);
+    free(copy);
+    return n;
+}
+
+/* a key whose meaning differs in the sheet: Esc puts it away while an answer runs, `x` stops that, `b` branches, the reader scrolls by
+ * request; false: another one */
+static bool hist_native_key(hist_t *h, const tui_key_t *k, const json_t *rec, bool running) {
+    if (tui_kb(k, "tui.select.cancel")) hist_close(h->c);
+    else if (tui_key_matches(k, "x")) {
+        if (running && h_active(h, rec)) handle_cancel(h->c);
+    } else if (tui_key_matches(k, "b")) {
+        if (h_active(h, rec) && can_branch(h->c)) handle_branch(h->c);
+    } else if (h->focus && ov_scroll_key(&h->scrolled, k)) tui_request_render(h->c->u->tui);
+    else return false;
+    return true;
+}
+
 static bool hist_key(tui_component_t *cp, const tui_key_t *k) {
     hist_t *h = (hist_t *)cp;
     btw_ctl_t *c = h->c;
@@ -1387,12 +1795,16 @@ static bool hist_key(tui_component_t *cp, const tui_key_t *k) {
             h->composing = false;
             free(h->notice);
             h->notice = NULL;
-        } else if (!ui_input_key(&h->input, k)) h_scroll_detail(h, k, g_page_rows);
+        } else if (!ui_input_key(&h->input, k)) {
+            if (tui_native_rendering()) ov_scroll_key(&h->scrolled, k);
+            else h_scroll_detail(h, k, g_page_rows);
+        }
         tui_request_render(c->u->tui);
         return true;
     }
     json_t *rec = h_selected(h);
     bool running = rec && str_eq(btw_latest_status(rec), "running");
+    if (tui_native_rendering() && hist_native_key(h, k, rec, running)) return true;
     if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "escape")) {
         if (running) {
             if (c->active && str_eq(json_get_str(c->active->record, "id"), json_get_str(rec, "id"))) handle_cancel(c);
@@ -1404,13 +1816,7 @@ static bool hist_key(tui_component_t *cp, const tui_key_t *k) {
         return true;
     }
     if (tui_key_matches(k, "c")) {
-        char *t = rec ? btw_copy_text(rec) : NULL;
-        if (t) {
-            char *id = xstrdup(json_get_str(rec, "id"));
-            copy_answer(c, t, id);
-            free(id);
-        }
-        free(t);
+        h_copy(h, rec);
         return true;
     }
     if (h->inject_on && tui_kb(k, "app.btw.inject")) {
@@ -1470,7 +1876,7 @@ static void h_render_turn(const json_t *turn, const char *question, const char *
     }
     const char *err = json_get_str(turn, "error");
     if (err) {
-        char *e = sanitize_error_line(err), *s = sfg(TUI_TC_ERROR, e);
+        char *e = btw_error_line(err), *s = sfg(TUI_TC_ERROR, e);
         strvec_push(out, "");
         tui_wrap_text_with_ansi(s, width, out);
         free(e), free(s);
@@ -1815,6 +2221,7 @@ static hist_t *hist_show(btw_ctl_t *c) {
     hist_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HIST_VT);
     h->base.wants_mouse = true;
+    h->base.describe = hist_describe;
     h->c = c;
     h->records = history_records(c);
     h->detail_dirty = true;
@@ -1848,8 +2255,12 @@ static void hist_close(btw_ctl_t *c) {
     tui_component_destroy(&h->base);
     btw_req_t *r = c->active;
     if (r && is_active(c, r) && str_eq(latest_status(r), "running")) {
-        panel_set_answer(&r->panel, json_get_str(btw_latest_turn(r->record), "answer"));
-        c->visible = true;
+        if (!tui_native_rendering()) {
+            panel_set_answer(&r->panel, json_get_str(btw_latest_turn(r->record), "answer"));
+            c->visible = true;
+        } else if (!note_of(c, json_get_str(r->record, "id"))) {
+            add_notice(u, "hint", "/btw is still answering in the background \xc2\xb7 /btw to reopen it");
+        }
     }
     tui_request_render(u->tui);
 }

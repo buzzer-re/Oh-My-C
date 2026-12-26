@@ -450,6 +450,13 @@ int ui_oauth_sel_key(ui_oauth_sel_t *s, const tui_key_t *k, const char **picked)
 int ui_oauth_sel_event(ui_oauth_sel_t *s, const tui_event_t *ev, const char **picked); /* the same for what its picker sent */
 /* natively: the picker in its column, whose events go to `on_event` and keys to `c` */
 tui_node_t *ui_oauth_sel_describe(ui_oauth_sel_t *s, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
+/* the same as another place shows it (OAuthSelectorSheet): large, its way out the act `skip` labelled `leave` */
+typedef struct {
+    const char *title, *subtitle, *role, *leave;
+    json_t *status; /* spans over the list (taken), NULL: none */
+} ui_oauth_sheet_t;
+tui_node_t *ui_oauth_sel_describe_sheet(ui_oauth_sel_t *s, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud),
+                                        const ui_oauth_sheet_t *sheet);
 
 /* "Login to <provider>" dialog running the flow on a worker (overlays/login-dialog.ts). `done` runs on
  * the UI thread once: success / error (err) / cancelled (Esc). */

@@ -4,9 +4,12 @@
  * dissolve (420ms) → five scenes (sign in, default model, glyph mode, composer shape, theme) →
  * "Setup saved" outro (1.2s). Choices persist to config.yml exactly like omp (modelRoles.default,
  * symbolPreset, composer.shape, theme.dark/theme.light, colorBlindMode) and `setupVersion: 2` is
- * written once the wizard completes (even when every scene was skipped). */
+ * written once the wizard completes (even when every scene was skipped).
+ *
+ * A Tern terminal shows the wizard as a page of nodes (ui/setup/pages.h), without the scenes that ask how a terminal looks. */
 #include "ui/overlays.h"
 #include "ui/modelbrowser.h"
+#include "ui/setup/pages.h"
 #include "ui/ui.h"
 
 #include "config/auth.h"
@@ -43,10 +46,13 @@ struct scene {
     void (*render)(scene_t *s, int width, int max_lines, strvec_t *out);
     void (*key)(scene_t *s, const tui_key_t *k);
     void (*destroy)(scene_t *s);
+    /* natively: its sheet in the page's body, and what its nodes send */
+    void (*describe)(scene_t *s, tui_node_t *body);
+    void (*event)(scene_t *s, const tui_event_t *ev);
 };
 
 typedef struct {
-    const char *id, *title;
+    const char *id, *title, *step; /* step: its short name in the strip, natively */
     int min_version;
     scene_t *(*mount)(wizard_t *w);
 } scene_def_t;
@@ -456,7 +462,11 @@ static void sync_timer(wizard_t *w) {
     if (!timed) {
         if (w->timer) tui_remove_timer(w->u->tui, w->timer);
         w->timer = 0;
-    } else if (!w->timer) w->timer = tui_add_timer(w->u->tui, TICK_MS, true, tick, w);
+    } else if (!w->timer) {
+        /* a Tern terminal plays the animation: only the phase's end is due */
+        if (tui_native_rendering()) w->timer = tui_add_timer(w->u->tui, (int)((w->phase == PH_OUTRO ? OUTRO_MS : SPLASH_MS) - elapsed(w)) + 1, false, tick, w);
+        else w->timer = tui_add_timer(w->u->tui, TICK_MS, true, tick, w);
+    }
 }
 
 static void begin_outro(wizard_t *w) {
@@ -466,6 +476,8 @@ static void begin_outro(wizard_t *w) {
         complete(w);
         return;
     }
+    if (w->timer) tui_remove_timer(w->u->tui, w->timer);
+    w->timer = 0;
     w->phase = PH_OUTRO;
     w->phase_start = mono_ms();
     sync_timer(w);
@@ -478,7 +490,7 @@ static void mount_scene(wizard_t *w, phase_t target) {
         begin_outro(w);
         return;
     }
-    w->phase = target;
+    w->phase = tui_native_rendering() ? PH_SCENE : target; /* only a terminal's rows dissolve */
     w->phase_start = mono_ms();
     w->active = w->scenes[w->index]->mount(w);
     sync_timer(w);
@@ -495,6 +507,7 @@ static void scene_finish(wizard_t *w) {
 static void tick(void *ud) {
     wizard_t *w = ud;
     int64_t e = elapsed(w);
+    if (tui_native_rendering()) w->timer = 0;
     if (w->phase == PH_SPLASH && e >= SPLASH_MS) mount_scene(w, PH_TRANSITION);
     else if (w->phase == PH_TRANSITION && e >= TRANSITION_MS) {
         w->phase = PH_SCENE;
@@ -525,6 +538,40 @@ static bool wizard_key(tui_component_t *c, const tui_key_t *k) {
     if (w->active && w->active->key) w->active->key(w->active, k);
     request_render(w);
     return true;
+}
+
+static bool wizard_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    wizard_t *w = ud;
+    (void)n;
+    if (dock_click(ev, "skip") && w->phase == PH_SPLASH) mount_scene(w, PH_SCENE);
+    else if (dock_click(ev, "exit") && w->phase == PH_SCENE) begin_outro(w);
+    else if (dock_click(ev, "continue") && w->phase == PH_OUTRO) {
+        complete(w); /* frees it */
+        return true;
+    } else if (w->phase == PH_SCENE && w->active && w->active->event) w->active->event(w->active, ev);
+    request_render(w);
+    return true;
+}
+
+static tui_node_t *wizard_describe(tui_component_t *c) {
+    wizard_t *w = (wizard_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *body, *page = setup_page(&body);
+    ov_handle(page, c, wizard_event);
+    if (w->phase == PH_SPLASH) {
+        setup_splash(body);
+    } else if (w->phase == PH_SCENE && w->index < w->nscenes) {
+        const char *steps[ARRAY_LEN(w->scenes)];
+        for (int i = 0; i < w->nscenes; i++) steps[i] = w->scenes[i]->step;
+        tui_node_t *scene = setup_scene(body, w->scenes[w->index]->id, steps, w->nscenes, w->index);
+        if (w->active && w->active->describe) w->active->describe(w->active, scene);
+    } else if (w->phase == PH_OUTRO) {
+        const ai_model_t *m = w->u->app->model;
+        setup_outro(body, m ? m->name : NULL);
+    } else {
+        msg_node(body, "col", "done", NULL);
+    }
+    return page;
 }
 
 static void wizard_destroy(tui_component_t *c) { (void)c; }
@@ -627,6 +674,45 @@ static char *signin_subtitle(scene_t *s) {
     return r;
 }
 
+static bool signin_event(tui_node_t *n, const tui_event_t *ev, void *ud);
+static void signin_picked(signin_t *si, int r, const char *picked);
+
+static void signin_describe(scene_t *s, tui_node_t *body) {
+    signin_t *si = (signin_t *)s;
+    tui_node_t *col = msg_node(body, "col", NULL, NULL);
+    if (si->login && !ui_login_active(si->login)) {
+        ui_login_free(si->login);
+        si->login = NULL;
+    }
+    if (si->login) {
+        tui_node_add(col, ui_login_describe(si->login, &s->w->base, signin_event));
+        return;
+    }
+    ui_oauth_sheet_t sheet = {.title = "Sign in to your providers", .subtitle = "You can connect more than one.", .role = "omp.setup.sheet", .leave = si->signed_in ? "Continue" : "Skip"};
+    if (si->outcome == UI_LOGIN_SUCCESS) {
+        char *t = xasprintf("Signed in to %s.", si->outcome_name);
+        sheet.status = msg_span(msg_span(NULL, t, "success"), " Add another provider or continue.", "muted");
+        free(t);
+    } else if (si->outcome == UI_LOGIN_ERROR) {
+        char *t = xasprintf("Couldn't sign in to %s: %s", si->outcome_name, si->outcome_msg ? si->outcome_msg : "unknown error");
+        sheet.status = msg_span(NULL, t, "error");
+        free(t);
+    }
+    tui_node_add(col, ui_oauth_sel_describe_sheet(si->sel, &s->w->base, signin_event, &sheet));
+}
+
+static bool signin_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    (void)n;
+    wizard_t *w = ud;
+    if (w->phase != PH_SCENE || !w->active) return false;
+    signin_t *si = (signin_t *)w->active;
+    const char *picked = NULL;
+    if (si->login) ui_login_event(si->login, ev);
+    else signin_picked(si, ui_oauth_sel_event(si->sel, ev, &picked), picked);
+    request_render(w);
+    return true;
+}
+
 static void signin_done(void *ud, int outcome, const char *name, const char *err) {
     signin_t *si = ud;
     if (outcome != UI_LOGIN_CANCELLED) {
@@ -656,6 +742,12 @@ static void signin_key(scene_t *s, const tui_key_t *k) {
     }
     const char *picked = NULL;
     int r = ui_oauth_sel_key(si->sel, k, &picked);
+    signin_picked(si, r, picked);
+}
+
+/* what the provider list came to (UI_SEL_*); may destroy the scene */
+static void signin_picked(signin_t *si, int r, const char *picked) {
+    scene_t *s = &si->s;
     if (r == UI_SEL_CANCEL) {
         scene_finish(s->w);
     } else if (r == UI_SEL_PICK && picked) {
@@ -685,6 +777,7 @@ static scene_t *signin_mount(wizard_t *w) {
     si->s.render = signin_render;
     si->s.key = signin_key;
     si->s.destroy = signin_destroy;
+    si->s.describe = signin_describe;
     si->outcome = -1;
     si->sel = ui_oauth_sel_new(false);
     return &si->s;
@@ -699,6 +792,8 @@ typedef struct {
     ui_model_browser_t *b;
     char *status;
     tui_tc_t status_color;
+    model_rows_t rows; /* natively */
+    char *current;
 } model_scene_t;
 
 static void model_fit(void *ud, int budget) {
@@ -740,9 +835,27 @@ static void model_render(scene_t *s, int width, int max_lines, strvec_t *out) {
     strvec_free(&intro);
 }
 
-static void model_key(scene_t *s, const tui_key_t *k) {
+static void model_picked(scene_t *s, int r);
+
+static void model_key(scene_t *s, const tui_key_t *k) { model_picked(s, ui_model_browser_key(((model_scene_t *)s)->b, k)); }
+
+static void model_describe(scene_t *s, tui_node_t *body) {
     model_scene_t *m = (model_scene_t *)s;
-    int r = ui_model_browser_key(m->b, k);
+    setup_model_sheet(body, &m->rows, m->b, m->current, m->status);
+}
+
+static void model_event(scene_t *s, const tui_event_t *ev) {
+    model_scene_t *m = (model_scene_t *)s;
+    if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) {
+        if (ui_model_browser_select(m->b, ev->item) && ev->type == TUI_EV_ACTIVATE) model_picked(s, UI_MB_ACTIVATE);
+    } else if (dock_click(ev, "save")) model_picked(s, UI_MB_ACTIVATE);
+    else if (dock_click(ev, "skip")) model_picked(s, UI_MB_CANCEL);
+    else if (dock_click(ev, "clear")) ui_model_browser_edit_query(m->b, "", 0);
+}
+
+/* what the list came to (UI_MB_*); may destroy the scene */
+static void model_picked(scene_t *s, int r) {
+    model_scene_t *m = (model_scene_t *)s;
     if (r == UI_MB_CANCEL) {
         scene_finish(s->w);
     } else if (r == UI_MB_ACTIVATE) {
@@ -768,7 +881,9 @@ static void model_key(scene_t *s, const tui_key_t *k) {
 static void model_destroy(scene_t *s) {
     model_scene_t *m = (model_scene_t *)s;
     ui_model_browser_free(m->b);
+    model_rows_free(&m->rows);
     free(m->status);
+    free(m->current);
     free(m);
 }
 
@@ -782,12 +897,19 @@ static scene_t *model_mount(wizard_t *w) {
     m->s.render = model_render;
     m->s.key = model_key;
     m->s.destroy = model_destroy;
-    m->b = ui_model_browser_new();
-    ui_model_browser_load_available(m->b);
-    m->b->single_pool = m->b->items.n == 1;
+    m->s.describe = model_describe;
+    m->s.event = model_event;
+    if (tui_native_rendering()) { /* with the roles' chips, recent models first */
+        m->b = ui_session_model_browser();
+        ui_model_browser_done_adding(m->b);
+    } else {
+        m->b = ui_model_browser_new();
+        ui_model_browser_load_available(m->b);
+        m->b->single_pool = m->b->items.n == 1;
+    }
     char *cur = app_model_label(w->u->app);
     ui_model_browser_set_current(m->b, cur);
-    free(cur);
+    m->current = cur;
     return &m->s;
 }
 
@@ -1348,11 +1470,11 @@ static scene_t *theme_mount(wizard_t *w) {
 /* ---------- scene table / entry points ---------- */
 
 static const scene_def_t SCENES[5] = {
-    {"providers", "Sign in to your providers", 1, signin_mount},
-    {"model", "Choose your default model", 1, model_mount},
-    {"glyph-mode", "Choose glyph mode", 1, glyph_mount},
-    {"composer-shape", "Choose composer shape", 2, composer_mount},
-    {"theme", "Pick a theme", 1, theme_mount},
+    {"providers", "Sign in to your providers", "Sign in", 1, signin_mount},
+    {"model", "Choose your default model", "Model", 1, model_mount},
+    {"glyph-mode", "Choose glyph mode", "Glyphs", 1, glyph_mount},
+    {"composer-shape", "Choose composer shape", "Composer", 2, composer_mount},
+    {"theme", "Pick a theme", "Theme", 1, theme_mount},
 };
 
 static bool env_skip(const char *name) {
@@ -1404,6 +1526,7 @@ static bool terminal_only(const scene_def_t *s) {
 static void setup_start(ui_t *u, bool providers_only, void (*done)(void *ud), void *ud) {
     wizard_t *w = xcalloc(1, sizeof *w);
     tui_component_init(&w->base, &WIZARD_VT);
+    w->base.describe = wizard_describe;
     w->u = u;
     w->done = done;
     w->done_ud = ud;

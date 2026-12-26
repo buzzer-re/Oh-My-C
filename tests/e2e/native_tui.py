@@ -4,7 +4,7 @@ terminal over, and every way out. After each case the shell must have its termin
 wait in its input, and the fake Tern must have seen no protocol error or warning.
 usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run three at a time, each in a process of its own
 Prints "native ok (N cases)" or what failed."""
-import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
+import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, urllib.request, zlib, socket
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -172,7 +172,7 @@ def session():
     r.do({"keys": "draft"}, {"wait": {"node": {"k": "editor", "text": "draft", "cursor": 5}}})
     r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
     r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
-    # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
+    # a page is a screen surface of its own, a picker a sheet in the layer; both close again
     r.do({"key": "escape"}, {"sleep": 0.05}, {"key": "escape"}, {"wait": {"node": {"k": "rows", "cols": 120}, "idle": 0.4}})
     r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the rewind page: %s" % r.t.live().dump())
     r.do({"key": "escape"}, {"wait": {"surface": "s:1", "idle": 0.3}})
@@ -1173,7 +1173,7 @@ def dock_jobs():
     r.do({"wait": {"node": {"role": "omp.hud.job", "aria": "Nightly build, two"}}, "timeout": 10}, {"sleep": 1.5})
     sent = [f for f in r.sent("f")[frames:] if any(not str(o[1]).startswith("dock/composer") for o in f["ops"])]
     r.expect(len(sent) == 1, "%d frames for one line of output: %s" % (len(sent), r.ops(frames)))
-    r.do(act("jobs.open=echo-one", {"role": "omp.hud.job"}), {"wait": {"node": {"role": "omp.overlay.jobs"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
+    r.do(act("jobs.open=echo-one", {"role": "omp.hud.job"}), {"wait": {"node": {"role": "omp.jobs.detail"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
     r.do(act("jobs.cancel=echo-one", {"role": "omp.hud.job"}), {"wait": {"no_node": {"role": "omp.hud.jobs"}}, "timeout": 10})
     r.quit()
 
@@ -1227,7 +1227,7 @@ def dock_pills():
     r.do(*prompt("bash:sleep 40", {"wait": {"node": {"k": "tool", "status": "running"}}}, {"sleep": 0.5}))
     r.do(*prompt("go on", {"wait": role("omp.hud.seg", aria="1 job running")}))
     r.expect(not r.t.holds({"node": {"role": "omp.hud.jobs"}}) and dock(r)[0] == "omp.hud", "dock %s" % dock(r))
-    r.do(act("jobs.open", {"role": "omp.hud.seg", "aria": "1 job running"}), {"wait": {"node": {"role": "omp.overlay.jobs"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
+    r.do(act("jobs.open", {"role": "omp.hud.seg", "aria": "1 job running"}), {"wait": {"node": {"role": "omp.jobs.detail"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
     r.quit()
 
 
@@ -1821,6 +1821,39 @@ def hook_cards():
     r.do({"key": "escape"}, {"wait": {"no_node": menu, "idle": 0.3}})
     typed(r)
     r.quit()
+
+
+@case
+def mcp_wizard():
+    """a server that wants a sign-in: waiting is stopped, tried again and finished in a browser, then the server is checked and saved"""
+    r = Run("mcp_wizard", env={"OMC_NO_BROWSER": "1"})
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    mock = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "mock_mcp_oauth.py"), str(port)])
+    try:
+        r.ready()
+        title = lambda text, **more: {"wait": dict({"node": {"role": "omp.mcpAdd.title", "text": text}}, **more), "timeout": 20}
+        go = act("next", {"k": "button", "text": "Continue"})
+        r.do({"paste": "/mcp add oa"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, title("How does omp reach it?"))
+        r.do({"event": {"ev": "select", "item": "1"}, "node": {"k": "list"}}, title("Server URL"), {"paste": "http://127.0.0.1:%d/mcp" % port}, {"wait": {"idle": 0.2}}, go,
+             title("Sign in to continue"))
+        r.expect(r.t.holds({"node": {"k": "spinner"}}) and r.t.holds({"node": {"k": "button", "text": "Stop waiting"}}), "waiting: %s" % r.region("dock"))
+        r.do(act("back", {"k": "button", "text": "Stop waiting"}), title("Sign-in cancelled"))
+        links = lambda: [n["p"]["href"] for n in r.inside("main") if n["p"].get("href", "").startswith("http://127.0.0.1:%d/authorize" % port)]
+        before = len(links())
+        r.do({"key": "enter"}, title("Sign in to continue"), {"sleep": 1.0})
+        r.expect(len(links()) > before, "no second link")
+        urllib.request.urlopen(links()[-1], timeout=10).read()
+        r.do(title("Where should it live?"), {"key": "enter"}, title("Review and save"))
+        shown = json.dumps(next(n for n in r.inside("layer") if n["k"] == "kv")["p"])
+        r.expect("OAuth, signed in" in shown and "Remote server" in shown, "review %s" % shown)
+        r.do(act("next", {"k": "button", "text": "Save server"}), {"wait": {"no_node": {"role": "omp.overlay.mcpAdd"}, "idle": 0.5}, "timeout": 20})
+        with open(r.path("agent/mcp.json")) as f: r.expect(json.load(f)["mcpServers"]["oa"]["url"].endswith("/mcp"), "not saved")
+        r.quit()
+    finally:
+        mock.kill()
+        mock.wait()
 
 
 @case

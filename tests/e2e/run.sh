@@ -2000,12 +2000,12 @@ for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approv
 done
 # the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
 # a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
-for tsp in resumed messages retry-cancel handoff-prompt main-ask-form main-ask-more main-ask-timeout main-ask-draft main-ask-deck main-ask-deck-draft; do
+for tsp in resumed messages retry-cancel handoff-prompt main-ask-form main-ask-more main-ask-timeout main-ask-draft main-ask-deck main-ask-deck-draft mcp-output btw; do
     CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done
 # sheets, pickers and pages: what stands over the session
-for tsp in pause thinking login history move model-picker model-hub agents-hub settings settings-edit usage reports session context jobs signin mcpwizard hook-editor plan; do
+for tsp in pause thinking login history move model-picker model-hub agents-hub settings settings-edit usage reports session context jobs signin mcpwizard hook-editor plan btw setup; do
     CHECK_TIMEOUT=280 check "native layer $tsp" "layers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-l-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" layer layer-$tsp
 done

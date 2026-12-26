@@ -1,0 +1,238 @@
+== splash
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.splash {"actions":{"click":"skip"},"align":"center","grow":1}
+        spacer {"grow":1}
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        spacer {"grow":1}
+        row omp.setup.hint {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"Press"}]}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"to begin"}]}
+  dock
+  layer
+== providers
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.scene {"grow":1}
+        row omp.setup.head {"align":"center"}
+          row omp.setup.brand {"align":"center"}
+            image omp.setup.mark {"alt":"omp","builtin":"omp","w":22}
+            text omp.setup.brand.name {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.setup.brand.label {"spans":[{"s":"muted","t":"Setup"}],"wrap":"none"}
+          row omp.setup.steps {"align":"center"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"accent"}
+              text omp.setup.step.disc {"text":"1","wrap":"none"}
+              text omp.setup.step.label {"text":"Sign in","wrap":"none"}
+            rule omp.setup.step.line {"tone":"muted"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"muted"}
+              text omp.setup.step.disc {"text":"2","wrap":"none"}
+              text omp.setup.step.label {"text":"Model","wrap":"none"}
+          button omp.btn {"actions":{"click":"exit"},"keys":["ctrl","c"],"text":"Exit setup","title":"Exit setup  Ctrl+C"}
+        col omp.setup.body {"grow":1}
+          col
+            col
+  dock
+  layer
+    picker omp.setup.sheet {"actions":[{"id":"confirm","keys":["enter"],"label":"Continue","primary":true},{"end":true,"id":"skip","keys":["esc"],"label":"Skip"}],"cursor":0,"empty":"No sign-in methods available","icon":"key-round","items":[{"detail":"Not configured","dot":"muted","id":"group:Google","label":"Google (Google AI Ultra plan or Gemini API key)","mark":{"icon":"provider:google","seed":"google-ai-ultra","text":"GA"}},{"detail":"Not configured","dot":"muted","id":"group:OpenAI","label":"OpenAI (ChatGPT Plus/Pro subscription)","mark":{"icon":"provider:openai-codex","seed":"openai-codex","text":"OC"}},{"detail":"Not configured","dot":"muted","id":"group:Anthropic","label":"Anthropic (Claude Pro/Max)","mark":{"icon":"provider:anthropic","seed":"anthropic","text":"An"}},{"detail":"Not configured","dot":"muted","id":"group:Z.AI","label":"Z.AI / Zhipu (GLM Coding Plan)","mark":{"icon":"provider:zai","seed":"zai","text":"Za"}},{"detail":"Not configured","dot":"muted","id":"group:Kimi","label":"Kimi (Kimi Code or Moonshot API)","mark":{"icon":"provider:kimi-code","seed":"kimi-code-global","text":"KC"}},{"detail":"Not configured","dot":"muted","id":"openrouter","label":"OpenRouter","mark":{"icon":"provider:openrouter","seed":"openrouter","text":"Op"}},{"detail":"Not configured","dot":"muted","id":"github-copilot","label":"GitHub Copilot","mark":{"icon":"provider:github-copilot","seed":"github-copilot","text":"GC"}},{"detail":"Not configured","dot":"muted","id":"cursor","label":"Cursor (Claude, GPT, etc.)","mark":{"icon":"provider:cursor","seed":"cursor","text":"Cu"}},{"detail":"Not configured","dot":"muted","id":"group:Devin","label":"Devin (sign in, CLI credentials or Windsurf Enterprise)","mark":{"icon":"provider:devin","seed":"devin","text":"De"}},{"detail":"Not configured","dot":"muted","id":"antigravity-cli","label":"Antigravity CLI (Gemini, Claude, GPT-OSS) (at your own risk)","mark":{"icon":"provider:google-antigravity","seed":"antigravity-cli","text":"AC"}},{"detail":"Not configured","dot":"muted","id":"group:xAI","label":"xAI (API key or Grok subscription)","mark":{"icon":"provider:xai","seed":"xai","text":"Xa"}},{"detail":"Not configured","dot":"muted","id":"kiro","label":"Kiro","mark":{"icon":"provider:kiro","seed":"kiro","text":"Ki"}},{"detail":"Not configured","dot":"muted","id":"group:GitLab Duo","label":"GitLab Duo (Non-Agentic or Agent)","mark":{"icon":"provider:gitlab-duo","seed":"gitlab-duo","text":"GD"}},{"detail":"Not configured","dot":"muted","id":"group:Qwen","label":"Qwen (Alibaba Coding Plan, QwenCloud Token Plan or Qwen Portal)","mark":{"icon":"provider:alibaba-coding-plan","seed":"alibaba-coding-plan","text":"AC"}},{"detail":"Not configured","dot":"muted","id":"aiand","label":"ai&","mark":{"icon":"provider:aiand","seed":"aiand","text":"Ai"}},{"detail":"Not configured","dot":"muted","id":"abliteration","label":"Abliteration","mark":{"icon":"provider:abliteration","seed":"abliteration","text":"Ab"}},{"detail":"Not configured","dot":"muted","id":"arkanecloud","label":"ArkaneCloud","mark":{"icon":"provider:arkanecloud","seed":"arkanecloud","text":"Ar"}},{"detail":"Not configured","dot":"muted","id":"neuralwatt","label":"Neuralwatt","mark":{"icon":"provider:neuralwatt","seed":"neuralwatt","text":"Ne"}},{"detail":"Not configured","dot":"muted","id":"refuseless","label":"Refuseless","mark":{"icon":"provider:refuseless","seed":"refuseless","text":"Re"}},{"detail":"Not configured","dot":"muted","id":"umans","label":"Umans AI","mark":{"icon":"provider:umans","seed":"umans","text":"Um"}},{"detail":"Not configured","dot":"muted","id":"sakana","label":"Sakana AI","mark":{"icon":"provider:sakana","seed":"sakana","text":"Sa"}},{"detail":"Not configured","dot":"muted","id":"sambanova","label":"SambaNova","mark":{"icon":"provider:sambanova","seed":"sambanova","text":"Sa"}},{"detail":"Not configured","dot":"muted","id":"group:MiniMax","label":"MiniMax Token Plan (International or China)","mark":{"icon":"provider:minimax-code","seed":"minimax-code","text":"MC"}},{"detail":"Not configured","dot":"muted","id":"group:Xiaomi MiMo","label":"Xiaomi MiMo (API or Token Plan)","mark":{"icon":"provider:xiaomi","seed":"xiaomi","text":"Xi"}},{"detail":"Not configured","dot":"muted","id":"group:Fireworks","label":"Fireworks (Fire Pass, API key or Nexus)","mark":{"icon":"provider:fireworks","seed":"firepass","text":"Fi"}},{"detail":"Not configured","dot":"muted","id":"cline-pass","label":"ClinePass","mark":{"icon":"provider:cline-pass","seed":"cline-pass","text":"CP"}},{"detail":"Not configured","dot":"muted","id":"commandcode","label":"Command Code","mark":{"icon":"provider:commandcode","seed":"commandcode","text":"Co"}},{"detail":"Not configured","dot":"muted","id":"charm-hyper","label":"Charm Hyper","mark":{"icon":"provider:charm-hyper","seed":"charm-hyper","text":"CH"}},{"detail":"Not configured","dot":"muted","id":"deepseek","label":"DeepSeek","mark":{"icon":"provider:deepseek","seed":"deepseek","text":"De"}},{"detail":"Not configured","dot":"muted","id":"stepfun","label":"StepFun","mark":{"icon":"provider:stepfun","seed":"stepfun","text":"St"}},{"detail":"Not configured","dot":"muted","id":"group:Meta","label":"Meta (Muse Code or Model API)","mark":{"icon":"provider:meta","seed":"muse-code","text":"MC"}},{"detail":"Not configured","dot":"muted","id":"inception","label":"Inception","mark":{"icon":"provider:inception","seed":"inception","text":"In"}},{"detail":"Not configured","dot":"muted","id":"cerebras","label":"Cerebras","mark":{"icon":"provider:cerebras","seed":"cerebras","text":"Ce"}},{"detail":"Not configured","dot":"muted","id":"chutes","label":"Chutes","mark":{"icon":"provider:chutes","seed":"chutes","text":"Ch"}},{"detail":"Not configured","dot":"muted","id":"baseten","label":"Baseten","mark":{"icon":"provider:baseten","seed":"baseten","text":"Ba"}},{"detail":"Not configured","dot":"muted","id":"helmcode","label":"Helmcode","mark":{"icon":"provider:helmcode","seed":"helmcode","text":"He"}},{"detail":"Not configured","dot":"muted","id":"together","label":"Together","mark":{"icon":"provider:together","seed":"together","text":"To"}},{"detail":"Not configured","dot":"muted","id":"nvidia","label":"NVIDIA","mark":{"icon":"provider:nvidia","seed":"nvidia","text":"Nv"}},{"detail":"Not configured","dot":"muted","id":"novita","label":"Novita","mark":{"icon":"provider:novita","seed":"novita","text":"No"}},{"detail":"Not configured","dot":"muted","id":"deepinfra","label":"DeepInfra","mark":{"icon":"provider:deepinfra","seed":"deepinfra","text":"De"}},{"detail":"Not configured","dot":"muted","id":"huggingface","label":"Hugging Face Inference","mark":{"icon":"provider:huggingface","seed":"huggingface","text":"Hu"}},{"detail":"Not configured","dot":"muted","id":"perplexity","label":"Perplexity (Pro/Max)","mark":{"icon":"provider:perplexity","seed":"perplexity","text":"Pe"}},{"detail":"Not configured","dot":"muted","id":"modal","label":"Modal","mark":{"icon":"provider:modal","seed":"modal","text":"Mo"}},{"detail":"Not configured","dot":"muted","id":"qianfan","label":"Qianfan","mark":{"icon":"provider:qianfan","seed":"qianfan","text":"Qi"}},{"detail":"Not configured","dot":"muted","id":"venice","label":"Venice","mark":{"icon":"provider:venice","seed":"venice","text":"Ve"}},{"detail":"Not configured","dot":"muted","id":"group:SiliconFlow","label":"SiliconFlow (Global or China)","mark":{"icon":"provider:siliconflow","seed":"siliconflow","text":"Si"}},{"detail":"Not configured","dot":"muted","id":"synthetic","label":"Synthetic","mark":{"icon":"provider:synthetic","seed":"synthetic","text":"Sy"}},{"detail":"Not configured","dot":"muted","id":"nanogpt","label":"NanoGPT","mark":{"icon":"provider:nanogpt","seed":"nanogpt","text":"Na"}},{"detail":"Not configured","dot":"muted","id":"wafer-serverless","label":"Wafer Serverless (pay-as-you-go)","mark":{"icon":"provider:wafer-serverless","seed":"wafer-serverless","text":"WS"}},{"detail":"Not configured","dot":"muted","id":"coreweave","label":"CoreWeave Serverless Inference","mark":{"icon":"provider:coreweave","seed":"coreweave","text":"Co"}},{"detail":"Not configured","dot":"muted","id":"vercel-ai-gateway","label":"Vercel AI Gateway","mark":{"icon":"provider:vercel-ai-gateway","seed":"vercel-ai-gateway","text":"VA"}},{"detail":"Not configured","dot":"muted","id":"group:Cloudflare","label":"Cloudflare (AI Gateway or Workers AI)","mark":{"icon":"provider:cloudflare-ai-gateway","seed":"cloudflare-ai-gateway","text":"CA"}},{"detail":"Not configured","dot":"muted","id":"snowflake","label":"Snowflake Cortex","mark":{"icon":"provider:snowflake","seed":"snowflake","text":"Sn"}},{"detail":"Not configured","dot":"muted","id":"litellm","label":"LiteLLM","mark":{"icon":"provider:litellm","seed":"litellm","text":"Li"}},{"detail":"Not configured","dot":"muted","id":"bifrost","label":"Bifrost","mark":{"icon":"provider:bifrost","seed":"bifrost","text":"Bi"}},{"detail":"Not configured","dot":"muted","id":"kilo","label":"Kilo Gateway","mark":{"icon":"provider:kilo","seed":"kilo","text":"Ki"}},{"detail":"Not configured","dot":"muted","id":"zenmux","label":"ZenMux","mark":{"icon":"provider:zenmux","seed":"zenmux","text":"Ze"}},{"detail":"Not configured","dot":"muted","id":"group:OpenCode","label":"OpenCode (Console or Go)","mark":{"icon":"provider:opencode-zen","seed":"opencode-zen","text":"OZ"}},{"detail":"Not configured","dot":"muted","id":"tavily","label":"Tavily","mark":{"icon":"provider:tavily","seed":"tavily","text":"Ta"}},{"detail":"Not configured","dot":"muted","id":"kagi","label":"Kagi","mark":{"icon":"provider:kagi","seed":"kagi","text":"Ka"}},{"detail":"Not configured","dot":"muted","id":"exa","label":"Exa","mark":{"icon":"provider:exa","seed":"exa","text":"Ex"}},{"detail":"Not configured","dot":"muted","id":"parallel","label":"Parallel","mark":{"icon":"provider:parallel","seed":"parallel","text":"Pa"}},{"detail":"Not configured","dot":"muted","id":"typesafe","label":"TypeSafe","mark":{"icon":"provider:typesafe","seed":"typesafe","text":"Ty"}},{"detail":"Not configured","dot":"muted","id":"liquid","label":"Liquid AI","mark":{"icon":"provider:liquid","seed":"liquid","text":"Li"}},{"detail":"Not configured","dot":"muted","id":"nace","label":"Nace","mark":{"icon":"provider:nace","seed":"nace","text":"Na"}},{"detail":"Not configured","dot":"muted","id":"subq","label":"SubQ","mark":{"icon":"provider:subq","seed":"subq","text":"Su"}},{"detail":"Not configured","dot":"muted","id":"group:Ollama","label":"Ollama (local or Cloud)","mark":{"icon":"provider:ollama","seed":"ollama","text":"Ol"}},{"detail":"Not configured","dot":"muted","id":"lm-studio","label":"LM Studio (Local OpenAI-compatible)","mark":{"icon":"provider:lm-studio","seed":"lm-studio","text":"LS"}},{"detail":"Not configured","dot":"muted","id":"llama.cpp","label":"llama.cpp (Local OpenAI-compatible)","mark":{"icon":"provider:llama-cpp","seed":"llama.cpp","text":"LC"}},{"detail":"Not configured","dot":"muted","id":"vllm","label":"vLLM (Local OpenAI-compatible)","mark":{"icon":"provider:vllm","seed":"vllm","text":"Vl"}},{"detail":"Not configured","dot":"muted","id":"gmi-cloud","label":"GMI Cloud","mark":{"icon":"provider:gmi-cloud","seed":"gmi-cloud","text":"GC"}},{"detail":"Not configured","dot":"muted","id":"group:SingularityAPI","label":"SingularityAPI (gateway or Reserved Lanes)","mark":{"icon":"provider:singularityapi-dev","seed":"singularityapi-dev","text":"SD"}},{"detail":"Not configured","dot":"muted","id":"group:CoralBricks","label":"CoralBricks (API key or Subscription)","mark":{"icon":"provider:coralbricks","seed":"coralbricks","text":"Co"}},{"detail":"Not configured","dot":"muted","id":"modular","label":"Modular","mark":{"icon":"provider:modular","seed":"modular","text":"Mo"}},{"detail":"Not configured","dot":"muted","id":"mistral","label":"Mistral","mark":{"icon":"provider:mistral","seed":"mistral","text":"Mi"}},{"detail":"Not configured","dot":"muted","id":"scaleway","label":"Scaleway","mark":{"icon":"provider:scaleway","seed":"scaleway","text":"Sc"}},{"detail":"Not configured","dot":"muted","id":"otari","label":"Otari","mark":{"icon":"provider:otari","seed":"otari","text":"Ot"}},{"detail":"Not configured","dot":"muted","id":"verda","label":"Verda","mark":{"icon":"provider:verda","seed":"verda","text":"Ve"}},{"detail":"Not configured","dot":"muted","id":"sarvam","label":"Sarvam","mark":{"icon":"provider:sarvam","seed":"sarvam","text":"Sa"}}],"layout":"cards","noun":"providers","placeholder":"Search providers…","preview":"none","query":"","selected":"group:Google","size":"lg","subtitle":"You can connect more than one.","title":"Sign in to your providers","total":79}
+== a group
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.scene {"grow":1}
+        row omp.setup.head {"align":"center"}
+          row omp.setup.brand {"align":"center"}
+            image omp.setup.mark {"alt":"omp","builtin":"omp","w":22}
+            text omp.setup.brand.name {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.setup.brand.label {"spans":[{"s":"muted","t":"Setup"}],"wrap":"none"}
+          row omp.setup.steps {"align":"center"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"accent"}
+              text omp.setup.step.disc {"text":"1","wrap":"none"}
+              text omp.setup.step.label {"text":"Sign in","wrap":"none"}
+            rule omp.setup.step.line {"tone":"muted"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"muted"}
+              text omp.setup.step.disc {"text":"2","wrap":"none"}
+              text omp.setup.step.label {"text":"Model","wrap":"none"}
+          button omp.btn {"actions":{"click":"exit"},"keys":["ctrl","c"],"text":"Exit setup","title":"Exit setup  Ctrl+C"}
+        col omp.setup.body {"grow":1}
+          col
+            col
+  dock
+  layer
+    picker omp.setup.sheet {"actions":[{"id":"confirm","keys":["enter"],"label":"Sign in","primary":true},{"end":true,"id":"back","keys":["esc"],"label":"Back"}],"empty":"No sign-in methods available","icon":"key-round","items":[{"detail":"Not configured","dot":"muted","id":"cloudflare-ai-gateway","label":"Cloudflare AI Gateway","mark":{"icon":"provider:cloudflare-ai-gateway","seed":"cloudflare-ai-gateway","text":"CA"}},{"detail":"Not configured","dot":"muted","id":"cloudflare-workers-ai","label":"Cloudflare Workers AI","mark":{"icon":"provider:cloudflare-ai-gateway","seed":"cloudflare-workers-ai","text":"CW"}}],"layout":"cards","noun":"providers","placeholder":"Search providers…","preview":"none","selected":"cloudflare-ai-gateway","size":"lg","subtitle":"Choose how to connect","title":"Cloudflare","total":2}
+== signing in
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.scene {"grow":1}
+        row omp.setup.head {"align":"center"}
+          row omp.setup.brand {"align":"center"}
+            image omp.setup.mark {"alt":"omp","builtin":"omp","w":22}
+            text omp.setup.brand.name {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.setup.brand.label {"spans":[{"s":"muted","t":"Setup"}],"wrap":"none"}
+          row omp.setup.steps {"align":"center"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"accent"}
+              text omp.setup.step.disc {"text":"1","wrap":"none"}
+              text omp.setup.step.label {"text":"Sign in","wrap":"none"}
+            rule omp.setup.step.line {"tone":"muted"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"muted"}
+              text omp.setup.step.disc {"text":"2","wrap":"none"}
+              text omp.setup.step.label {"text":"Model","wrap":"none"}
+          button omp.btn {"actions":{"click":"exit"},"keys":["ctrl","c"],"text":"Exit setup","title":"Exit setup  Ctrl+C"}
+        col omp.setup.body {"grow":1}
+          col
+            col
+  dock
+  layer
+    overlay omp.overlay.login {"anchor":"center","head":"Cloudflare AI Gateway","modal":true,"size":"md"}
+      col {"gap":"lg"}
+        col omp.login.body {"gap":"md"}
+          text omp.login.lead {"text":"Create an AI Gateway token with Run permission, then copy it here.","wrap":"word"}
+          row omp.login.link {"align":"center","gap":"sm"}
+            icon {"name":"link"}
+            text omp.login.url {"lines":1,"spans":[{"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","s":"mono","t":"Open sign-in page"}],"title":"Open sign-in page","truncate":"middle"}
+            button omp.btn {"actions":{"click":"copy"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","text":"Copy","title":"Copy the sign-in link"}
+          col omp.login.prompt {"gap":"sm"}
+            text omp.login.label {"text":"Paste your Cloudflare AI Gateway token/API key","wrap":"word"}
+            col omp.form.field {"gap":"sm"}
+              input {"cursor":0,"placeholder":"cfut_...","prompt":"> ","sendable":false,"text":""}
+              text {"hidden":true,"text":""}
+        row omp.actions {"align":"center","gap":"sm"}
+          button omp.btn {"actions":{"click":"open"},"href":"https://developers.cloudflare.com/ai-gateway/configuration/authentication/","icon":"open","text":"Open sign-in page","title":"Open developers.cloudflare.com/ai-gateway/configuration/authentication/ in your browser"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Continue","title":"Continue  ⏎","tone":"accent","variant":"primary"}
+== sign-in failed
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.scene {"grow":1}
+        row omp.setup.head {"align":"center"}
+          row omp.setup.brand {"align":"center"}
+            image omp.setup.mark {"alt":"omp","builtin":"omp","w":22}
+            text omp.setup.brand.name {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.setup.brand.label {"spans":[{"s":"muted","t":"Setup"}],"wrap":"none"}
+          row omp.setup.steps {"align":"center"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"accent"}
+              text omp.setup.step.disc {"text":"1","wrap":"none"}
+              text omp.setup.step.label {"text":"Sign in","wrap":"none"}
+            rule omp.setup.step.line {"tone":"muted"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"muted"}
+              text omp.setup.step.disc {"text":"2","wrap":"none"}
+              text omp.setup.step.label {"text":"Model","wrap":"none"}
+          button omp.btn {"actions":{"click":"exit"},"keys":["ctrl","c"],"text":"Exit setup","title":"Exit setup  Ctrl+C"}
+        col omp.setup.body {"grow":1}
+          col
+            col
+  dock
+  layer
+    picker omp.setup.sheet {"actions":[{"id":"confirm","keys":["enter"],"label":"Sign in","primary":true},{"end":true,"id":"back","keys":["esc"],"label":"Back"}],"empty":"No sign-in methods available","icon":"key-round","items":[{"detail":"Not configured","dot":"muted","id":"cloudflare-ai-gateway","label":"Cloudflare AI Gateway","mark":{"icon":"provider:cloudflare-ai-gateway","seed":"cloudflare-ai-gateway","text":"CA"}},{"detail":"Not configured","dot":"muted","id":"cloudflare-workers-ai","label":"Cloudflare Workers AI","mark":{"icon":"provider:cloudflare-ai-gateway","seed":"cloudflare-workers-ai","text":"CW"}}],"layout":"cards","noun":"providers","placeholder":"Search providers…","preview":"none","selected":"cloudflare-ai-gateway","size":"lg","strip":{"items":[],"label":[{"s":"error","t":"Couldn't sign in to Cloudflare AI Gateway: API key is required"}]},"subtitle":"Choose how to connect","title":"Cloudflare","total":2}
+== models
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.scene {"grow":1}
+        row omp.setup.head {"align":"center"}
+          row omp.setup.brand {"align":"center"}
+            image omp.setup.mark {"alt":"omp","builtin":"omp","w":22}
+            text omp.setup.brand.name {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.setup.brand.label {"spans":[{"s":"muted","t":"Setup"}],"wrap":"none"}
+          row omp.setup.steps {"align":"center"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"success"}
+              icon omp.setup.step.disc {"name":"check"}
+              text omp.setup.step.label {"text":"Sign in","wrap":"none"}
+            rule omp.setup.step.line {"tone":"success"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"accent"}
+              text omp.setup.step.disc {"text":"2","wrap":"none"}
+              text omp.setup.step.label {"text":"Model","wrap":"none"}
+          button omp.btn {"actions":{"click":"exit"},"keys":["ctrl","c"],"text":"Exit setup","title":"Exit setup  Ctrl+C"}
+        col omp.setup.body {"grow":1}
+          col
+  dock
+  layer
+    picker omp.setup.sheet {"actions":[{"end":true,"id":"skip","keys":["esc"],"label":"Skip"},{"id":"save","keys":["enter"],"label":"Set as default","primary":true}],"columns":[{"format":"num","head":"Int","id":"int","priority":4},{"format":"num","head":"t/s","id":"speed","priority":3},{"format":"num","head":"Ctx","id":"ctx","priority":1},{"format":"price","head":"$/M","id":"price","priority":2}],"current":["mock/mock-1"],"cursor":0,"empty":"No models yet. Skip this step and run /login to sign in to a provider.","icon":"cpu","items":[{"badges":[{"text":"free","tone":"success"}],"chips":[{"dot":"thinkingHigh","on":true,"text":"default"},{"auto":true,"on":false,"text":"smol"},{"auto":true,"on":false,"text":"slow"},{"auto":true,"on":false,"text":"tiny"},{"auto":true,"on":false,"text":"memory"},{"auto":true,"on":false,"text":"widget"},{"auto":true,"on":false,"text":"judge"}],"facts":{"ctx":100000,"price":"free"},"id":"mock/mock-1","label":"mock/mock-1","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"},"mono":true}],"layout":"rows","noun":"models","order":[{"count":1,"group":"provider:mock:0","label":"mock"},"mock/mock-1"],"placeholder":"Search models…","preview":"side","query":"","selected":"mock/mock-1","size":"lg","state":"ready","subtitle":"Used by new sessions. Change it with /model.","title":"Choose your default model","total":1}
+      text omp.picker.title {"text":"Mock One"}
+      text {"actions":{"click":"copy"},"spans":[{"s":"mono","t":"mock/mock-1"}],"title":"Copy model id","truncate":"middle"}
+      row {"gap":"xs","wrap":true}
+        badge {"text":"current","tone":"success"}
+        badge {"text":"reasoning"}
+      kv {"items":[{"k":[{"s":"muted","t":"Context"}],"v":[{"s":"mono","t":"100,000"}]},{"k":[{"s":"muted","t":"Compacts at"}],"v":[{"s":"mono","t":"83,616 · 83.6% of window"},{"s":"dim","t":" · default"}]},{"k":[{"s":"muted","t":"Max output"}],"v":[{"s":"mono","t":"4,096"}]},{"k":[{"s":"muted","t":"Price"}],"v":[{"s":"mono","t":"free"}]},{"k":[{"s":"muted","t":"Input"}],"v":[{"s":"mono","t":"text"}]},{"k":[{"s":"muted","t":"Reasoning"}],"v":[{"s":"mono","t":"yes"}]}]}
+      section {"head":"Roles"}
+        row {"gap":"xs","wrap":true}
+          badge {"text":"default","title":"Default · thinking high","tone":"accent"}
+          badge {"text":"smol","title":"Fast (auto-selected)","tone":"muted"}
+          badge {"text":"slow","title":"Thinking (auto-selected)","tone":"muted"}
+          badge {"text":"vision","title":"Vision: not assigned"}
+          badge {"text":"plan","title":"Architect: not assigned"}
+          badge {"text":"commit","title":"Commit: not assigned"}
+          badge {"text":"tiny","title":"Tiny (auto-selected)","tone":"muted"}
+          badge {"text":"memory","title":"Memory (auto-selected)","tone":"muted"}
+          badge {"text":"task","title":"Subtask: not assigned"}
+          badge {"text":"advisor","title":"Advisor: not assigned"}
+          badge {"text":"widget","title":"Job widgets (auto-selected)","tone":"muted"}
+          badge {"text":"judge","title":"Judge (auto-selected)","tone":"muted"}
+== searched
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.scene {"grow":1}
+        row omp.setup.head {"align":"center"}
+          row omp.setup.brand {"align":"center"}
+            image omp.setup.mark {"alt":"omp","builtin":"omp","w":22}
+            text omp.setup.brand.name {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.setup.brand.label {"spans":[{"s":"muted","t":"Setup"}],"wrap":"none"}
+          row omp.setup.steps {"align":"center"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"success"}
+              icon omp.setup.step.disc {"name":"check"}
+              text omp.setup.step.label {"text":"Sign in","wrap":"none"}
+            rule omp.setup.step.line {"tone":"success"}
+            row omp.setup.step {"align":"center","gap":"xs","tone":"accent"}
+              text omp.setup.step.disc {"text":"2","wrap":"none"}
+              text omp.setup.step.label {"text":"Model","wrap":"none"}
+          button omp.btn {"actions":{"click":"exit"},"keys":["ctrl","c"],"text":"Exit setup","title":"Exit setup  Ctrl+C"}
+        col omp.setup.body {"grow":1}
+          col
+  dock
+  layer
+    picker omp.setup.sheet {"actions":[{"end":true,"id":"skip","keys":["esc"],"label":"Skip"},{"id":"save","keys":["enter"],"label":"Set as default","primary":true}],"columns":[{"format":"num","head":"Int","id":"int","priority":4},{"format":"num","head":"t/s","id":"speed","priority":3},{"format":"num","head":"Ctx","id":"ctx","priority":1},{"format":"price","head":"$/M","id":"price","priority":2}],"current":["mock/mock-1"],"cursor":4,"empty":"No models yet. Skip this step and run /login to sign in to a provider.","hits":{"mock/mock-1":[[0,4]]},"icon":"cpu","items":[{"badges":[{"text":"free","tone":"success"}],"chips":[{"dot":"thinkingHigh","on":true,"text":"default"},{"auto":true,"on":false,"text":"smol"},{"auto":true,"on":false,"text":"slow"},{"auto":true,"on":false,"text":"tiny"},{"auto":true,"on":false,"text":"memory"},{"auto":true,"on":false,"text":"widget"},{"auto":true,"on":false,"text":"judge"}],"facts":{"ctx":100000,"price":"free"},"id":"mock/mock-1","label":"mock/mock-1","mark":{"icon":"provider:mock","seed":"mock","text":"Mo"},"mono":true}],"layout":"rows","noun":"models","order":["mock/mock-1"],"placeholder":"Search models…","preview":"side","query":"mock","selected":"mock/mock-1","size":"lg","state":"ready","subtitle":"Used by new sessions. Change it with /model.","title":"Choose your default model","total":1}
+      text omp.picker.title {"text":"Mock One"}
+      text {"actions":{"click":"copy"},"spans":[{"s":"mono","t":"mock/mock-1"}],"title":"Copy model id","truncate":"middle"}
+      row {"gap":"xs","wrap":true}
+        badge {"text":"current","tone":"success"}
+        badge {"text":"reasoning"}
+      kv {"items":[{"k":[{"s":"muted","t":"Context"}],"v":[{"s":"mono","t":"100,000"}]},{"k":[{"s":"muted","t":"Compacts at"}],"v":[{"s":"mono","t":"83,616 · 83.6% of window"},{"s":"dim","t":" · default"}]},{"k":[{"s":"muted","t":"Max output"}],"v":[{"s":"mono","t":"4,096"}]},{"k":[{"s":"muted","t":"Price"}],"v":[{"s":"mono","t":"free"}]},{"k":[{"s":"muted","t":"Input"}],"v":[{"s":"mono","t":"text"}]},{"k":[{"s":"muted","t":"Reasoning"}],"v":[{"s":"mono","t":"yes"}]}]}
+      section {"head":"Roles"}
+        row {"gap":"xs","wrap":true}
+          badge {"text":"default","title":"Default · thinking high","tone":"accent"}
+          badge {"text":"smol","title":"Fast (auto-selected)","tone":"muted"}
+          badge {"text":"slow","title":"Thinking (auto-selected)","tone":"muted"}
+          badge {"text":"vision","title":"Vision: not assigned"}
+          badge {"text":"plan","title":"Architect: not assigned"}
+          badge {"text":"commit","title":"Commit: not assigned"}
+          badge {"text":"tiny","title":"Tiny (auto-selected)","tone":"muted"}
+          badge {"text":"memory","title":"Memory (auto-selected)","tone":"muted"}
+          badge {"text":"task","title":"Subtask: not assigned"}
+          badge {"text":"advisor","title":"Advisor: not assigned"}
+          badge {"text":"widget","title":"Job widgets (auto-selected)","tone":"muted"}
+          badge {"text":"judge","title":"Judge (auto-selected)","tone":"muted"}
+== outro
+  page title=omp role=omp.app.setup
+  main
+    col omp.setup {"grow":1}
+      col omp.setup.outro {"actions":{"click":"continue"},"align":"center","grow":1}
+        spacer {"grow":1}
+        image omp.setup.outro.mark {"alt":"omp","builtin":"omp","w":72}
+        text omp.setup.outro.title {"spans":[{"s":"strong","t":"You're all set"}],"wrap":"none"}
+        text omp.setup.outro.model {"spans":[{"s":"muted","t":"Default model"},{"s":"dim","t":" · "},{"s":"muted","t":"Mock One"}],"truncate":"end","wrap":"none"}
+        text omp.setup.outro.status {"spans":[{"s":"muted","t":"Starting omp…"}],"wrap":"none"}
+        progress omp.setup.outro.progress
+        spacer {"grow":1}
+  dock
+  layer
+== in the app

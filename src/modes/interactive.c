@@ -470,6 +470,7 @@ static void ui_apply_event(void *ud) {
         /* the run status follows main's run (main_run_listener), not the viewed session's */
         ui_working_stop(u);
         iq_turn_ended(u); /* the turn's "Stop current turn?" dialog closes with it */
+        ui_btw_run_ended(u);
         toolcard_run_end();
         toolcard_wait_resolve(u); /* nothing else lands this run: the open wait card is final history */
         /* a run that only waits on background jobs keeps its activity window (markActivityEnd runs at the settle) */
@@ -3619,6 +3620,18 @@ static void reload_run(void *p) {
     free(j);
 }
 
+/* the pictures of a draft's attachments (owned), NULL without any */
+static json_t *draft_images(const json_t *attachments) {
+    json_t *images = NULL, *e;
+    json_arr_foreach(attachments, i, e) {
+        const json_t *img = json_get(e, "image");
+        if (!img) continue;
+        if (!images) images = json_arr();
+        json_push(images, json_clone(img));
+    }
+    return images;
+}
+
 static bool handle_command_inner(ui_t *u, const char *line);
 /* a command may rename, replace or move the session: the terminal title follows */
 static bool handle_command(ui_t *u, const char *line) {
@@ -3841,13 +3854,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "btw")) {
         /* the draft's pictures go with the question (wholeDraftHandler); one that did not start comes back to an empty
          * editor with them (runWithDetachedDraft restoreText) */
-        json_t *images = NULL, *e;
-        json_arr_foreach(u->cmd_attachments, i, e) {
-            const json_t *img = json_get(e, "image");
-            if (!img) continue;
-            if (!images) images = json_arr();
-            json_push(images, json_clone(img));
-        }
+        json_t *images = draft_images(u->cmd_attachments);
         if (!ui_btw_command(u, arg, images, NULL) && *arg && tui_editor_is_empty(u->editor)) {
             tui_editor_set_text(u->editor, line);
             ui_attach_restore(u, u->cmd_attachments);
@@ -4321,7 +4328,19 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
         }
         free(q);
     }
-    iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
+    /* a /btw note the composer talks to takes plain drafts as its follow-ups (an empty Enter does nothing) */
+    if (ui_btw_focused(u) && *t != '/' && !ui_draft_mode(t, NULL, NULL, NULL)) {
+        json_t *images = draft_images(attachments);
+        if (*t && !ui_btw_follow_up(u, t, images)) {
+            tui_editor_set_text(ed, t);
+            ui_attach_restore(u, attachments);
+            attachments = NULL;
+        }
+        json_free(images);
+        json_free(attachments);
+    } else {
+        iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
+    }
     free(t);
     tui_request_render(u->tui);
 }

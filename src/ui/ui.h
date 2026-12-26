@@ -486,6 +486,13 @@ tui_component_t *ui_btw_container_new(ui_t *u); /* the inline panel's slot (betw
  * panel instead of `/btw <question>` (side commands); images may be NULL. */
 bool ui_btw_command(ui_t *u, const char *question, const json_t *images, const char *title);
 bool ui_btw_key(ui_t *u, const tui_key_t *k); /* Esc while the panel shows; c/f/b on an empty editor */
+/* natively each topic is a note in the transcript: put back after a rebuild; those no one reads minimize when a run ends */
+void ui_btw_place_notes(ui_t *u);
+void ui_btw_run_ended(ui_t *u);
+bool ui_btw_is_note(const tui_component_t *c);
+bool ui_btw_focused(const ui_t *u); /* the composer's drafts go to a note */
+bool ui_btw_follow_up(ui_t *u, const char *question, const json_t *images); /* ... as this; false: none started */
+const msgview_t *ui_message_view(const tui_component_t *c); /* a transcript block as a message, NULL when it is none (ui/chat.c) */
 void ui_btw_dispose(ui_t *u);                 /* session switch / fork / exit: cancel, hide, forget */
 void ui_btw_free(ui_t *u);
 /* queue.c */

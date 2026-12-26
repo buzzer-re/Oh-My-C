@@ -1,0 +1,572 @@
+hello {"app": "omp", "features": ["edit", "undo", "send", "live-audio"], "q": "hello", "v": [1], "ver": "<version>"}
+
+== answered
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== focused
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"actions":{"outside":"btw-blur"},"gap":"sm"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+        text omp.btw.aside.note {"spans":[{"s":"dim","t":"Your next message goes to this side chat"}]}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor.btw
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            row omp.composer.mode {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Asking the side question · back to the chat  esc","tone":"accent"}
+              icon {"name":"question"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"Ask about this…","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== followed up
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"actions":{"outside":"btw-blur"},"gap":"sm"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"id":"btw-inject","label":"Send as steer"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"id":"btw-inject","label":"Send as steer"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"muted","t":"say:Second answer <inject>do the thing</inject> done"}],"wrap":"word"}
+          col {"gap":"sm"}
+            md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Second answer"}
+            col omp.btw.inject {"gap":"xs","tone":"user"}
+              text {"text":"do the thing","wrap":"word"}
+              text omp.btw.inject.action {"actions":{"click":"btw-inject"},"spans":[{"s":"customMessageLabel","t":"Send as steer"},{"s":"dim","t":"  Alt+I"}],"title":"Send as steer  Alt+I"}
+            md omp.btw.aside.answer {"stream":false,"text":"done`:\n- first point\n- second point"}
+        text omp.btw.aside.note {"spans":[{"s":"dim","t":"Your next message goes to this side chat"}]}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor.btw
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            row omp.composer.mode {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Asking the side question · back to the chat  esc","tone":"accent"}
+              icon {"name":"question"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"Ask about this…","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== back in the chat
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"id":"btw-inject","label":"Send as steer"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"id":"btw-inject","label":"Send as steer"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"muted","t":"say:Second answer <inject>do the thing</inject> done"}],"wrap":"word"}
+          col {"gap":"sm"}
+            md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Second answer"}
+            col omp.btw.inject {"gap":"xs","tone":"user"}
+              text {"text":"do the thing","wrap":"word"}
+              text omp.btw.inject.action {"actions":{"click":"btw-inject"},"spans":[{"s":"customMessageLabel","t":"Send as steer"},{"s":"dim","t":"  Alt+I"}],"title":"Send as steer  Alt+I"}
+            md omp.btw.aside.answer {"stream":false,"text":"done`:\n- first point\n- second point"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== minimized
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"none"}
+        row omp.btw.aside.folded {"actions":{"click":"btw-expand","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"id":"btw-inject","label":"Send as steer"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-expand","label":"Expand"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"id":"btw-inject","label":"Send as steer"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-expand","label":"Expand"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"lines":1,"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"truncate":"end"}
+          text omp.btw.aside.note {"shrink":0,"spans":[{"s":"accent","t":"Steer ready"}]}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== sent to main
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx.xx sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"muted","t":"say:Second answer <inject>do the thing</inject> done"}],"wrap":"word"}
+          col {"gap":"sm"}
+            md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Second answer"}
+            col omp.btw.inject {"gap":"xs","tone":"success"}
+              text {"text":"do the thing","wrap":"word"}
+              text {"spans":[{"s":"success","t":"➤ Sent to main"}]}
+            md omp.btw.aside.answer {"stream":false,"text":"done`:\n- first point\n- second point"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        text omp.btw.aside.question {"spans":[{"s":"accent","t":"btw → main"}]}
+        md omp.btw.aside.answer {"text":"do the thing"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== two topics
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx.xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"muted","t":"say:Second answer <inject>do the thing</inject> done"}],"wrap":"word"}
+          col {"gap":"sm"}
+            md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Second answer"}
+            col omp.btw.inject {"gap":"xs","tone":"success"}
+              text {"text":"do the thing","wrap":"word"}
+              text {"spans":[{"s":"success","t":"➤ Sent to main"}]}
+            md omp.btw.aside.answer {"stream":false,"text":"done`:\n- first point\n- second point"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        text omp.btw.aside.question {"spans":[{"s":"accent","t":"btw → main"}]}
+        md omp.btw.aside.answer {"text":"do the thing"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:Another"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Another`:\n- first point\n- second point"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col
+
+== exit
+surface inline title=omp role=omp.session
+  focus=editor settled=...xx.xx. sheets=omp-btw-aside
+  col
+    col
+      spacer {"size":"sm"}
+      card omp.welcome
+        row omp.welcome.lockup {"align":"center","gap":"md"}
+          image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+          col omp.welcome.mark
+            text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+            text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+        row omp.welcome.tip {"align":"start","gap":"sm"}
+          icon omp.welcome.tip-icon {"name":"lightbulb"}
+          text omp.welcome.tip-text {"text":"<tip>"}
+      spacer {"size":"sm"}
+      card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+        row omp.user.tools {"align":"center","gap":"xs"}
+          icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+          icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+          text {"text":"·"}
+          text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+        md {"text":"Main question"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:First "},{"s":"mono","t":"side"},{"s":"muted","t":" answer"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:First `side` answer`:\n- first point\n- second point"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"muted","t":"say:Second answer <inject>do the thing</inject> done"}],"wrap":"word"}
+          col {"gap":"sm"}
+            md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Second answer"}
+            col omp.btw.inject {"gap":"xs","tone":"success"}
+              text {"text":"do the thing","wrap":"word"}
+              text {"spans":[{"s":"success","t":"➤ Sent to main"}]}
+            md omp.btw.aside.answer {"stream":false,"text":"done`:\n- first point\n- second point"}
+      col omp.btw.aside {"gap":"sm","tone":"success"}
+        text omp.btw.aside.question {"spans":[{"s":"accent","t":"btw → main"}]}
+        md omp.btw.aside.answer {"text":"do the thing"}
+      col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+        md {"text":"plain answer"}
+        row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+          icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+          text {"text":"·"}
+          text {"text":"<duration> · 120 tok this turn"}
+      col omp.btw.aside {"gap":"sm"}
+        row omp.btw.aside.head {"actions":{"click":"btw-focus","hold":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}],"menu":[{"icon":"corner-down-right","id":"btw-reply","label":"Follow up"},{"icon":"copy","id":"btw-copy","label":"Copy answer"},{"icon":"copy","id":"btw-copy-conversation","label":"Copy conversation"},{"icon":"branch","id":"btw-branch","label":"Branch into chat"},{"icon":"history","id":"btw-history","label":"Open in BTW history"},"-",{"id":"btw-fold","label":"Minimize"}]},"align":"center","gap":"sm"}
+          text omp.btw.aside.question {"spans":[{"s":"accent icon","t":"󰍨"},{"s":"accent","t":"btw"},{"s":"muted","t":"  "},{"s":"muted","t":"say:Another"}],"wrap":"word"}
+          row omp.btw.aside.tools {"align":"center","gap":"xs"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-reply"},"name":"corner-down-right","title":"Follow up in this note"}
+            icon omp.btw.aside.tool {"actions":{"click":"btw-copy"},"name":"copy","title":"Copy answer"}
+        col omp.btw.aside.turn {"gap":"sm"}
+          md omp.btw.aside.answer {"stream":false,"text":"**Side answer** for `say:Another`:\n- first point\n- second point"}
+    col
+      row omp.hud {"hidden":true,"justify":"end"}
+      col
+        col omp.hud.judge
+        col omp.hud.downloads
+        col omp.hud.compaction
+      row {"align":"center","gap":"sm"}
+      col omp.tray {"hidden":true,"hub":true}
+      col {"transition":"layout"}
+        col omp.editor
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"0%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 0% used\n100 of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.001}
+          row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
+          row omp.composer.line {"align":"start","gap":"sm"}
+            editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
+          row omp.composer.bar {"align":"center","gap":"sm","hostChips":["place","git","pull"]}
+            row omp.composer.model {"actions":{"click":"status.model"},"align":"center","gap":"xs","title":"Switch model  Alt+P"}
+              effort omp.composer.model.effort {"actions":{"click":"thinking.cycle"},"level":"high","levels":["off","auto","minimal","low","medium","high","xhigh"],"title":"Thinking effort: high  ⇧⇥"}
+              text {"spans":[{"s":"statusLineModel","t":"Mock One"}],"wrap":"none"}
+              icon {"name":"chev"}
+            status omp.composer.extras {"grow":1,"transparent":true}
+            text omp.composer.usage {"actions":{"click":"status.cost"},"text":"","wrap":"none"}
+            kbd omp.composer.send {"actions":{"click":"submit"},"keys":["enter"],"title":"Send  ⏎"}
+    col

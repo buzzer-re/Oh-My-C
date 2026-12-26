@@ -1,0 +1,16 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 2.5}, "timeout": 60},
+ {"paste": "/mcp test good"}, {"wait": {"idle": 0.4}}, {"key": "enter"}, {"wait": {"idle": 1.5}},
+ {"paste": "/mcp test nosuch"}, {"wait": {"idle": 0.4}}, {"key": "enter"}, {"wait": {"idle": 1.0}},
+ {"paste": "/mcp enable bad"}, {"wait": {"idle": 0.4}}, {"key": "enter"}, {"wait": {"idle": 2.0}},
+ {"paste": "/mcp disable bad"}, {"wait": {"idle": 0.4}}, {"key": "enter"}, {"wait": {"idle": 1.5}},
+ {"paste": "/mcp remove bad"}, {"wait": {"idle": 0.4}}, {"key": "enter"}, {"wait": {"idle": 1.5}},
+ {"snapshot": "servers"},
+ {"paste": "/mcp reauth signed"}, {"wait": {"idle": 0.4}}, {"key": "enter"},
+ {"sleep": 6},
+ {"snapshot": "a sign-in"},
+ {"key": "escape"}, {"wait": {"idle": 1.5}},
+ {"snapshot": "stopped"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

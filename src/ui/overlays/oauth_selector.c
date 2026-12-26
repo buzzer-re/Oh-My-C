@@ -420,7 +420,7 @@ int ui_oauth_sel_event(ui_oauth_sel_t *s, const tui_event_t *ev, const char **pi
     }
     if (ev->type != TUI_EV_ACTION || !ev->act) return UI_SEL_IGNORED;
     if (!strcmp(ev->act, "confirm")) return confirm(s, picked);
-    if (!strcmp(ev->act, "back") || !strcmp(ev->act, "close") || !strcmp(ev->act, "cancel")) return leave(s);
+    if (!strcmp(ev->act, "back") || !strcmp(ev->act, "close") || !strcmp(ev->act, "cancel") || !strcmp(ev->act, "skip")) return leave(s);
     if (strcmp(ev->act, "clear") != 0) return UI_SEL_IGNORED;
     ui_input_set(&s->query, "");
     clear_status(s);
@@ -443,14 +443,14 @@ static void describe_entry(json_t *items, const ui_oauth_sel_t *s, const entry_t
     free(name), free(src), free(detail);
 }
 
-static json_t *oauth_actions(const ui_oauth_sel_t *s) {
+static json_t *oauth_actions(const ui_oauth_sel_t *s, const ui_oauth_sheet_t *sheet) {
     bool group = s->sel < s->vis.n && shown(s, s->sel)->group;
     json_t *bar = json_arr(), *a = ov_action("confirm", s->logout ? "Sign out" : group ? "Continue" : "Sign in", "enter");
     json_set_bool(a, "primary", true);
     if (s->logout) json_set_bool(a, "danger", true);
     json_push(bar, a);
-    if (s->open) {
-        a = ov_action("back", "Back", dock_key("tui.select.cancel", "escape"));
+    if (s->open || sheet) {
+        a = ov_action(s->open ? "back" : "skip", s->open ? "Back" : sheet->leave, dock_key("tui.select.cancel", "escape"));
         json_set_bool(a, "end", true);
     } else a = ov_close_action(NULL);
     json_push(bar, a);
@@ -458,9 +458,24 @@ static json_t *oauth_actions(const ui_oauth_sel_t *s) {
 }
 
 tui_node_t *ui_oauth_sel_describe(ui_oauth_sel_t *s, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud)) {
-    const char *title = s->open ? s->open + strlen("group:") : s->logout ? "Sign out" : "Sign in";
-    tui_node_t *n, *col = sheet_select(c, on_event, title, "providers", oauth_actions(s), &n);
-    tui_node_set_str(n, "subtitle", s->open ? "Choose how to connect" : s->logout ? "Remove stored credentials" : "Pick a provider");
+    return ui_oauth_sel_describe_sheet(s, c, on_event, NULL);
+}
+
+tui_node_t *ui_oauth_sel_describe_sheet(ui_oauth_sel_t *s, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud),
+                                        const ui_oauth_sheet_t *sheet) {
+    const char *title = s->open ? s->open + strlen("group:") : sheet ? sheet->title : s->logout ? "Sign out" : "Sign in";
+    tui_node_t *n, *col = sheet_select(c, on_event, title, "providers", oauth_actions(s, sheet), &n);
+    tui_node_set_str(n, "subtitle", s->open ? "Choose how to connect" : sheet ? sheet->subtitle : s->logout ? "Remove stored credentials" : "Pick a provider");
+    if (sheet) {
+        tui_node_set_str(n, "role", sheet->role);
+        tui_node_set_str(n, "size", "lg");
+        if (sheet->status) {
+            json_t *strip = json_obj();
+            json_set(strip, "label", sheet->status);
+            json_set(strip, "items", json_arr());
+            tui_node_set(n, "strip", strip);
+        }
+    }
     tui_node_set_str(n, "icon", "key-round");
     tui_node_set_str(n, "layout", "cards");
     if (sel_search_enabled(s) || s->query.v.len) ov_input_props(n, "query", &s->query);

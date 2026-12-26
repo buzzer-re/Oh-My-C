@@ -1,0 +1,169 @@
+== nothing asked
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"md"}
+    col {"gap":"none"}
+      col omp.btw.empty {"align":"center","gap":"sm"}
+        text omp.btw.empty.title {"text":"No side questions yet"}
+        text omp.btw.empty.hint {"spans":[{"t":"Ask one with "},{"s":"code","t":"/btw <question>"},{"t":". The answer stays out of the main conversation."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+== one question
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                col {"gap":"sm"}
+                  md {"stream":false,"text":"**Side answer** for `say:First `side`"}
+                  col omp.btw.inject {"gap":"xs","tone":"user"}
+                    text {"text":"do the thing","wrap":"word"}
+                    text omp.btw.inject.action {"actions":{"click":"inject"},"spans":[{"s":"customMessageLabel","t":"Send as steer"},{"s":"dim","t":"  alt+i"}],"title":"Send as steer  alt+i"}
+                  md {"stream":false,"text":"done`:\n- first point\n- second point"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"inject"},"keys":["alt","i"],"text":"Send as steer","title":"Send as steer  Alt+I"}
+        button omp.btn {"actions":{"click":"copy-answer"},"keys":["c"],"text":"Copy answer","title":"Copy answer  c"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+        button omp.btn {"actions":{"click":"follow-up"},"keys":["f"],"text":"Follow up","title":"Follow up  f","tone":"accent","variant":"primary"}
+== copied
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                col {"gap":"sm"}
+                  md {"stream":false,"text":"**Side answer** for `say:First `side`"}
+                  col omp.btw.inject {"gap":"xs","tone":"user"}
+                    text {"text":"do the thing","wrap":"word"}
+                    text omp.btw.inject.action {"actions":{"click":"inject"},"spans":[{"s":"customMessageLabel","t":"Send as steer"},{"s":"dim","t":"  alt+i"}],"title":"Send as steer  alt+i"}
+                  md {"stream":false,"text":"done`:\n- first point\n- second point"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"inject"},"keys":["alt","i"],"text":"Send as steer","title":"Send as steer  Alt+I"}
+        button omp.btn {"actions":{"click":"copy-answer"},"keys":["c"],"text":"Copy again","title":"Copy again  c"}
+        text omp.btw.copied {"spans":[{"s":"success","t":"✓ Copied"}]}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+        button omp.btn {"actions":{"click":"follow-up"},"keys":["f"],"text":"Follow up","title":"Follow up  f","tone":"accent","variant":"primary"}
+== an empty follow-up
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                col {"gap":"sm"}
+                  md {"stream":false,"text":"**Side answer** for `say:First `side`"}
+                  col omp.btw.inject {"gap":"xs","tone":"user"}
+                    text {"text":"do the thing","wrap":"word"}
+                    text omp.btw.inject.action {"actions":{"click":"inject"},"spans":[{"s":"customMessageLabel","t":"Send as steer"},{"s":"dim","t":"  alt+i"}],"title":"Send as steer  alt+i"}
+                  md {"stream":false,"text":"done`:\n- first point\n- second point"}
+            col omp.btw.composer {"gap":"sm"}
+              input {"cursor":0,"placeholder":"Ask about this answer…","prompt":"Follow up: ","sendable":false,"text":""}
+              text omp.btw.notice {"spans":[{"s":"warning","t":"Enter a follow-up question."}],"wrap":"word"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"discard"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"send"},"keys":["enter"],"text":"Send","title":"Send  ⏎","tone":"accent","variant":"primary"}
+== followed up
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:First `side` <inject>do the thing</inject> done`:\n- first point\n- second point"}
+            col omp.btw.turn
+              md omp.btw.followup {"text":"say:More"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Follow-up · "},{"t":"<time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:More`:\n- first point\n- second point"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"copy-answer"},"keys":["c"],"text":"Copy answer","title":"Copy answer  c"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+        button omp.btn {"actions":{"click":"follow-up"},"keys":["f"],"text":"Follow up","title":"Follow up  f","tone":"accent","variant":"primary"}
+== two questions
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.history {"shrink":0}
+          list omp.btw.list.idle {"selected":"@item"}
+            item {"detail":[{"s":"mono","t":"<time>"}],"label":[{"t":"say:Another question"}]}
+            item {"detail":[{"s":"mono","t":"<time>"},{"t":" · 1 follow-up"}],"label":[{"t":"say:First "},{"s":"mono","t":"side"},{"t":" <inject>do the thing</inject> done"}]}
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:Another question"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:Another question`:\n- first point\n- second point"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"copy-answer"},"keys":["c"],"text":"Copy answer","title":"Copy answer  c"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+        button omp.btn {"actions":{"click":"follow-up"},"keys":["f"],"text":"Follow up","title":"Follow up  f","tone":"accent","variant":"primary"}
+== by key
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.history {"shrink":0}
+          list omp.btw.list {"selected":"@item"}
+            item {"detail":[{"s":"mono","t":"<time>"}],"label":[{"t":"say:Another question"}]}
+            item {"detail":[{"s":"mono","t":"<time>"},{"t":" · 1 follow-up"}],"label":[{"t":"say:First "},{"s":"mono","t":"side"},{"t":" <inject>do the thing</inject> done"}]}
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:First `side` <inject>do the thing</inject> done`:\n- first point\n- second point"}
+            col omp.btw.turn
+              md omp.btw.followup {"text":"say:More"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Follow-up · "},{"t":"<time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:More`:\n- first point\n- second point"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"copy-answer"},"keys":["c"],"text":"Copy answer","title":"Copy answer  c"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+        button omp.btn {"actions":{"click":"follow-up"},"keys":["f"],"text":"Follow up","title":"Follow up  f","tone":"accent","variant":"primary"}
+== discarded
+  overlay omp.overlay.btwHistory {"anchor":"center","head":"BTW history","modal":true,"size":"lg"}
+    col {"gap":"none"}
+      row omp.btw.body
+        col omp.btw.history {"shrink":0}
+          list omp.btw.list.idle {"selected":"@item"}
+            item {"detail":[{"s":"mono","t":"<time>"}],"label":[{"t":"say:Another question"}]}
+            item {"detail":[{"s":"mono","t":"<time>"},{"t":" · 1 follow-up"}],"label":[{"t":"say:First "},{"s":"mono","t":"side"},{"t":" <inject>do the thing</inject> done"}]}
+        col omp.btw.reader {"basis":0,"grow":1,"min":{"w":0}}
+          col omp.btw.thread
+            col omp.btw.turn
+              md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:First `side` <inject>do the thing</inject> done`:\n- first point\n- second point"}
+            col omp.btw.turn
+              md omp.btw.followup {"text":"say:More"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"Follow-up · "},{"t":"<time>"}],"truncate":"end"}
+              col omp.btw.answer
+                md {"stream":false,"text":"**Side answer** for `say:More`:\n- first point\n- second point"}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"copy-answer"},"keys":["c"],"text":"Copy answer","title":"Copy answer  c"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"close"},"keys":["escape"],"text":"Close","title":"Close  esc"}
+        button omp.btn {"actions":{"click":"follow-up"},"keys":["f"],"text":"Follow up","title":"Follow up  f","tone":"accent","variant":"primary"}
+== closed
