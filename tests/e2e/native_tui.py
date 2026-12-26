@@ -986,6 +986,58 @@ def plan_save():
     r.quit()
 
 
+def deck_answers(by_keys):
+    """a deck of yes/no cards swiped by keys alone or thrown and clicked: the model gets the same verdicts and notes"""
+    r = Run("deck_keys" if by_keys else "deck_clicks")
+    r.ready()
+    html = "<form><p>Sort them</p><booldeck yes='Fix' no='Ignore'>" + "".join("<card name='c%d'><p>Card %d</p><p>more</p></card>" % (i, i) for i in range(4)) + "</booldeck></form>"
+    top = lambda i: {"role": "omp.swipe.card", "id": next(n["id"] for n in r.inside("main") if n["p"].get("role") == "omp.swipe.card" and n["id"].endswith("k%d" % i))}
+    throw = lambda what, i: act(what, top(i))
+    on = lambda i: ({"wait": {"text": "%d of 4" % (i + 1)}}, {"sleep": 0.1})
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD, "text": "1 of 4"}}, {"sleep": 0.3})
+    r.do({"key": "right"} if by_keys else throw("yes", 0), *on(1))
+    r.expect(bool(r.t.find({"role": "omp.swipe.gone"})) == by_keys, "a thrown card flies off by itself, a decided one is sent away")
+    r.do({"key": "up"} if by_keys else act("note", CARD), {"wait": {"node": {"k": "editor", "placeholder": "Note on this card"}}}, {"sleep": 0.1})
+    box = r.t.find({"k": "editor", "placeholder": "Note on this card"})[1]["id"]
+    r.expect(r.t.live().doc.focus == box, "the note has no caret")
+    r.do({"keys": "not \U0001F469 now"} if by_keys else {"event": {"ev": "edit", "from": 0, "to": 0, "text": "not \U0001F469 now", "cursor": 10, "len": 0}, "node": {"id": box}}, {"sleep": 0.1})
+    # an arrow is the note's while it is open; a click decides and keeps the note
+    r.do(*([{"key": "left"}, {"key": "enter"}, {"sleep": 0.1}, {"key": "left"}] if by_keys else [throw("no", 1)]), *on(2))
+    if not by_keys: r.do({"event": {"ev": "action", "act": "yes", "id": top(2)["id"].replace("k2", "k1")}}, {"sleep": 0.2})  # thrown before: gone
+    r.do({"key": "s"} if by_keys else throw("skip", 2), *on(3))
+    r.do(*([{"key": "down"}, {"sleep": 0.1}, {"key": "down"}] if by_keys else [act("go:1", CARD)]), *on(1))
+    r.expect(r.t.holds({"text": "Answered "}) and r.t.holds({"text": "\u270e not \U0001F469 now"}), "a revisited card forgot")
+    r.do({"key": "h"} if by_keys else throw("no", 1), *on(3), {"key": "y"} if by_keys else act("yes", {"role": "omp.btn", "text": "\u2665"}))
+    r.do({"wait": {"text": "That's every card"}}, {"wait": {"text": "2 Fix"}}, {"sleep": 0.1}, {"key": "enter"} if by_keys else act("submit", CARD))
+    r.do({"wait": {"text": "script done", "no_node": CARD}, "timeout": 15}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    got = answers(r)[-1]
+    r.expect(json.loads(got[got.index("{"):got.index("}") + 1]) == {"c0": True, "c1": False, "c3": True} and "- Card 1: Ignore [c1=false] \u2014 not \U0001F469 now" in got, "the model got %s" % got)
+    r.quit()
+
+
+@case
+def deck_keys(): deck_answers(True)
+
+
+@case
+def deck_clicks(): deck_answers(False)
+
+
+@case
+def deck_skipped():
+    """a message instead of the rest of a deck: what was swiped goes along; then its countdown sends what there is"""
+    r = Run("deck_skipped", config="setupVersion: 3\nask:\n  timeout: 3\n")
+    r.ready()
+    html = "<form><booldeck><card name='a'><p>A?</p></card><card name='b'><p>B?</p></card></booldeck></form>"
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD}}, {"sleep": 0.3}, {"key": "right"}, {"sleep": 0.2}, {"key": "escape"}, {"keys": "say:rather"},
+         {"wait": {"node": {"role": "omp.ask.skip"}}}, {"key": "enter"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(asked(r).endswith("say:rather") and '"a": true' in answers(r)[-1] and "b" not in answers(r)[-1].split("{")[1], "after %s" % answers(r))
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD}}, {"sleep": 0.3}, {"key": "left"}, {"wait": {"no_node": CARD}, "timeout": 10},
+         {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect('"a": false' in answers(r)[-1] and "timeout" in answers(r)[-1], "after the time %s" % answers(r)[-1])
+    r.quit()
+
+
 @case
 def jobs():
     """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
