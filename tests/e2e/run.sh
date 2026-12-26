@@ -864,6 +864,9 @@ check "mcp only-mcp help" '--only-mcp=<value>                Comma-separated MCP
 mkdir -p "$T/mcpexit" && cp "$T/agent/models.yml" "$T/mcpexit/"
 printf '{"mcpServers":{"bad":{"command":"sh","args":["-c","read x; exit 3"]}}}' > "$T/mcpexit/mcp.json"
 check "mcp exit status"  'MCP server "bad" failed to connect: MCP subprocess exited with code 3 before responding'  env OMC_CODING_AGENT_DIR="$T/mcpexit" "$B" --model mock/mock-1 --no-session -p "say:x"
+# also when it is gone before the request is written, which happens to some of the runs
+printf '{"mcpServers":{"bad":{"command":"false"}}}' > "$T/mcpexit/mcp.json"
+check "mcp exit at once" '20 MCP subprocess exited with code 1 before responding'  bash -c "for i in \$(seq 20); do OMC_CODING_AGENT_DIR='$T/mcpexit' timeout 20 '$B' --model mock/mock-1 --no-session -p say:x 2>&1 </dev/null; done | grep -oE 'MCP subprocess exited with code 1 before responding|write to bad failed.*' | sort | uniq -c"
 grep -q "Mock MCP server instructions" "$T/req.jsonl" && echo "   ok  mcp instructions in prompt" || { echo "   FAIL mcp instructions"; fail=1; }
 rm -f "$T/agent/mcp.json"
 # mcp:// byte resources read like files under the URL (omp 578b47d077): images by content, other bytes as binary files

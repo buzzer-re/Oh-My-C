@@ -710,6 +710,7 @@ static int send_msg(mcp_server_t *s, const json_t *msg, char **err) {
             ssize_t w = write(s->child.in_fd, b.s + off, b.len - off);
             if (w < 0) {
                 if (errno == EINTR) continue;
+                if (errno == EPIPE && s->connected) break; /* it just exited: the reader reports how, as omp's onExit does */
                 rc = -1;
                 *err = xasprintf("write to %s failed: %s", s->name, strerror(errno));
                 break;
