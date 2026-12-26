@@ -905,6 +905,87 @@ def hook_editor():
     r.quit()
 
 
+def review(r, *steps):
+    """a plan written and proposed: its sheet"""
+    plan = "# Retry\n\nWhy \U0001F469 it fails.\n\n## Steps\n\n1. First.\n2. Second.\n\n### Details\n\nMore.\n\n## Risks\n\n- none\n"
+    r.do(*prompt(calls(["write", {"path": "local://retry-plan.md", "content": plan}], ["bash", {"command": "propose --title retry"}])),
+         {"wait": {"node": SHEET}, "timeout": 20}, {"sleep": 0.3})
+    return plan
+
+
+SHEET = {"k": "overlay", "role": "omp.overlay.planReview", "size": "lg", "head": "Retry"}
+DOC = {"role": "omp.plan.doc"}
+
+
+@case
+def plan_review():
+    """the plan as a document: sections by key and click, comments, edits, undo; Refine sends the notes, Approve runs it"""
+    r = Run("plan_review")
+    r.ready()
+    r.do(*prompt("/plan"), {"sleep": 1})
+    plan = review(r)
+    doc = lambda: r.t.find(DOC)[1]["p"]
+    shown = lambda: [n["p"]["label"] for n in r.inside("layer") if n["p"].get("role", "").startswith("omp.plan.toc.depth")]
+    body = plan[plan.index("\n") + 1:]
+    r.expect(doc()["text"] == body and shown() == ["Steps", "Details", "Risks"] and doc()["comments"] == [], "opened as %s" % doc())
+    # by key: down to a section, away with it and those under it, and back
+    r.do({"key": "down"}, {"key": "up"}, {"sleep": 0.1}, {"key": "d"}, {"sleep": 0.2})
+    r.expect(shown() == [] and "## Steps" not in doc()["text"] and "Risks" in doc()["text"], "after d: %s" % doc())
+    r.expect(r.t.holds({"node": {"k": "button", "text": "Refine"}}), "a deletion is no feedback")
+    r.do({"key": "u"}, {"sleep": 0.2})
+    r.expect(doc()["text"] == body and shown() == ["Steps", "Details", "Risks"], "after u: %s" % doc())
+    # by click: a jump to each, counted so that the same one is shown again
+    toc = lambda text: {"event": {"ev": "select"}, "node": {"role": "omp.plan.toc"}, "item_node": {"k": "item", "label": text}}
+    before = doc()["jump"]["n"]
+    r.do(toc("Risks"), {"sleep": 0.1}, toc("Risks"), {"sleep": 0.2})
+    r.expect(doc()["jump"] == {"heading": 2, "n": before + 2}, "jumped to %s" % doc())
+    # an edit of the document reaches the file, a comment on it stays with its words; its offsets count UTF-16
+    edited = body.replace("First.", "At first.")
+    r.do({"event": {"ev": "change", "text": edited}, "node": DOC}, {"sleep": 0.2})
+    at = u16(edited[:edited.index("Second")])
+    r.do({"event": {"ev": "comment", "quote": "Second", "at": at, "note": " and third? "}, "node": DOC}, {"sleep": 0.2})
+    r.expect([(c["quote"], c["at"], c["note"]) for c in doc()["comments"]] == [("Second", at, "and third?")] and shown() == [], "comments %s" % doc())
+    r.do({"event": {"ev": "change", "text": "New.\n" + edited}, "node": DOC}, {"sleep": 0.2})
+    r.expect(doc()["comments"][0]["at"] == at + 5, "the comment moved to %s" % doc()["comments"])
+    r.do({"event": {"ev": "comment", "comment": doc()["comments"][0]["id"], "note": "and a third?"}, "node": DOC}, {"sleep": 0.2})
+    # the notes go to the model, in the draft's place nothing is lost
+    r.do({"key": "enter"}, {"wait": {"no_node": SHEET}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+    with open(os.environ["MOCK_LOG"]) as f: sent = [json.loads(l) for l in f if r.path("work") in l]
+    r.expect(any('> "Second"\n- and a third?' in json.dumps(q, ensure_ascii=False).replace('\\"', '"').replace("\\n", "\n") for q in sent), "the notes were not sent")
+    # another review: cancelled by key, then approved from the menu
+    review(r)
+    r.do({"key": "escape"}, {"wait": {"no_node": SHEET}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+    review(r)
+    r.do({"event": {"ev": "action", "act": "keep"}, "node": {"k": "menu", "title": "Approve options"}}, {"wait": {"no_node": SHEET}, "timeout": 15},
+         {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+    with open(os.environ["MOCK_LOG"]) as f: last = [l for l in f if r.path("work") in l][-1]
+    r.expect("Plan approved" in last, "the plan does not run: %s" % last[-1500:])
+    r.quit()
+
+
+@case
+def plan_save():
+    """a copy of the plan: a typed path, the suggested one, no copy; the review stays under it"""
+    r = Run("plan_save")
+    r.ready()
+    r.do(*prompt("/plan"), {"sleep": 1})
+    plan = review(r)
+    box = {"k": "overlay", "role": "omp.overlay.planSave", "anchor": "bottom", "size": "sm", "head": "Save plan"}
+    save = act("save", {"k": "button", "text": "Save", "role": "omp.btn"})
+    r.do(save, {"wait": {"node": box}}, {"sleep": 0.2})
+    field = lambda: next(n for n in r.inside("layer") if n["k"] == "input")
+    r.expect(r.t.live().doc.focus == field()["id"], "the path has no caret")
+    r.do({"keys": "a.md"}, {"sleep": 0.1}, {"event": {"ev": "edit", "from": 0, "to": 1, "text": "copy", "cursor": 4, "len": 4}, "node": {"k": "input"}}, {"sleep": 0.1})
+    r.expect(field()["p"]["text"] == "copy.md", "the path is %s" % field())
+    r.do({"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.2})
+    with open(r.path("work/copy.md")) as f: r.expect(f.read() == plan, "not the plan")
+    r.do(save, {"wait": {"node": box}}, {"wait": {"text": "Empty saves to "}}, {"sleep": 0.5}, act("cancel", {"k": "button", "title": "Cancel  esc"}), {"wait": {"no_node": box}})
+    r.do(save, {"wait": {"node": box}}, {"sleep": 1.0}, {"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.3})
+    r.expect(len([n for n in os.listdir(r.path("work")) if n.endswith(".md")]) == 2, "saved as %s" % os.listdir(r.path("work")))
+    r.do({"wait": {"node": SHEET}}, act("cancel", {"k": "button", "text": "Cancel"}), {"wait": {"no_node": SHEET}}, {"keys": "typed"}, {"wait": {"node": dict(FIELD, text="typed")}}, {"key": "ctrl+u"})
+    r.quit()
+
+
 @case
 def jobs():
     """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
