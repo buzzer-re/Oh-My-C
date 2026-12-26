@@ -59,6 +59,8 @@ void tui_ac_result_add_inline(tui_ac_result_t *r, const char *label, const char 
 
 /* ---------- slash-command scoring (upstream autocomplete.ts) ---------- */
 
+static uint64_t g_atoms; /* the last tui_editor_paste_t uid */
+
 static bool ac_subsequence(const char *q, const char *t) {
     size_t ql = strlen(q), tl = strlen(t);
     if (!ql) return true;
@@ -658,7 +660,7 @@ static void collapse_tokens(tui_editor_t *ed) {
                 break;
             }
             push_undo(ed, ACT_OTHER);
-            tui_editor_paste_t pp = {0, label, exp, style};
+            tui_editor_paste_t pp = {0, label, exp, style, ++g_atoms};
             vec_push(&ed->pastes, pp);
             size_t ll = strlen(label);
             char *nl = xasprintf("%.*s%s%s", (int)s, line, label, line + e);
@@ -1033,7 +1035,7 @@ void tui_editor_insert_atom(tui_editor_t *ed, const char *label, const char *exp
     push_undo(ed, ACT_OTHER);
     drop_selection(ed);
     drop_label(ed, label);
-    tui_editor_paste_t pp = {0, xstrdup(label), xstrdup(expansion), style ? xstrdup(style) : NULL};
+    tui_editor_paste_t pp = {0, xstrdup(label), xstrdup(expansion), style ? xstrdup(style) : NULL, ++g_atoms};
     vec_push(&ed->pastes, pp);
     insert_raw(ed, label);
     insert_raw(ed, " "); /* omp insertAtom: `${label} ` */
@@ -1145,7 +1147,7 @@ void tui_editor_paste(tui_editor_t *ed, const char *text) {
         int id = ++ed->paste_counter;
         char *marker = nlines > 10 ? xasprintf("[Paste #%d, +%zu lines]", id, nlines)
                                    : xasprintf("[Paste #%d, %zu chars]", id, nchars);
-        tui_editor_paste_t pp = {id, marker, clean, NULL};
+        tui_editor_paste_t pp = {id, marker, clean, NULL, ++g_atoms};
         vec_push(&ed->pastes, pp);
         insert_raw(ed, marker);
     } else {

@@ -1999,9 +1999,14 @@ for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approv
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done
 # the subagents' tray, their receipts and the Tape
-for tsp in agents states; do
+for tsp in agents states approval tape threads; do
     CHECK_TIMEOUT=280 check "native tray $tsp" "trays: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-t-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" tray tray-$tsp
+done
+# what the terminal is told beside the surface: titles, directory, progress, the session to resume
+for tsp in session restart term hup; do
+    CHECK_TIMEOUT=280 check "native reports $tsp" "reports: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
+        TSPD_DIR="$T/tspd-r-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" reports reports-$tsp
 done
 # the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
 # a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
@@ -2015,7 +2020,7 @@ for tsp in pause thinking login history move model-picker model-hub agents-hub s
         TSPD_DIR="$T/tspd-l-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" layer layer-$tsp
 done
 # and the composer: the field with its chips, cards and popups
-for tsp in typing multiline queue shell slash mention paste json image running ask; do
+for tsp in typing multiline queue shell slash mention paste paste-editor json image running ask; do
     CHECK_TIMEOUT=280 check "native composer $tsp" "composers: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-c-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" composer composer-$tsp
 done

@@ -1,0 +1,19 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"paste": "say:hello"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"wait": {"text": "hello"}, "timeout": 30},
+ {"wait": {"idle": 2, "no_node": {"role": "omp.working"}}, "timeout": 30},
+ {"snapshot": "a turn"},
+ {"paste": "/restart"},
+ {"sleep": 0.4},
+ {"key": "enter"},
+ {"sleep": 4},
+ {"wait": {"idle": 2}, "timeout": 60},
+ {"snapshot": "restarted"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

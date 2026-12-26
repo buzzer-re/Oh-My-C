@@ -16,7 +16,7 @@
 
 static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
-    "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
+    "--plan", "--preset", "--prepaint", "--resume-prefix", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
     "--export", "--skills", "--skill", "--session-id", "--only-mcp", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
@@ -193,6 +193,7 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
         r->goal = value; /* trimmed by the caller (goal_create trims) */
     } else if (!strcmp(flag, "--plan")) r->plan = value;
     else if (!strcmp(flag, "--preset")) r->preset = value;
+    else if (!strcmp(flag, "--resume-prefix")) {} /* a launcher's argv words: read from the process argv (coding/program_resume.c) */
     else if (!strcmp(flag, "--plan-yolo-into")) r->plan_yolo_into = value;
     else if (!strcmp(flag, "--prewalk-into")) r->prewalk_into = value;
     else if (!strcmp(flag, "--spinner-interval")) {
@@ -624,9 +625,9 @@ void launch_remember_argv(int argc, char **argv) {
 }
 
 /* restartArgv(argv, drop): the launch flags kept for a relaunch of this session; one-shot session selectors, the
- * flags in `drop` (re-supplied by the caller) and positionals go. *dropped_cwd: the last value given to a dropped
- * --cwd. */
-static void restart_kept(strvec_t *kept, const char *const *drop, const char **dropped_cwd) {
+ * flags in `drop` (re-supplied by the caller) and positionals go. *dropped_cwd, *dropped_prefix: the last value given to a
+ * dropped --cwd and --resume-prefix. */
+static void restart_kept(strvec_t *kept, const char *const *drop, const char **dropped_cwd, const char **dropped_prefix) {
     /* ONE_SHOT_LAUNCH_FLAGS: the relaunch supplies its own session source */
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
                                            "--from-claude", "--from-codex", "--goal", "--session-id", NULL};
@@ -637,12 +638,13 @@ static void restart_kept(strvec_t *kept, const char *const *drop, const char **d
         bool consumes = flag_consumes_value(arg, i + 1 < g_proc_argc ? g_proc_argv[i + 1] : NULL);
         const char *eq = str_starts(arg, "--") ? strchr(arg, '=') : NULL;
         char *flag = eq ? xstrndup(arg, (size_t)(eq - arg)) : xstrdup(arg);
-        bool is_cwd = !strcmp(flag, "--cwd");
+        bool is_cwd = !strcmp(flag, "--cwd"), is_prefix = !strcmp(flag, "--resume-prefix");
         bool dropped = in_list(drop, flag) || in_list(ONE_SHOT, flag);
         free(flag);
         if (dropped) {
             const char *value = eq ? eq + 1 : consumes ? g_proc_argv[++i] : NULL;
             if (is_cwd && value && dropped_cwd) *dropped_cwd = value;
+            if (is_prefix && value && dropped_prefix) *dropped_prefix = value;
             continue;
         }
         strvec_push(kept, arg);
@@ -650,8 +652,8 @@ static void restart_kept(strvec_t *kept, const char *const *drop, const char **d
     }
 }
 
-strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
-    static const char *const DROP[] = {"--cwd", NULL};
+strvec_t launch_resume_argv(const char *resume_source, const char *cwd, const char **resume_prefix) {
+    static const char *const RESTART[] = {"--cwd", NULL}, *const REPORT[] = {"--cwd", "--resume-prefix", NULL};
     strvec_t kept = {0};
     /* buildResumeArgv: `--restore <file>` goes directly after the base command, kept launch flags following, so a
      * trust rule can match `<base> --restore <path>` (omp cde6b85bda); it lets a turn the teardown cut off go on */
@@ -660,7 +662,7 @@ strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
         strvec_push(&kept, resume_source);
     }
     const char *dropped_cwd = NULL; /* the last value given to --cwd: re-supplied as the session's current cwd */
-    restart_kept(&kept, DROP, &dropped_cwd);
+    restart_kept(&kept, resume_prefix ? REPORT : RESTART, &dropped_cwd, resume_prefix);
     if (dropped_cwd && *dropped_cwd && cwd) { /* /move changed it: the relaunch opens where the session is now */
         strvec_push(&kept, "--cwd");
         strvec_push_own(&kept, path_abs(cwd, NULL));
@@ -668,13 +670,17 @@ strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
     return kept;
 }
 
+strvec_t launch_restart_argv(const char *resume_source, const char *cwd) { return launch_resume_argv(resume_source, cwd, NULL); }
+
+const char *launch_argv0(void) { return g_proc_argc ? g_proc_argv[0] : NULL; }
+
 strvec_t launch_fork_argv(void) {
     /* FORK_LAUNCH_OVERRIDES: flags the fork child re-supplies from the parent's live state, or that would re-point it
      * at a stale scope (the child gets the effective overlays and runs in the session cwd) */
     static const char *const DROP[] = {"--config", "--cwd", "--model", "--profile", "--prompt-cache-key", "--provider",
-                                       "--thinking", NULL};
+                                       "--resume-prefix", "--thinking", NULL};
     strvec_t kept = {0};
-    restart_kept(&kept, DROP, NULL);
+    restart_kept(&kept, DROP, NULL, NULL);
     return kept;
 }
 

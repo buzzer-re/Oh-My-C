@@ -5,6 +5,7 @@
 #include "ui/signals.h"
 #include "text/htmlform.h"
 
+#include "coding/program_resume.h"
 #include "config/settings.h"
 #include "tui/ansi.h"
 #include "tui/native/backend.h"
@@ -256,7 +257,7 @@ static void load_prefix(void) {
 static bool native_title(void) { return tui_native_rendering() && !S.handoff; }
 
 static void emit_title(void) {
-    /* buildNativeTerminalTitle; else tui.spinnerInterval 0 pins the working separator too */
+    /* buildNativeTerminalTitle (omc knows no pull request to add); else tui.spinnerInterval 0 pins the working separator too */
     char *t = native_title() ? xstrdup(S.session ? S.session : "omp") : ui_title_compose(S.label, S.title_state, S.frame, title_state_enabled(), S.style, static_host() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC);
     if (S.prefix) { /* prefixTerminalTitle: `🔵 π > label` */
         char *p = xasprintf("%s %s", S.prefix, t);
@@ -392,6 +393,22 @@ void ui_signals_session_title(void) {
     S.session = name ? xstrdup(name) : NULL;
     S.label = name ? name : cwd_label(a ? a->cwd : NULL);
     emit_title();
+    ui_title_session_changed();
+}
+
+/* omp reports `idle` in every terminal here; outside Tern omc's output stays what it was */
+void ui_signals_session_replaced(void) {
+    if (!S.u || !tui_tern_pane()) return;
+    json_free(S.ended);
+    S.ended = NULL;
+    ui_signals_run_status(RUN_IDLE, NULL, NULL);
+    ui_title_idle(S.u);
+}
+
+void ui_signals_session_new(void) {
+    ui_title_session_changed(); /* newSession's change callback runs before the retitle */
+    ui_signals_session_title();
+    ui_signals_session_replaced();
 }
 
 void ui_signals_renderer_changed(void) {
@@ -411,10 +428,12 @@ void ui_signals_handoff(bool on) {
 void ui_signals_resumed(void) {
     const char *kind, *msg;
     run_state_t st = shown_state(&kind, &msg);
-    if (st == RUN_DONE || st == RUN_ERROR) return;
-    free(S.reported);
-    S.reported = NULL;
-    report();
+    if (st != RUN_DONE && st != RUN_ERROR) {
+        free(S.reported);
+        S.reported = NULL;
+        report();
+    }
+    program_resume_resend();
 }
 
 void ui_signals_settings_changed(void) {
@@ -484,21 +503,27 @@ void ui_signals_init(ui_t *u) {
         emit_title();
     }
     report(); /* setProgramStatusEnabled */
+    ui_title_session_init(u);
     ui_signals_session_title();
     ui_recap_init(u);
     ui_signals_session_start();
 }
 
-void ui_signals_dispose(void) {
+void ui_signals_dispose(ui_end_t how) {
     if (!S.u || S.disposed) return;
+    ui_title_session_end(how);
     settings_off_change(on_settings_change, S.u);
     ui_recap_dispose();
     stop_spinner();
     S.disposed = true;
     free(S.last_title);
     S.last_title = NULL;
-    clear_report();
-    if (term()) write_seq("\x1b]0;\x07\x1b[23;2t"); /* popTerminalTitle */
+    if (how != UI_END_KILLED || !tui_tern_pane()) { /* a killed omp leaves its tab as it is, for the session that comes back */
+        clear_report();
+        if (term()) write_seq("\x1b]0;\x07\x1b[23;2t"); /* popTerminalTitle */
+    }
+    free(S.reported);
+    S.reported = NULL;
     free(S.label);
     free(S.kind);
     free(S.msg);
@@ -649,6 +674,7 @@ void ui_signals_agent_start(void) {
     json_free(S.ended);
     S.ended = NULL;
     ui_signals_run_status(RUN_WORKING, NULL, NULL);
+    if (S.u) ui_title_busy(S.u, UI_BUSY_RUN, true);
 }
 
 void ui_signals_tool_start(const char *tool_call_id, const char *tool_name, const json_t *args) {
@@ -705,6 +731,7 @@ void ui_signals_run_settled(const json_t *run_messages, bool interrupted) {
     else if (str_eq(stop, "error")) ui_signals_run_status(RUN_ERROR, NULL, json_get_str(last, "errorMessage"));
     else if (!last || str_eq(stop, "aborted")) ui_signals_run_status(RUN_IDLE, NULL, NULL);
     else ui_signals_run_status(RUN_DONE, NULL, NULL);
+    if (S.u) ui_title_busy(S.u, UI_BUSY_RUN, false);
     if (interrupted) return;
     /* sendErrorNotification */
     if (!warp_protocol_active() && str_eq(settings_str("error.notify", "off"), "on") && str_eq(stop, "error"))

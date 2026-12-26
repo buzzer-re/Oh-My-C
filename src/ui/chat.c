@@ -6,6 +6,7 @@
  *   - transcript replay from the session tree on resume/branch */
 #include "tui/motion.h"
 #include "modes/tray.h"
+#include "ui/title.h"
 #include "ui/messages/messages.h"
 #include "ui/ui.h"
 #include "tui/mention.h"
@@ -642,6 +643,7 @@ void ui_retry_ended(ui_t *u, int attempts, const char *final_error) {
 
 /* event-controller.ts #handleAutoCompactionStart / #handleAutoCompactionEnd (the event JSON from compaction.c) */
 static void auto_compaction_event(ui_t *u, bool start, const char *text) {
+    ui_title_busy(u, UI_BUSY_COMPACTION, start);
     json_t *ev = json_parse(text, strlen(text), NULL);
     if (!json_is_obj(ev)) {
         json_free(ev);

@@ -30,7 +30,8 @@ Steps (a JSON list; each an object, or a string naming an argument-less one):
 
 The dump: {exit, error (a failed step or timeout), errors [{t, sf, s, op, msg}], warnings [...], hello (the program's
 query), surfaces (open or kept), removed (surfaces as they were when removed), snapshots {name: [surface...]},
-blobs {id: {mime, size}}, messages [{t, dir, verb, params, chunks, body}], output (what went to the grid)}.
+blobs {id: {mime, size}}, messages [{t, dir, verb, params, chunks, body}], output (what went to the grid),
+reports [[t, sequence]] (OSC strings to the terminal and the title stack, as written, and the names of the snapshots)}.
 A surface is {id, mode, title, role, open, focus, suspended, settled, reveals, scrolls, sheets, doc}, `doc` the tree
 {id, k, p, c}.
 Exit status: 0 fine, 1 protocol errors or a failed step, 2 usage. Importable: MockTern does it all."""
@@ -283,7 +284,7 @@ class MockTern:
         self.surfaces, self.removed, self.snapshots, self.blobs = [], [], {}, {}
         self.messages, self.errors, self.warnings = [], [], []
         self.query, self.chunk, self.lose, self.listening = None, None, 0, False
-        self.buf, self.grid, self.later = b"", bytearray(), []
+        self.buf, self.grid, self.later, self.reports = b"", bytearray(), [], []
         self.kitty, self.alt, self.inband, self.modes = [0], False, False, {}
         self.exit = None
         self.pid, self.fd = pty.fork()
@@ -403,6 +404,7 @@ class MockTern:
         elif final == b"$p":
             known = p[1:] in ("1", "7", "25", "1000", "1002", "1003", "1004", "1006", "1016", "1049", "2004", "2026", "2031", "2048", "5522")
             self.write(b"\x1b[%s;%d$y" % (params, (1 if self.modes.get(p[1:]) else 2) if p.startswith("?") and known else 0))
+        elif final == b"t" and p in ("22;2", "23;2"): self.reports.append([self.now(), "\x1b[" + p + "t"])
         elif final == b"t" and p == "14": self.write(b"\x1b[4;%d;%dt" % (self.rows * self.cell[1], self.cols * self.cell[0]))
         elif final == b"t" and p == "16": self.write(b"\x1b[6;%d;%dt" % (self.cell[1], self.cell[0]))
         elif final == b"t" and p == "18": self.write(b"\x1b[8;%d;%dt" % (self.rows, self.cols))
@@ -435,6 +437,7 @@ class MockTern:
         elif intro == b"]" and body.startswith(b"99;") and b"p=?" in body:
             i = re.search(rb"i=([^:;]*)", body)
             self.write(b"\x1b]99;i=" + (i.group(1) if i else b"") + b":p=?;a=focus,report:o=always:u=0,1,2:p=title,body,?,close\x1b\\")
+        if intro == b"]": self.reports.append([self.now(), (b"\x1b]" + body + (b"\a" if bel else b"\x1b\\")).decode("utf-8", "replace")])
         self.grid += b"\x1b" + intro + body + b"\x1b\\"
 
     # ---- TSP
@@ -721,7 +724,9 @@ class MockTern:
         elif "ack" in s:
             self.ack = s["ack"]
             self.send_acks()
-        elif "snapshot" in s: self.snapshots[s["snapshot"]] = [x.dump() for x in self.surfaces]
+        elif "snapshot" in s:
+            self.snapshots[s["snapshot"]] = [x.dump() for x in self.surfaces]
+            self.reports.append([self.now(), "== " + s["snapshot"]])
         else: return "unknown step " + json.dumps(s)
         self.pump(0)
         return None
@@ -740,7 +745,7 @@ class MockTern:
         return {"exit": self.exit, "error": error, "errors": self.errors, "warnings": self.warnings, "hello": self.query,
                 "size": [self.cols, self.rows], "surfaces": [s.dump() for s in self.surfaces], "removed": self.removed,
                 "snapshots": self.snapshots, "blobs": self.blobs, "messages": self.messages,
-                "output": self.grid.decode("utf-8", "replace")}
+                "output": self.grid.decode("utf-8", "replace"), "reports": self.reports}
 
     def play(self, steps, timeout=120):
         """Runs the steps, then the program to its end; returns what went wrong, None when nothing did."""
@@ -761,7 +766,7 @@ class MockTern:
 
 def tern_env(base=os.environ):
     """The environment of a program in a Tern pane, without a trace of the terminal this runs in."""
-    drop = re.compile(r"KITTY_|TERN_|TERM_|TMUX|STY$|ZELLIJ|HERDR_|CMUX_|WMUX|ORCA_|WT_|GHOSTTY_|WEZTERM_|ITERM_|VSCODE_|ALACRITTY_|"
+    drop = re.compile(r"KITTY_|TERN_|OSC7577_|TERM_|TMUX|STY$|ZELLIJ|HERDR_|CMUX_|WMUX|ORCA_|WT_|GHOSTTY_|WEZTERM_|ITERM_|VSCODE_|ALACRITTY_|"
                       r"LC_TERMINAL|SSH_|PI_TUI_NATIVE|DEVENV_RELOAD_FILE|COLUMNS$|LINES$")
     env = {k: v for k, v in base.items() if not drop.match(k)}
     env.update(TERM="xterm-kitty", COLORTERM="truecolor", TERM_PROGRAM="tern", TERM_PROGRAM_VERSION="0.0.0-mock", KITTY_WINDOW_ID="1")
@@ -777,13 +782,16 @@ def main():
     a.add_argument("--cell", default="8x17"), a.add_argument("--timeout", type=float, default=120)
     a.add_argument("--version", type=int, default=1), a.add_argument("--hello-delay", type=float, default=0)
     a.add_argument("--credits", type=int, default=2), a.add_argument("--apc", type=int, default=65536)
+    a.add_argument("--env", action="append", default=[], metavar="NAME=VALUE")  # over what --tern-env sets and drops
     a.add_argument("--features", type=names), a.add_argument("--kinds", type=names)
     for flag in ("--tern-env", "--no-hello", "--no-da1", "--no-ack", "--allow-errors"): a.add_argument(flag, action="store_true")
     o, argv = a.parse_args(sys.argv[1:split]), sys.argv[split + 1:]
     if not argv: a.error("no program")
     steps = []
     if o.script: steps = json.loads(o.script if o.script.lstrip()[:1] == "[" else open(o.script, encoding="utf-8").read())
-    t = MockTern(argv, tern_env() if o.tern_env else None, None, o.cols, o.rows, tuple(map(int, o.cell.split("x"))), o.version, not o.no_hello,
+    env = tern_env() if o.tern_env else dict(os.environ)
+    env.update(x.split("=", 1) for x in o.env)
+    t = MockTern(argv, env, None, o.cols, o.rows, tuple(map(int, o.cell.split("x"))), o.version, not o.no_hello,
                  o.hello_delay, not o.no_da1, o.features, o.kinds, o.credits, o.apc, not o.no_ack)
     error = t.play(steps, o.timeout)
     if o.dump:

@@ -28,6 +28,8 @@ static volatile sig_atomic_t g_w32im; /* win32-input-mode requested (CSI ? 9001 
 /* tui_term_set_closing */
 static char g_closing[TUI_TERM_CLOSING_MAX + 2];
 static volatile sig_atomic_t g_closing_n;
+static volatile sig_atomic_t g_progress; /* tui_term_set_progress */
+#define PROGRESS_CLEAR "\x1b]9;4;0;\x07"
 static int g_restore_fd = -1;
 static int g_tty_fd = -1;
 static struct termios g_saved_tio;
@@ -64,6 +66,7 @@ static void emergency_restore(void) {
             g_closing_n = 0;
             if (g_inband) write_all_raw(g_restore_fd, "\x1b[?2048l", 8);
         }
+        if (g_progress) write_all_raw(g_restore_fd, PROGRESS_CLEAR, sizeof PROGRESS_CLEAR - 1);
         if (g_kitty_pushed) write_all_raw(g_restore_fd, "\x1b[<u", 4);
         if (g_mok) write_all_raw(g_restore_fd, "\x1b[>4;0m", 7);
         if (g_alt_scroll) write_all_raw(g_restore_fd, "\x1b[?1007l", 8);
@@ -86,6 +89,21 @@ void tui_term_set_closing(const char *seq) {
 }
 
 void tui_term_emergency_restore(void) { emergency_restore(); }
+
+#define PROGRESS_ACTIVE "\x1b]9;4;3\x07"
+void tui_term_set_progress(tui_term_t *t, bool on) {
+    if (!t->started || !t->is_tty || on == (g_progress != 0)) return;
+    g_progress = on;
+    tui_term_puts(t, on ? PROGRESS_ACTIVE : PROGRESS_CLEAR);
+    tui_term_flush(t);
+}
+
+bool tui_term_progress_beat(tui_term_t *t) {
+    if (!t->started || !g_progress) return false;
+    tui_term_puts(t, PROGRESS_ACTIVE);
+    tui_term_flush(t);
+    return true;
+}
 
 static void on_signal(int sig) {
     int saved_errno = errno;
@@ -393,6 +411,8 @@ void tui_term_stop(tui_term_t *t) {
         tui_term_write(t, g_closing, (size_t)g_closing_n);
         g_closing_n = 0;
     }
+    if (g_progress) tui_term_puts(t, PROGRESS_CLEAR);
+    g_progress = 0;
     tui_term_sync_end(t);
     if (t->kitty_active) tui_term_kitty_pop(t);
     if (t->modify_other_keys) {

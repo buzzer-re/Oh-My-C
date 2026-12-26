@@ -10,6 +10,7 @@
  * The registry (coding/agents.c) is process-global; its change listener posts one coalesced refresh to the UI loop. */
 #include "ui/ui.h"
 #include "modes/tray.h"
+#include "ui/title.h"
 #include "ui/tools/tc.h"
 
 #include "coding/agents.h"
@@ -2427,6 +2428,7 @@ void ui_agent_hub_open(ui_t *u, bool activity, bool require_content, bool arm_cl
 /* ---------- session focus (session-focus-controller.ts) ---------- */
 
 static void set_working(ui_t *u, app_t *a) {
+    ui_title_busy(u, UI_BUSY_VIEW, u->view && agent_is_running(a->agent));
     if (agent_is_running(a->agent)) {
         ui_chrome_turn(u, true);
         ui_working_start(u);

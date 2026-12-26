@@ -6,6 +6,7 @@
 #include "coding/slashcmd.h"
 #include "ui/overlays/jobs.h"
 #include "ui/overlays/session_info.h"
+#include "ui/signals.h"
 #include "ui/ui.h"
 #include "coding/agents.h"
 #include "ui/tools/tc.h"
@@ -363,6 +364,7 @@ static void session_delete_confirmed(void *ud, bool yes) {
     char *path = xstrdup(app_session_file(a));
     ui_btw_dispose(u);
     app_new_session(a); /* #detachActiveSessionBeforeDeletion */
+    ui_signals_session_new();
     tui_container_clear(u->chat);
     ui_report_clear(u);
     unlink(path);

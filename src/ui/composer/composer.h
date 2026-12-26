@@ -28,6 +28,8 @@ void ui_composer_address(ui_t *u, const strvec_t *ids);     /* address the draft
 bool composer_clear_address(ui_t *u);                       /* Esc: the message stays; false: it had no address */
 bool composer_send_addressed(ui_t *u, const char *text);    /* an expanded draft on Enter; false: it addresses nobody */
 
+void composer_editors_end(void); /* the UI goes: what a paste's editor still saves is dropped */
+
 /* ui/composer: makes the prompt's editor describe itself natively; once, after ui_chrome_setup() */
 void composer_attach(ui_t *u);
 

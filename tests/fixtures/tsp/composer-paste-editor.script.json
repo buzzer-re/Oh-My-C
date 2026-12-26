@@ -1,0 +1,20 @@
+[
+ {"wait": {"any": [{"node": {"k": "editor"}}, {"text": "╰─"}], "idle": 1.5}, "timeout": 60},
+ {"keys": "see "},
+ {"paste": "line 0 of the paste\nline 1 of the paste\nline 2 of the paste\nline 3 of the paste\nline 4 of the paste\nline 5 of the paste\nline 6 of the paste\nline 7 of the paste\nline 8 of the paste\nline 9 of the paste\nline 10 of the paste\nline 11 of the paste\nline 12 of the paste\nline 13 of the paste"},
+ {"wait": {"idle": 1}},
+ {"snapshot": "chip"},
+ {"event": {"ev": "action", "act": "preview"}, "node": {"role": "omp.composer.chip"}},
+ {"wait": {"idle": 0.6}},
+ {"snapshot": "preview"},
+ {"event": {"ev": "action", "act": "open-editor"}, "node": {"k": "button", "title": "Edit in editor"}},
+ {"wait": {"text": "saved once", "idle": 0.6}, "timeout": 20},
+ {"snapshot": "open in the editor"},
+ {"event": {"ev": "action", "act": "close"}, "node": {"role": "omp.composer.chipPreview"}},
+ {"wait": {"idle": 0.6}},
+ {"snapshot": "preview closed"},
+ {"key": "ctrl+c"},
+ {"sleep": 0.3},
+ {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

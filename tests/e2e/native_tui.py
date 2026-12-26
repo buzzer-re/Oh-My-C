@@ -4,7 +4,7 @@ terminal over, and every way out. After each case the shell must have its termin
 wait in its input, and the fake Tern must have seen no protocol error or warning.
 usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run three at a time, each in a process of its own
 Prints "native ok (N cases)" or what failed."""
-import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
+import base64, json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1530,7 +1530,115 @@ def editor():
     r.end(native=False)
 
 
+def tern_command(name):
+    """a stand-in for the `tern` command (fake_tern.sh): its environment, and what it was called with"""
+    d = os.path.join(SCRATCH, name + "-tern")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    env = {"TERN_EXE": os.path.join(HERE, "fake_tern.sh"), "FAKE_TERN": d, "TERN_PANE": "7", "TERN_PANE_SOCKET": os.path.join(d, "no socket")}
+    return d, env, lambda: [c.split("\0")[:-1] for c in open(os.path.join(d, "calls")).read().split("\n")[:-1]]
+
+
+@case
+def fork_into_tern():
+    """/fork opens this omc, not omp, in a pane or a tab of Tern; what Tern refuses, bare /fork does in place"""
+    d, env, calls = tern_command("fork_into_tern")
+    sessions = os.path.join(SCRATCH, "it's a \"dir\" $HOME")  # quoted by Tern: a word stays a word
+    shutil.rmtree(sessions, ignore_errors=True)
+    r = Run("fork_into_tern", "--session-dir", sessions, "--append-system-prompt", "two words", env=env)
+    r.ready()
+    slash = lambda s: r.do({"paste": s}, {"sleep": 0.3}, {"key": "enter"})
+    slash("/fork")
+    r.do({"wait": {"text": "Session forked into a new pane", "idle": 0.3}})
+    r.expect(len(open(os.path.join(d, "forked.jsonl")).read().splitlines()) >= 2, "an unsaved session was forked")
+    r.say("say:hello", "hello")
+    r.do(*prompt("bash:sleep 4"), {"wait": {"node": {"k": "tool", "status": "running"}}})
+    slash("/fork tab")
+    r.do({"wait": {"text": "Session forked into a new tab \u00b7 the running response continues here, not in the fork"}})
+    r.expect("hello" in open(os.path.join(d, "forked.jsonl")).read(), "the fork lacks the conversation")
+    pane, tab = calls()
+    work = os.path.realpath(r.path("work"))
+    r.expect(pane[:6] == ["split", "7", "right", "--cwd", work, "--"] and tab[:5] == ["new", "tab", "--cwd", work, "--"], "calls %s" % calls())
+    for words in (pane[6:], tab[5:]):
+        r.expect(words[0] == "env" and "OMC_CODING_AGENT_DIR=" + r.path("agent") in words, "the setup is lost: %s" % words)
+        r.expect(os.path.realpath(OMC) in words and "omp" not in [os.path.basename(w) for w in words], "another program: %s" % words)
+        r.expect(words[words.index("--append-system-prompt") + 1] == "two words" and "--model" in words, "flags: %s" % words)
+        r.expect(words[-2] == "--fork" and words[-1].startswith(sessions) and os.path.isfile(words[-1]), "the file: %s" % words)
+    r.do({"wait": {"idle": 1, "no_node": {"role": "omp.working"}}, "timeout": 20})
+    with open(os.path.join(d, "refuse"), "w") as f: f.write("tern split: a picture in picture does not split\n")
+    slash("/fork pane")
+    r.do({"wait": {"text": "Tern could not open the fork: tern split: a picture in picture does not split"}})
+    slash("/fork")
+    r.do({"wait": {"text": "return to original"}})
+    r.quit()
+
+
+@case
+def paste_in_editor():
+    """the pen of a pasted text opens it in a file block of Tern: each save lands in the draft, in that paste only"""
+    d, env, calls = tern_command("paste_in_editor")
+    r = Run("paste_in_editor", env=env)
+    r.ready()
+    text = "\n".join("line %d" % i for i in range(20))
+    pen = {"k": "button", "title": "Edit in editor"}
+    r.do({"paste": text}, {"wait": {"node": {"role": "omp.composer.chip"}}}, {"event": {"ev": "action", "act": "preview"}, "node": {"role": "omp.composer.chip"}},
+         {"wait": {"node": pen}}, {"event": {"ev": "action", "act": "open-editor"}, "node": pen})
+    r.do({"wait": {"node": {"k": "doc", "text": "saved once"}}}, {"wait": {"node": dict(pen, disabled="Open in an editor")}})
+    call = calls()[0]
+    r.expect(call[:4] == ["open", "--wait", "--split", "right"] and call[4].endswith(".txt") and len(call) == 5, "called %s" % call)
+    r.expect(open(os.path.join(d, "opened")).read() == text, "opened with another text")
+    r.do({"event": {"ev": "action", "act": "close"}, "node": {"role": "omp.composer.chipPreview"}}, {"sleep": 0.3}, {"keys": " say:sent"}, {"key": "enter"})
+    r.do({"wait": {"idle": 1, "no_node": {"role": "omp.working"}}, "timeout": 20})
+    r.do({"paste": text}, {"wait": {"node": {"role": "omp.composer.chip"}, "idle": 0.3}})  # the next draft's first paste has the same label
+    open(os.path.join(d, "close"), "w").close()
+    r.do({"sleep": 1})
+    r.expect("saved twice" not in json.dumps(r.t.find({"role": "omp.composer.chip"})[1]), "a save landed in another draft")
+    r.expect(not os.path.exists(call[4]), "the edited file was left behind")
+    r.do({"key": "ctrl+u"}, {"key": "ctrl+c"}, {"sleep": 0.2}, {"key": "ctrl+c"})
+    r.end(native=False)
+
+
 # ---------- woken, resumed, set up ----------
+
+def reported(r, since=0):
+    """what the terminal was told beside the surface: (code, text) from report `since` on"""
+    out = []
+    for _, seq in r.t.reports[since:]:
+        code, _, rest = seq[2:].partition(";")
+        out.append((code, rest.rstrip("\x07\x1b\\")))
+    return out
+
+
+@case
+def reports():
+    """the session file only beside a resume record; an empty session keeps the launch command; a wake-up signs a new record"""
+    r = Run("reports")  # a terminal that brings nothing back would start `omp --resume` from the session file
+    r.ready()
+    r.say("say:hello", "hello")
+    seen = [c for c, _ in reported(r)]
+    r.expect("7577" not in seen and "1337" not in seen and "7" in seen and "9" in seen, "without a token: %s" % seen)
+    r.quit()
+    r = Run("reports", env={"OSC7577_TOKEN": "native-token-of-no-terminal"})
+    r.ready()
+    r.say("bash:echo \"token=[$OSC7577_TOKEN]\"", "token=[]")
+    n = len(r.t.reports)
+    r.do({"paste": "/new"}, {"sleep": 0.3}, {"key": "enter"}, {"wait": {"idle": 1}})
+    after = [(c, "restore" if base64.b64encode(b"--restore").decode() in t else t[:30]) for c, t in reported(r, n)]
+    r.expect([c for c, _ in after] == ["7577", "1337", "7501"] and after[0][1] != "restore" and after[2][1].startswith("state=idle"), "/new: %s" % after)
+    n = len(r.t.reports)
+    r.do({"key": "ctrl+z"})
+    end = time.time() + 5
+    while not stopped(r.t.pid) and time.time() < end: r.t.pump(0.05)
+    os.killpg(r.t.pid, signal.SIGCONT)
+    r.do({"wait": {"surface": True, "idle": 1}})
+    again = [c for c, _ in reported(r, n)]
+    r.expect("7577" in again and "1337" not in again, "after a stop: %s" % again)
+    r.quit()
+    r = Run("reports", tern=False, hello=False, env={"OSC7577_TOKEN": "native-token-of-no-terminal"})  # any terminal may ask for the record, the rest is Tern's
+    cells(r)
+    seen = [c for c, _ in reported(r)]
+    r.expect("7577" in seen and not {"1337", "7", "9"} & set(seen), "outside Tern: %s" % seen)
+
 
 @case
 def hibernation():

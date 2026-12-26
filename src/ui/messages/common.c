@@ -163,8 +163,14 @@ char *msg_file_url(const char *path) {
     sb_t b = SB_INIT;
     sb_append(&b, *path == '/' ? "file://" : "file:///"); /* a drive letter on Windows */
     for (const unsigned char *s = (const unsigned char *)path; *s; s++) {
-        if (*s <= 0x20 || *s >= 0x7f || strchr("\"#%<>?`{}", *s)) sb_appendf(&b, "%%%02X", *s);
-        else sb_putc(&b, *s == '\\' ? '/' : (char)*s);
+#ifdef _WIN32
+        if (*s == '\\') {
+            sb_putc(&b, '/');
+            continue;
+        }
+#endif
+        if (*s <= 0x20 || *s >= 0x7f || strchr("\"#%<>?`{}\\", *s)) sb_appendf(&b, "%%%02X", *s);
+        else sb_putc(&b, (char)*s);
     }
     return sb_detach(&b);
 }
