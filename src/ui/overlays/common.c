@@ -3,6 +3,8 @@
 
 #include "tui/term/painters.h"
 
+#include <ctype.h>
+
 #define BULLET "\xe2\x80\xa2"
 
 static bool on_key(tui_node_t *n, const tui_key_t *k, void *ud) {
@@ -134,6 +136,161 @@ tui_node_t *ov_quiet_button(tui_node_t *parent, const char *act, const char *lab
 }
 
 const char *ov_segmented(void) { return buttons() ? "segmented" : NULL; }
+
+tui_node_t *ov_actions(tui_node_t *parent) {
+    tui_node_t *n = msg_node(parent, "row", "actions", "omp.actions");
+    tui_node_set_str(n, "align", "center");
+    tui_node_set_str(n, "gap", "sm");
+    tui_node_set_int(msg_node(n, "spacer", NULL, NULL), "grow", 1);
+    return n;
+}
+
+void ov_close_button(tui_node_t *actions) {
+    const char *key = dock_key("tui.select.cancel", "escape");
+    char *title = dock_tooltip("Close", key);
+    ov_button(actions, "close", "Close", &(ov_button_t){.title = title, .keycap = key});
+    free(title);
+}
+
+/* ---------- reading ---------- */
+
+typedef struct {
+    bool bold, dim, italic, strike, inverse;
+    char fg[24], bg[24]; /* the color's parameters without the 38 or 48 (`2;1;2;3`), a basic one as `b;31`; "": the default */
+} sgr_t;
+
+/* reads the color selected at `p` (after its 38 or 48); the parameters it takes */
+static size_t color_key(const int *p, size_t n, char out[24]) {
+    if (n >= 2 && p[0] == 5) return (size_t)snprintf(out, 24, "5;%d", p[1]) ? 2 : 0;
+    if (n >= 4 && p[0] == 2) return (size_t)snprintf(out, 24, "2;%d;%d;%d", p[1], p[2], p[3]) ? 4 : 0;
+    return 0;
+}
+
+/* `s` starts with ESC [; false: no SGR */
+static bool sgr_read(sgr_t *st, const char *s, size_t len) {
+    int p[32] = {0};
+    size_t n = 0;
+    if (!len || s[len - 1] != 'm') return false;
+    for (size_t i = 2; i < len - 1; i++) {
+        if (isdigit((unsigned char)s[i])) p[n] = p[n] * 10 + (s[i] - '0');
+        else if ((s[i] == ';' || s[i] == ':') && n + 1 < ARRAY_LEN(p)) n++;
+        else return false;
+    }
+    n++;
+    for (size_t i = 0; i < n; i++) {
+        int c = p[i];
+        if (c == 0) *st = (sgr_t){0};
+        else if (c == 1) st->bold = true;
+        else if (c == 2) st->dim = true;
+        else if (c == 3) st->italic = true;
+        else if (c == 7) st->inverse = true;
+        else if (c == 9) st->strike = true;
+        else if (c == 22) st->bold = st->dim = false;
+        else if (c == 23) st->italic = false;
+        else if (c == 27) st->inverse = false;
+        else if (c == 29) st->strike = false;
+        else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) snprintf(st->fg, sizeof st->fg, "b;%d", c);
+        else if ((c >= 40 && c <= 47) || (c >= 100 && c <= 107)) snprintf(st->bg, sizeof st->bg, "b;%d", c - 10);
+        else if (c == 39) st->fg[0] = 0;
+        else if (c == 49) st->bg[0] = 0;
+        else if (c == 38 || c == 48) i += color_key(p + i + 1, n - i - 1, c == 38 ? st->fg : st->bg);
+    }
+    return true;
+}
+
+/* the theme's first name for a foreground; NULL: its plain text, or no color of it */
+static const char *fg_token(const char *key) {
+    static const struct {
+        int code;
+        const char *token;
+    } BASIC[] = {{31, "error"}, {32, "success"}, {33, "warning"}, {34, "info"}, {35, "accent"}, {36, "info"}, {90, "dim"},
+                 {91, "error"}, {92, "success"}, {93, "warning"}, {94, "info"}, {95, "accent"}, {96, "info"}};
+    if (!*key) return NULL;
+    for (int slot = 0; slot < TUI_TC__COUNT; slot++) {
+        const char *seq = tui_fg_seq(NULL, (tui_tc_t)slot), *name = tui_theme_slot_name((tui_tc_t)slot);
+        size_t n = strlen(name);
+        sgr_t st = {0};
+        if ((n > 2 && !strcmp(name + n - 2, "Bg")) || strncmp(seq, "\x1b[", 2) || !sgr_read(&st, seq, strlen(seq)) || strcmp(st.fg, key)) continue;
+        return slot == TUI_TC_TEXT ? NULL : name;
+    }
+    for (size_t i = 0; key[0] == 'b' && i < ARRAY_LEN(BASIC); i++)
+        if (atoi(key + 2) == BASIC[i].code) return BASIC[i].token;
+    return NULL;
+}
+
+static bool selected_bg(const char *key) {
+    sgr_t st = {0};
+    const char *seq = tui_bg_seq(NULL, TUI_TC_SELECTED_BG);
+    return *key && sgr_read(&st, seq, strlen(seq)) && !strcmp(st.bg, key);
+}
+
+static json_t *styled_run(json_t *spans, const sgr_t *st, const char *href, const char *t, size_t len) {
+    char *raw = xstrndup(t, len);
+    json_t *text = msg_str(raw), *last = json_at(spans, json_len(spans) - (json_len(spans) > 0));
+    free(raw);
+    sb_t s = SB_INIT;
+    const char *fg = fg_token(st->fg);
+    if (fg) sb_append(&s, fg);
+    if (st->bold) sb_append(&s, s.len ? " strong" : "strong");
+    if (st->dim) sb_append(&s, s.len ? " dim" : "dim");
+    if (st->italic) sb_append(&s, s.len ? " em" : "em");
+    if (st->strike) sb_append(&s, s.len ? " del" : "del");
+    if (st->inverse || selected_bg(st->bg)) sb_append(&s, s.len ? " mark" : "mark");
+    const char *style = s.len ? s.s : NULL;
+    if (!*json_sv(text)) {
+        json_free(text);
+    } else if (last && str_eq(json_get_str(last, "s"), style) && str_eq(json_get_str(last, "href"), href)) {
+        char *both = xasprintf("%s%s", json_get_str(last, "t"), json_sv(text));
+        json_set(last, "t", json_str_own(both));
+        json_free(text);
+    } else {
+        json_t *span = json_obj();
+        if (style) json_set_str(span, "s", style);
+        json_set(span, "t", text);
+        if (href) json_set_str(span, "href", href);
+        json_push(spans, span);
+    }
+    sb_free(&s);
+    return spans;
+}
+
+json_t *ov_styled_spans(const char *styled) {
+    json_t *spans = json_arr();
+    sgr_t st = {0};
+    char *href = NULL;
+    for (const char *p = styled; *p;) {
+        const char *esc = strchr(p, 0x1b);
+        size_t len = esc ? (size_t)(esc - p) : strlen(p);
+        if (len) styled_run(spans, &st, href, p, len);
+        if (!esc) break;
+        len = tui_esc_len(esc, strlen(esc));
+        if (!strncmp(esc, "\x1b]8;", 4)) {
+            const char *to = strchr(esc + 4, ';');
+            size_t n = to && to < esc + len ? strcspn(to + 1, "\a\x1b") : 0;
+            free(href);
+            href = n ? xstrndup(to + 1, n) : NULL;
+        } else if (esc[1] == '[') {
+            sgr_read(&st, esc, len);
+        }
+        p = esc + MAX(len, (size_t)1);
+    }
+    free(href);
+    return spans;
+}
+
+bool ov_scroll_key(tui_scroll_req_t *r, const tui_key_t *k) {
+    const char *by = tui_kb(k, "tui.select.up")           ? "line-up"
+                     : tui_kb(k, "tui.select.down")     ? "line-down"
+                     : tui_kb(k, "tui.select.pageUp")   ? "page-up"
+                     : tui_kb(k, "tui.select.pageDown") ? "page-down"
+                     : tui_key_matches(k, "home")       ? "start"
+                     : tui_key_matches(k, "end")        ? "end"
+                                                        : NULL;
+    if (!by) return false;
+    r->by = by;
+    r->n++;
+    return true;
+}
 
 /* ---------- hints ---------- */
 

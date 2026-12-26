@@ -41,6 +41,17 @@ tui_node_t *ov_icon_button(tui_node_t *parent, const char *key, const char *name
 tui_node_t *ov_quiet_button(tui_node_t *parent, const char *act, const char *label, const char *title, const char *icon);
 const char *ov_segmented(void); /* segmentedVariant(): of a `tabs` control, NULL: unset */
 
+/* the row of buttons at the foot of a sheet, on its right */
+tui_node_t *ov_actions(tui_node_t *parent);
+void ov_close_button(tui_node_t *actions); /* Close, on tui.select.cancel */
+
+/* ---------- reading ---------- */
+
+/* Styled text as spans without escapes, colors by the theme's names (styledSpans); an array, empty for no text. */
+json_t *ov_styled_spans(const char *styled);
+/* Arrow, page, Home and End keys as the next request to scroll a node (tui_node_set_scroll()); false: another key */
+bool ov_scroll_key(tui_scroll_req_t *r, const tui_key_t *k);
+
 /* ---------- hints ---------- */
 
 tui_node_t *ov_hints(tui_node_t *parent, const char *key);                        /* the strip `omp.overlay.hints` */
