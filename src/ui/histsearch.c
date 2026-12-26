@@ -509,10 +509,9 @@ static bool hs_key(tui_component_t *c, const tui_key_t *k) {
 
 #define SHOWN_CHARS 1024 /* of a prompt: the rest never reaches the screen */
 
-/* pickerDate: `28 Sep 2026, 18:02`, local (owned) */
-static char *picker_date(int64_t at) {
+char *ui_picker_date(int64_t at_ms) {
     static const char *const MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    time_t t = (time_t)at;
+    time_t t = (time_t)(at_ms / 1000);
     struct tm tm;
     localtime_r(&t, &tm);
     return xasprintf("%d %s %d, %02d:%02d", tm.tm_mday, MONTHS[tm.tm_mon], tm.tm_year + 1900, tm.tm_hour, tm.tm_min);
@@ -578,7 +577,7 @@ static tui_node_t *hs_describe(tui_component_t *c) {
         json_set_str(facts, "when", age);
         json_set(it, "facts", facts);
         if (hits) json_set(it, "hits", hits);
-        json_set(it, "title", json_str_own(picker_date(e->created_at)));
+        json_set(it, "title", json_str_own(ui_picker_date(e->created_at * 1000)));
         if ((int)i == h->sel) tui_node_set_str(n, "selected", id);
         free(label), free(cwd);
     }

@@ -28,7 +28,7 @@ bool ct_is_user_request(const json_t *e) {
 }
 
 /* recordText: a string, or the text blocks joined by a space; a malformed record yields what text it has */
-static char *record_text(const json_t *content) {
+char *ct_text(const json_t *content) {
     if (json_is_str(content)) return xstrdup(json_sv(content));
     sb_t b = SB_INIT;
     bool any = false;
@@ -74,7 +74,7 @@ static char *excerpt(const char *text) {
 }
 
 char *ct_excerpt(const json_t *content) {
-    char *t = record_text(content), *x = excerpt(t);
+    char *t = ct_text(content), *x = excerpt(t);
     free(t);
     return x;
 }
@@ -86,12 +86,12 @@ ct_step_t *ct_step_new(const json_t *e) {
     const json_t *m = str_eq(json_get_str(e, "type"), "message") ? json_get(e, "message") : NULL;
     const char *role = json_get_str(m, "role");
     if (ct_is_user_request(e)) {
-        char *t = record_text(json_get(m ? m : e, "content"));
+        char *t = ct_text(json_get(m ? m : e, "content"));
         s->prompt = excerpt(t);
         free(t);
     }
     if (str_eq(role, "assistant")) {
-        char *t = record_text(json_get(m, "content"));
+        char *t = ct_text(json_get(m, "content"));
         s->reply = excerpt(t);
         free(t);
     }
@@ -521,7 +521,7 @@ static size_t lane_of(const lay_t *l, size_t node, size_t from) {
     return NONE;
 }
 
-static void lay_walk(lay_t *l, size_t node, int depth) {
+static void lay_walk(lay_t *l, size_t node, int depth, bool top) {
     if (l->seen[node]) return;
     l->seen[node] = true;
     vec_push(l->order, node);
@@ -568,6 +568,7 @@ static void lay_walk(lay_t *l, size_t node, int depth) {
     while (l->lanes.n && l->lanes.v[l->lanes.n - 1] == NONE) l->lanes.n--;
     while (s->ncells && s->cells[s->ncells - 1] == CT_BLANK) s->ncells--;
     s->depth = depth;
+    s->top = top;
     s->parent = forks.n > 0;
     s->nbelow = (int)l->lanes.n;
     s->below = xmalloc((l->lanes.n ? l->lanes.n : 1) * sizeof *s->below);
@@ -575,15 +576,15 @@ static void lay_walk(lay_t *l, size_t node, int depth) {
     vec_free(&opened);
     /* the later forks' subtrees come before the first's, as `git log --graph` draws them: a side branch closes its
      * lane before the line it left goes on at its depth (omp 8cca4056af) */
-    for (size_t i = 1; i < forks.n; i++) lay_walk(l, forks.v[i], depth + 1);
-    if (forks.n) lay_walk(l, forks.v[0], depth);
+    for (size_t i = 1; i < forks.n; i++) lay_walk(l, forks.v[i], depth + 1, true);
+    if (forks.n) lay_walk(l, forks.v[0], depth, true);
     vec_free(&forks);
 }
 
 void ct_layout(size_t n, size_t root, ct_kids_fn kids, void *ud, ct_order_t *order, ct_shape_t *shapes) {
     lay_t l = {kids, ud, xcalloc(n ? n : 1, sizeof(bool)), order, shapes, {0}};
     memset(shapes, 0, n * sizeof *shapes);
-    if (root < n) lay_walk(&l, root, 0);
+    if (root < n) lay_walk(&l, root, 0, false);
     free(l.seen);
     vec_free(&l.lanes);
 }

@@ -25,6 +25,7 @@ void ct_step_free(ct_step_t *s);
 /* a record's text (a string, or its text blocks) as one line: escapes and controls dropped, trimmed, at most 240
  * characters; NULL when empty (owned) */
 char *ct_excerpt(const json_t *content);
+char *ct_text(const json_t *content); /* recordText: all of it as it is (owned) */
 /* conversation paths, root first, each under the key its leaf reports (an entry id, a session path) */
 typedef struct {
     char *key;
@@ -68,6 +69,7 @@ void ct_node_free(ct_node_t *n);
 typedef enum { CT_NODE, CT_RAIL, CT_BLANK, CT_ACROSS, CT_CROSS, CT_TEE, CT_CORNER } ct_cell_t;
 typedef struct {
     int depth;   /* forks between the node and the root */
+    bool top;    /* a lane runs into the node from above: every node but the root */
     bool parent; /* has children of its own */
     ct_cell_t *cells;
     int ncells;
@@ -89,6 +91,7 @@ typedef struct {
     strvec_t keys;
     ct_shape_t shape;
     char *label, *detail; /* detail NULL when empty */
+    int parting;          /* a split shown with only one of its branches: how many part there; 0: all are shown */
     const struct ct_node *node, *parent; /* borrowed from the tree: the row's node and its split (NULL: the root) */
 } ct_row_t;
 typedef VEC(ct_row_t) ct_rows_t;

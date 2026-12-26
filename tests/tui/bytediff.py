@@ -90,6 +90,12 @@ MESSAGES = [
     {"entry": {"type": "compaction", "summary": "## Goal\nShip it.", "tokensBefore": 123456, "tokensAfter": 7890, "method": "soft", "warning": "images dropped", "firstKeptEntryId": "00001002"}},
     {"user": "go on"}, {"say": "$x^2$ and\n\n```mermaid\ngraph LR; a-->b\n```"}]
 
+# a conversation that went back twice: to its second prompt, and into a reply
+BRANCHES = [{"user": "Write the parser"}, {"say": "A parser is there.\n\n```c\nint parse(void);\n```\n\nSee https://example.com/spec"},
+            {"user": "Add tests for it"}, {"tool": "bash", "args": {"command": "make test"}, "text": "ok 3\n", "details": {}}, {"say": "Three tests."},
+            {"user": "Now the docs"}, {"say": "Documented."}, {"label": "documented"}, {"parent": "00001006"}, {"user": "Benchmark it instead"}, {"say": "Fast enough."},
+            {"parent": "00001003"}, {"user": "Add a fuzzer"}, {"say": "> It found\n> a bug."}, {"user": "Fix the bug"}, {"say": "Fixed."}]
+
 STEADY = "display:\n  smoothStreaming: false\n"
 SCENARIOS = {
     "stream": {"steps": [("say", STREAM), ("say", LONG), ("say", "think:a hidden thought\\nwith two lines|short answer"),
@@ -136,6 +142,17 @@ SCENARIOS = {
         ("start", "batch:" + json.dumps([["bash", {"command": "sleep 41"}]])), ("start", "go on"), ("wait", 700),
         ("start", "batch:" + json.dumps([["bash", {"i": "Third", "command": "echo three; sleep 42"}]])), ("start", "go on"), ("wait", 3000), ("key", ESC),
         ("wait", 1500), ("say", "/jobs kill all"), ("wait", 700), ("start", "bash:sleep 30"), ("key", ESC), ("wait", 700)]},
+    # saved sessions (tests/fixtures/tsp/sessions.setup.sh) and a conversation with branches: the pickers over them
+    "sessions": {"setup": "sessions.setup.sh", "steps": [
+        ("say", "/resume"), ("key", DOWN), ("key", UP), ("key", UP), ("key", "\x1be"), ("key", DOWN), ("key", UP), ("key", "\x1be"), ("key", "\x1b[H"), ("key", DOWN),
+        ("key", "\x1bk"), ("key", "\x1bOQ"), ("key", " two\x7f"), ("key", ENTER), ("key", "\x1bK"), ("key", "\x7f"), ("key", DOWN), ("key", ENTER), ("key", "\x7f"),
+        ("key", ENTER), ("key", "parser"), ("key", DOWN), ("key", " fzz"), ("key", "\x15"), ("key", "\t"), ("wait", 600), ("key", "alpha"), ("size", (60, 16)), ("key", "\x15"),
+        ("key", "\x1b[F"), ("key", ENTER), ("wait", 600), ("say", "/resume"), ("key", ESC)]},
+    "branches": {"session": BRANCHES, "steps": [
+        ("say", "/tree"), ("key", UP), ("key", UP), ("key", "\x0f"), ("key", "\x0f"), ("key", "L"), ("key", " mark"), ("key", ENTER), ("key", "docs"), ("key", ESC), ("key", "\t"), ("key", UP),
+        ("key", DOWN), ("key", "\t"), ("key", ESC), ("start", ESC), ("key", ESC), ("key", UP), ("key", UP), ("key", "\x1b[D"), ("key", "\x1b[C"), ("key", PGUP), ("key", ESC),
+        ("say", "/copy"), ("key", UP), ("key", "\x1b[C"), ("key", DOWN), ("key", "\x1b[D"), ("key", ESC), ("size", (70, 18)), ("say", "/tree"), ("key", UP), ("key", ENTER),
+        ("key", ESC), ("key", ESC)]},
     "queue": {"steps": [("start", "slow:2:" + words(20, "s")), ("say", "say:steered"), ("say", "fail:400:broken request"), ("say", "say:after")]},
 }
 
@@ -229,6 +246,8 @@ class Run:
         with open(self.agent + "/config.yml", "w") as f:
             f.write("setupVersion: 3\nmodelRoles:\n  default: mock/mock-1\nstartup:\n  checkUpdate: false\ncomposer:\n  predictions: false\n"
                     "recap:\n  enabled: false\n" + sc.get("config", STEADY))
+        if sc.get("setup"):
+            subprocess.run([os.path.join(HERE, "../fixtures/tsp", sc["setup"]), self.agent, work], check=True, stdin=subprocess.DEVNULL, env=dict(os.environ, TMPDIR=d + "/tmp"))
         args = [binary] + ([] if sc.get("motion") else ["--motion", "none"])
         if session:
             shutil.copy(session, d + "/session.jsonl")

@@ -14,6 +14,7 @@ import json, re, sys
 
 DURATIONS = {"age", "took", "stopped"}
 STRINGS = [
+    (re.compile(r"/sessions/[^/\s]+/[^/\s]*_0190a0a0-0000-7000-8000-0*(\d+)\.jsonl"), r"/sessions/<session \1>"),  # sessions.setup.sh's
     (re.compile(r"/sessions/[^/\s]+/[^/\s]+?(\.jsonl|/local|$)"), r"/sessions/<session>\1"),
     (re.compile(r"\b127\.0\.0\.1:\d+"), "localhost:<port>"),
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
@@ -32,9 +33,17 @@ STRINGS = [
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
 
 
+MODIFIERS = ("ctrl", "alt", "shift", "super")
+
+
+def chord(keys):
+    """a keycap's modifiers in one order: omc keeps chords in its own"""
+    return sorted((k for k in keys if k in MODIFIERS), key=MODIFIERS.index) + [k for k in keys if k not in MODIFIERS]
+
+
 def normal(v, ids, strip, key=None):
-    if isinstance(v, dict): return {k: normal(x, ids, strip, k) for k, x in sorted(v.items())}
-    if isinstance(v, list): return [normal(x, ids, strip) for x in v]
+    if isinstance(v, dict): return {normal(k, ids, strip) if key == "hits" else k: normal(x, ids, strip, k) for k, x in sorted(v.items())}
+    if isinstance(v, list): return [normal(x, ids, strip) for x in (chord(v) if key == "keys" else v)]
     if isinstance(v, str):
         if v in ids: return "@" + ids[v]  # a reference to a node: ids are each program's own
         for d in strip: v = v.replace(d, "<dir>")

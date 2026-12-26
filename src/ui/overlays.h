@@ -262,6 +262,7 @@ void ui_switch_folder_pick(ui_t *u, const char *path);
 /* interactive.c: the session picker closed; when it was opened by `omc --resume` (no value) and nothing was
  * chosen, the TUI quits like omp's standalone startup picker. True when it handled the close. */
 bool ix_startup_picker_closed(ui_t *u, bool resumed);
+bool ix_startup_picker(void); /* the session picker that opens is that of `omc --resume` */
 void ui_overlay_thinking(ui_t *u);
 void ui_overlay_theme(ui_t *u);
 /* settings.c: the /settings menu (fullscreen, alternate screen) */

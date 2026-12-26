@@ -1770,6 +1770,105 @@ def sheets():
     r.quit()
 
 
+def with_sessions(name, *args, more=None, **kw):
+    """a run in a folder with the saved sessions of sessions.setup.sh; `more` writes others"""
+    r = Run(name)
+    r.t.finish()
+    env = dict(os.environ, TMPDIR=r.path("tmp"))
+    subprocess.run([os.path.join(HERE, "../fixtures/tsp/sessions.setup.sh"), r.path("agent"), r.path("work")], env=env, check=True, stdin=subprocess.DEVNULL, timeout=20)
+    if more: more(r)
+    return Run(name, *args, again=True, **kw)
+
+
+def named(r, label):
+    """the id of the row called `label`"""
+    found = [x["id"] for x in picker_of(r)["items"] if x["label"] == label]
+    r.expect(found, "no row %r among %s" % (label, [x["label"] for x in picker_of(r)["items"]]))
+    return found[0]
+
+
+SPLIT = {"role": "omp.picker.sessions.graph"}
+
+
+@case
+def sessions():
+    """/resume by clicks and by keys: search, scope, pin, rename, delete, a branch in the fork graph; a picked session is opened"""
+    r = with_sessions("sessions")
+    r.ready()
+    command(r, "/resume")
+    plan = named(r, "Plan the release with a second line")
+    r.do(click(plan, "select"), {"wait": {"node": dict(PICKER, selected=plan)}}, act("pin", PICKER), {"wait": {"idle": 0.4}})
+    r.expect(listed(r)[0] == plan and "Pinned" in json.dumps(picker_of(r)["items"][0]["badges"]), "not pinned: %s" % picker_of(r)["items"][0])
+    # the rename form takes edits of its field, keys and Escape
+    r.do(act("rename", PICKER), {"wait": {"node": {"k": "input", "text": ""}}}, {"event": {"ev": "edit", "from": 0, "to": 0, "text": "Rel\u00e9ase", "cursor": 7, "len": 0}, "node": {"k": "input"}},
+         {"wait": {"node": {"k": "input", "text": "Rel\u00e9ase"}}}, {"keys": "s"}, {"key": "home"}, {"keys": "My "}, {"wait": {"node": {"k": "input", "text": "My Rel\u00e9ases", "cursor": 3}}},
+         {"key": "enter"}, {"wait": {"node": PICKER, "idle": 0.3}})
+    r.expect(named(r, "My Rel\u00e9ases") == plan, "not renamed")
+    with open(plan) as f: r.expect("My Rel\\u00e9ases" in f.read() or "My Rel\u00e9ases" in open(plan).read(), "the title is not in the file")
+    r.do(act("rename", PICKER), {"wait": {"node": {"k": "input"}}}, {"key": "escape"}, {"wait": {"node": PICKER, "idle": 0.3}})
+    # a caret in the query; nothing else is done while the question stands
+    r.do({"keys": "tars"}, {"key": "left"}, {"key": "home"}, {"wait": {"node": dict(PICKER, query="tars")}})
+    r.do({"key": "ctrl+a"}, {"keys": "s"}, {"wait": {"node": dict(PICKER, query="stars", cursor=1), "idle": 0.4}})
+    stars = named(r, "Stars")
+    r.do({"key": "delete"}, {"wait": {"idle": 0.3}}, act("clear", PICKER), {"key": "escape"}, {"wait": {"idle": 0.3}}, act("clear", PICKER), {"wait": {"node": dict(PICKER, query="")}}, click(stars, "select"), act("delete", PICKER), {"wait": {"idle": 0.3}})
+    r.expect(picker_of(r).get("confirm", {}).get("act") == "delete-confirm", "no question: %s" % picker_of(r).get("confirm"))
+    r.do(click(stars), act("cancel", PICKER), {"wait": {"idle": 0.3}})
+    r.expect(os.path.exists(stars) and "confirm" not in picker_of(r), "Cancel deleted it")
+    r.do(act("delete", PICKER), act("delete-confirm", PICKER), {"wait": {"idle": 0.4}})
+    r.expect(not os.path.exists(stars) and stars not in listed(r), "not deleted")
+    r.do(act("scope", PICKER), {"wait": {"node": dict(PICKER, placeholder="Search all sessions\u2026"), "text": "Alpha fixes"}}, {"key": "tab"}, {"wait": {"no_text": "Alpha fixes", "idle": 0.3}})
+    r.do({"key": "escape"}, GONE)
+    typed(r)
+    # the graph: a branch resumed by a double click
+    command(r, "/resume")
+    r.do(click(named(r, "Parser work"), "select"), act("family", PICKER), {"wait": {"node": SPLIT, "idle": 0.3}}, {"key": "alt+e"}, {"wait": {"no_node": SPLIT, "idle": 0.3}},
+         {"key": "alt+e"}, {"wait": {"node": SPLIT, "idle": 0.3}}, {"keys": "typed"}, {"wait": {"idle": 0.2}})
+    r.expect(picker_of(r)["query"] == "", "the graph lets keys through")
+    r.do(act("resume-branch", {"k": "el", "title": "Add a fuzzer \u00b7 \u2192 It found a bug."}), GONE, {"wait": {"no_node": SPLIT, "text": "It found a bug.", "idle": 0.4}})
+    typed(r)
+    # it is the current one now, and selected; a click on another opens that
+    command(r, "/resume")
+    here = next(x for x in picker_of(r)["items"] if x["id"] == picker_of(r)["selected"])
+    r.expect("Current" in json.dumps(here.get("badges")), "the current session is not selected: %s" % here)
+    r.do(click(plan), GONE, {"wait": {"text": "Here is the plan.", "idle": 0.4}})
+    typed(r)
+    r.quit()
+
+
+@case
+def many_sessions():
+    """a list of thousands goes out a window at a time and follows the wheel, the keys and the search"""
+    def more(r):
+        d = os.path.join(r.path("agent/sessions"), next(x for x in os.listdir(r.path("agent/sessions")) if x != "--srv-alpha--"))
+        now = time.time()
+        for i in range(3000):
+            path = os.path.join(d, "2026-01-01T00-00-00-000Z_0190a0a1-0000-7000-8000-%012d.jsonl" % i)
+            with open(path, "w") as f:
+                f.write(json.dumps({"type": "session", "version": 3, "id": "0190a0a1-0000-7000-8000-%012d" % i, "timestamp": "2026-01-01T00:00:00.000Z", "cwd": r.path("work"), "title": "Session %04d" % i}) + "\n" +
+                        json.dumps({"type": "message", "id": "%08x" % i, "parentId": None, "timestamp": "2026-01-01T00:00:00.000Z", "message": {"role": "user", "content": "prompt %d" % i, "timestamp": 1}}) + "\n")
+            os.utime(path, (now - 1e6 - i, now - 1e6 - i))
+    r = with_sessions("many_sessions", more=more)
+    r.ready()
+    command(r, "/resume")
+    window = lambda: picker_of(r)["window"]
+    r.do({"wait": {"idle": 1.0}})
+    r.expect(window() == {"at": 0, "size": 3007} and len(picker_of(r)["items"]) == 200, "window %s of %d" % (window(), len(picker_of(r)["items"])))
+    r.do({"event": {"ev": "range", "from": 1500, "to": 1540}, "node": PICKER}, {"wait": {"idle": 0.3}})
+    r.expect(window()["at"] == 1420 and "Session 1500" in json.dumps(picker_of(r)["items"]), "the wheel left %s" % window())
+    r.do({"key": "end"}, {"wait": {"idle": 0.3}})
+    r.expect(window()["at"] == 2807 and picker_of(r)["selected"].endswith("2999.jsonl"), "End left %s" % window())
+    r.do(*[{"key": "pageup"}] * 12, {"wait": {"idle": 0.3}})
+    r.expect(listed(r).index(picker_of(r)["selected"]) > 40, "the selection is at the window's edge")
+    frames = len(r.sent("f"))
+    r.do({"key": "up"}, {"wait": {"idle": 0.3}})
+    r.expect(len(json.dumps(r.sent("f")[frames:])) < 1500, "an arrow sent %d bytes" % len(json.dumps(r.sent("f")[frames:])))
+    begun = time.time()
+    r.do({"keys": "1234"}, {"wait": {"node": dict(PICKER, query="1234"), "text": "Session 1234"}})
+    r.expect(time.time() - begun < 1, "the search took %.1f s" % (time.time() - begun))
+    r.do({"event": {"ev": "range", "from": 90000, "to": 90040}, "node": PICKER}, {"key": "escape"}, GONE)
+    r.quit()
+
+
 @case
 def agents_hub():
     """/agents: switched off by a click, a pattern typed into its field, a model picked in the browser, a new agent drafted and saved;

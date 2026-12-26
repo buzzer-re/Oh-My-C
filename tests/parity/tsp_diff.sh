@@ -18,7 +18,7 @@
 #   tests/parity/tsp_diff.sh record [script]   omp only: writes the capture, twice over, and fails when the two runs differ
 # `script` names tests/fixtures/tsp/<script>.script.json (default: session); its capture is <script>.omp.txt beside it.
 # With a <script>.session.json (tests/tui/mksession.py's spec) beside it both apps resume that session; <script>.config.yml is
-# added to both configurations, and <script>.setup.sh is run like TSPD_SETUP.
+# added to both configurations, <script>.setup.sh is run like TSPD_SETUP, and <script>.args are options for both.
 # Env: TSPD_DIR (scratch, default $TMPDIR/omc-tspdiff; the raw dumps with every message stay there as <app>.json), OMP_BIN
 # (default omp), OMC_BIN (default build/omc), TSPD_SIZE (default 120x40), TSPD_CONFIG (extra config.yml lines for both),
 # TSPD_SETUP (a command run as <command> <agent dir> <work dir> before each app starts: MCP servers, project files),
@@ -79,6 +79,7 @@ YML
         python3 -I "$ROOT/tests/tui/mksession.py" "$ROOT/tests/fixtures/tsp/$name.session.json" "$R/work" "$R/session.jsonl" || return 1
         resume=(--resume "$R/session.jsonl")
     fi
+    [ -f "$ROOT/tests/fixtures/tsp/$name.args" ] && read -ra resume < "$ROOT/tests/fixtures/tsp/$name.args"
     mkdir -p "$R/bin" # a sign-in opens no browser
     for p in xdg-open open; do printf '#!/bin/sh\n' > "$R/bin/$p"; chmod +x "$R/bin/$p"; done
     # shellcheck disable=SC2086 # TSPD_ARGS is a word list
