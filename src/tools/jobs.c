@@ -42,6 +42,7 @@ typedef struct {
     sb_t buf;      /* last STREAM_CAP bytes */
     size_t total;  /* bytes seen */
     size_t start;  /* offset of buf[0] in the stream */
+    int64_t modified; /* epoch ms of the last write, before any when it was opened */
     int fd;        /* reader */
     int keep_fd;   /* our own writer: keeps the fifo from hitting EOF between writers */
 } pstream_t;
@@ -80,6 +81,7 @@ static void *streams_reader(void *p) {
                         any = true;
                         sb_appendn(&ps->buf, buf, (size_t)r);
                         ps->total += (size_t)r;
+                        ps->modified = now_ms();
                         if (ps->buf.len > STREAM_CAP) {
                             size_t drop = ps->buf.len - STREAM_CAP;
                             memmove(ps->buf.s, ps->buf.s + drop, STREAM_CAP);
@@ -265,6 +267,7 @@ static streams_t *streams_setup(const char *cmd, char **rewritten) {
         ps.producer = xstrdup(prod.v[i]);
         ps.consumer = xstrdup(cons.v[i]);
         ps.fd = ps.keep_fd = -1;
+        ps.modified = now_ms();
         if (mkfifo(ps.fifo, 0600) == 0) {
             ps.fd = open(ps.fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
             if (ps.fd >= 0) ps.keep_fd = open(ps.fifo, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
@@ -1738,6 +1741,91 @@ char *jobs_streams(jobs_t *j, const char *id, int n, char **err) {
     else r = n < 0 ? outputs_listing(x) : outputs_page(x, n, err);
     pthread_mutex_unlock(&j->mu);
     return r;
+}
+
+#define PANE_BYTES (64 * 1024) /* STREAM_TAIL_BYTES */
+#define PANE_LINES 2000
+
+/* the newest `PANE_BYTES` of `len` bytes from a whole line on; NULL when they are binary (owned) */
+static char *newest_text(const char *s, size_t len) {
+    size_t at = len > PANE_BYTES ? len - PANE_BYTES : 0;
+    if (len && memchr(s + at, 0, len - at)) return NULL;
+    if (at) {
+        const char *nl = memchr(s + at, '\n', len - at);
+        if (nl) at = (size_t)(nl - s) + 1;
+    }
+    return utf8_sanitize(len ? s + at : "", len - at);
+}
+
+static json_t *inspect_stream(const char *kind, int id, const char *producer, const char *consumer, int64_t bytes, bool open, int64_t modified,
+                              char *text) {
+    json_t *o = json_obj();
+    json_set(o, "id", json_str_own(xasprintf("%s:%d", kind, id)));
+    json_set_str(o, "kind", kind);
+    json_set_str(o, "producer", producer);
+    json_set_str(o, "consumer", consumer);
+    json_set_int(o, "bytes", bytes);
+    json_set_bool(o, "open", open);
+    json_set_int(o, "modified", modified);
+    if (text) json_set(o, "text", json_str_own(text));
+    return o;
+}
+
+json_t *jobs_inspect(jobs_t *j, const char *id) {
+    if (!j || !id) return NULL;
+    prune(j);
+    pthread_mutex_lock(&j->mu);
+    bgjob_t *x = find_locked(j, id);
+    if (!x || x->hidden || x->attached) {
+        pthread_mutex_unlock(&j->mu);
+        return NULL;
+    }
+    json_t *o = json_obj(), *pids = json_arr(), *streams = json_arr();
+    const char *command = x->bash ? x->bash->cmd : x->command;
+    if (command) json_set_str(o, "command", command);
+    if (x->bash && x->bash->cwd) json_set_str(o, "cwd", x->bash->cwd);
+    if (!x->done && x->pid > 0) json_push(pids, json_int(x->pid));
+    /* a run that ended by itself has a code; any completed command exited 0 */
+    if (x->done && x->bash && x->bash->rc == 0 && !x->bash->res.timed_out && !x->bash->res.cancelled) json_set_int(o, "exitCode", x->bash->res.exit_code);
+    else if (x->done && str_eq(x->type, "bash") && str_eq(job_status(x), "completed")) json_set_int(o, "exitCode", 0);
+    jobout_info_t own = {0};
+    if (x->journal) lj_info(x->journal, &own);
+    if (own.bytes) json_set_int(o, "outputModified", own.modified);
+    if (x->done) {
+        json_set_str(o, "output", x->result ? x->result : "");
+    } else if (x->output.len) {
+        char *text = newest_text(x->output.s, x->output.len);
+        json_set_str(o, "output", text ? text : "");
+        free(text);
+    } else if (x->journal) { /* a shell child's own output so far */
+        strvec_t lines = {0};
+        lj_read(x->journal, 1, PANE_LINES, true, &lines);
+        json_set(o, "output", json_str_own(strvec_join(&lines, "\n")));
+        strvec_free(&lines);
+    }
+    streams_t *s = x->bash ? x->bash->streams : NULL;
+    if (s) {
+        pthread_mutex_lock(&s->mu);
+        for (size_t i = 0; i < s->v.n; i++) {
+            const pstream_t *ps = &s->v.v[i];
+            json_push(streams, inspect_stream("pipe", (int)i + 1, ps->producer, ps->consumer, (int64_t)ps->total, !x->done, ps->modified,
+                                              newest_text(ps->buf.s, ps->buf.len)));
+        }
+        pthread_mutex_unlock(&s->mu);
+    }
+    if (x->out_file) {
+        jobout_info_t file = {0};
+        jobout_file_info(x->out_file, &file);
+        strvec_t lines = {0};
+        if (!file.binary) jobout_file_read(x->out_file, 1, PANE_LINES, true, &lines);
+        json_push(streams, inspect_stream("file", (int)json_len(streams) + 1, command ? command : x->label, x->out_file, file.bytes, !x->done,
+                                          file.modified, file.binary ? NULL : strvec_join(&lines, "\n")));
+        strvec_free(&lines);
+    }
+    json_set(o, "pids", pids);
+    json_set(o, "streams", streams);
+    pthread_mutex_unlock(&j->mu);
+    return o;
 }
 
 void jobs_set_quiet(jobs_t *j, const char *id) {

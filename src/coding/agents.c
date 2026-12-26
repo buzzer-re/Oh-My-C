@@ -3023,6 +3023,22 @@ void agents_request_job_captions(app_t *root) {
     json_free(parents);
 }
 
+json_t *agents_inspect_job(app_t *root, const char *owner, const char *id) {
+    if (!owner) return root && root->env ? jobs_inspect(root->env->jobs, id) : NULL;
+    app_t *a = NULL;
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_refs.n && !a; i++) {
+        aref_t *r = g_refs.v[i];
+        if (r->gone || !r->app || !r->app->env || !r->app->env->jobs || !str_eq(r->id, owner)) continue;
+        r->pins++; /* held while its job is read */
+        a = r->app;
+    }
+    pthread_mutex_unlock(&g_mu);
+    json_t *o = a ? jobs_inspect(a->env->jobs, id) : NULL;
+    if (a) agents_unpin(a);
+    return o;
+}
+
 json_t *agents_job_tree(app_t *root, size_t recent_limit) {
     json_t *out = json_obj(), *running = json_arr(), *recent_all = json_arr(), *agents = json_arr();
     const char *root_id = agents_id_of(root);

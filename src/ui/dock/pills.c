@@ -2,13 +2,14 @@
  * jobs, whose clicks open the agent hub and the job list. A Tern with a tray shows neither: the row is hidden there. omc's jobs
  * draw no widgets, so the jobs have no figure, spark or hover card. */
 #include "ui/dock/dock.h"
+#include "ui/overlays/jobs.h"
 
 #include "coding/agents.h"
 #include "config/settings.h"
 #include "tui/native/backend.h"
 
 static void open_agents(void *ud) { ui_agent_hub_open(ud, false, false, false); }
-static void open_jobs(void *ud) { ui_jobs_command(ud, ""); }
+static void open_jobs(void *ud) { ui_jobs_sheet(ud, NULL); }
 
 static bool on_pills(tui_node_t *n, const tui_event_t *ev, void *ud) {
     ui_t *u = ud;

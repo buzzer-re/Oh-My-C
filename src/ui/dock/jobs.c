@@ -1,10 +1,11 @@
 /* jobs.c - the job lines (port of omp ui/dock/jobs.tsx and ui/styles/dock/jobs.ts): the main session's live background jobs, one
  * line each under the working row: the name, the newest output line, how long it has run; two lines, then a `+N more` count.
  *
- * Natively a click opens the job list, a line's menu also cancels its job; Tern draws the state dots and the tree's branches
+ * Natively a click opens the jobs sheet on that job, a line's menu also cancels its job; Tern draws the state dots and the tree's branches
  * itself. A text terminal draws the rows one cell in, as a tree while the turn's row stands above. omc has no queued jobs, no
  * job widgets and no minimized consoles. */
 #include "ui/dock/dock.h"
+#include "ui/overlays/jobs.h"
 
 #include "tools/jobs.h"
 #include "tools/outsink.h"
@@ -96,12 +97,13 @@ static json_t *job_lines(ui_t *u, size_t *more) {
 
 typedef struct {
     ui_t *u;
-    bool job; /* one job's details, else the list */
+    char *id; /* the job to show, NULL: the first */
 } open_t;
 
 static void open_jobs(void *ud) {
     open_t *o = ud;
-    ui_jobs_command(o->u, o->job ? "full" : "");
+    ui_jobs_sheet(o->u, o->id);
+    free(o->id);
     free(o);
 }
 
@@ -114,7 +116,7 @@ static bool on_jobs(tui_node_t *n, const tui_event_t *ev, void *ud) {
     free(act);
     if (open) {
         open_t *o = xmalloc(sizeof *o);
-        *o = (open_t){u, *ref != 0};
+        *o = (open_t){u, *ref ? xstrdup(ref) : NULL};
         tui_post(u->tui, open_jobs, o);
     } else if (cancel) {
         jobs_cancel(u->app->env->jobs, ref);
@@ -131,8 +133,7 @@ static json_t *menu_item(const char *act, const char *id, const char *label, boo
     return item;
 }
 
-/* trayKey: Bun.hash(id).toString(36) */
-static void job_key(const char *id, char out[16]) {
+void dock_stable_key(const char *id, char out[16]) {
     uint64_t h = hash_wyhash(0, id, strlen(id));
     char digits[16];
     int n = 0;
@@ -147,7 +148,7 @@ static void hook(tui_node_t *row) { tui_node_set(msg_node(row, "text", "hook", "
 static void job_node(tui_node_t *parent, const json_t *l, bool hangs, int64_t age) {
     const char *id = json_get_str(l, "id"), *name = json_get_str(l, "name"), *tail = json_get_str(l, "tail");
     char key[16];
-    job_key(id, key);
+    dock_stable_key(id, key);
     tui_node_t *row = msg_node(parent, "row", key, "omp.hud.job");
     tui_node_set_str(row, "ref", id);
     tui_node_set_str(row, "status", "running");
