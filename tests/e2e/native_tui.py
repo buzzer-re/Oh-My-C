@@ -172,13 +172,13 @@ def session():
     r.do({"keys": "draft"}, {"wait": {"node": {"k": "editor", "text": "draft", "cursor": 5}}})
     r.expect(s.doc.focus == r.t.find({"k": "editor"})[1]["id"], "the focus is on %s" % s.doc.focus)
     r.do({"key": "ctrl+u"}, {"wait": {"node": {"k": "editor", "text": ""}}})
-    # a page is a screen surface of its own, a sheet an overlay in the layer; both close again
+    # a page is a screen surface of its own, a picker a sheet in the layer; both close again
     r.say("/settings", "Appearance", node={"k": "rows", "cols": 120})
     r.expect(r.t.live().mode == "screen" and not r.region("layer"), "the settings page: %s" % r.t.live().dump())
     r.do({"key": "escape"}, {"wait": {"surface": "s:1", "no_text": "Appearance", "idle": 0.3}})
     r.expect(r.t.live().mode == "inline", "the page is still up")
-    r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "overlay", "anchor": "bottom", "modal": True, "role": "omp.app.screen"}}})
-    r.do({"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
+    r.do({"key": "alt+p"}, {"wait": {"text": "mock-2", "idle": 0.3, "node": {"k": "picker", "anchor": "composer"}}})
+    r.do({"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.3}})
     # a width change is the terminal's affair: the transcript has no rows cut to a width, and is not sent again
     r.expect(not [n for n in r.region("main") if n["k"] == "rows"], "a canvas in main: %s" % r.region("main"))
     frames = len(r.sent("f"))
@@ -488,8 +488,8 @@ def replies():
     asked = r.requests()
     r.do(act("retry", {"k": "row", "role": "omp.error.action", "title": "Retry the failed turn"}), {"sleep": 1.5})
     r.expect(r.requests() > asked, "retry sent nothing")
-    r.do(act("switch-model", {"k": "row", "role": "omp.error.action", "title": "Pick another model for this session"}), {"wait": {"node": {"k": "overlay"}, "text": "mock-2"}},
-         {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}}})
+    r.do(act("switch-model", {"k": "row", "role": "omp.error.action", "title": "Pick another model for this session"}), {"wait": {"node": {"k": "picker"}, "text": "mock-2"}},
+         {"key": "escape"}, {"wait": {"no_node": {"k": "picker"}}})
     r.quit()
 
 
@@ -603,10 +603,8 @@ def reports():
              [nodes[i]["p"]["head"][0]["t"] for i in notes["c"]] == ["Added", "Changed", "Fixed"] and all(nodes[i]["p"]["collapsed"] for i in notes["c"]),
              "release notes %s" % notes)
     r.do({"paste": "/debug"}, {"wait": {"text": "/debug"}}, {"key": "enter"}, {"wait": {"text": "View: system info", "idle": 0.3}})
-    tools = [l for l in map(plain, lines(r, "dock")) if ": " in l]
-    at = [next(i for i, l in enumerate(tools) if name in l) for name in ("Open: artifact folder", "View: system info")]
-    for _ in range(at[1] - at[0]): r.do({"key": "down"}, {"sleep": 0.1})
-    r.do({"key": "enter"}, {"wait": {"text": "System Information", "idle": 0.4}})
+    tool = next(n for n in r.inside("dock") if n["k"] == "item" and "View: system info" in json.dumps(n["p"]["label"]))
+    r.do({"event": {"ev": "activate", "item": tool["id"], "id": tool["parent"]}}, {"wait": {"text": "System Information", "idle": 0.4}})
     block = r.region("main")[-1]
     kids = [nodes[i] for i in block["c"]] if block["id"] in nodes else []
     r.expect(block["k"] == "col" and [k["p"].get("hidden", False) for k in kids] == [True, False, True], "system info: %s %s" % (block, kids))
@@ -933,7 +931,7 @@ def facts():
     r.expect(level() != was, "the level is still %s" % was)
     r.do(act("thinking.set", {"k": "effort"}, value="low"), {"wait": {"node": {"k": "effort", "level": "low"}}})
     # what each control opens
-    r.do(act("status.model", model), {"wait": {"text": "mock-2", "node": {"k": "overlay"}}}, {"key": "escape"}, {"wait": {"no_node": {"k": "overlay"}, "idle": 0.3}})
+    r.do(act("status.model", model), {"wait": {"text": "mock-2", "node": {"k": "picker"}}}, {"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.3}})
     r.do(act("status.context", {"role": "omp.composer.context"}), {"wait": {"text": "Context \u00b7 mock-1", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Context \u00b7 mock-1", "idle": 0.3}})
     r.do(act("status.cost", {"role": "omp.composer.usage"}), {"wait": {"text": "sage", "idle": 0.5}}, {"key": "escape"}, {"wait": {"idle": 0.3}})
     # Tern's clock runs on its own: the bar is not described again for it
