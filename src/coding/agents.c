@@ -2781,7 +2781,9 @@ json_t *agents_fleet(void) {
     return arr;
 }
 
-void agents_touch(void) { notify_change(); }
+void agents_touch(void) {
+    if (g_fleet_asked) notify_change();
+}
 
 bool agents_stop_turn(const char *id) {
     pthread_mutex_lock(&g_mu);
