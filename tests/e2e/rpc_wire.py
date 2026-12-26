@@ -245,6 +245,13 @@ check("ask constraint", te and not te["isError"] and '"k": 0' in te["result"]["c
 te, _ = ask_with("a8", FORM3, {"data": {"s": "b", "k": 3, "h": "echo"}})
 check("ask number + hidden", te and not te["isError"] and '"k": 3' in te["result"]["content"][0]["text"] and
       '"h": "keep"' in te["result"]["content"][0]["text"], te)
+# a <booldeck> card answers true or false; a skipped one is left out
+DECK = '<form><booldeck yes="Fix"><card name="a"><p>A?</p></card><card name="b"><p>B?</p></card></booldeck></form>'
+te, _ = ask_with("d1", DECK, {"data": {"b": False}})
+check("ask deck", te and te["result"]["content"][0]["text"] == 'User answers:\n{\n  "b": false\n}' and
+      te["result"]["details"]["answers"] == [{"name": "a", "question": "A?", "answer": ""}, {"name": "b", "question": "B?", "answer": "No"}], te)
+te, _ = ask_with("d2", DECK, {"data": {"a": "yes"}})
+check("ask deck shape", te and te["isError"] and te["result"]["content"][0]["text"] == 'Form card "a" must carry true or false', te)
 # a host timeout submits the form's defaults
 te, _ = ask_with("a9", FORM1, {"cancelled": True, "timedOut": True})
 check("ask timed out", te and te["result"]["details"].get("timedOut") is True and '"q1": "b"' in te["result"]["content"][0]["text"], te)

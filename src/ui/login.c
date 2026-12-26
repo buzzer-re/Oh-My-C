@@ -307,8 +307,7 @@ static void on_progress_cb(void *ud, const char *msg) {
     if (!l->closed) {
         dpush(l, DI_TEXT, S(TUI_TC_DIM, msg));
         if (l->input_is_code) answer(open_question(l), ""); /* the browser came back, or the paste is on its way */
-        /* callback-server.ts words it so; the box in a text terminal keeps the older words */
-        step(l, false, str_eq(msg, "Waiting for browser authentication...") ? BROWSER_WAIT : msg, NULL, false);
+        step(l, false, msg, NULL, false);
         if (l->manual_pending) { /* onManualCodeInput starts after the first progress report */
             l->manual_pending = false;
             show_manual_input(l);

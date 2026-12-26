@@ -877,7 +877,7 @@ rm -f "$T/agent/mcp.json"
 OPORT=$((PORT + 1)); python3 -I "$ROOT/tests/e2e/mock_mcp_oauth.py" $OPORT & OPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$OPORT) 2>/dev/null && break; sleep 0.1; done
 printf '{"mcpServers":{"oa":{"type":"http","url":"http://127.0.0.1:%s/mcp"}}}' $OPORT > "$T/agent/mcp.json"
-check "mcp oauth needed" "omc mcp login oa"  bash -c "'$B' --model mock/mock-1 -p 'say:x' >/dev/null; OMC_LOG=/dev/stderr '$B' --model mock/mock-1 -p 'call:mcp__oa_whoami:{}' 2>&1 | grep -o 'omc mcp login oa' | head -1"
+check "mcp oauth needed" "Warning: MCP server \"oa\" failed to connect: HTTP 401: {\"error\": \"unauthorized\"} [WWW-Authenticate: Bearer resource_metadata=\"http://127.0.0.1:$OPORT/.well-known/oauth-protected-resource/mcp\", scope=\"mcp.read offline_access\"]"  bash -c "'$B' --model mock/mock-1 -p 'say:x' </dev/null 2>&1"
 ( sleep 20 | OMC_NO_BROWSER=1 "$B" mcp login oa > "$T/mcplogin.log" 2>&1 ) & LPID=$!
 for _ in $(seq 100); do grep -q "authorize?" "$T/mcplogin.log" 2>/dev/null && break; sleep 0.1; done
 curl -s -L -o /dev/null "$(grep -o 'http://127.0.0.1:[0-9]*/authorize?[^ ]*' "$T/mcplogin.log" | head -1)"
@@ -1350,7 +1350,7 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write saved bytes" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
-         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
+         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "deck elicitation" "mcp servers" "mcp details" "mcp acp servers" \
          "plan role model" "cancel tool update" "plain replay" "hidden replay" "note replay" "symlink cwd"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
@@ -1396,7 +1396,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     mkdir -p "$T/planres/agent" && cp "$T/agent/models.yml" "$T/planres/agent/"
     check "plan resume tui" $'composer ok\nplan on ok\nturn ok\njournal ok\nplan model ok\nresumed in plan ok\nresumed on plan model ok\nplan off ok\nrestored ok\nplan exit journal ok'  python3 -I "$ROOT/tests/e2e/plan_resume_tui.py" "$B" "$T/planres/agent"
     # /settings: option-less string rows are text fields; Todo Backend offers Native (omp b0d3834d78)
-    check "settings rows tui" $'text field ok\ntodo backend row ok\nnative choice ok\nmenu no matches ok\nmenu filter ok'  python3 -I "$ROOT/tests/e2e/settings_rows_tui.py" "$B" "$T/setrows"
+    check "settings rows tui" $'text field ok\ntodo backend row ok\nnative choice ok\nmenu no matches ok\nmenu filter ok\ncondition ok\nchoice condition ok\nhidden choice kept ok'  python3 -I "$ROOT/tests/e2e/settings_rows_tui.py" "$B" "$T/setrows"
     # /modelpreset opens on the active preset and filters as you type (omp 0c0f19b591)
     check "modelpreset tui" $'opens on active ok\nfilters ok\nswitches ok'  python3 -I "$ROOT/tests/e2e/modelpreset_tui.py" "$B" "$T/mptui"
     # Models hub: Enter Enter on a just-assigned row keeps its role; moving the strip or the cursor re-arms it (omp bb6d78c023)

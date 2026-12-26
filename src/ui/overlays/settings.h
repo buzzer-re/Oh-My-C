@@ -9,6 +9,7 @@
 
 typedef struct {
     char *value, *label, *description;
+    const char *condition; /* a multi-select offers and shows it only while it holds; borrowed, NULL: always */
 } sv_opt_t;
 typedef VEC(sv_opt_t) sv_opts_t;
 
@@ -41,7 +42,7 @@ const json_t *sv_value(const sv_def_t *d);
 bool sv_changed(const sv_def_t *d); /* natively: it has another value than its default */
 char *sv_shown(const sv_def_t *d, const json_t *value); /* a value as text */
 char *sv_display(const sv_def_t *d);                    /* the setting's, as its row shows it */
-char *sv_description(const sv_def_t *d); /* "" without one; the native half's: keys by their caps */
+char *sv_description(const sv_def_t *d); /* "" without one */
 bool sv_store(const sv_def_t *d, const char *value, char **err);
 bool sv_is_theme(const sv_def_t *d);
 
@@ -135,6 +136,9 @@ void sv_pick(sv_view_t *v, const char *value); /* stores a menu's choice and clo
 bool sv_menu_filter_key(sv_view_t *v, const tui_key_t *k);
 void sv_sel_preview(tui_select_list_t *l, const tui_select_item_t *it, void *ud);
 void sv_sel_cancel(tui_select_list_t *l, void *ud); /* Esc on a menu: what it previewed is undone */
+bool sv_in_values(const json_t *values, const char *value); /* a list of strings holds it */
+/* editedValues: `next` (taken over) with the configured choices the list does not offer now, at their places */
+json_t *sv_edited_values(const sv_def_t *d, json_t *next);
 void sv_multi_apply(sv_view_t *v, json_t *next); /* takes `next` */
 
 /* ---------- the native half (overlays/settings.c) ---------- */

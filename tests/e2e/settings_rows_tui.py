@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """/settings rows checked side by side against omp 19.1.1: a string setting without choices opens a text field
 (settings-defs.ts entryToSettingDef; the generated table types some of them `submenu`), and the Todo Backend row offers
-omp's runtime choice list without extensions, `Native` alone (omp b0d3834d78).
+omp's runtime choice list without extensions, `Native` alone (omp b0d3834d78). Conditions, choice conditions and the keys in descriptions
+come from assets/tui/settings-ui.json.
 
 usage: settings_rows_tui.py <omc> <scratch dir>
 Prints one "<step> ok" line per step, or "<step> FAIL: ..." and exits 1."""
@@ -104,4 +105,17 @@ check("menu no matches", "No matches" in out, out)
 press("\x7f" * 4, 0.8)
 out = press("titanium", 1.0)
 check("menu filter", "titanium" in out and "No matches" not in out, out)
+# a row shows only while its condition holds, a choice too; editing the list keeps a configured choice it does not show
+press("\x1b", 0.8)
+press("\x7f" * 12, 0.8)
+out = press("vim", 1.0)
+check("condition", "Vim Editing Mode" in out and "Vim Start Mode" not in out and "\u238b leaves Insert mode" in out, out)
+press("\x7f" * 12, 0.8)
+press("Idle Compaction Method Order", 1.0)
+out = press("\r", 1.0)
+check("choice condition", "1. Shake" in out and "Spotlight" not in out, out)
+press("\x1b[B\x1b[B", 0.5)
+press(" ", 0.8)
+saved = open(os.path.join(agent, "config.yml")).read()
+check("hidden choice kept", "- spotlight\n    - shake\n    - handoff" in saved, saved)
 finish(0)

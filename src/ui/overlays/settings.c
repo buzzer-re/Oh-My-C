@@ -30,39 +30,6 @@ static const char *const LEADS[][2] = {
 static const char *const PREVIEWED[] = {"theme.dark", "theme.light", "statusLine.preset", "statusLine.separator",
                                         "statusLine.contextLine", "snapcompact.shape", "composer.shape"};
 
-/* descriptions that name keys: Tern's are its keycaps, where the dumped text has words; two have none in the dump */
-static const struct {
-    const char *path, *word, *key;
-} KEYED[] = {
-    {"tui.screen", "\xe2\x87\xa7", "shift"}, {"tui.mouse", "\xe2\x87\xa7", "shift"}, {"tui.codexResetFireworks", "Esc", "escape"},
-    {"tui.vimMode", "Esc", "escape"}, {"doubleEscapeAction", "Esc", "escape"}, {"input.confirmInterrupt", "Esc", "escape"},
-    {"composer.recallClearedDrafts", "Ctrl+C", "ctrl+c"}, {"composer.recallClearedDrafts", "Up", "up"},
-    {"composer.recallClearedDrafts", "Down", "down"}, {"input.confirmExit", "Ctrl+D", "ctrl+d"}, {"input.confirmClear", "Ctrl+C", "ctrl+c"},
-    {"spelling.autocomplete", "Tab", "tab"}, {"spelling.autocomplete", "Right", "right"}, {"composer.predictionAlternatives", "Tab", "tab"},
-    {"composer.predictions", "Tab", "tab"}, {"composer.predictions", "Right", "right"}, {"retry.waitForUsageReset", "Esc", "escape"},
-};
-static const char PREDICTIONS[] =
-    "After a completed turn, ask the active model to predict your next message and show it as ghost text in the empty composer; Tab or Right "
-    "inserts it without sending. Extra usage: every completed turn sends one more billed request over the whole conversation (counted in /stats)";
-static const char WAIT_FOR_RESET[] =
-    "Usage-limit waits within retry.maxDelayMs are already allowed. Enable this to also wait past that cap when the provider reports a reset "
-    "time, such as a 5-hour or weekly quota window. Waits are abortable (Esc) but also hold subagents, so leave off for unattended runs.";
-
-char *sv_description(const sv_def_t *d) {
-    const char *s = d->description;
-    if (!tui_native_rendering()) return xstrdup(s ? s : "");
-    if (!s || !*s) s = !strcmp(d->path, "composer.predictions") ? PREDICTIONS : !strcmp(d->path, "retry.waitForUsageReset") ? WAIT_FOR_RESET : "";
-    char *out = xstrdup(s);
-    for (size_t i = 0; i < ARRAY_LEN(KEYED); i++) {
-        char *at = strcmp(d->path, KEYED[i].path) ? NULL : strstr(out, KEYED[i].word);
-        if (!at) continue;
-        char *key = tui_key_hint(KEYED[i].key), *next = xasprintf("%.*s%s%s", (int)(at - out), out, key, at + strlen(KEYED[i].word));
-        free(key), free(out);
-        out = next;
-    }
-    return out;
-}
-
 /* ---------- what a row shows ---------- */
 
 /* prefsLine: no styles, one line, trimmed; NULL for no text */
@@ -182,8 +149,7 @@ static json_t *control(sv_view_t *v, const sv_item_t *it) {
     } else {
         json_t *values = json_arr(), *options = json_arr(), *e;
         json_arr_foreach(json_is_arr(value) ? value : NULL, i, e)
-            for (size_t k = 0; k < d->nopt; k++)
-                if (str_eq(json_sv(e), d->opts[k].value) && sv_choice_offered(d, json_sv(e))) json_push(values, json_clone(e));
+            if (json_is_str(e) && sv_choice_offered(d, json_sv(e))) json_push(values, json_clone(e));
         for (size_t k = 0; k < d->nopt; k++)
             if (sv_choice_offered(d, d->opts[k].value)) json_push(options, option(&d->opts[k]));
         json_set_str(c, "k", "multi");
@@ -474,35 +440,15 @@ static void submit_text(sv_view_t *v) {
     applied(v, d->path);
 }
 
-static bool in_values(const json_t *values, const char *value) {
-    json_t *e;
-    json_arr_foreach(values, i, e) if (str_eq(json_sv(e), value)) return true;
-    return false;
-}
-
-/* editedValues: a configured choice the list does not show stays, at its place */
 static void apply_multi(sv_view_t *v, const sv_def_t *d, const json_t *values) {
     json_t *next = json_arr(), *e;
     json_arr_foreach(values, i, e)
-        for (size_t k = 0; k < d->nopt; k++)
-            if (str_eq(json_sv(e), d->opts[k].value) && sv_choice_offered(d, json_sv(e)) && !in_values(next, json_sv(e)))
-                json_push(next, json_clone(e));
-    json_arr_foreach(sv_value(d), i, e) {
-        if (!json_is_str(e) || sv_choice_offered(d, json_sv(e)) || in_values(next, json_sv(e))) continue;
-        json_t *with = json_arr(), *x;
-        json_arr_foreach(next, k, x) {
-            if (k == i) json_push(with, json_clone(e));
-            json_push(with, json_clone(x));
-        }
-        if (json_len(with) == json_len(next)) json_push(with, json_clone(e));
-        json_free(next);
-        next = with;
-    }
+        if (json_is_str(e) && sv_choice_offered(d, json_sv(e)) && !sv_in_values(next, json_sv(e))) json_push(next, json_clone(e));
     if (v->sub == SUB_MULTI && v->sub_def == d) {
         sv_multi_apply(v, next);
         sv_applied(v, d->path);
     } else {
-        settings_set_global(d->path, next);
+        settings_set_global(d->path, sv_edited_values(d, next));
         applied(v, d->path);
     }
 }
@@ -541,7 +487,7 @@ static void apply_change(sv_view_t *v, const char *id, const json_t *value) {
         select_row(v, id);
         apply_cycle(v, d, value->u.b ? "true" : "false");
     } else if (!strcmp(d->type, "enum")) {
-        if (!text || !it || !in_values(d->values, text)) return;
+        if (!text || !it || !sv_in_values(d->values, text)) return;
         char *own = xstrdup(text);
         if (v->sub && v->sub_def == d) cancel_editor(v);
         select_row(v, id);

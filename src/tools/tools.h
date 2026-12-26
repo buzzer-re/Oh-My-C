@@ -67,7 +67,6 @@ typedef struct {
      * editor below. */
     json_t *(*form)(void *ud, const char *html, int64_t timeout_ms, bool *timed_out, json_t **notes, json_t **given,
                     volatile sig_atomic_t *cancel, char **err);
-    bool (*decks)(void *ud); /* the form surface shows a `<booldeck>` now; NULL: never. Any thread. */
     /* dialog primitives of the field-by-field fallback (RPC). Each returns the owned answer or NULL (cancelled,
      * *timed_out at the deadline, *err (owned) when the host went away). */
     char *(*select)(void *ud, const char *title, const strvec_t *options, const struct tool_select_opts *so,

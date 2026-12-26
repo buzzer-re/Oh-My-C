@@ -45,6 +45,8 @@ int tui_paint_height(const tui_paint_t *cx); /* rows allotted by the parent; -1:
 const tui_theme_t *tui_paint_theme(tui_paint_t *cx);
 /* The animation clock in ms: reading it repaints this block on every tick, at 20 Hz when `smooth`, else at the spinner's. */
 int64_t tui_paint_now(tui_paint_t *cx, bool smooth);
+/* the same clock without asking for ticks: the block is painted again in the first frame of each second that something else draws */
+int64_t tui_paint_seconds(tui_paint_t *cx);
 bool tui_paint_focused(tui_paint_t *cx, const tui_node_t *n);
 /* what the pointer is over inside `n`'s hits; false when it is elsewhere */
 bool tui_paint_hovered(tui_paint_t *cx, const tui_node_t *n, const char **item, const char **act);

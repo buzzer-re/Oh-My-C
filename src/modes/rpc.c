@@ -1152,6 +1152,7 @@ static json_t *form_parse_data(const hf_form_t *form, const json_t *submitted, c
         bool known = strvec_contains(&form->hidden_names, key);
         for (size_t k = 0; k < form->fields.n && !known; k++)
             if (form->fields.v[k]->name && *form->fields.v[k]->name && !strcmp(form->fields.v[k]->name, key)) known = true;
+        for (size_t k = 0; k < form->cards.n && !known; k++) known = !strcmp(form->cards.v[k].name, key);
         if (!known) {
             char *q = js_quote(key);
             *err = xasprintf("Form dialog data carries unknown field %s", q);
@@ -1213,6 +1214,19 @@ static json_t *form_parse_data(const hf_form_t *form, const json_t *submitted, c
             json_free(data);
             return NULL;
         }
+    }
+    for (size_t i = 0; i < form->cards.n; i++) { /* a skipped card is left out */
+        const char *name = form->cards.v[i].name;
+        const json_t *v = *name ? json_get(submitted, name) : NULL;
+        if (!v) continue;
+        if (!json_is_bool(v)) {
+            char *q = js_quote(name);
+            *err = xasprintf("Form card %s must carry true or false", q);
+            free(q);
+            json_free(data);
+            return NULL;
+        }
+        json_set_bool(data, name, v->u.b);
     }
     return data;
 }

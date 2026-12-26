@@ -1029,13 +1029,54 @@ static char *ask_text(fb_ui_t *ui, const hf_field_t *f, const char *question, co
 
 static json_t *ask_fields(fb_ui_t *ui, const hf_form_t *form, const char *const *contexts, json_t *data, bool *timed_out);
 
-/* askFieldByField: undefined (NULL) when cancelled; a deadline stops the walk with the rest at their defaults. Each
- * prompt is titled with the form text around its field, then its question (fieldContexts) */
+/* askCard: a card's verdict through one select of its two sides and Skip: 1, 0, or -1 when skipped; false when cancelled or timed out */
+static bool ask_card(fb_ui_t *ui, const hf_card_t *card, const char *context, int *verdict, bool *timed_out) {
+    tool_ui_t *u = &ui->env->ui;
+    strvec_t rows = {0};
+    strvec_push(&rows, card->yes);
+    strvec_push(&rows, card->no);
+    strvec_push(&rows, "Skip");
+    disambiguate(&rows, NULL);
+    char *question = hf_card_question(card), *title = prompt_title(context, question);
+    tool_select_opts_t so = {.initial_index = -1, .markable = -1};
+    char *pick = u->select(u->ud, title, &rows, &so, ui->timeout, timed_out, ui->cancel, &ui->err);
+    int row = index_of(&rows, pick);
+    *verdict = row == 0 ? 1 : row == 1 ? 0 : -1;
+    strvec_free(&rows);
+    free(question), free(title), free(pick);
+    return row >= 0;
+}
+
+/* the named cards, the first one titled with the form's text, too; `data` or NULL as ask_field_by_field() */
+static json_t *ask_cards(fb_ui_t *ui, const hf_form_t *form, json_t *data, bool *timed_out) {
+    strvec_t parts = hf_form_context(form);
+    char *intro = strvec_join(&parts, "\n\n");
+    strvec_free(&parts);
+    for (size_t i = 0; data && !*timed_out && i < form->cards.n; i++) {
+        const hf_card_t *card = &form->cards.v[i];
+        if (!*card->name) continue;
+        char *own = hf_card_context(card), *context = xasprintf("%s%s%s", intro, *intro && *own ? "\n\n" : "", own);
+        *intro = 0;
+        int verdict;
+        bool answered = ask_card(ui, card, context, &verdict, timed_out);
+        free(own), free(context);
+        if (verdict >= 0) json_set_bool(data, card->name, verdict);
+        if (answered || *timed_out) continue;
+        json_free(data);
+        data = NULL;
+    }
+    free(intro);
+    return data;
+}
+
+/* askFieldByField: undefined (NULL) when cancelled; a deadline stops the walk with the rest at their defaults and the remaining
+ * cards unanswered. Each prompt is titled with the form text around its field, then its question (fieldContexts) */
 static json_t *ask_field_by_field(fb_ui_t *ui, const hf_form_t *form, bool *timed_out) {
     json_t *data = hf_default_data(form);
     *timed_out = false;
     char **contexts = hf_field_contexts(form);
     json_t *result = ask_fields(ui, form, (const char *const *)contexts, data, timed_out);
+    if (result && !*timed_out) result = ask_cards(ui, form, result, timed_out);
     for (size_t i = 0; i < form->fields.n; i++) free(contexts[i]);
     free(contexts);
     return result;
@@ -1319,7 +1360,7 @@ static int ask_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, 
         json_set(out->details, "answers", json_arr());
         return 0;
     }
-    hf_form_t *form = env->ui.form && env->ui.decks && env->ui.decks(env->ui.ud) ? hf_parse_deck(html) : hf_parse(html);
+    hf_form_t *form = hf_parse(html);
     json_t *unsound = deck_problems(form);
     if (unsound) {
         char *t = tool_prompt("ask-booldeck-invalid", unsound);

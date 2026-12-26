@@ -455,6 +455,7 @@ typedef struct {
     sb_t body;
     bool is_sse;
     int status;
+    char *auth_server; /* a 401's or 403's `Mcp-Auth-Server` header */
 } post_ctx_t;
 
 static int post_sse_cb(void *ud, const char *event, const char *data, size_t len) {
@@ -462,6 +463,20 @@ static int post_sse_cb(void *ud, const char *event, const char *data, size_t len
     UNUSED(event);
     deliver(c->s, json_parse(data, len, NULL));
     return 0;
+}
+
+/* #statusError: `HTTP 401: <body> [WWW-Authenticate: ...; Mcp-Auth-Server: ...]`; the older SSE transport names no headers. s->mu held. */
+static char *unauthorized(const post_ctx_t *c) {
+    const char *www = c->s->transport == T_HTTP ? c->s->www_auth : NULL, *server = c->s->transport == T_HTTP ? c->auth_server : NULL;
+    sb_t b = SB_INIT;
+    sb_appendf(&b, "HTTP %d: %s", c->status, c->body.s ? c->body.s : "");
+    if (www || server) sb_append(&b, " [");
+    if (www) sb_appendf(&b, "WWW-Authenticate: %s%s", www, server ? "; " : "");
+    if (server) sb_appendf(&b, "Mcp-Auth-Server: %s", server);
+    if (www || server) sb_putc(&b, ']');
+    char *message = mcp_sanitize_diag(sb_cstr(&b), MCP_MAX_MESSAGE_CHARS);
+    sb_free(&b);
+    return message;
 }
 
 static int post_hdr(void *ud, int status, const http_headers_t *h) {
@@ -473,6 +488,9 @@ static int post_hdr(void *ud, int status, const http_headers_t *h) {
         free(c->s->www_auth);
         c->s->www_auth = w ? xstrdup(w) : NULL;
         pthread_mutex_unlock(&c->s->mu);
+        const char *a = http_headers_get(h, "Mcp-Auth-Server");
+        free(c->auth_server);
+        c->auth_server = a ? xstrdup(a) : NULL;
     }
     const char *ct = http_headers_get(h, "Content-Type");
     c->is_sse = ct && str_istr(ct, "text/event-stream");
@@ -643,8 +661,7 @@ static int http_send(mcp_server_t *s, const json_t *msg, char **err) {
         s->http_status = 401;
         /* a server that refuses the credential-less connect: the skipped login needs renewal */
         pthread_mutex_lock(&s->mu);
-        *err = s->login_unusable ? xstrdup(s->login_unusable)
-                                 : xasprintf("HTTP 401: the server requires OAuth authorization; run `omc mcp login %s`", s->name);
+        *err = s->login_unusable ? xstrdup(s->login_unusable) : unauthorized(&c);
         pthread_mutex_unlock(&s->mu);
         rc = -1;
     } else if (c.status >= 400) {
@@ -672,6 +689,7 @@ static int http_send(mcp_server_t *s, const json_t *msg, char **err) {
     }
     sse_free(&c.sse);
     sb_free(&c.body);
+    free(c.auth_server);
     http_resp_free(&r);
     http_headers_free(&h);
     free(body);

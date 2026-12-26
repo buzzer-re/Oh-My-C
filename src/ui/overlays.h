@@ -348,6 +348,7 @@ tui_component_t *ui_ask_current(const ui_t *u); /* the ask waiting above the com
 bool ui_ask_focus(ui_t *u);                     /* focusAsk: the keys to the waiting ask; false when none waits */
 bool ui_ask_holds_keys(const ui_t *u);          /* askHoldsKeys: an ask waits and the composer lacks the keys */
 bool ui_ask_draft_skips(ui_t *u);               /* #draftSkipsAsk: sending the draft now skips the ask */
+char *ui_ask_key_hints(tui_component_t *ask);   /* the keys of `ask`, a form or a deck: one dim line (owned) */
 /* what the user answered so far in `ask`, a form or a deck (owned, NULL: nothing) */
 json_t *ui_ask_given(tui_component_t *ask);
 /* close the waiting ask as cancelled; *given (when non-NULL) gets its givenAnswers first */

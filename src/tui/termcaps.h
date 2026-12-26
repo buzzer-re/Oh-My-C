@@ -102,6 +102,7 @@ int tui_image_lift(const char *line);
 typedef struct {
     int max_cols; /* 0: no cap (beyond the width) */
     int max_rows; /* 0: no cap */
+    bool natural; /* an image that fits keeps its size; else it fills the room it has */
 } tui_image_opts_t;
 /* resolveImageOptions: tui.maxInlineImageColumns / tui.maxInlineImageRows (defaults 100 / 20; rows 0 = 60% of
  * the viewport) against the viewport height */

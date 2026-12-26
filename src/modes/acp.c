@@ -1957,7 +1957,7 @@ static void other_props(const hf_form_t *f, strvec_t *out) {
     strvec_free(&taken);
 }
 
-/* formElicitationSchema: one property per named field; Other answers as extra optional strings */
+/* formElicitationSchema: one property per named field and an optional boolean per card; Other answers as extra optional strings */
 static json_t *form_schema(const hf_form_t *f, json_t **required) {
     json_t *props = json_obj();
     *required = json_arr();
@@ -2039,6 +2039,17 @@ static json_t *form_schema(const hf_form_t *f, json_t **required) {
         json_set(props, fl->name, pr);
     }
     strvec_free(&others);
+    for (size_t i = 0; i < f->cards.n; i++) { /* without a default: a card left unanswered is skipped */
+        const hf_card_t *c = &f->cards.v[i];
+        if (!*c->name) continue;
+        char *question = hf_card_question(c), *context = hf_card_context(c);
+        json_t *pr = json_obj();
+        json_set_str(pr, "type", "boolean");
+        json_set_str(pr, "title", question);
+        if (*context) json_set_str(pr, "description", context);
+        json_set(props, c->name, pr);
+        free(question), free(context);
+    }
     return props;
 }
 
@@ -2083,6 +2094,10 @@ static json_t *form_data_from(const hf_form_t *f, const json_t *content) {
         if (out) json_set(data, fl->name, out);
     }
     strvec_free(&others);
+    for (size_t i = 0; i < f->cards.n; i++) {
+        const json_t *v = *f->cards.v[i].name ? json_get(content, f->cards.v[i].name) : NULL;
+        if (json_is_bool(v)) json_set_bool(data, f->cards.v[i].name, v->u.b);
+    }
     return data;
 }
 

@@ -210,6 +210,27 @@ def strtext(raw):
     return "".join(a or b or c for a, b, c in parts).replace('\\"', '"').replace("\\n", "\n").replace("\\'", "'") or None
 
 
+def getter_text(raw):
+    """The panel's text of a description getter: its template with the keys it names as `{key:<id>}`, which omc draws as the
+    terminal's key names; None when it computes something else."""
+    m = re.search(r"return\s+(`(?:[^`\\]|\\.)*`|\"(?:[^\"\\]|\\.)*\")\s*;?\s*$", raw or "", re.S)
+    if not m or not raw.startswith("<getter>"):
+        return None
+    text = m.group(1)[1:-1]
+    for name, key in re.findall(r"const\s+(\w+)\s*=\s*formatKeyHint\(\"([^\"]+)\"\)", raw):
+        text = text.replace("${%s}" % name, "{key:%s}" % key)
+    text = re.sub(r"\$\{formatKeyHint\(\"([^\"]+)\"\)\}", r"{key:\1}", text)
+    text = re.sub(r"\$\{formatKeyHints\((\[[^\]]*\])\)\}", lambda k: "/".join("{key:%s}" % key for key in json.loads(k.group(1))), text)
+    return None if "${" in text else text.replace('\\"', '"').replace("\\`", "`")
+
+
+def tab_groups(tag):
+    """TAB_GROUPS: the order of each tab's sections."""
+    src = git("show", f"{tag}:packages/coding-agent/src/config/settings-defs.ts")
+    start = src.index("{", src.index("TAB_GROUPS: Record"))
+    return literal(src[start : match_bracket(src, start) + 1])[0]
+
+
 def describe(sid, e):
     unresolved = []
     p, ui = e["p"], e["ui"]
@@ -274,11 +295,14 @@ def ui_row(sid, r, e):
     row = {"path": sid, "schemaType": schema, "type": kind}
     if "default" in r:
         row["default"] = r["default"]
-    row.update({"tab": r["tab"], "label": strtext(ui.get("label")), "description": r.get("description")})
+    row.update({"tab": r["tab"], "label": strtext(ui.get("label")), "description": getter_text(ui.get("description")) or r.get("description")})
     if strtext(ui.get("group")):
         row["group"] = strtext(ui.get("group"))
     if kind == "enum" and "values" in r:
         row["values"] = r["values"]
+    for k in ("condition", "warning"):
+        if strtext(ui.get(k)):
+            row[k] = strtext(ui[k])
     if options is not None and kind != "text":
         row["options"] = options
     if kind == "multiselect" and literal(ui.get("ordered", "false"))[0] is True:
@@ -346,10 +370,18 @@ for s, d in changed:
             for k in ("options", "values", "secret", "ordered"):
                 if k not in fresh:
                     row.pop(k, None)
+        for k in ("condition", "warning"):
+            if k not in fresh:
+                row.pop(k, None)
         for k, v in fresh.items():
             if k in ("options",) and not v:
                 continue
             row[k] = v
+for t in tab["tabs"]:
+    groups = tab_groups(NEW)[t["id"]]
+    if groups != t["groups"]:
+        print("GROUPS", t["id"], [g for g in groups if g not in t["groups"]])
+        t["groups"] = groups
 print("UNRESOLVED (fix by hand):")
 for p in problems:
     print(" ", p)

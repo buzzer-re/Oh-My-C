@@ -119,126 +119,194 @@ static void *streams_reader(void *p) {
     return NULL;
 }
 
-static bool word_at(const char *s, size_t i, const char *w) {
-    size_t n = strlen(w);
-    if (strncmp(s + i, w, n) != 0) return false;
-    if (i > 0 && !strchr(" \t\n;&|(", s[i - 1])) return false;
-    char c = s[i + n];
-    return c == 0 || strchr(" \t\n;&|)", c);
+/* one list of commands: the whole script, or what a `{`, `if`, `while`, `until`, `for` or `select` holds */
+typedef struct {
+    const char *close;      /* the word that ends it; NULL: the end of the script */
+    size_t pipeline, stage; /* where its current pipeline and that one's current stage start */
+    size_t cut;             /* where a comment ended the stage, 0: none did */
+    int pipe;               /* the pipe the stage reads, -1: none */
+} level_t;
+
+typedef struct {
+    size_t at, pipeline; /* its `|`, and where its pipeline starts */
+    bool err;            /* `|&` */
+    char *producer, *consumer;
+} tap_t;
+
+typedef struct {
+    const char *cmd;
+    size_t len;
+    VEC(level_t) levels;
+    VEC(tap_t) taps;
+} tapper_t;
+
+/* the source of the stage that ends before `end`, as written */
+static char *stage_text(const tapper_t *t, const level_t *l, size_t end) {
+    size_t a = l->stage, b = l->cut ? l->cut : end;
+    while (a < b && strchr(" \t\n", t->cmd[a])) a++;
+    while (b > a && strchr(" \t\n", t->cmd[b - 1])) b--;
+    return xstrndup(t->cmd + a, b - a);
 }
 
-static char *stage_text(const char *s, size_t a, size_t b) {
-    while (a < b && strchr(" \t\n", s[a])) a++;
-    while (b > a && strchr(" \t\n", s[b - 1])) b--;
-    static const char *kw[] = {"do", "then", "else", "!", "time"};
-    for (size_t k = 0; k < ARRAY_LEN(kw); k++) {
-        size_t n = strlen(kw[k]);
-        if (b - a > n && !strncmp(s + a, kw[k], n) && strchr(" \t", s[a + n])) {
-            a += n;
-            while (a < b && strchr(" \t", s[a])) a++;
-        }
+/* The current stage ends before `end`. `next`: where the one after it starts, in the same pipeline when a pipe does. */
+static void stage_end(tapper_t *t, size_t end, size_t next, bool pipe, bool err) {
+    level_t *l = &vec_last(&t->levels);
+    if (l->pipe >= 0) t->taps.v[l->pipe].consumer = stage_text(t, l, end);
+    l->pipe = -1;
+    if (pipe) {
+        tap_t tap = {.at = end, .pipeline = l->pipeline, .err = err, .producer = stage_text(t, l, end)};
+        vec_push(&t->taps, tap);
+        l->pipe = (int)t->taps.n - 1;
+    } else l->pipeline = next;
+    l->stage = next;
+    l->cut = 0;
+}
+
+static void level_open(tapper_t *t, const char *close, size_t start) {
+    level_t l = {.close = close, .pipeline = start, .stage = start, .pipe = -1};
+    vec_push(&t->levels, l);
+}
+
+/* what may come next: the words of a command, a command (whose first word may be a reserved one), or, right after a compound
+ * command, the word that goes on with the one around it; after `function` its name */
+typedef enum { IN_COMMAND, AT_COMMAND, AFTER_COMPOUND, FUNCTION_NAME } place_t;
+
+/* Takes the word [at, end) as a reserved one. False: it is not; *bad: the script cannot be followed. */
+static bool reserved(tapper_t *t, size_t at, size_t end, place_t *place, bool *bad) {
+    static const struct {
+        const char *word, *close; /* what it opens, up to which word */
+        bool names;               /* its own words follow, not a command */
+    } OPENS[] = {{"{", "}", false},         {"if", "fi", false},      {"while", "done", false},
+                 {"until", "done", false}, {"for", "done", true},    {"select", "done", true}};
+    static const char *const GOES_ON[] = {"then", "elif", "else", "do"};
+    const char *w = t->cmd + at, *close = vec_last(&t->levels).close;
+    size_t n = end - at;
+    if (*place == FUNCTION_NAME) {
+        *place = AT_COMMAND;
+        return true;
     }
-    return xstrndup(s + a, b - a);
+#define IS(s) (strlen(s) == n && !strncmp(w, s, n))
+    if (close && IS(close)) {
+        stage_end(t, at, end, false, false);
+        t->levels.n--;
+        *place = AFTER_COMPOUND;
+        return true;
+    }
+    for (size_t i = 0; i < ARRAY_LEN(GOES_ON); i++)
+        if (IS(GOES_ON[i])) {
+            stage_end(t, at, end, false, false);
+            *place = AT_COMMAND;
+            return true;
+        }
+    if (IS("}") || IS("fi") || IS("done") || IS("esac")) *bad = true;
+    if (*place != AT_COMMAND) return false;
+    if (IS("case")) *bad = true; /* its patterns' parentheses do not pair */
+    for (size_t i = 0; i < ARRAY_LEN(OPENS); i++)
+        if (IS(OPENS[i].word)) {
+            level_open(t, OPENS[i].close, end);
+            *place = OPENS[i].names ? IN_COMMAND : AT_COMMAND;
+            return true;
+        }
+    if (IS("!") || IS("time")) { /* of the pipeline, not of its first stage */
+        vec_last(&t->levels).stage = end;
+        return true;
+    }
+    if (IS("function")) *place = FUNCTION_NAME;
+    if (IS("function") || IS("coproc")) return true;
+#undef IS
+    return false;
 }
 
-char *pipe_tap_rewrite(const char *cmd, const char *dir, strvec_t *producers, strvec_t *consumers) {
-    size_t len = strlen(cmd);
-    VEC(size_t) pipes = {0}; /* positions of top-level '|' */
-    VEC(size_t) seps = {0};  /* stage boundaries (exclusive end of the previous stage) */
-    int depth = 0;
+/* finds the pipes and their stages; false for a script that is not to be rewritten */
+static bool find_taps(tapper_t *t) {
+    const char *cmd = t->cmd;
+    VEC(char) nest = {0}; /* what closes the open parentheses, expansions and conditions; their insides are left alone */
+    place_t place = AT_COMMAND;
     char q = 0;
     bool bad = false;
-    for (size_t i = 0; i < len && !bad; i++) {
-        char c = cmd[i];
+    level_open(t, NULL, 0);
+    for (size_t i = 0; i < t->len && !bad; i++) {
+        char c = cmd[i], prev = i ? cmd[i - 1] : 0;
         if (q == '\'') {
             if (c == '\'') q = 0;
             continue;
         }
-        if (c == '\\') {
-            i++;
-            continue;
-        }
-        if (q == '"') {
+        if (q == '"' && c != '\\') {
             if (c == '"') q = 0;
             else if (c == '`' || (c == '$' && cmd[i + 1] == '(')) bad = true; /* nested substitution in quotes */
             continue;
         }
-        if (c == '\'' || c == '"') {
-            q = c;
-            continue;
-        }
-        if (c == '#' && (i == 0 || strchr(" \t\n;&|(", cmd[i - 1]))) {
-            while (i < len && cmd[i] != '\n') i++;
-            continue;
-        }
-        if (c == '`') {
-            bad = true; /* backtick substitutions: do not rewrite */
-            break;
-        }
-        if (c == '<' && cmd[i + 1] == '<') {
-            bad = true; /* heredocs */
-            break;
-        }
-        if (depth == 0 && word_at(cmd, i, "case")) {
-            bad = true;
-            break;
-        }
-        if (c == '(' || (c == '{' && i > 0 && cmd[i - 1] == '$') || (c == '[' && cmd[i + 1] == '[')) {
-            depth++;
-            if (c == '[') i++;
-            continue;
-        }
-        if (c == ')' || (c == '}' && depth > 0) || (c == ']' && cmd[i + 1] == ']' && depth > 0)) {
-            if (depth > 0) depth--;
-            if (c == ']') i++;
-            continue;
-        }
-        if (depth) continue;
-        if (c == '|') {
-            if (cmd[i + 1] == '|') {
-                vec_push(&seps, i);
-                i++;
+        if (!q && !nest.n && place != IN_COMMAND && !strchr(" \t\n;&|()<>#", c)) {
+            size_t end = i;
+            while (end < t->len && !strchr(" \t\n;&|()<>'\"\\$`", cmd[end])) end++;
+            if ((end == t->len || !strchr("'\"\\$`", cmd[end])) && reserved(t, i, end, &place, &bad)) {
+                i = end - 1;
                 continue;
             }
-            vec_push(&pipes, i);
-            vec_push(&seps, i);
-            if (cmd[i + 1] == '&') i++;
-            continue;
+            place = IN_COMMAND;
         }
-        if (c == ';' || c == '\n' || c == '&' || c == '{' || c == '}') vec_push(&seps, i);
+        if (c == '\\') i++;
+        else if (c == '\'' || c == '"') q = c;
+        else if (c == '#' && (!prev || strchr(" \t\n;&|(", prev))) {
+            if (!nest.n && !vec_last(&t->levels).cut) vec_last(&t->levels).cut = i;
+            while (i + 1 < t->len && cmd[i + 1] != '\n') i++;
+        } else if (c == '`' || (c == '<' && cmd[i + 1] == '<')) bad = true; /* backtick substitutions, heredocs */
+        else if (c == '(' || (c == '{' && prev == '$')) vec_push(&nest, c == '(' ? ')' : '}');
+        else if (c == '[' && cmd[i + 1] == '[' && (!prev || strchr(" \t\n;&|(", prev))) {
+            vec_push(&nest, ']');
+            i++;
+        } else if (nest.n) {
+            if (c != vec_last(&nest) || (c == ']' && cmd[i + 1] != ']')) continue;
+            nest.n--;
+            if (c == ']') i++;
+            if (!nest.n && c == ')' && prev == '(') place = AT_COMMAND; /* `f()`: its body */
+        } else if (c == ')') bad = true;
+        else if (c == '|' && prev != '>') {
+            bool either = cmd[i + 1] == '|', err = cmd[i + 1] == '&';
+            stage_end(t, i, i + 1 + (either || err), !either, err);
+            i += either || err;
+            place = AT_COMMAND;
+        } else if (c == ';' || c == '\n' || (c == '&' && prev != '>' && prev != '<' && cmd[i + 1] != '>')) {
+            const level_t *l = &vec_last(&t->levels);
+            if (c == '\n' && l->pipe >= 0 && l->stage + strspn(cmd + l->stage, " \t\n") >= i) continue; /* the pipeline goes on */
+            bool both = c == '&' && cmd[i + 1] == '&';
+            stage_end(t, i, i + 1 + both, false, false);
+            i += both;
+            place = AT_COMMAND;
+        }
     }
-    if (q || depth) bad = true;
-    if (bad || !pipes.n) {
-        vec_free(&pipes);
-        vec_free(&seps);
-        return NULL;
-    }
+    bad |= q || nest.n || t->levels.n != 1;
+    if (!bad) stage_end(t, t->len, t->len, false, false);
+    vec_free(&nest);
+    return !bad && t->taps.n;
+}
+
+char *pipe_tap_rewrite(const char *cmd, const char *dir, strvec_t *producers, strvec_t *consumers) {
+    tapper_t t = {.cmd = cmd, .len = strlen(cmd)};
     sb_t out = SB_INIT;
-    size_t last = 0;
-    for (size_t k = 0; k < pipes.n; k++) {
-        size_t p = pipes.v[k];
-        /* stage before: from the previous separator to p; after: to the next separator */
-        size_t a = 0, b = len;
-        for (size_t s = 0; s < seps.n; s++) {
-            if (seps.v[s] < p) a = seps.v[s] + 1;
-            if (seps.v[s] > p) {
-                b = seps.v[s];
-                break;
-            }
+    bool ok = find_taps(&t);
+    size_t *nth = xcalloc(t.taps.n + 1, sizeof *nth), last = 0;
+    /* numbered as the run opens them: a pipeline's own before those inside its stages */
+    for (size_t k = 0; ok && k < t.taps.n; k++)
+        for (size_t i = 0; i < t.taps.n; i++)
+            nth[k] += t.taps.v[i].pipeline < t.taps.v[k].pipeline || (t.taps.v[i].pipeline == t.taps.v[k].pipeline && i < k);
+    for (size_t k = 0; ok && k < t.taps.n; k++) { /* in the order they stand */
+        const tap_t *tap = &t.taps.v[k];
+        sb_appendn(&out, cmd + last, tap->at - last);
+        sb_appendf(&out, "%s tee '%s/%zu' 2>/dev/null |", tap->err ? "|&" : "|", dir, nth[k]);
+        last = tap->at + 1 + tap->err;
+        for (size_t i = 0; i < t.taps.n; i++) {
+            if (nth[i] != k) continue;
+            strvec_push(producers, t.taps.v[i].producer);
+            strvec_push(consumers, t.taps.v[i].consumer);
         }
-        if (a < p && cmd[a] == '&') a++;
-        size_t ca = p + 1 + (cmd[p + 1] == '&');
-        strvec_push_own(producers, stage_text(cmd, a, p));
-        strvec_push_own(consumers, stage_text(cmd, ca, b));
-        bool amp = cmd[p + 1] == '&';
-        sb_appendn(&out, cmd + last, p - last);
-        sb_appendf(&out, "%s tee '%s/%zu' 2>/dev/null |", amp ? "|&" : "|", dir, k);
-        last = p + 1 + amp;
     }
-    sb_append(&out, cmd + last);
-    vec_free(&pipes);
-    vec_free(&seps);
-    return sb_detach(&out);
+    if (ok) sb_append(&out, cmd + last);
+    free(nth);
+    for (size_t i = 0; i < t.taps.n; i++) free(t.taps.v[i].producer), free(t.taps.v[i].consumer);
+    vec_free(&t.taps);
+    vec_free(&t.levels);
+    return ok ? sb_detach(&out) : NULL;
 }
 
 static streams_t *streams_setup(const char *cmd, char **rewritten) {

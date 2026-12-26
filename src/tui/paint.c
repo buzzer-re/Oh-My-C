@@ -136,7 +136,7 @@ void tui_block_append(tui_block_t *out, const tui_block_t *child, int col) {
 /* ---------- cache and context ---------- */
 
 /* what a painter read through the context, its children's reads included */
-enum { READ_CLOCK = 1, READ_SMOOTH = 2, READ_FOCUS = 4, READ_HOVER = 8, READ_MOTION = 16 };
+enum { READ_CLOCK = 1, READ_SMOOTH = 2, READ_FOCUS = 4, READ_HOVER = 8, READ_MOTION = 16, READ_SECONDS = 32 };
 
 typedef struct {
     int width, height;
@@ -245,6 +245,7 @@ static bool entry_holds(const tui_paint_env_t *env, const entry_t *e, const tui_
     if ((e->reads & READ_FOCUS) && e->focus != env->focus) return false;
     if ((e->reads & READ_HOVER) && e->hover != env->hover) return false;
     if ((e->reads & READ_MOTION) && e->motion != env->motion) return false;
+    if ((e->reads & READ_SECONDS) && e->now / 1000 != env->now / 1000) return false;
     return !(e->reads & READ_CLOCK) || e->now == env->now;
 }
 
@@ -328,7 +329,7 @@ bool tui_paint_holds(const tui_paint_env_t *env, const tui_node_t *n, int width,
 
 bool tui_paint_strip(tui_paint_env_t *env, tui_node_t *n, int width, int height) {
     entry_t *e = held_entry(env, n, width, height);
-    if (!e || (e->reads & (READ_CLOCK | READ_SMOOTH | READ_FOCUS | READ_HOVER))) return false;
+    if (!e || (e->reads & (READ_CLOCK | READ_SMOOTH | READ_SECONDS | READ_FOCUS | READ_HOVER))) return false;
     cache_t *c = tui_node_slot(n, &g_slot);
     for (size_t i = 0; i < c->entries.n; i++)
         if (c->entries.v[i] != e) entry_free(c->entries.v[i]);
@@ -362,6 +363,11 @@ const tui_theme_t *tui_paint_theme(tui_paint_t *cx) { return tui_theme(); }
 
 int64_t tui_paint_now(tui_paint_t *cx, bool smooth) {
     cx->entry->reads |= smooth ? READ_CLOCK | READ_SMOOTH : READ_CLOCK;
+    return cx->env->now;
+}
+
+int64_t tui_paint_seconds(tui_paint_t *cx) {
+    cx->entry->reads |= READ_SECONDS;
     return cx->env->now;
 }
 
