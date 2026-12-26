@@ -112,8 +112,9 @@ static void transcript_lay(tui_container_t *c, tui_component_t *ch, const strvec
     while (a < b && plain_blank(rows->v[a])) a++;
     while (b > a && plain_blank(rows->v[b - 1])) b--;
     if (a == b) {
-        /* described to a Tern terminal all the same: a call whose form is open, and a reply without text until a call follows it */
-        bool open = ch == vec_last(&c->children) || (ch->vt == &MV_VT && ((msgview_t *)ch)->kind == MV_TOOL);
+        /* described to a Tern terminal all the same: a call whose form is open, a side question's note, and a reply without text
+         * until a call follows it */
+        bool open = ch == vec_last(&c->children) || ui_btw_is_note(ch) || (ch->vt == &MV_VT && ((msgview_t *)ch)->kind == MV_TOOL);
         if (tui_native_rendering() && open && mv_unsettled_from(ch, a) >= 0) tui_hold_history(tui, out->n);
         return;
     }
