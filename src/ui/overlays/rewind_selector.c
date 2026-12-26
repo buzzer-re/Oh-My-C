@@ -210,6 +210,8 @@ static lane_t *lane_new(const rewind_t *r, json_t *entries) {
     l->entries = entries;
     l->box = tui_container_new();
     ui_tx_replay(r->u, l->box, entries, &l->turns);
+    for (size_t i = 0; i < l->box->children.n; i++)
+        if (!strcmp(l->box->children.v[i]->vt->name, "message")) ((msgview_t *)l->box->children.v[i])->expand = &r->expanded;
     /* the usage row a replay puts out when the next entry starts belongs to the turn it measures */
     for (size_t t = 1; t < l->turns.n; t++) {
         ui_tx_target_t *turn = &l->turns.v[t];
@@ -562,12 +564,18 @@ static void rewind_now(rewind_t *r) {
     rewind_finish(r, l->items.v[at].entry_id, l->items.v[at].part);
 }
 
+static void unfold(const rewind_t *r, lane_t *l) {
+    for (size_t i = 0; i < l->box->children.n; i++)
+        if (!strcmp(l->box->children.v[i]->vt->name, "message")) mv_drop_folds((msgview_t *)l->box->children.v[i]);
+    find_items(r, l);
+}
+
 static void toggle_expanded(rewind_t *r) {
     page_t *p = r->page;
     r->expanded = !r->expanded;
-    find_items(r, p->main);
+    unfold(r, p->main);
     for (size_t i = 0; i < p->forks.n; i++)
-        for (size_t k = 0; k < p->forks.v[i].lanes.n; k++) find_items(r, p->forks.v[i].lanes.v[k]);
+        for (size_t k = 0; k < p->forks.v[i].lanes.n; k++) unfold(r, p->forks.v[i].lanes.v[k]);
     settle(r);
 }
 

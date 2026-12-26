@@ -352,9 +352,32 @@ bool mv_expanded(msgview_t *v) {
 
 void mv_set_expanded(msgview_t *v, bool on) {
     v->fold = on ? 1 : -1;
-    v->fold_under = g_ui && g_ui->expand_tools;
+    v->fold_under = v->expand ? *v->expand : g_ui && g_ui->expand_tools;
     v->dirty = true;
     if (g_ui) tui_request_render(g_ui->tui);
+}
+
+void mv_keep_folds(msgview_t *to, const msgview_t *from) {
+    static const char *const CARD[] = {"fold", "foldSeq"}; /* toolcards.c */
+    to->fold = from->fold;
+    to->fold_under = from->fold_under;
+    for (size_t i = 0; to->kind == MV_TOOL && i < ARRAY_LEN(CARD); i++) {
+        const json_t *v = json_get(from->msg, CARD[i]);
+        if (v && !to->msg) to->msg = json_obj();
+        if (v) json_set(to->msg, CARD[i], json_clone(v));
+    }
+    for (size_t i = 0; from->live && i < from->live->thoughts.n; i++) {
+        const msg_thought_t *t = &from->live->thoughts.v[i];
+        if (t->fold) msg_thought_new(to, t->index)->fold = t->fold;
+    }
+    to->dirty = true;
+}
+
+void mv_drop_folds(msgview_t *v) {
+    v->fold = 0;
+    if (v->kind == MV_TOOL && v->msg) json_del(v->msg, "fold");
+    for (size_t i = 0; v->live && i < v->live->thoughts.n; i++) v->live->thoughts.v[i].fold = 0;
+    v->dirty = true;
 }
 
 msgview_t *mv_new(mv_kind_t k) {
@@ -1448,7 +1471,7 @@ static void replay_full_history(ui_t *u, const json_t *path, hmap_t *pending) {
     }
 }
 
-void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends) {
+static void replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends, bool file) {
     tui_container_t *live = u->chat;
     hmap_t tools = u->tools;
     msgview_t *cur = u->cur_assistant, *pinned = u->pinned_error;
@@ -1460,6 +1483,7 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     hmap_t pending;
     hmap_init(&pending);
     toolcard_set_replaying(true);
+    toolcard_set_single(file);
     json_t *live_usage = g_last_usage; /* the replica keeps its own cache-miss tracking */
     g_last_usage = NULL;
     typeof(g_rt) live_rt = g_rt;
@@ -1469,6 +1493,12 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     const json_t *e;
     json_arr_foreach(entries, i, e) {
         replay_entry(u, e, &pending);
+        if (file && str_eq(json_get_str(e, "type"), "compaction")) {
+            msgview_t *v = mv_new(MV_SUMMARY);
+            v->level = "compaction";
+            v->msg = json_clone(e);
+            tui_container_add(u->chat, &v->base);
+        }
         ends[i] = dest->children.n;
     }
     flush_pending_usage(u);
@@ -1479,6 +1509,7 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     json_free(g_last_usage);
     g_last_usage = live_usage;
     toolcard_set_replaying(false);
+    toolcard_set_single(false);
     hmap_free(&pending, NULL);
     hmap_free(&u->tools, NULL);
     u->tools = tools;
@@ -1488,6 +1519,9 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     toolcard_group_swap(group);
     toolcard_wait_swap(open_wait);
 }
+
+void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends) { replay_into(u, dest, entries, ends, false); }
+void ui_chat_replay_file(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends) { replay_into(u, dest, entries, ends, true); }
 
 const char *ui_session_title(ui_t *u) {
     /* the worker (auto title) may replace the title mid-frame: read a locked copy, keeping every copy handed out alive

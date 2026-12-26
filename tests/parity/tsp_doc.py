@@ -12,10 +12,13 @@ as JSON), one section per snapshot, with what changes from run to run replaced b
                                             in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
 
-DURATIONS = {"age", "took", "stopped"}
+DURATIONS = {"age", "took", "stopped", "time"}
 STRINGS = [
     (re.compile(r"/sessions/[^/\s]+/[^/\s]*_0190a0a0-0000-7000-8000-0*(\d+)\.jsonl"), r"/sessions/<session \1>"),  # sessions.setup.sh's
     (re.compile(r"/sessions/[^/\s]+/[^/\s]+?(\.jsonl|/local|$)"), r"/sessions/<session>\1"),
+    (re.compile(r"/sessions/[^/\s]+/[^/\s]+/(?=[\w.-]+\.md$)"), "/sessions/<session>/"),  # an agent's output
+    (re.compile(r"^(live:[\w.]+:tool):\d{13}:"), r"\1:<n>:"),  # the hub's activity rows
+    (re.compile(r"^([\w.]+:(?:response|tool)):\w+$"), r"\1:<entry>"),
     (re.compile(r"\b127\.0\.0\.1:\d+"), "localhost:<port>"),
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}(?=, \d\d:)"), "<date>"),
@@ -126,7 +129,16 @@ def estimates(v):
     for c in v.get("c") or []: estimates(c)
 
 
+def copies_only(n):
+    """a turn in an agent's transcript without the acts on the session's own turns: in omp they find no such turn, omc leaves them out"""
+    p = n.get("p") or {}
+    if (p.get("actions") or {}).get("click") == "edit-turn": return None
+    if hold := (p.get("actions") or {}).get("hold"): n = dict(n, p=dict(p, actions=dict(p["actions"], hold=[a for a in hold if not a["id"].endswith("-turn")])))
+    return dict(n, c=[c for c in map(copies_only, n.get("c") or []) if c])
+
+
 def lines(n, ids, strip, depth, out):
+    if (n.get("p") or {}).get("role") == "omp.hub.transcript": n = copies_only(n)
     if (n.get("p") or {}).get("role") == "omp.context": estimates(n)
     p = dict(n.get("p") or {})
     if n["k"] == "text" and isinstance(p.get("spans"), list): p["spans"] = joined(p["spans"])

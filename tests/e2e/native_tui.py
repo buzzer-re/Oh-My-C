@@ -1884,6 +1884,83 @@ def tree():
     r.quit()
 
 
+def spawned(name, *tasks):
+    """a run in which main has started agents: (name, script) each"""
+    r = Run(name, config="setupVersion: 3\ntask:\n  maxRecursionDepth: 3\n")
+    with open(r.path("work/notes.txt"), "w") as f: f.write("one\ntwo\n")
+    r.ready()
+    for who, script in tasks:
+        r.do({"paste": "call:task:" + json.dumps({"context": "ctx", "tasks": [{"name": who, "task": script}]})}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"text": who, "idle": 1.5}, "timeout": 40})
+    return r
+
+
+VIEWER, READ = {"role": "omp.hub.transcript"}, "seq:" + json.dumps([["read", {"path": "notes.txt"}], ["bash", {"command": "exit 3"}]])
+
+
+@case
+def agent_hub():
+    """the running agents by clicks and by keys: scopes, filter, tree, kill and revive, the log; Enter shows an agent's session"""
+    r = spawned("agent_hub", ("Alpha", READ), ("Beta", "say:beta done"), ("Slow", "slow:60:slow done"))
+    r.do({"keys": "kept"}, {"wait": {"node": dict(FIELD, text="kept")}}, {"key": "alt+a"}, {"wait": {"node": PICKER, "idle": 0.4}})
+    rows, dot = lambda: [x["id"] for x in picker_of(r)["items"]], lambda who: next(x["dot"] for x in picker_of(r)["items"] if x["id"] == who)
+    r.expect(sorted(rows()) == ["Alpha", "Beta", "Slow"] and dot("Slow") == "pending", "the roster is %s" % picker_of(r)["items"])
+    r.do(click("Alpha", "select"), {"wait": {"node": dict(PICKER, selected="Alpha")}}, {"key": "pagedown"}, {"wait": {"idle": 0.3}})
+    r.expect(r.t.live().doc.scrolls, "Page Down scrolls nothing")
+    r.do(act("scope", PICKER, value="running"), {"wait": {"node": dict(PICKER, scope="running"), "idle": 0.2}})
+    r.expect(rows() == ["Slow"], "running: %s" % rows())
+    r.do(act("scope", PICKER, value="all"), {"wait": {"node": dict(PICKER, scope="all")}}, act("filter", PICKER), {"wait": {"node": dict(PICKER, query="")}}, {"keys": "bt"}, {"wait": {"node": dict(PICKER, query="bt")}},
+         {"event": {"ev": "edit", "from": 1, "to": 1, "text": "e", "cursor": 2, "len": 2}, "node": PICKER}, {"wait": {"node": dict(PICKER, query="bet"), "idle": 0.2}})
+    r.expect(rows() == ["Beta"], "the filter left %s" % rows())
+    r.do(act("clear", PICKER), {"wait": {"no_node": dict(PICKER, query="bet"), "idle": 0.2}}, {"key": "escape"}, {"wait": {"idle": 0.2}}, click("Slow", "select"), act("kill", PICKER), {"wait": {"idle": 1}})
+    r.expect(dot("Slow") == "error", "not killed: %s" % picker_of(r)["items"])
+    r.do({"keys": "r"}, {"wait": {"idle": 0.5}})
+    r.expect(dot("Slow") == "success" and not r.t.holds({"text": "shutting down"}), "not revived: %s" % picker_of(r)["items"])
+    r.do({"keys": "r"}, {"wait": {"text": "only parked or killed agents can be revived."}}, act("view", PICKER), {"wait": {"node": dict(PICKER, layout="tree")}}, {"keys": "t"}, {"wait": {"node": dict(PICKER, layout="rows")}})
+    r.do(act("tab", PICKER, value="activity"), {"wait": {"node": dict(PICKER, tab="activity"), "idle": 0.3}})
+    log = picker_of(r)["items"]
+    r.expect(len({x["id"] for x in log}) == len(log) and picker_of(r)["selected"] == log[-1]["id"], "the log %s" % log)
+    r.do(click(log[0]["id"], "select"), {"wait": {"node": dict(PICKER, selected=log[0]["id"])}}, act("follow", PICKER), {"wait": {"node": dict(PICKER, selected=log[-1]["id"])}},
+         {"keys": "1"}, {"wait": {"node": dict(PICKER, tab="agents")}}, {"key": "tab"}, {"wait": {"idle": 0.2}}, {"key": "escape"}, GONE)
+    typed(r)
+    # the hub again on ←← of an empty prompt; a pick shows the agent's session, Escape leads back
+    r.do({"key": "ctrl+u"}, {"key": "left"}, {"sleep": 0.1}, {"key": "left"}, {"wait": {"node": PICKER, "idle": 0.4}}, click("Beta"), GONE, {"wait": {"text": "Complete assignment thoroughly", "idle": 0.4}},
+         {"key": "escape"}, {"wait": {"no_text": "Complete assignment thoroughly", "idle": 0.4}})
+    r.quit()
+
+
+@case
+def agent_transcript():
+    """an agent's transcript from the hub: the session's blocks, a message to an idle and to a busy agent, the draft, what stays unsent"""
+    r = spawned("agent_transcript", ("Alpha", READ))
+    opened = {"wait": {"node": VIEWER, "idle": 0.5}, "timeout": 20}
+    field = lambda: r.t.find(FIELD)[1]["p"]["text"]
+    r.do({"key": "alt+a"}, {"wait": {"node": PICKER, "idle": 0.4}}, act("transcript", {"role": "omp.hub.activity.row"}), opened)
+    r.expect(r.t.live().mode == "screen" and r.t.live().doc.focus and r.t.holds({"node": {"k": "tool", "name": "read"}}) and r.t.holds({"node": {"k": "tool", "command": "exit 3"}}), "the page holds %s" % roles(r))
+    page = json.dumps(list(r.t.live().doc.nodes.values()))
+    r.expect("copy-answer" in page and "edit-turn" not in page and "retry-turn" not in page, "acts on turns of another session")
+    # an unchanged transcript is not sent again, however often the file is looked at
+    frames = len(r.t.messages)
+    r.do({"sleep": 1.2})
+    r.expect(len(r.t.messages) == frames, "an idle page sent %s" % r.t.messages[frames:][:3])
+    # a fold of one card outlives the next message; keys scroll while nothing is typed, and Escape first drops the draft
+    r.do({"event": {"ev": "toggle", "collapsed": False}, "node": {"k": "tool", "name": "read"}}, {"wait": {"node": {"k": "tool", "name": "read", "collapsed": False}}}, {"keys": "k"}, {"wait": {"idle": 0.3}})
+    r.expect(field() == "" and r.t.live().doc.scrolls, "k was typed: %r" % field())
+    r.do({"keys": "say:helo"}, {"wait": {"node": dict(FIELD, text="say:helo")}}, {"key": "escape"}, {"wait": {"node": dict(FIELD, text="")}}, {"keys": "say:helo"},
+         {"event": {"ev": "edit", "from": 7, "to": 7, "text": "l", "cursor": 9, "len": 8}, "node": FIELD}, {"wait": {"node": dict(FIELD, text="say:hello")}}, {"key": "enter"},
+         {"wait": {"node": {"k": "md", "text": "hello"}, "idle": 0.6}, "timeout": 20})
+    r.expect(field() == "" and r.t.holds({"node": {"k": "tool", "name": "read", "collapsed": False}}), "the fold is gone")
+    r.do({"key": "ctrl+o"}, {"wait": {"node": {"k": "tool", "command": "exit 3", "collapsed": False}}}, {"key": "ctrl+o"}, {"wait": {"node": {"k": "tool", "command": "exit 3", "collapsed": True}}})
+    # a message steers the turn that runs
+    r.do({"keys": "bash:sleep 2; echo woke"}, {"key": "enter"}, {"wait": {"node": {"k": "tool", "command": "sleep 2; echo woke"}}, "timeout": 10}, {"wait": {"node": {"k": "badge", "text": "running"}}},
+         {"paste": "say:steered\nin two lines"}, {"wait": {"node": dict(FIELD, text="say:steered\nin two lines")}}, {"key": "enter"}, {"wait": {"node": {"k": "md", "text": "say:steered\nin two lines"}, "text": "plain answer", "idle": 0.6}, "timeout": 20},
+         {"wait": {"node": {"k": "badge", "text": "idle"}}})
+    # the draft of the session is another one; Close leads back to the hub, the hub's key out of both
+    r.do(act("close", {"k": "button", "aria": "Close"}), {"wait": {"no_node": VIEWER, "node": PICKER, "idle": 0.3}}, {"keys": "2"}, {"wait": {"node": dict(PICKER, tab="activity")}}, {"key": "enter"}, opened, {"key": "alt+a"}, GONE)
+    r.expect(r.draft() == "", "the draft is %r" % r.draft())
+    typed(r)
+    r.quit()
+
+
 PARTS = [{"user": "Write the parser"}, {"say": "A parser is there."}, {"user": "Add tests for it"},
          {"entry": {"type": "message", "message": {"role": "assistant", "api": "openai-completions", "provider": "mock", "model": "mock-1", "stopReason": "toolUse", "timestamp": 1793534400000,
                                                    "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2, "cost": {"total": 0}},

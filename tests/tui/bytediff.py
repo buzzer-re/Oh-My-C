@@ -153,6 +153,13 @@ SCENARIOS = {
         ("key", DOWN), ("key", "\t"), ("key", ESC), ("start", ESC), ("key", ESC), ("key", UP), ("key", UP), ("key", "\x1b[D"), ("key", "\x1b[C"), ("key", PGUP), ("key", ESC),
         ("say", "/copy"), ("key", UP), ("key", "\x1b[C"), ("key", DOWN), ("key", "\x1b[D"), ("key", ESC), ("size", (70, 18)), ("say", "/tree"), ("key", UP), ("key", ENTER),
         ("key", ESC), ("key", ESC)]},
+    "hub": {"steps": [
+        ("say", "call:task:" + json.dumps({"context": "ctx", "tasks": [{"name": "Alpha", "task": "seq:" + json.dumps([["read", {"path": "big.txt"}], ["bash", {"command": "exit 3"}]])}]})), ("wait", 900),
+        ("say", "call:task:" + json.dumps({"context": "ctx", "tasks": [{"name": "Beta", "task": "say:beta done"}]})), ("wait", 900),
+        ("key", "\x1ba"), ("key", DOWN), ("key", UP), ("key", "\t"), ("key", PGDN), ("key", "\t"), ("key", "/"), ("key", "bt"), ("key", ENTER), ("key", ESC), ("key", "t"), ("key", "t"), ("key", "r"),
+        ("key", "x"), ("wait", 300), ("key", "r"), ("key", "2"), ("key", UP), ("key", "f"), ("key", "f"), ("key", "f"), ("key", "f"), ("key", "s"), ("key", "s"), ("key", "s"), ("key", "/"),
+        ("key", "exit"), ("key", ENTER), ("key", ENTER), ("key", "\x0f"), ("key", PGUP), ("key", "j"), ("key", "G"), ("key", "say:more"), ("key", ENTER), ("wait", 900), ("key", "draft"), ("key", ESC),
+        ("size", (70, 18)), ("key", ESC), ("key", ESC), ("key", "1"), ("key", ENTER), ("wait", 300), ("key", ESC)]},
     "queue": {"steps": [("start", "slow:2:" + words(20, "s")), ("say", "say:steered"), ("say", "fail:400:broken request"), ("say", "say:after")]},
 }
 

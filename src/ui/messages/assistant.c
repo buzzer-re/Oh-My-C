@@ -483,9 +483,9 @@ static void add_failed(tui_node_t *col, const msgview_t *v) {
     free(detail);
     tui_node_t *acts = msg_node(card, "row", "actions", "omp.error.actions");
     tui_node_set_str(acts, "gap", "sm");
-    error_button(acts, "retry", "Retry", "F5", "Retry the failed turn");
+    if (!v->copy_only) error_button(acts, "retry", "Retry", "F5", "Retry the failed turn");
     error_button(acts, "copy-error", "Copy error", NULL, "Copy the error message");
-    error_button(acts, "switch-model", "Switch model", "\xe2\x8c\xa5P", "Pick another model for this session");
+    if (!v->copy_only) error_button(acts, "switch-model", "Switch model", "\xe2\x8c\xa5P", "Pick another model for this session");
 }
 
 static void add_recovered(tui_node_t *col, const msgview_t *v) {
@@ -571,7 +571,7 @@ tui_node_t *msg_assistant(msgview_t *v) {
         if (at) tui_node_set_int(col, "at", at);
         if (str_eq(stop, "aborted") && !str_eq(json_get_str(v->msg, "errorMessage"), "__omp.silent_abort__"))
             tui_node_set_bool(col, "interrupted", true);
-        if (v->ends_turn && answered && at) msg_hold_menu(col, false);
+        if (v->ends_turn && answered && at) msg_hold_menu(col, false, v->copy_only);
         tui_node_set_handlers(col, &(tui_handlers_t){.on_event = on_reply, .ud = v});
     }
     add_blocks(col, v, content, n);

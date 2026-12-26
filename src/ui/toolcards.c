@@ -19,6 +19,7 @@ static msgview_t *g_read_group; /* the read group a run of reads accretes into (
 static msgview_t *g_ask_draft;
 static hmap_t g_bg;       /* tool call id -> card that may receive background job frames (task) */
 static bool g_replaying;  /* history replay: persisted async results are not live */
+static bool g_single;     /* toolcard_set_single */
 /* latest background-job frame per returned call, keyed "<session id>\x1f<call id>" (omp AgentSession
  * #activeToolExecutionUpdates): a returned call's persisted result is only its "running" snapshot, so a transcript
  * rebuild replays the newest frame instead. Keyed by session, so a /new or switched session never sees them. */
@@ -355,8 +356,8 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             return pv;
         }
     }
-    json_t *run = wait_resolve(u, name);
-    if (str_eq(name, "read") && tc_read_groupable(args)) {
+    json_t *run = g_single ? NULL : wait_resolve(u, name);
+    if (!g_single && str_eq(name, "read") && tc_read_groupable(args)) {
         if (g_read_group && view_attached(g_read_group)) {
             json_t *grp = json_get_arr(state_of(g_read_group), "group");
             json_t *e = json_obj();
@@ -389,8 +390,10 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
     v->tool_name = xstrdup(name);
     v->tool_id = xstrdup(id);
     v->args = args;
-    json_set_int(state_of(v), "startMs", mono_ms());
-    json_set_int(state_of(v), "startedAt", now_ms());
+    if (!g_single) {
+        json_set_int(state_of(v), "startMs", mono_ms());
+        json_set_int(state_of(v), "startedAt", now_ms());
+    }
     json_set_bool(state_of(v), "partial", true);
     json_set_int(state_of(v), "calledAt", call_ts());
     if (run) json_set(state_of(v), "run", run);
@@ -455,7 +458,7 @@ void toolcard_result(ui_t *u, msgview_t *v, const char *id, json_t *result, bool
         v->is_error = is_error;
         if (!parked && v->tool_id) hmap_del(&g_bg, v->tool_id);
         /* remember an open wait so the next `wait` call can take its place */
-        if (str_eq(v->tool_name, "wait") && wait_open(v)) g_open_wait = v;
+        if (!g_single && str_eq(v->tool_name, "wait") && wait_open(v)) g_open_wait = v;
     }
     v->dirty = true;
 }
@@ -769,6 +772,7 @@ void toolcard_replay(ui_t *u, const json_t *msg) {
 }
 
 void toolcard_set_replaying(bool on) { g_replaying = on; }
+void toolcard_set_single(bool on) { g_single = on; }
 
 static hmap_t g_run_cards, g_prior_cards; /* call id -> card (borrowed; checked against the transcript before use) */
 

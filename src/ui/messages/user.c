@@ -184,13 +184,14 @@ static bool on_user(tui_node_t *n, const tui_event_t *ev, void *ud) {
     return true;
 }
 
-static void user_tools(tui_node_t *card, int64_t at) {
+static void user_tools(tui_node_t *card, int64_t at, bool copy_only) {
     tui_node_t *row = msg_node(card, "row", "tools", "omp.user.tools");
     tui_node_set_str(row, "gap", "xs");
     tui_node_set_str(row, "align", "center");
     msg_tool(row, "copy", "omp.user.tool", "copy", "copy-message", "Copy message", "Copy message");
-    msg_tool(row, "edit", "omp.user.tool", "edit", "edit-turn",
-             "Edit & resend: rewind to before this message and put it in the composer", "Edit & resend");
+    if (!copy_only)
+        msg_tool(row, "edit", "omp.user.tool", "edit", "edit-turn",
+                 "Edit & resend: rewind to before this message and put it in the composer", "Edit & resend");
     if (!at) return;
     msg_text(row, "dot", NULL, "\xc2\xb7");
     char *time = msg_time(at, false), *full = msg_time(at, true);
@@ -228,8 +229,8 @@ tui_node_t *msg_user(msgview_t *v) {
     tui_node_t *card = msg_node(NULL, "card", NULL, v->synthetic ? "omp.user.synthetic" : "omp.user");
     tui_node_set_str(card, "tone", v->synthetic ? "muted" : "user");
     if (act) {
-        if (v->at) msg_hold_menu(card, true);
-        user_tools(card, v->at);
+        if (v->at) msg_hold_menu(card, true, v->copy_only);
+        user_tools(card, v->at, v->copy_only);
         tui_node_set_handlers(card, &(tui_handlers_t){.on_event = on_user, .ud = v});
     }
     /* terminal.showImages hides them, and a terminal without images keeps the bubble alone (omp ef7537bba6) */

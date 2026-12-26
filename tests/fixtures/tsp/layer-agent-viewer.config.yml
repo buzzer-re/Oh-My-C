@@ -1,0 +1,10 @@
+defaultThinkingLevel: medium
+composer:
+  predictions: false
+recap:
+  enabled: false
+display:
+  pinnedAgents: "off"
+task:
+  agentModelOverrides:
+    task: mock/mock-1:medium

@@ -100,8 +100,8 @@ char *msg_grouped(int64_t v); /* 1234567 -> 1,234,567 (owned) */
 char *msg_compaction_name(const char *method); /* compactionLabel: its icon and what it did (owned) */
 /* an icon that acts on a click, with its name as tooltip and for screen readers */
 void msg_tool(tui_node_t *parent, const char *key, const char *role, const char *name, const char *act, const char *title, const char *aria);
-/* The `actions.hold` menu of a turn (turn-actions.ts turnHoldEntries). */
-void msg_hold_menu(tui_node_t *n, bool prompt);
+/* The `actions.hold` menu of a turn (turn-actions.ts turnHoldEntries); `copy_only`: without what acts on the session. */
+void msg_hold_menu(tui_node_t *n, bool prompt, bool copy_only);
 /* An `image` node for an image block ({data, mimeType}): its bytes go to the blob registry once. */
 tui_node_t *msg_image(tui_node_t *parent, const char *key, const json_t *image, const char *alt, const char *title);
 bool msg_image_blob(const json_t *image, char id[65], int *w, int *h);

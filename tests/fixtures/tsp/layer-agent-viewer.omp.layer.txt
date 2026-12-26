@@ -1,0 +1,985 @@
+== opened
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"2"},{"s":"dim icon","t":""},{"s":"dim","t":"· "},{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== expanded
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":false,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":false,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"2"},{"s":"dim icon","t":""},{"s":"dim","t":"· "},{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== draft
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+      col omp.field
+        editor {"cursor":8,"maxLines":4,"sendable":false,"text":"md:lorem"}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"2"},{"s":"dim icon","t":""},{"s":"dim","t":"· "},{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== cleared
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"2"},{"s":"dim icon","t":""},{"s":"dim","t":"· "},{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== sent
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"think:hm hm|steered here"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+              text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+              md {"text":"hm hm"}
+            md {"text":"steered here"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== again
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"think:hm hm|steered here"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+              text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+              md {"text":"hm hm"}
+            md {"text":"steered here"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:printf 'a\\nb\\n'"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"printf 'a\\nb\\n'","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"a\nb"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: a\nb"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 240 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"1"},{"s":"dim icon","t":""},{"s":"dim","t":"· "},{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== running
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"running","tone":"success"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"think:hm hm|steered here"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+              text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+              md {"text":"hm hm"}
+            md {"text":"steered here"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:printf 'a\\nb\\n'"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"printf 'a\\nb\\n'","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"a\nb"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: a\nb"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 240 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:sleep 6; echo late"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 6; echo late","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"pending","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"1"},{"s":"dim icon","t":""},{"s":"dim","t":"· "},{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== steered
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 3 req · 2 tools · 360 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"think:hm hm|steered here"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+              text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+              md {"text":"hm hm"}
+            md {"text":"steered here"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:printf 'a\\nb\\n'"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"printf 'a\\nb\\n'","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"a\nb"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: a\nb"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 240 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:sleep 6; echo late"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 6; echo late","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"late"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: late\n\n\n[took <duration>]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 240 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"say:and then this"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"and then this"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== back
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:and then this","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":1,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 1 req · 120 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":1}
+    row omp.hub.title {"align":"center","gap":"sm"}
+      text omp.picker.title {"text":"task","truncate":"end"}
+      badge {"text":"idle","tone":"success"}
+    kv omp.hub.kv {"items":[{"k":"Task","v":"say:and then this"},{"k":"Model","v":[{"s":"mono","t":"mock-1"},{"s":"dim","t":" · "},{"s":"thinkingMedium","t":"medium"}]},{"k":"Usage","v":"$0.0000 · <duration> active · 1 req · 0 tools · 120 tok"},{"k":"Lineage","v":"Spawned by Main"},{"k":"Registered","v":[{"s":"dim","t":"<date> <time> +<time>"}]},{"k":"Changes","v":[{"s":"dim","t":"Shared workspace · per-agent LoC not attributable"}]},{"k":"Output","v":[{"href":"file://<dir>/agent/sessions/<session>/Alpha.md","s":"path","t":"<dir>/agent/sessions/<session>/Alpha.md"}]}],"layout":"grid"}
+    meter {"label":"120 / 100K · 0%","size":"md","style":"bar","value":0.0012}
+    section omp.hub.activity {"head":"Recent activity"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"error icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"steered here","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: a b","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"sleep 6; echo late","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: late [took <duration>]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:and then this","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"and then this","truncate":"end"}
+== from-activity
+  picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"id":"follow","keys":["space"],"label":"Follow","on":true},{"id":"agents","keys":["s"],"label":"All agents"},{"id":"filter","keys":["/"],"label":"Search"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"text","head":"Agent","id":"agent","priority":2},{"format":"dim","head":"Time","id":"at","priority":1}],"empty":"No agent activity recorded yet","focus":"list","icon":"users","items":[{"detail":"exit 3","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"wrench","id":"Alpha:tool:<entry>","label":"bash","mono":true,"title":"<date> <time> +<time>","tone":"error"},{"detail":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"steered here","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"Tool said: a b","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"sleep 6; echo late","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"wrench","id":"Alpha:tool:<entry>","label":"bash","mono":true,"title":"<date> <time> +<time>"},{"detail":"Tool said: late [took <duration>]","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"say:and then this","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"activity","id":"live:Alpha:lifecycle","label":"completed","title":"<date> <time> +<time>"},{"detail":"and then this","dot":"pending","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"live:Alpha:response","label":"Response","title":"<date> <time> +<time>"}],"layout":"rows","noun":"events","placeholder":"Search activity…","preview":"none","scope":"all","scopes":[{"group":"Show","icon":"list","id":"all","label":"All"},{"group":"Show","icon":"x-circle","id":"errors","label":"Errors"},{"group":"Show","icon":"message","id":"responses","label":"Responses"},{"group":"Show","icon":"wrench","id":"tools","label":"Tools"}],"selected":"live:Alpha:response","size":"lg","subtitle":"$0.0000 · <duration> · 1 req · 120 tok","tab":"activity","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents"}
+  page title=omp role=omp.session
+  main
+    card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
+      row {"align":"center","gap":"md"}
+        row {"align":"center","gap":"sm","grow":1,"min":{"w":0}}
+          text {"spans":[{"s":"strong","t":"Alpha"}]}
+          badge {"text":"idle","tone":"accent"}
+          text {"spans":[{"s":"dim","t":"sub  ·  of Main"}],"truncate":"end"}
+          text {"spans":[{"s":"muted","t":"mock/mock-1"}],"truncate":"end"}
+        button omp.btn {"actions":{"click":"close"},"aria":"Close","keys":["escape"],"title":"Close  esc"}
+      col {"grow":1}
+        col omp.transcript
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"Complete assignment thoroughly:\n\nseq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.read {"at":"<n>","collapsed":true,"collapsible":true,"frame":"inline","href":"file://<dir>/notes.txt","key":"call_1","meta":[],"name":"read","preview":"none","status":"done","target":"notes.txt","targetKind":"path","title":"Read"}
+            code {"numbers":true,"path":"notes.txt","start":1,"text":"one\ntwo\nthree","wrap":true}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"exit 3","exit":3,"frame":"inline","key":"call_2","name":"bash","preview":"children","status":"error","title":"Bash"}
+            col omp.run {"gap":"none","tone":"error"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"(no output)\n\n[ended by exit/errexit]"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"exit 3"}],"tone":"error"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: (no output)\n\n[ended by exit/errexit]\n\n[exit code 3]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 360 tokens (300 in · 60 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"360 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"think:hm hm|steered here"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            section omp.thinking {"collapsed":true,"collapsible":true,"head":"@text","took":"<n>"}
+              text {"spans":[{"s":"muted","t":"Thought for <duration>"}]}
+              md {"text":"hm hm"}
+            md {"text":"steered here"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:printf 'a\\nb\\n'"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"printf 'a\\nb\\n'","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"a\nb"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: a\nb"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 240 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"bash:sleep 6; echo late"}
+          col omp.assistant {"at":"<n>"}
+          tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 6; echo late","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash"}
+            col omp.run {"gap":"none"}
+              code omp.tool.bash.command {"text":"<command>"}
+              ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"late"}
+              row omp.run.foot {"align":"center","gap":"sm"}
+                text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
+                elapsed omp.run.time {"age":"<n>","format":"short","stopped":"<n>"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"Tool said: late\n\n\n[took <duration>]"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 240 tok this turn"}
+          card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"}]},"tone":"user"}
+            row omp.user.tools {"align":"center","gap":"xs"}
+              icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+              text {"text":"·"}
+              text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+            md {"text":"say:and then this"}
+          col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"}]},"at":"<n>"}
+            md {"text":"and then this"}
+            row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 120 tokens (100 in · 20 out) · first token <duration> · request <duration>"}
+              icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+              text {"text":"·"}
+              text {"text":"<duration> · 120 tok this turn"}
+      col omp.field
+        editor {"cursor":0,"maxLines":4,"sendable":false,"text":""}
+      row {"align":"center","gap":"md"}
+        progress {"label":"0.1%/100K","max":{"w":"24ch"},"value":0.0012}
+        text {"spans":[{"s":"dim","t":"<duration>"}],"truncate":"end"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["enter"]}
+          text {"spans":[{"s":"muted","t":"send"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["ctrl","o"]}
+          text {"spans":[{"s":"muted","t":"expand"}]}
+  dock
+  layer
+== closed
