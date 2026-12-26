@@ -59,8 +59,17 @@ json_t *json_str_own(char *s) {
 json_t *json_arr(void) { return jnew(JSON_ARRAY); }
 json_t *json_obj(void) { return jnew(JSON_OBJECT); }
 
+json_t *json_ref(json_t *j) {
+    if (j && ++j->refs == 0) die("json_ref: too many holders");
+    return j;
+}
+
 void json_free(json_t *j) {
     if (!j) return;
+    if (j->refs) {
+        j->refs--;
+        return;
+    }
     switch (j->type) {
     case JSON_STRING: free(j->u.str.s); break;
     case JSON_ARRAY:
@@ -82,6 +91,7 @@ void json_free(json_t *j) {
 
 json_t *json_clone(const json_t *j) {
     if (!j) return NULL;
+    if (j->refs) return json_ref((json_t *)j);
     json_t *c;
     switch (j->type) {
     case JSON_NULL: return json_null();
@@ -293,7 +303,7 @@ bool json_truthy(const json_t *j) {
 }
 
 bool json_equal(const json_t *a, const json_t *b) {
-    if (!a || !b) return a == b;
+    if (!a || !b || a == b) return a == b;
     if (a->type != b->type) return false;
     switch (a->type) {
     case JSON_NULL: return true;

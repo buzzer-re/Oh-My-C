@@ -2,6 +2,7 @@
  * ui/composer/completion-popup.tsx) and the mention palette, a `picker` whose search bar shows what is typed in the field's
  * place (the popup of ui/composer/composer.tsx, the rows of autocomplete/mentions/arbiter.ts). */
 #include "ui/composer/view.h"
+#include "ui/overlays/select_sheet.h"
 
 #include "coding/slashcmd.h"
 #include "tui/keyhint.h"
@@ -169,54 +170,13 @@ static json_t *tags(const mention_tags_t *v, bool chips) {
     return out;
 }
 
-/* providers whose logo another one's file holds (`logo` in omp's catalog rules) */
-static const char *logo_of(const char *provider) {
-    static const char *const LOGO[][2] = {
-        {"alibaba-token-plan", "qwen-portal"}, {"anthropic-long-lived", "anthropic"}, {"antigravity-cli", "google-antigravity"},
-        {"apple", "apple-intelligence"}, {"bedrock-mantle", "amazon-bedrock"}, {"cloudflare-workers-ai", "cloudflare-ai-gateway"},
-        {"coralbricks-subscription", "coralbricks"}, {"devin-cli", "devin"}, {"devin-windsurf", "devin"}, {"firepass", "fireworks"},
-        {"fireworks-nexus", "fireworks"}, {"gitlab-duo-agent", "gitlab-duo"}, {"google-ai-ultra", "google"}, {"kimi-code-global", "kimi-code"},
-        {"minimax-cn", "minimax"}, {"minimax-code-cn", "minimax-code"}, {"muse-code", "meta"}, {"ollama-cloud", "ollama"},
-        {"openai-codex-device", "openai-codex"}, {"opencode-go", "opencode"}, {"siliconflow-cn", "siliconflow"},
-        {"singularityapi-tech", "singularityapi-dev"}, {"xai-oauth", "xai"}, {"xiaomi-token-plan-ams", "xiaomi"},
-        {"xiaomi-token-plan-cn", "xiaomi"}, {"xiaomi-token-plan-sgp", "xiaomi"}, {"zai-coding-plan", "zai"},
-    };
-    for (size_t i = 0; i < ARRAY_LEN(LOGO); i++)
-        if (!strcmp(LOGO[i][0], provider)) return LOGO[i][1];
-    return provider;
-}
-
-/* defaultProviderMark: the terminal's logo of the provider, else its initials (`amazon-bedrock` -> `AB`, `mock` -> `Mo`) */
-static json_t *provider_mark(const char *provider) {
-    json_t *m = json_obj();
-    strvec_t words = {0};
-    for (const char *p = provider; *p;) {
-        size_t n = strcspn(p, "-_. \t");
-        if (n) strvec_push_own(&words, xstrndup(p, n));
-        p += n + (p[n] != 0);
-    }
-    const char *w = words.n ? words.v[0] : provider;
-    char text[3] = {(char)toupper((unsigned char)w[0]), words.n > 1 ? (char)toupper((unsigned char)words.v[1][0]) : w[0] ? w[1] : 0, 0};
-    json_set_str(m, "text", text);
-    json_set_str(m, "seed", provider);
-    sb_t icon = SB_INIT;
-    sb_append(&icon, "provider:");
-    for (const char *p = logo_of(provider); *p; p++) {
-        if (isalnum((unsigned char)*p) || *p == '-') sb_putc(&icon, (char)tolower((unsigned char)*p));
-        else if (icon.s[icon.len - 1] != '-') sb_putc(&icon, '-');
-    }
-    json_set(m, "icon", json_str_own(sb_detach(&icon)));
-    strvec_free(&words);
-    return m;
-}
-
 /* a row as the picker takes it; `effort`: the thinking level stepped to on it, NULL none */
 static json_t *picker_row(const mention_item_t *it, const char *effort) {
     json_t *r = json_obj();
     json_set_str(r, "id", it->id);
     json_set(r, "label", msg_str(it->plabel));
     if (it->pdetail && *it->pdetail) json_set(r, "detail", msg_str(it->pdetail));
-    if (it->provider) json_set(r, "mark", provider_mark(it->provider));
+    if (it->provider) json_set(r, "mark", sheet_provider_mark(it->provider));
     else if (it->icon) json_set_str(r, "icon", it->icon);
     if (it->mono) json_set_bool(r, "mono", true);
     if (it->dot) json_set_str(r, "dot", it->dot);
