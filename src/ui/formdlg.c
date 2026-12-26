@@ -2259,7 +2259,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
     v->view.focus = v->focus;
     v->view.offset = offset;
     v->view.rows = rows;
-    v->view.head = L->head;
+    v->view.head = MIN(L->head, max); /* a question below the last offset is not hidden: PgDn moves on from it */
     v->view.end = L->end;
     strvec_t shown = {0};
     for (int i = offset; i < offset + rows; i++) strvec_push(&shown, i < nlines ? L->lines.v[i] : "");

@@ -560,6 +560,19 @@ static void test_dialog_stacked(void) {
     s = screen(c, 80);
     CHECK(strstr(s, "\xe2\x9d\xaf Submit") && strstr(s, "3 of 3 answered"), "on submit:\n%s", s);
     free(s);
+    /* with the whole form in view PgUp and PgDn open the neighbouring question at the first press, also below the first */
+    keys(c, "\x1b[5~\x1b[5~");
+    s = screen(c, 80);
+    CHECK(strstr(s, "\xe2\x94\x82 Rollout?") && strstr(s, "\xe2\x9d\xaf \xe2\x97\x89 Default on"), "PgUp from Submit twice:\n%s", s);
+    free(s);
+    keys(c, "\x1b[6~");
+    s = screen(c, 80);
+    CHECK(strstr(s, "\xe2\x94\x82 Targets"), "PgDn moves on:\n%s", s);
+    free(s);
+    keys(c, "\x1b[6~");
+    s = screen(c, 80);
+    CHECK(strstr(s, "\xe2\x9d\xaf Submit"), "PgDn to Submit:\n%s", s);
+    free(s);
     keys(c, "\t");
     CHECK(g_released == 2 && !g_done, "Tab past Submit releases the keys");
     c->vt->destroy(c);
