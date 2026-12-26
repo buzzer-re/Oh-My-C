@@ -7,6 +7,7 @@
  * scans the session files for per-day assistant requests and cost (omp reads its stats DB, which it syncs from
  * the same session files). */
 #define _GNU_SOURCE
+#include "ui/overlays/usage.h"
 #include "ui/ui.h"
 #include "ui/usage.h"
 #include "tui/native/backend.h"
@@ -25,7 +26,6 @@
 
 #define CARD_MIN_WIDTH 32
 #define CARD_GUTTER 3
-#define CARD_MAX_WINDOWS 4
 #define CARD_MIN_BAR_WIDTH 12
 #define CARD_MAX_LABEL_LINES 2
 #define IDLE_FRACTION 0.005
@@ -73,40 +73,12 @@ static char *one(const char *s) { return usage_one_line(s ? s : ""); }
  * Subscriptions grid model (buildProviderCards)
  * ============================================================================================ */
 
-typedef struct {
-    char *label, *tag;
-    bool has_f;
-    double f;
-    const char *status;
-    bool has_reset;
-    double reset_ms;
-    char *used_text;
-} cwin_t;
-
-typedef struct {
-    char *provider, *name;
-    int accounts;
-    strvec_t unavailable;
-    VEC(cwin_t) windows;
-    bool unlimited, idle;
-    strvec_t notes;
-    bool has_resets;
-    int64_t banked, redeemable;
-    bool has_exp;
-    double exp_ms;
-    strvec_t reasons;
-    strvec_t daybreak;
-    double worst;
-} card_t;
-
-typedef VEC(card_t) cards_t;
-
-static void cards_free(cards_t *c) {
+void usage_cards_free(ucards_t *c) {
     for (size_t i = 0; i < c->n; i++) {
-        card_t *k = &c->v[i];
+        ucard_t *k = &c->v[i];
         free(k->provider), free(k->name);
         strvec_free(&k->unavailable), strvec_free(&k->notes), strvec_free(&k->reasons), strvec_free(&k->daybreak);
-        for (size_t w = 0; w < k->windows.n; w++) free(k->windows.v[w].label), free(k->windows.v[w].tag), free(k->windows.v[w].used_text);
+        for (size_t w = 0; w < k->windows.n; w++) free(k->windows.v[w].label), free(k->windows.v[w].tag), free(k->windows.v[w].used_text), json_free(k->windows.v[w].allowance);
         vec_free(&k->windows);
     }
     vec_free(c);
@@ -128,19 +100,30 @@ static char *window_tag(const json_t *w) {
 }
 
 static int cmp_card(const void *pa, const void *pb) {
-    const card_t *a = pa, *b = pb;
+    const ucard_t *a = pa, *b = pb;
     if (a->worst != b->worst) return b->worst > a->worst ? 1 : -1;
     return strcmp(a->name, b->name);
 }
 
-static void build_cards(const json_t *reports, double now, const json_t *unavailable, cards_t *out) {
+/* accountIdentity: a report's account by email, id, else its number */
+static char *account_identity(const json_t *r, size_t number) {
+    const json_t *md = json_get_obj(r, "metadata");
+    const char *id = json_get_str(md, "email");
+    if (!id || !*id) id = json_get_str(md, "accountId");
+    if (!id || !*id) id = json_get_str(json_get_obj(json_at(json_get_arr(r, "limits"), 0), "scope"), "accountId");
+    return id && *id ? xstrdup(id) : xasprintf("account %zu", number);
+}
+
+void usage_cards(const json_t *reports, double now, const json_t *unavailable, bool native, ucards_t *out) {
     json_t *disp = usage_collapse_shared(reports), *r, *ua;
+    if (native) usage_bind_exhausted(disp);
     strvec_t provs = {0};
     json_arr_foreach(disp, i, r) if (!strvec_contains(&provs, json_get_str(r, "provider"))) strvec_push(&provs, json_get_str(r, "provider"));
     json_arr_foreach(unavailable, i, ua) if (!strvec_contains(&provs, json_get_str(ua, "provider"))) strvec_push(&provs, json_get_str(ua, "provider"));
     for (size_t pi = 0; pi < provs.n; pi++) {
         const char *prov = provs.v[pi];
-        card_t c = {0};
+        bool pooled = native && !strcmp(prov, ULTRA); /* one allowance per account, never averaged */
+        ucard_t c = {0};
         c.provider = xstrdup(prov);
         c.name = xstrdup(catalog_provider_display_name(prov));
         json_arr_foreach(unavailable, i, ua) if (str_eq(json_get_str(ua, "provider"), prov)) strvec_push(&c.unavailable, json_get_str(ua, "label"));
@@ -158,6 +141,12 @@ static void build_cards(const json_t *reports, double now, const json_t *unavail
                 const char *wid = json_get_str(json_get_obj(l, "window"), "id");
                 if (!wid) wid = json_get_str(json_get_obj(l, "scope"), "windowId");
                 char *key = g ? xstrdup(g) : xasprintf("%s|%s|%s", label, wid ? wid : "default", json_get_str(l, "id") ? json_get_str(l, "id") : "");
+                if (pooled) {
+                    char *who = account_identity(r, nreports), *own = xasprintf("%s \xc2\xb7 %s", label, who);
+                    free(label), free(key), free(who);
+                    label = own;
+                    key = xasprintf("%zu", nreports);
+                }
                 size_t bi = keys.n;
                 for (size_t q = 0; q < keys.n; q++)
                     if (!strcmp(keys.v[q], key)) bi = q;
@@ -174,7 +163,7 @@ static void build_cards(const json_t *reports, double now, const json_t *unavail
             json_t *nn;
             json_arr_foreach(json_get_arr(r, "notes"), k, nn) if ((n = json_sv(nn)) && !strvec_contains(&c.notes, n)) strvec_push(&c.notes, n);
         }
-        VEC(cwin_t) declared = {0};
+        VEC(uquota_t) declared = {0};
         for (size_t b = 0; b < buckets.n; b++) {
             json_t *lims = buckets.v[b], *l, *worst = NULL;
             double sum = 0, wf = -2;
@@ -189,12 +178,13 @@ static void build_cards(const json_t *reports, double now, const json_t *unavail
                 if (!worst || v > wf) worst = l, wf = v;
                 if (ns < 64) sts[ns++] = limit_status(l);
             }
-            cwin_t w = {.label = xstrdup(labels.v[b]), .status = aggregate_status_n(sts, ns)};
+            uquota_t w = {.label = xstrdup(labels.v[b]), .status = aggregate_status_n(sts, ns)};
             if (nf) w.has_f = true, w.f = sum / nf;
             const json_t *ww = json_get_obj(worst, "window");
             if (ww) w.tag = window_tag(ww);
             json_t *ra = json_get(ww, "resetsAt");
             if (json_is_num(ra) && ra->u.num.d > now) w.has_reset = true, w.reset_ms = ra->u.num.d - now;
+            if (pooled) w.allowance = json_clone(worst);
             if (!w.has_f) {
                 const json_t *arr[64];
                 size_t na = 0;
@@ -265,7 +255,7 @@ static void build_cards(const json_t *reports, double now, const json_t *unavail
         c.unlimited = c.windows.n == 0 && c.unavailable.n == 0;
         bool all_idle = true;
         for (size_t q = 0; q < c.windows.n; q++) all_idle &= c.windows.v[q].has_f && c.windows.v[q].f < IDLE_FRACTION;
-        c.idle = c.unavailable.n == 0 && !c.has_resets && c.daybreak.n == 0 && all_idle;
+        c.idle = !pooled && c.unavailable.n == 0 && !c.has_resets && c.daybreak.n == 0 && all_idle;
         c.worst = -1;
         for (size_t q = 0; q < c.windows.n; q++) c.worst = MAX(c.worst, c.windows.v[q].has_f ? c.windows.v[q].f : -1);
         vec_push(out, c);
@@ -279,26 +269,28 @@ static void build_cards(const json_t *reports, double now, const json_t *unavail
     json_free(disp);
 }
 
+const char *usage_card_status(const ucard_t *c) {
+    const char *sts[64];
+    size_t n = 0;
+    for (size_t i = 0; i < c->windows.n && n < 64; i++) sts[n++] = c->windows.v[i].status;
+    if (!c->unavailable.n) return c->unlimited ? "ok" : aggregate_status_n(sts, n);
+    return !c->windows.n ? "unknown" : !strcmp(aggregate_status_n(sts, n), "exhausted") ? "exhausted" : "warning";
+}
+
 /* ============================================================================================
  * Activity heatmap (buildHeatmapLayout) + the session scan behind it
  * ============================================================================================ */
 
-static const char *const MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+const char *const USAGE_MONTHS[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 static const char *const DAY_LABELS[] = {"M", "T", "W", "T", "F", "S", "S"};
 
-typedef struct {
-    char day[11];
-    double cost, requests;
-} apoint_t;
-typedef VEC(apoint_t) apoints_t;
-
-static void day_of(time_t t, char *buf) {
+void usage_day_iso(time_t t, char buf[11]) {
     struct tm tm;
     localtime_r(&t, &tm);
     strftime(buf, 11, "%Y-%m-%d", &tm);
 }
 
-static time_t add_days(time_t midnight, int d) {
+time_t usage_day(time_t midnight, int d) {
     struct tm tm;
     localtime_r(&midnight, &tm);
     tm.tm_mday += d;
@@ -307,7 +299,7 @@ static time_t add_days(time_t midnight, int d) {
     return mktime(&tm);
 }
 
-static time_t local_midnight(time_t t) {
+time_t usage_midnight(time_t t) {
     struct tm tm;
     localtime_r(&t, &tm);
     tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
@@ -315,32 +307,26 @@ static time_t local_midnight(time_t t) {
     return mktime(&tm);
 }
 
-static const apoint_t *point_for(const apoints_t *p, const char *day) {
+const upoint_t *usage_point(const upoints_t *p, const char *day) {
     for (size_t i = 0; i < p->n; i++)
         if (!strcmp(p->v[i].day, day)) return &p->v[i];
     return NULL;
 }
 
-typedef struct {
-    int weeks;
-    char *month_labels[64];
-    int cells[7][64]; /* -1 future, 0..4 */
-    double total_cost, total_requests;
-} heat_t;
-
-static void heat_build(const apoints_t *pts, int weeks, time_t today, heat_t *h) {
+void usage_calendar(const upoints_t *pts, int weeks, time_t today, ucalendar_t *h) {
     memset(h, 0, sizeof *h);
     h->weeks = weeks = MIN(weeks, 64);
     bool any_cost = false;
     for (size_t i = 0; i < pts->n; i++) any_cost |= pts->v[i].cost > 0;
-    time_t today0 = local_midnight(today);
+    time_t today0 = usage_midnight(today);
     struct tm tm;
     localtime_r(&today0, &tm);
     int monday_off = (tm.tm_wday + 6) % 7;
-    time_t cur_monday = add_days(today0, -monday_off), start = add_days(cur_monday, -(weeks - 1) * 7);
+    time_t cur_monday = usage_day(today0, -monday_off), start = usage_day(cur_monday, -(weeks - 1) * 7);
+    h->start = start, h->today = today0;
     char start_iso[11], today_iso[11];
-    day_of(start, start_iso);
-    day_of(today0, today_iso);
+    usage_day_iso(start, start_iso);
+    usage_day_iso(today0, today_iso);
     double max = 0;
     for (size_t i = 0; i < pts->n; i++) {
         if (strcmp(pts->v[i].day, start_iso) < 0 || strcmp(pts->v[i].day, today_iso) > 0) continue;
@@ -350,19 +336,19 @@ static void heat_build(const apoints_t *pts, int weeks, time_t today, heat_t *h)
     }
     int prev_month = -1;
     for (int w = 0; w < weeks; w++) {
-        time_t ws = add_days(start, w * 7);
+        time_t ws = usage_day(start, w * 7);
         localtime_r(&ws, &tm);
-        h->month_labels[w] = tm.tm_mon != prev_month ? (char *)MONTHS[tm.tm_mon] : NULL;
+        h->month_labels[w] = tm.tm_mon != prev_month ? USAGE_MONTHS[tm.tm_mon] : NULL;
         prev_month = tm.tm_mon;
         for (int d = 0; d < 7; d++) {
-            time_t dt = add_days(ws, d);
+            time_t dt = usage_day(ws, d);
             if (dt > today0) {
                 h->cells[d][w] = -1;
                 continue;
             }
             char iso[11];
-            day_of(dt, iso);
-            const apoint_t *p = point_for(pts, iso);
+            usage_day_iso(dt, iso);
+            const upoint_t *p = usage_point(pts, iso);
             double v = p ? (any_cost ? p->cost : p->requests) : 0;
             int lvl = 0;
             if (v > 0 && max > 0) lvl = MIN(4, MAX(1, (int)ceil(sqrt(v / max) * 4)));
@@ -372,7 +358,7 @@ static void heat_build(const apoints_t *pts, int weeks, time_t today, heat_t *h)
 }
 
 /* one assistant request per assistant message entry (model_usage entries too), deduped by entry id */
-static void scan_session_file(const char *path, hmap_t *seen, apoints_t *out, double cutoff) {
+static void scan_session_file(const char *path, hmap_t *seen, upoints_t *out, double cutoff) {
     size_t n = 0;
     char *text = fs_read(path, &n);
     for (char *line = text, *next; line && *line; line = next) {
@@ -395,10 +381,10 @@ static void scan_session_file(const char *path, hmap_t *seen, apoints_t *out, do
         if (ts >= cutoff && (str_eq(type, "model_usage") || m)) {
             if (id) hmap_put(seen, id, NULL);
             char day[11];
-            day_of((time_t)(ts / 1000), day);
-            apoint_t *p = (apoint_t *)point_for(out, day);
+            usage_day_iso((time_t)(ts / 1000), day);
+            upoint_t *p = (upoint_t *)usage_point(out, day);
             if (!p) {
-                apoint_t np = {.cost = 0};
+                upoint_t np = {.cost = 0};
                 memcpy(np.day, day, sizeof np.day);
                 vec_push(out, np);
                 p = &out->v[out->n - 1];
@@ -411,7 +397,7 @@ static void scan_session_file(const char *path, hmap_t *seen, apoints_t *out, do
     free(text);
 }
 
-static void scan_dir(const char *dir, int depth, hmap_t *seen, apoints_t *out, double cutoff, volatile int *abort_flag) {
+static void scan_dir(const char *dir, int depth, hmap_t *seen, upoints_t *out, double cutoff, volatile int *abort_flag) {
     if (depth > 4 || (abort_flag && *abort_flag)) return;
     DIR *d = opendir(dir);
     if (!d) return;
@@ -429,10 +415,10 @@ static void scan_dir(const char *dir, int depth, hmap_t *seen, apoints_t *out, d
     closedir(d);
 }
 
-static int cmp_point(const void *a, const void *b) { return strcmp(((const apoint_t *)a)->day, ((const apoint_t *)b)->day); }
+static int cmp_point(const void *a, const void *b) { return strcmp(((const upoint_t *)a)->day, ((const upoint_t *)b)->day); }
 
 void ui_usage_load_activity(const char *sessions_dir, json_t **points_out) {
-    apoints_t pts = {0};
+    upoints_t pts = {0};
     hmap_t seen;
     hmap_init(&seen);
     double cutoff = (double)now_ms() - 371.0 * 86400000.0;
@@ -526,16 +512,14 @@ static char *account_label(const json_t *limit, const json_t *r, const json_t *p
     return b;
 }
 
-#define ULTRA "google-ai-ultra"
-
 /* isCriticalAllowance: the final 5% of the Google AI Ultra allowance reads red without marking the account exhausted */
-static bool allowance_critical(const json_t *l) {
+bool usage_allowance_critical(const json_t *l) {
     double f;
     return str_eq(json_get_str(json_get_obj(l, "scope"), "provider"), ULTRA) && usage_used_fraction(l, &f) && f >= 0.95;
 }
 
 /* formatAllowance: `42.5% used (57.5% remaining)`, in tenths of a percent */
-static char *format_allowance(const json_t *l) {
+char *usage_format_allowance(const json_t *l) {
     double f;
     if (!usage_used_fraction(l, &f)) return NULL;
     long used = lround(f * 1000), left = 1000 - used;
@@ -566,12 +550,12 @@ static void ultra_rows(strvec_t *lines, const json_t *const *limits, const json_
         char *ac = act ? S(TUI_TC_ACCENT, at) : xstrdup(at);
         strvec_push_own(lines, xasprintf("  %s", ac));
         free(lab), free(ol), free(acct), free(at), free(ac);
-        char *allow = format_allowance(l);
+        char *allow = usage_format_allowance(l);
         if (allow) {
             int w = MIN(BAR_WIDTH_MAX, width - 3 - tui_visible_width(allow));
             bool stacked = w < COLUMN_WIDTH_MIN;
             int bw = stacked ? MAX(1, MIN(BAR_WIDTH_MAX, width - 2)) : w;
-            char *bar = usage_bar(l, bw), *ca = S(allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), allow);
+            char *bar = usage_bar(l, bw), *ca = S(usage_allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), allow);
             if (stacked) {
                 strvec_push_own(lines, xasprintf("  %s", bar));
                 strvec_push_own(lines, xasprintf("  %s", ca));
@@ -628,7 +612,7 @@ static char *usage_bar(const json_t *l, int width) {
     for (int i = 0; i < full; i++) sb_append(&lead, "\xe2\x96\x88");
     sb_append(&lead, partial);
     for (int i = 0; i < MAX(0, width - full - (*partial ? 1 : 0)); i++) sb_append(&empty, "\xe2\x96\x91");
-    char *a1 = S(allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), sb_cstr(&lead)), *a2 = S(TUI_TC_DIM, sb_cstr(&empty));
+    char *a1 = S(usage_allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), sb_cstr(&lead)), *a2 = S(TUI_TC_DIM, sb_cstr(&empty));
     char *r = xasprintf("%s%s", a1, a2);
     free(a1), free(a2);
     sb_free(&lead), sb_free(&empty);
@@ -1138,41 +1122,10 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
  * Dashboard component
  * ============================================================================================ */
 
-typedef struct dash dash_t;
-
-typedef struct {
-    int refs;   /* the dashboard's and the worker's (handed to the posted callback) */
-    tui_t *tui;
-    dash_t *d; /* NULL once the dashboard closed */
-    json_t *result;
-    bool failed;
-    char *error;
-} djob_t;
-
-struct dash {
-    tui_component_t base;
-    ui_t *u;
-    json_t *reports;
-    json_t *unavailable;
-    cards_t cards;
-    double now;
-    bool refreshing;
-    char *refresh_error;
-    bool detail;
-    int scroll;
-    json_t *activity; /* NULL while loading */
-    char *activity_error;
-    bool syncing;
-    int detail_w;
-    strvec_t detail_cache;
-    int viewport;
-    djob_t *activity_job, *refresh_job;
-};
-
-static dash_t *g_dash;
+static udash_t *g_dash;
 static pthread_mutex_t g_job_mu = PTHREAD_MUTEX_INITIALIZER;
 
-static void job_unref(djob_t *j) {
+static void job_unref(udash_job_t *j) {
     pthread_mutex_lock(&g_job_mu);
     bool last = --j->refs == 0;
     pthread_mutex_unlock(&g_job_mu);
@@ -1219,20 +1172,8 @@ typedef struct {
     int heights[CARD_MAX_WINDOWS];
 } cardlay_t;
 
-static void card_lines(const card_t *c, int width, strvec_t *labels, const cardlay_t *lay, strvec_t *out) {
-    const char *st;
-    if (c->unavailable.n) {
-        const char *sts[64];
-        size_t n = 0;
-        for (size_t i = 0; i < c->windows.n && n < 64; i++) sts[n++] = c->windows.v[i].status;
-        st = !c->windows.n ? "unknown" : !strcmp(aggregate_status_n(sts, n), "exhausted") ? "exhausted" : "warning";
-    } else if (c->unlimited) st = "ok";
-    else {
-        const char *sts[64];
-        size_t n = 0;
-        for (size_t i = 0; i < c->windows.n && n < 64; i++) sts[n++] = c->windows.v[i].status;
-        st = aggregate_status_n(sts, n);
-    }
+static void card_lines(const ucard_t *c, int width, strvec_t *labels, const cardlay_t *lay, strvec_t *out) {
+    const char *st = usage_card_status(c);
     char *acc = c->accounts > 1 ? xasprintf("%d accts", c->accounts) : xstrdup("");
     char *accd = *acc ? S(TUI_TC_DIM, acc) : xstrdup("");
     int budget = width - 2 - tui_visible_width(accd) - (*acc ? 1 : 0);
@@ -1288,7 +1229,7 @@ static void card_lines(const card_t *c, int width, strvec_t *labels, const cardl
     int content = MAX(1, width - 2);
     size_t shown = MIN(c->windows.n, (size_t)CARD_MAX_WINDOWS);
     for (size_t i = 0; i < shown; i++) {
-        const cwin_t *w = &c->windows.v[i];
+        const uquota_t *w = &c->windows.v[i];
         const char *label0 = labels[i].n ? labels[i].v[0] : "";
         char *prefix = lay->stacked ? xstrdup("") : xasprintf("%s%*s ", label0, MAX(0, lay->label_w - tui_visible_width(label0)), "");
         if (lay->stacked)
@@ -1329,12 +1270,12 @@ static void card_lines(const card_t *c, int width, strvec_t *labels, const cardl
     }
 }
 
-static void cards_grid(const cards_t *cards, int inner, strvec_t *out) {
+static void cards_grid(const ucards_t *cards, int inner, strvec_t *out) {
     if (cards->n == 0) {
         strvec_push_own(out, S(TUI_TC_DIM, "No usage data available."));
         return;
     }
-    VEC(const card_t *) active = {0}, idle = {0};
+    VEC(const ucard_t *) active = {0}, idle = {0};
     for (size_t i = 0; i < cards->n; i++) {
         if (cards->v[i].idle) vec_push(&idle, &cards->v[i]);
         else vec_push(&active, &cards->v[i]);
@@ -1348,9 +1289,9 @@ static void cards_grid(const cards_t *cards, int inner, strvec_t *out) {
         int label_w = 0, reset_w = 0;
         char *raw[64][CARD_MAX_WINDOWS] = {{0}};
         for (size_t c = 0; c < nc && c < 64; c++) {
-            const card_t *cd = active.v[start + c];
+            const ucard_t *cd = active.v[start + c];
             for (size_t i = 0; i < MIN(cd->windows.n, (size_t)CARD_MAX_WINDOWS); i++) {
-                const cwin_t *w = &cd->windows.v[i];
+                const uquota_t *w = &cd->windows.v[i];
                 char *lo = one(w->label), *lm = S(TUI_TC_MUTED, lo);
                 if (w->tag) {
                     char *to = one(w->tag), *td = S(TUI_TC_DIM, to);
@@ -1444,7 +1385,17 @@ static void heat_ramp(char ramp[4][32]) {
     }
 }
 
-static void heatmap(const dash_t *d, int inner, strvec_t *out) {
+void usage_points(const json_t *activity, upoints_t *out) {
+    *out = (upoints_t){0};
+    json_t *p;
+    json_arr_foreach(activity, i, p) {
+        upoint_t a = {.cost = json_get_num(p, "cost", 0), .requests = json_get_num(p, "requests", 0)};
+        snprintf(a.day, sizeof a.day, "%s", json_get_str(p, "day") ? json_get_str(p, "day") : "");
+        vec_push(out, a);
+    }
+}
+
+static void heatmap(const udash_t *d, int inner, strvec_t *out) {
     if (d->activity_error) {
         char *x = *d->activity_error ? xasprintf("Usage history unavailable (%s).", d->activity_error) : xstrdup("Usage history unavailable.");
         strvec_push_own(out, S(TUI_TC_DIM, x));
@@ -1455,16 +1406,11 @@ static void heatmap(const dash_t *d, int inner, strvec_t *out) {
         strvec_push_own(out, S(TUI_TC_DIM, "Loading usage history\xe2\x80\xa6"));
         return;
     }
-    apoints_t pts = {0};
-    json_t *p;
-    json_arr_foreach(d->activity, i, p) {
-        apoint_t a = {.cost = json_get_num(p, "cost", 0), .requests = json_get_num(p, "requests", 0)};
-        snprintf(a.day, sizeof a.day, "%s", json_get_str(p, "day") ? json_get_str(p, "day") : "");
-        vec_push(&pts, a);
-    }
+    upoints_t pts;
+    usage_points(d->activity, &pts);
     int weeks = MAX(4, MIN(53, (inner - 2) / 2));
-    heat_t h;
-    heat_build(&pts, weeks, time(NULL), &h);
+    ucalendar_t h;
+    usage_calendar(&pts, weeks, time(NULL), &h);
     vec_free(&pts);
     char ramp[4][32];
     heat_ramp(ramp);
@@ -1513,13 +1459,13 @@ static void heatmap(const dash_t *d, int inner, strvec_t *out) {
     }
 }
 
-static void dash_overview(dash_t *d, int inner, strvec_t *out) {
+static void dash_overview(udash_t *d, int inner, strvec_t *out) {
     cards_grid(&d->cards, inner, out);
     strvec_push(out, "");
     heatmap(d, inner, out);
 }
 
-static const strvec_t *dash_detail_lines(dash_t *d, int inner) {
+static const strvec_t *dash_detail_lines(udash_t *d, int inner) {
     if (d->detail_w != inner) {
         strvec_free(&d->detail_cache);
         const char *prov = d->u->app->model ? d->u->app->model->provider : NULL;
@@ -1535,7 +1481,7 @@ static const strvec_t *dash_detail_lines(dash_t *d, int inner) {
 }
 
 static void dash_render(tui_component_t *c, int width, strvec_t *out) {
-    dash_t *d = (dash_t *)c;
+    udash_t *d = (udash_t *)c;
     int rows = tui_term(d->u->tui)->rows;
     int height = MAX(14, rows > 0 ? rows : 40), inner = MAX(20, width - 4);
     strvec_t ov = {0};
@@ -1583,17 +1529,17 @@ static void dash_render(tui_component_t *c, int width, strvec_t *out) {
     strvec_free(&ov);
 }
 
-static void dash_free_state(dash_t *d) {
+static void dash_free_state(udash_t *d) {
     json_free(d->reports);
     json_free(d->unavailable);
     json_free(d->activity);
-    cards_free(&d->cards);
+    usage_cards_free(&d->cards);
     free(d->refresh_error);
     free(d->activity_error);
     strvec_free(&d->detail_cache);
 }
 
-static void dash_close(dash_t *d) {
+void udash_close(udash_t *d) {
     ui_t *u = d->u;
     pthread_mutex_lock(&g_job_mu);
     if (d->activity_job) d->activity_job->d = NULL;
@@ -1612,8 +1558,8 @@ static void dash_close(dash_t *d) {
 }
 
 static void refresh_done(void *ud) {
-    djob_t *j = ud;
-    dash_t *d = j->d;
+    udash_job_t *j = ud;
+    udash_t *d = j->d;
     if (d && g_dash == d) {
         d->refreshing = false;
         if (j->result) {
@@ -1621,18 +1567,19 @@ static void refresh_done(void *ud) {
             d->reports = j->result;
             j->result = NULL;
             d->now = (double)now_ms();
-            cards_free(&d->cards);
-            build_cards(d->reports, d->now, d->unavailable, &d->cards);
+            usage_cards_free(&d->cards);
+            usage_cards(d->reports, d->now, d->unavailable, tui_native_rendering(), &d->cards);
             d->detail_w = -1;
         }
         if (d->refresh_job == j) d->refresh_job = NULL, job_unref(j);
+        d->rev++;
         tui_component_request_render(&d->base);
     }
     job_unref(j);
 }
 
 static void *refresh_thread(void *arg) {
-    djob_t *j = arg;
+    udash_job_t *j = arg;
     pthread_mutex_lock(&g_job_mu);
     bool alive = j->d != NULL;
     pthread_mutex_unlock(&g_job_mu);
@@ -1645,12 +1592,13 @@ static void *refresh_thread(void *arg) {
     return NULL;
 }
 
-static void dash_refresh(dash_t *d) {
+void udash_refresh(udash_t *d) {
     if (d->refreshing) return;
     d->refreshing = true;
+    d->rev++;
     free(d->refresh_error);
     d->refresh_error = NULL;
-    djob_t *j = xcalloc(1, sizeof *j);
+    udash_job_t *j = xcalloc(1, sizeof *j);
     j->refs = 2;
     j->tui = d->u->tui;
     j->d = d;
@@ -1667,8 +1615,8 @@ static void dash_refresh(dash_t *d) {
 }
 
 static void activity_done(void *ud) {
-    djob_t *j = ud;
-    dash_t *d = j->d;
+    udash_job_t *j = ud;
+    udash_t *d = j->d;
     if (d && g_dash == d) {
         d->syncing = false;
         if (j->result) {
@@ -1680,13 +1628,14 @@ static void activity_done(void *ud) {
             d->activity_error = xstrdup(j->error ? j->error : "");
         }
         if (d->activity_job == j) d->activity_job = NULL, job_unref(j);
+        d->rev++;
         tui_component_request_render(&d->base);
     }
     job_unref(j);
 }
 
 static void *activity_thread(void *arg) {
-    djob_t *j = arg;
+    udash_job_t *j = arg;
     char *dir = omc_agent_path("sessions");
     ui_usage_load_activity(dir, &j->result);
     free(dir);
@@ -1698,8 +1647,14 @@ static void *activity_thread(void *arg) {
     return NULL;
 }
 
+void udash_view(udash_t *d, bool detail) {
+    d->detail = detail;
+    d->scroll = 0;
+    d->rev++;
+}
+
 static bool dash_key(tui_component_t *c, const tui_key_t *k) {
-    dash_t *d = (dash_t *)c;
+    udash_t *d = (udash_t *)c;
     if (k->kind == TUI_KEY_MOUSE) {
         const char *t = k->text;
         if (t && !strncmp(t, "\x1b[<", 3)) {
@@ -1711,20 +1666,15 @@ static bool dash_key(tui_component_t *c, const tui_key_t *k) {
     }
     if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "q")) {
         if (d->detail) {
-            d->detail = false;
-            d->scroll = 0;
+            udash_view(d, false);
         } else {
-            dash_close(d);
+            udash_close(d);
             return true;
         }
-    } else if (tui_key_matches(k, "r")) dash_refresh(d);
-    else if (tui_key_matches(k, "tab")) {
-        d->detail = !d->detail;
-        d->scroll = 0;
-    } else if (!d->detail && (tui_key_matches(k, "enter") || tui_key_matches(k, "d"))) {
-        d->detail = true;
-        d->scroll = 0;
-    } else if (tui_kb(k, "tui.select.up")) d->scroll = MAX(0, d->scroll - 1);
+    } else if (tui_key_matches(k, "r")) udash_refresh(d);
+    else if (tui_key_matches(k, "tab")) udash_view(d, !d->detail);
+    else if (!d->detail && (tui_key_matches(k, "enter") || tui_key_matches(k, "d"))) udash_view(d, true);
+    else if (tui_kb(k, "tui.select.up")) d->scroll = MAX(0, d->scroll - 1);
     else if (tui_kb(k, "tui.select.down")) d->scroll++;
     else if (tui_kb(k, "tui.select.pageUp")) d->scroll = MAX(0, d->scroll - d->viewport);
     else if (tui_kb(k, "tui.select.pageDown")) d->scroll += d->viewport;
@@ -1734,10 +1684,10 @@ static bool dash_key(tui_component_t *c, const tui_key_t *k) {
     return true;
 }
 
-static void dash_invalidate(tui_component_t *c) { ((dash_t *)c)->detail_w = -1; }
+static void dash_invalidate(tui_component_t *c) { ((udash_t *)c)->detail_w = -1; }
 
 static void dash_destroy(tui_component_t *c) {
-    dash_free_state((dash_t *)c);
+    dash_free_state((udash_t *)c);
     free(c);
 }
 
@@ -1768,8 +1718,9 @@ static void show_dashboard(ui_t *u, json_t *reports) {
     }
     json_free(unrep);
     json_free(accounts);
-    dash_t *d = xcalloc(1, sizeof *d);
+    udash_t *d = xcalloc(1, sizeof *d);
     tui_component_init(&d->base, &DASH_VT);
+    udash_native(d);
     d->base.wants_mouse = true;
     d->u = u;
     d->reports = reports;
@@ -1777,9 +1728,9 @@ static void show_dashboard(ui_t *u, json_t *reports) {
     d->now = (double)now_ms();
     d->syncing = true;
     d->detail_w = -1;
-    build_cards(reports, d->now, unavailable, &d->cards);
+    usage_cards(reports, d->now, unavailable, tui_native_rendering(), &d->cards);
     g_dash = d;
-    djob_t *j = xcalloc(1, sizeof *j);
+    udash_job_t *j = xcalloc(1, sizeof *j);
     j->refs = 2;
     j->tui = u->tui;
     j->d = d;

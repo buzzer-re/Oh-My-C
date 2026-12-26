@@ -4,7 +4,7 @@ terminal over, and every way out. After each case the shell must have its termin
 wait in its input, and the fake Tern must have seen no protocol error or warning.
 usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run three at a time, each in a process of its own
 Prints "native ok (N cases)" or what failed."""
-import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib
+import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1229,6 +1229,35 @@ def settings():
          {"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"keys": "kept"}, {"event": {"ev": "action", "act": "close"}, "node": prefs},
          {"wait": {"no_node": prefs, "idle": 0.2}}, {"keys": "!"}, {"wait": {"node": {"k": "editor", "text": "kept!"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
     r.quit()
+
+
+@case
+def usage():
+    """/usage as a sheet: its views by click and by key, Refresh, and it goes by Close, Escape and q"""
+    r = Run("usage")
+    for port in range(20000 + os.getpid() % 9000, 40000):
+        try: socket.create_connection(("127.0.0.1", port), 0.2).close()
+        except OSError: break
+    mock = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock_usage.py"), str(port)], stdin=subprocess.DEVNULL)
+    try:
+        with open(r.path("agent/models.yml"), "a") as f: f.write("  zai:\n    baseUrl: http://127.0.0.1:%d/api/coding/paas/v4\n" % port)
+        with open(r.path("agent/auth.json"), "w") as f: json.dump({"zai": {"type": "api_key", "key": "zai-mock-key"}}, f)
+        sheet, view = {"role": "omp.overlay.usage", "modal": True, "size": "lg"}, lambda: r.t.find({"k": "tabs"})[1]["p"]["active"]
+        r.ready()
+        for leave in ({"event": {"ev": "action", "act": "close"}, "node": {"text": "Close"}}, {"key": "escape"}, {"keys": "q"}):
+            r.do({"paste": "/usage"}, {"wait": {"idle": 0.3}}, {"key": "enter"}, {"wait": {"node": sheet, "text": "Tightest quota", "idle": 0.5}, "timeout": 30})
+            r.expect(view() == "overview" and r.t.holds({"node": {"role": "omp.usage.window"}}), "no quotas: %s" % r.t.live().dump())
+            r.do({"event": {"ev": "select", "item": "detail"}, "node": {"k": "tabs"}}, {"wait": {"node": {"k": "table"}, "idle": 0.2}})
+            r.do({"key": "escape"}, {"wait": {"no_node": {"k": "table"}, "idle": 0.2}}, {"key": "tab"}, {"wait": {"node": {"k": "table"}, "idle": 0.2}})
+            r.do({"key": "tab"}, {"wait": {"no_node": {"k": "table"}, "idle": 0.2}})
+            frames = len(r.sent("f"))
+            r.do({"sleep": 1.2})
+            r.expect(len(r.sent("f")) == frames, "an idle sheet is sent again: %s" % r.sent("f")[frames:])
+            r.do({"keys": "r"}, {"wait": {"no_text": "Refreshing", "idle": 0.4}})
+            r.expect(len(r.sent("f")) > frames, "Refresh changed nothing")
+            r.do(leave, {"wait": {"no_node": sheet, "idle": 0.2}}, {"keys": "x"}, {"wait": {"node": {"k": "editor", "text": "x"}}}, {"key": "ctrl+u"}, {"sleep": 0.2})
+        r.quit()
+    finally: mock.kill()
 
 
 def main():

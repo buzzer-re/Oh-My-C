@@ -1,0 +1,269 @@
+{
+ "now": 1798253678115,
+ "reports": [
+  {
+   "provider": "anthropic",
+   "fetchedAt": 1798253678002,
+   "limits": [
+    {
+     "id": "anthropic:5h",
+     "label": "Claude 5 Hour",
+     "scope": {
+      "provider": "anthropic",
+      "windowId": "5h",
+      "shared": true
+     },
+     "window": {
+      "id": "5h",
+      "label": "5 Hour",
+      "durationMs": 18000000,
+      "resetsAt": 1798260907000
+     },
+     "amount": {
+      "used": 42,
+      "limit": 100,
+      "remaining": 58,
+      "usedFraction": 0.42,
+      "remainingFraction": 0.5800000000000001,
+      "unit": "percent"
+     },
+     "status": "ok"
+    },
+    {
+     "id": "anthropic:7d",
+     "label": "Claude 7 Day",
+     "scope": {
+      "provider": "anthropic",
+      "windowId": "7d",
+      "shared": true
+     },
+     "window": {
+      "id": "7d",
+      "label": "7 Day",
+      "durationMs": 604800000,
+      "resetsAt": 1798512907000
+     },
+     "amount": {
+      "used": 77,
+      "limit": 100,
+      "remaining": 23,
+      "usedFraction": 0.77,
+      "remainingFraction": 0.22999999999999998,
+      "unit": "percent"
+     },
+     "status": "ok"
+    }
+   ],
+   "metadata": {
+    "accountId": "acct-1",
+    "email": "ada@example.com",
+    "orgId": "org-1",
+    "subscriptionPlan": "Max 20x",
+    "spendOnly": false,
+    "orgName": "Analytical Engines",
+    "credentialId": 1
+   },
+   "resetCredits": {
+    "availableCount": 2,
+    "redeemableCount": 1,
+    "nextCreditId": "grant-1",
+    "eligible": true,
+    "credits": [
+     {
+      "id": "grant-1",
+      "title": "Launch week",
+      "program": "cedar_ember",
+      "remainingCount": 1,
+      "usable": true,
+      "requiresLimit": false,
+      "clears": [
+       "anthropic:5h",
+       "anthropic:7d"
+      ],
+      "blocking": [],
+      "usedFractions": {},
+      "grantedAt": "2026-12-16T02:55:07.000Z",
+      "expiresAt": "2026-12-31T02:55:07.000Z",
+      "status": "available"
+     },
+     {
+      "id": "grant-2",
+      "title": "Anniversary",
+      "program": "cedar_ember",
+      "remainingCount": 1,
+      "usable": false,
+      "requiresLimit": false,
+      "clears": [
+       "anthropic:5h"
+      ],
+      "blocking": [],
+      "usedFractions": {},
+      "grantedAt": "2026-12-16T02:55:07.000Z",
+      "expiresAt": "2027-01-15T02:55:07.000Z",
+      "status": "unavailable"
+     }
+    ]
+   }
+  },
+  {
+   "provider": "anthropic",
+   "fetchedAt": 1798253677991,
+   "limits": [
+    {
+     "id": "anthropic:5h",
+     "label": "Claude 5 Hour",
+     "scope": {
+      "provider": "anthropic",
+      "windowId": "5h",
+      "shared": true
+     },
+     "window": {
+      "id": "5h",
+      "label": "5 Hour",
+      "durationMs": 18000000,
+      "resetsAt": 1798268107000
+     },
+     "amount": {
+      "used": 5,
+      "limit": 100,
+      "remaining": 95,
+      "usedFraction": 0.05,
+      "remainingFraction": 0.95,
+      "unit": "percent"
+     },
+     "status": "ok"
+    },
+    {
+     "id": "anthropic:7d",
+     "label": "Claude 7 Day",
+     "scope": {
+      "provider": "anthropic",
+      "windowId": "7d",
+      "shared": true
+     },
+     "window": {
+      "id": "7d",
+      "label": "7 Day",
+      "durationMs": 604800000,
+      "resetsAt": 1798361707000
+     },
+     "amount": {
+      "used": 100,
+      "limit": 100,
+      "remaining": 0,
+      "usedFraction": 1,
+      "remainingFraction": 0,
+      "unit": "percent"
+     },
+     "status": "exhausted"
+    },
+    {
+     "id": "anthropic:7d:opus",
+     "label": "Claude 7 Day (Opus)",
+     "scope": {
+      "provider": "anthropic",
+      "windowId": "7d",
+      "tier": "opus"
+     },
+     "window": {
+      "id": "7d",
+      "label": "7 Day",
+      "durationMs": 604800000,
+      "resetsAt": 1798361707000
+     },
+     "amount": {
+      "used": 12,
+      "limit": 100,
+      "remaining": 88,
+      "usedFraction": 0.12,
+      "remainingFraction": 0.88,
+      "unit": "percent"
+     },
+     "status": "ok"
+    }
+   ],
+   "metadata": {
+    "accountId": "acct-2",
+    "email": "ada@example.com",
+    "orgId": "org-2",
+    "subscriptionPlan": "Max 20x",
+    "spendOnly": false,
+    "orgName": "Ada's Organization",
+    "credentialId": 2
+   },
+   "resetCredits": {
+    "availableCount": 0,
+    "redeemableCount": 0,
+    "eligible": false,
+    "credits": []
+   }
+  },
+  {
+   "provider": "zai",
+   "fetchedAt": 1798253678002,
+   "limits": [
+    {
+     "id": "zai:tokens:5h",
+     "label": "ZAI 5 Hours Token Quota",
+     "scope": {
+      "provider": "zai",
+      "windowId": "5h",
+      "shared": true
+     },
+     "window": {
+      "id": "5h",
+      "label": "5 Hours",
+      "durationMs": 18000000,
+      "resetsAt": 1798264507000
+     },
+     "amount": {
+      "usedFraction": 0.12,
+      "remainingFraction": 0.88,
+      "unit": "tokens"
+     },
+     "status": "ok"
+    },
+    {
+     "id": "zai:requests:1mo",
+     "label": "ZAI Request Quota",
+     "scope": {
+      "provider": "zai",
+      "windowId": "1mo",
+      "shared": true
+     },
+     "window": {
+      "id": "1mo",
+      "label": "Monthly",
+      "durationMs": 2592000000,
+      "resetsAt": 1799693707000
+     },
+     "amount": {
+      "used": 250,
+      "limit": 1000,
+      "remaining": 750,
+      "usedFraction": 0.25,
+      "remainingFraction": 0.75,
+      "unit": "requests"
+     },
+     "status": "ok"
+    }
+   ],
+   "metadata": {
+    "planType": "pro",
+    "modelUsage": {
+     "success": true,
+     "data": {
+      "totalUsage": 12345
+     }
+    },
+    "credentialId": 4
+   }
+  }
+ ],
+ "unavailable": [
+  {
+   "provider": "anthropic",
+   "label": "bob@example.com · Bob"
+  }
+ ]
+}

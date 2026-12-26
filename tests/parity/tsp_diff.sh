@@ -79,6 +79,7 @@ YML
         resume=(--resume "$R/session.jsonl")
     fi
     # shellcheck disable=SC2086 # TSPD_ARGS is a word list
+    # shellcheck disable=SC2086
     (cd "$R/work" && env -u LM_STUDIO_BASE_URL HOME="$R/home" "$var=$R/agent" MOCK_KEY=x SHELL=/bin/bash TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \
         OMC_NO_UPDATE_CHECK=1 PI_NO_DESKTOP_NOTIFY=1 timeout 240 python3 -I "$ROOT/tests/e2e/mock_tern.py" --tern-env --cols "${size%x*}" \
         --rows "${size#*x}" --timeout 200 ${TSPD_ARGS:-} --script "$script" --dump "$D/$1.json" -- "$3" "${resume[@]}" </dev/null) >"$D/$1.log" 2>&1

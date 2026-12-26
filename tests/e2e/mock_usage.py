@@ -4,7 +4,8 @@ Routes by path suffix, so any prefix works: omc reaches it through OMC_AUTH_URL_
 here), omp through models.yml provider baseUrl overrides. Every request is appended to $MOCK_LOG as
 {method, path, headers (lower-cased), body}. Reset times are relative to the request time (+N hours and 30 s), so
 countdowns render stable. MOCK_USAGE_EMPTY=1 answers every quota endpoint with 500. While the file $MOCK_CLAUDE_429
-exists, Claude's /api/oauth/usage answers 429 with Retry-After: 3600."""
+exists, Claude's /api/oauth/usage answers 429 with Retry-After: 3600. A bearer token that names one of ACCOUNTS gets that Claude
+account's answers (tests/parity/usage_accounts.sh)."""
 import datetime, json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -55,6 +56,24 @@ def codex_credits():
     return {"credits": credits, "available_count": 1 if CONSUMED else 2}
 
 
+def window(percent, hours): return {"utilization": percent, "resets_at": iso(hours)}
+
+
+def grant(name, label, left, days, usable, clears):
+    return {"id": name, "label": label, "resets_total": 2, "resets_left": left, "starts_at": iso(-240), "ends_at": iso(24 * days), "paused": False,
+            "usable_now": usable, "use_requires_limit": False, "clears": clears, "blocking": [], "percent_used": {}}
+
+
+# several logins of one person and another whose sign-in expired: what /usage shows of accounts with organizations
+ACCOUNTS = {
+    "work": lambda: {"five_hour": window(42.0, 2), "seven_day": window(77.0, 72), "cedar_ember": {
+        "eligible": True, "at_limit": False, "next_grant_id": "grant-1",
+        "grants": [grant("grant-1", "Launch week", 1, 5, True, ["five_hour", "seven_day"]), grant("grant-2", "Anniversary", 1, 20, False, ["five_hour"])]}},
+    "home": lambda: {"five_hour": window(5.0, 4), "seven_day": window(100.0, 30), "seven_day_opus": window(12.0, 30)},
+    "expired": None,
+}
+
+
 ROUTES_GET = {
     "/api/oauth/usage": claude_usage,
     "/api/oauth/profile": lambda: {"account": {"uuid": "acct-claude-1", "email": "claude.user@example.com"},
@@ -94,6 +113,9 @@ ROUTES_POST = {
         {"modelId": "gemini-2.5-pro", "remainingFraction": 0.8, "resetTime": iso(20)},
         {"modelId": "gemini-2.5-flash", "remainingFraction": 1, "resetTime": iso(20)}]},
 }
+
+
+def path_ends(path, suffix): return path.split("?")[0].endswith(suffix)
 
 
 class H(BaseHTTPRequestHandler):
@@ -139,6 +161,9 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b)
             return
+        if path_ends(self.path, "/api/oauth/usage"):
+            for name, usage in ACCOUNTS.items():
+                if self.headers.get("Authorization", "").endswith("-" + name): return self.reply(200, usage()) if usage else self.reply(401, {"error": "expired"})
         return self.reply(200, fn())
 
     def do_POST(self):

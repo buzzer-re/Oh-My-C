@@ -722,6 +722,58 @@ json_t *usage_collapse_shared(const json_t *reports) {
     return out;
 }
 
+static bool limit_exhausted(const json_t *l) {
+    double f;
+    return str_eq(json_get_str(l, "status"), "exhausted") || (usage_used_fraction(l, &f) && f >= 1);
+}
+
+/* `blocker` gates what `limit` has left: it covers its models and tiers, spans a longer window and frees up no earlier */
+static bool limit_binds(const json_t *blocker, const json_t *limit) {
+    static const char *const SCOPE[] = {"modelId", "tier"};
+    for (size_t i = 0; i < ARRAY_LEN(SCOPE); i++) {
+        const char *own = json_get_str(json_get_obj(blocker, "scope"), SCOPE[i]);
+        if (own && !str_eq(own, json_get_str(json_get_obj(limit, "scope"), SCOPE[i]))) return false;
+    }
+    const json_t *b = json_get_obj(blocker, "window"), *w = json_get_obj(limit, "window");
+    double bs, ws, br, wr;
+    if (!b || !w) return false;
+    bool spans = num(b, "durationMs", &bs) && num(w, "durationMs", &ws);
+    if (spans ? bs <= ws : str_eq(json_get_str(b, "id"), json_get_str(w, "id"))) return false;
+    return num(b, "resetsAt", &br) && num(w, "resetsAt", &wr) ? br >= wr : spans;
+}
+
+void usage_bind_exhausted(json_t *reports) {
+    json_t *r, *l, *x;
+    json_arr_foreach(reports, i, r) {
+        json_t *limits = json_get_arr(r, "limits"), *before = json_clone(limits);
+        json_arr_foreach(limits, k, l) {
+            const json_t *binding = NULL;
+            if (limit_exhausted(l)) continue;
+            json_arr_foreach(before, q, x) {
+                if (q == k || !limit_exhausted(x) || !limit_binds(x, l)) continue;
+                if (!binding || json_get_num(json_get_obj(x, "window"), "resetsAt", 0) > json_get_num(json_get_obj(binding, "window"), "resetsAt", 0)) binding = x;
+            }
+            if (!binding) continue;
+            json_t *amount = json_get_obj(l, "amount"), *window = json_get_obj(l, "window"), *notes = json_get_arr(l, "notes");
+            double at, total;
+            json_set_str(l, "status", "exhausted");
+            if (num(amount, "limit", &total)) json_set_num(amount, "used", total);
+            if (json_get(amount, "remaining")) json_set_num(amount, "remaining", 0);
+            json_set_num(amount, "usedFraction", 1);
+            json_set_num(amount, "remainingFraction", 0);
+            if (num(json_get_obj(binding, "window"), "resetsAt", &at)) {
+                json_set_num(window, "resetsAt", at);
+                json_del(window, "resetLabel");
+            }
+            if (!notes) json_set(l, "notes", notes = json_arr());
+            char *note = xasprintf("Blocked until %s resets", json_get_str(binding, "label") ? json_get_str(binding, "label") : "");
+            json_push_str(notes, note);
+            free(note);
+        }
+        json_free(before);
+    }
+}
+
 const char *usage_reset_window_name(const char *id) {
     if (str_eq(id, "anthropic:5h")) return "Claude 5h";
     if (str_eq(id, "anthropic:7d")) return "Claude weekly";

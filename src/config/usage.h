@@ -103,6 +103,8 @@ char *usage_limit_title(const json_t *limit);
 bool usage_window_shown(const char *label, const char *win);
 /* collapseSharedUsageReports (owned deep copy) */
 json_t *usage_collapse_shared(const json_t *reports);
+/* bindExhaustedUsageWindows, in place: a window with quota left that a longer spent one gates reads as spent, until that one resets */
+void usage_bind_exhausted(json_t *reports);
 /* summarizeUsageResetCredits: false when the report has no reset block */
 typedef struct {
     int64_t banked, redeemable;
