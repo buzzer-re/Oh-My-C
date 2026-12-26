@@ -87,6 +87,34 @@ json_t *sheet_provider_mark(const char *provider) {
     return m;
 }
 
+/* ---------- search ---------- */
+
+bool sheet_search_key(ui_input_t *in, const tui_key_t *k) {
+    const char *text = ui_input_value(in), *typed = tui_key_text(k);
+    if (!*text && (tui_key_matches(k, "backspace") || (typed && *typed && !typed[strspn(typed, " \t\r\n")]))) return false;
+    /* editLine's words end at blanks only */
+    bool left = tui_kb(k, "tui.editor.cursorWordLeft"), right = tui_kb(k, "tui.editor.cursorWordRight");
+    bool back = tui_kb(k, "tui.editor.deleteWordBackward"), ahead = tui_kb(k, "tui.editor.deleteWordForward");
+    if (!left && !right && !back && !ahead) return ui_input_key(in, k);
+    size_t at = in->cur;
+    if (left || back) {
+        while (at > 0 && isspace((unsigned char)text[at - 1])) at--;
+        while (at > 0 && !isspace((unsigned char)text[at - 1])) at--;
+    } else {
+        while (isspace((unsigned char)text[at])) at++;
+        while (text[at] && !isspace((unsigned char)text[at])) at++;
+    }
+    if (back || ahead) {
+        size_t from = MIN(at, in->cur), to = MAX(at, in->cur);
+        char *next = xasprintf("%.*s%s", (int)from, text, text + to);
+        ui_input_set(in, next);
+        free(next);
+        at = from;
+    }
+    in->cur = at;
+    return true;
+}
+
 /* ---------- hits ---------- */
 
 /* the marked bytes of `label` as ranges */
