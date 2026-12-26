@@ -859,6 +859,8 @@ typedef struct {
     dvec_t label_els;       /* ... and the label */
     int depth;
     const char *src; /* the markup (svg source spans) */
+    bool decks;      /* cards are told apart */
+    bool in_card;    /* content only: no controls and no sections */
 } fb_t;
 
 static hf_section_t *cur_section(fb_t *b) { return &b->form->sections.v[b->sec]; }
@@ -1003,6 +1005,7 @@ static char *placeholder_attr(const dnode_t *control) {
 
 static void fb_control(fb_t *b, const dnode_t *control, const hf_spans_t *wrapping) {
     fb_flush(b, false);
+    if (b->in_card) return;
     hf_spans_t label;
     if (wrapping && wrapping->n) spans_clone(&label, wrapping);
     else detached_label(b, control, &label);
@@ -1395,7 +1398,7 @@ static void fb_table(fb_t *b, dnode_t *table) {
         }
         const strvec_t *keys = &row_keys.v[r];
         /* a row that holds only row options adds no line of its own: its text joins their labels */
-        bool option_row = has_text[r] && keys->n > 0;
+        bool option_row = !b->in_card && has_text[r] && keys->n > 0; /* a card drops its controls: its rows stay text */
         for (size_t k = 0; k < keys->n && option_row; k++) option_row = row_option(&row_keys, has_text, merged, keys->v[k]);
         if (text.n && !option_row) {
             hf_spans_t copy;
@@ -1411,7 +1414,7 @@ static void fb_table(fb_t *b, dnode_t *table) {
         for (size_t k = 0; k < keys->n; k++)
             if (row_option(&row_keys, has_text, merged, keys->v[k]) && !strvec_contains(&distinct, keys->v[k]))
                 strvec_push(&distinct, keys->v[k]);
-        bool captioned = distinct.n > 1 || !asked;
+        bool captioned = !b->in_card && (distinct.n > 1 || !asked);
         strvec_free(&distinct);
         for (size_t c = 0; c < cells.n; c++) {
             dvec_t controls = {0};
@@ -1519,6 +1522,61 @@ static char *svg_title(const dnode_t *svg) {
     return r;
 }
 
+/* mermaidSource: the classes of a <pre>, or of the one <code> in it, name the language */
+static bool names_mermaid(const char *classes) {
+    for (const char *p = classes ? classes : ""; *p;) {
+        while (isspace((unsigned char)*p)) p++;
+        size_t n = strcspn(p, " \t\r\n\f");
+        if ((n == 7 && !strncasecmp(p, "mermaid", n)) || (n == 16 && !strncasecmp(p, "language-mermaid", n))) return true;
+        p += n;
+    }
+    return false;
+}
+
+static bool is_mermaid(const dnode_t *pre) {
+    const dnode_t *only = NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < pre->kids.n; i++)
+        if (is_el(pre->kids.v[i], NULL)) only = pre->kids.v[i], n++;
+    return names_mermaid(dn_attr(pre, "class")) || (n == 1 && is_el(only, "code") && names_mermaid(dn_attr(only, "class")));
+}
+
+/* sideLabel: a `yes` or `no` label, else `fallback` */
+static char *side_label(const dnode_t *el, const char *name, const char *fallback) {
+    const char *own = dn_attr(el, name);
+    char *one = own ? hf_one_line(own) : NULL;
+    if (one && *one) return one;
+    free(one);
+    return xstrdup(fallback);
+}
+
+/* a deck: each `<card>` in it; anything else inside is dropped */
+static void fb_deck(fb_t *b, const dnode_t *deck) {
+    fb_flush(b, false);
+    char *yes = side_label(deck, "yes", "Yes"), *no = side_label(deck, "no", "No");
+    dvec_t cards = {0};
+    dn_query_all(deck, pred_tag, "card", &cards);
+    size_t outer = b->sec;
+    b->in_card = true;
+    for (size_t i = 0; i < cards.n; i++) {
+        hf_section_t content = {0};
+        b->sec = b->form->sections.n;
+        vec_push(&b->form->sections, content);
+        fb_children(b, cards.v[i], HF_PLAIN);
+        fb_flush(b, false);
+        const char *name = dn_attr(cards.v[i], "name");
+        hf_card_t c = {.name = xstrdup(name ? name : ""), .yes = side_label(cards.v[i], "yes", yes), .no = side_label(cards.v[i], "no", no)};
+        content = b->form->sections.v[--b->form->sections.n];
+        for (size_t k = 0; k < content.blocks.n; k++) vec_push(&c.blocks, content.blocks.v[k]);
+        free(content.blocks.v);
+        vec_push(&b->form->cards, c);
+    }
+    b->in_card = false;
+    b->sec = outer;
+    free(cards.v);
+    free(yes), free(no);
+}
+
 static void fb_walk(fb_t *b, const dnode_t *node, int style) {
     if (node->type == DN_COMMENT) return;
     if (node->type == DN_TEXT) {
@@ -1544,10 +1602,15 @@ static void fb_walk(fb_t *b, const dnode_t *node, int style) {
         fb_label(b, node, style);
         return;
     }
-    if (!strcmp(tag, "fieldset")) {
+    if (!strcmp(tag, "fieldset") && !b->in_card) {
         fb_fieldset(b, node);
         return;
     }
+    if (b->decks && !strcmp(tag, "booldeck")) {
+        if (!b->in_card) fb_deck(b, node);
+        return;
+    }
+    if (b->in_card && !strcmp(tag, "card")) return; /* a card of its deck on its own */
     if (!strcmp(tag, "legend")) {
         fb_flush(b, false);
         fb_children(b, node, style);
@@ -1563,7 +1626,7 @@ static void fb_walk(fb_t *b, const dnode_t *node, int style) {
         char *raw = dn_text(node);
         char *t = js_trim(raw[0] == '\n' ? raw + 1 : raw, false, true);
         free(raw);
-        hf_block_t blk = {.kind = HF_B_PRE, .text = t};
+        hf_block_t blk = {.kind = HF_B_PRE, .text = t, .mermaid = is_mermaid(node)};
         push_block(b, blk);
         return;
     }
@@ -1683,7 +1746,7 @@ static void block_free(hf_block_t *blk) {
     free(blk->markup);
 }
 
-hf_form_t *hf_parse(const char *html) {
+static hf_form_t *parse(const char *html, bool decks) {
     dnode_t *doc = html_parse(html ? html : "");
     const dnode_t *form = dn_query(doc, pred_tag, "form");
     fb_t b = {0};
@@ -1692,6 +1755,7 @@ hf_form_t *hf_parse(const char *html) {
     hf_section_t first = {0};
     vec_push(&b.form->sections, first);
     b.src = html ? html : "";
+    b.decks = decks;
     collect_labels(&b, b.root);
     fb_children(&b, b.root, HF_PLAIN);
     fb_flush(&b, false);
@@ -1727,8 +1791,18 @@ hf_form_t *hf_parse(const char *html) {
     return b.form;
 }
 
+hf_form_t *hf_parse(const char *html) { return parse(html, false); }
+hf_form_t *hf_parse_deck(const char *html) { return parse(html, true); }
+
 void hf_form_free(hf_form_t *f) {
     if (!f) return;
+    for (size_t i = 0; i < f->cards.n; i++) {
+        hf_card_t *c = &f->cards.v[i];
+        for (size_t k = 0; k < c->blocks.n; k++) block_free(&c->blocks.v[k]);
+        free(c->blocks.v);
+        free(c->name), free(c->yes), free(c->no);
+    }
+    free(f->cards.v);
     for (size_t i = 0; i < f->sections.n; i++) {
         hf_section_t *s = &f->sections.v[i];
         spans_free(&s->title);
@@ -1761,6 +1835,7 @@ void hf_form_free(hf_form_t *f) {
 size_t hf_named_count(const hf_form_t *f) {
     size_t n = 0;
     for (size_t i = 0; f && i < f->fields.n; i++) n += *f->fields.v[i]->name != 0;
+    for (size_t i = 0; f && i < f->cards.n; i++) n += *f->cards.v[i].name != 0;
     return n;
 }
 
@@ -2034,6 +2109,26 @@ char *hf_block_text(const hf_block_t *b) {
     }
 }
 
+int hf_card_title(const hf_card_t *c) {
+    for (size_t i = 0; i < c->blocks.n; i++)
+        if (c->blocks.v[i].kind == HF_B_TEXT) return (int)i;
+    return -1;
+}
+
+char *hf_card_question(const hf_card_t *c) {
+    int at = hf_card_title(c);
+    if (at >= 0) {
+        char *t = hf_spans_text(&c->blocks.v[at].spans), *one = hf_one_line(t);
+        free(t);
+        return one;
+    }
+    for (size_t i = 0; i < c->blocks.n; i++) {
+        const hf_block_t *b = &c->blocks.v[i];
+        if ((b->kind == HF_B_IMAGE || b->kind == HF_B_SVG) && b->alt && *b->alt) return hf_one_line(b->alt);
+    }
+    return xstrdup(c->name);
+}
+
 static bool blank_text(const char *t) {
     for (; t && *t; t++)
         if (!isspace((unsigned char)*t)) return false;
@@ -2077,6 +2172,19 @@ static char *join_parts(const strvec_t *v) {
         sb_append(&b, v->v[i]);
     }
     return sb_detach(&b);
+}
+
+char *hf_card_context(const hf_card_t *c) {
+    strvec_t parts = {0};
+    int title = hf_card_title(c);
+    for (size_t i = 0; i < c->blocks.n; i++) {
+        char *text = (int)i == title ? NULL : hf_block_text(&c->blocks.v[i]);
+        if (text && !blank_text(text)) strvec_push_own(&parts, text);
+        else free(text);
+    }
+    char *all = join_parts(&parts);
+    strvec_free(&parts);
+    return all;
 }
 
 char **hf_field_contexts(const hf_form_t *f) {
@@ -2145,6 +2253,16 @@ json_t *hf_answers(const hf_form_t *f, const json_t *data) {
         json_set_str(a, "name", fl->name);
         json_set_str(a, "question", fl->question ? fl->question : fl->name);
         json_set(a, "answer", json_str_own(answer_text(fl, json_get(data, fl->name))));
+        json_push(out, a);
+    }
+    for (size_t i = 0; i < f->cards.n; i++) {
+        const hf_card_t *c = &f->cards.v[i];
+        if (!*c->name) continue;
+        const json_t *v = json_get(data, c->name);
+        json_t *a = json_obj();
+        json_set_str(a, "name", c->name);
+        json_set(a, "question", json_str_own(hf_card_question(c)));
+        json_set_str(a, "answer", !json_is_bool(v) ? "" : v->u.b ? c->yes : c->no);
         json_push(out, a);
     }
     return out;

@@ -8,8 +8,11 @@
  * previews and an "Other (type your own)" row, or the "Review answers" list) and a one-line key-hint
  * footer. The height is measured once from the tallest tab (≤ 70% of the terminal) so it never jumps.
  * Alt+H collapses it to one line; Ctrl+O expands truncated questions/descriptions; a composer draft
- * present when the dialog opened keeps the keyboard until ↑/↓ hands it over. */
-#include "ui/overlays.h"
+ * present when the dialog opened keeps the keyboard until ↑/↓ hands it over.
+ *
+ * What opens it is a `cfg://` change that needs the user's approval. omp asks that with a hook selector, and so does a Tern terminal
+ * here: a card over the composer with the three answers (port of omp coding-agent ui/overlays/pickers/hook-selector.tsx). */
+#include "ui/overlays/common.h"
 #include "ui/ui.h"
 #include "ui/signals.h"
 
@@ -1042,11 +1045,87 @@ static bool prompt_key(ask_view_t *v, const tui_key_t *k) {
     return true;
 }
 
+/* ---------- the card in a Tern terminal ---------- */
+
+/* plainInlineMarkdown of a heading: the text without the marks of its code */
+static json_t *plain_heading(const char *s) {
+    sb_t b = SB_INIT;
+    for (; *s; s++)
+        if (*s != '`') sb_putc(&b, *s);
+    json_t *spans = msg_span(NULL, sb_cstr(&b), NULL);
+    sb_free(&b);
+    return spans;
+}
+
+static bool card_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    ask_view_t *v = ud;
+    if (v->closed) return true;
+    if (ev->type != TUI_EV_SELECT && ev->type != TUI_EV_ACTIVATE) return false;
+    int at = ev->item && isdigit((unsigned char)*ev->item) ? atoi(ev->item) : -1;
+    if (at < 0 || at >= (int)v->q->nopt) return true;
+    v->st->cursor = at;
+    commit_row(v, v->q, v->st, at, true); /* `v` is gone */
+    return true;
+}
+
+static tui_node_t *card_describe(tui_component_t *c) {
+    ask_view_t *v = (ask_view_t *)c;
+    if (!tui_native_rendering() || v->closed) return NULL;
+    const aq_t *q = v->q;
+    const char *nl = strchr(q->question, '\n');
+    char *heading = nl ? xstrndup(q->question, (size_t)(nl - q->question)) : xstrdup(q->question), key[24];
+    tui_node_t *card = msg_node(NULL, "col", NULL, "omp.overlay.hook-select"), *head, *line, *n, *list;
+    ov_handle(card, c, card_event);
+    head = msg_node(card, "col", "head", "omp.hook-select.head");
+    tui_node_set_str(head, "gap", "xs");
+    line = msg_node(head, "row", "line", NULL);
+    tui_node_set_str(line, "align", "baseline");
+    tui_node_set_str(line, "gap", "md");
+    n = msg_spans(line, "title", "omp.hook-select.title", plain_heading(heading));
+    tui_node_set_int(n, "grow", 1);
+    tui_node_set_str(n, "wrap", "word");
+    if (v->timeout_ms > 0) {
+        n = msg_node(msg_node(line, "row", "timer", "omp.hook-select.timer"), "elapsed", NULL, NULL);
+        tui_node_set_int(n, "age", -v->timeout_ms);
+        tui_node_set_str(n, "format", "short");
+    }
+    if (nl) tui_node_set_str(msg_spans(head, "detail", "omp.hook-select.detail", msg_span(NULL, nl + 1, NULL)), "wrap", "word");
+    list = msg_node(card, "list", "list", "omp.hook-select.options");
+    json_t *max = json_obj();
+    json_set_int(max, "lines", MAX(4, MIN(15, term_rows(v) - 12)));
+    tui_node_set(list, "max", max);
+    tui_node_set_str(list, "empty", "No matching options");
+    snprintf(key, sizeof key, "%d", v->st->cursor);
+    tui_node_set_str(list, "selected", key);
+    for (size_t i = 0; i < q->nopt; i++) {
+        snprintf(key, sizeof key, "%zu", i);
+        tui_node_set(msg_node(list, "item", key, NULL), "label", msg_span(NULL, q->opts[i].label, NULL));
+    }
+    free(heading);
+    return card;
+}
+
+static void card_key(ask_view_t *v, const tui_key_t *k) {
+    int n = (int)v->q->nopt, *at = &v->st->cursor;
+    if (tui_kb(k, "tui.select.up")) *at = MAX(0, *at - 1);
+    else if (tui_kb(k, "tui.select.down")) *at = MIN(n - 1, *at + 1);
+    else if (is_enter(k) || tui_kb(k, "tui.select.confirm")) {
+        commit_row(v, v->q, v->st, *at, true); /* `v` is gone */
+        return;
+    }
+    request(v);
+}
+
 static bool ask_key(tui_component_t *c, const tui_key_t *k) {
     ask_view_t *v = (ask_view_t *)c;
     if (v->closed) return true;
     if (v->pkind) return prompt_key(v, k);
     countdown_reset(v);
+    if (v->base.describe && tui_native_rendering() && !tui_kb(k, "tui.select.cancel")) {
+        card_key(v, k);
+        return true;
+    }
     if (tui_kb(k, "tui.select.cancel")) {
         finish(v, NULL);
         return true;
@@ -1273,7 +1352,8 @@ void ui_ask_dialog_show(ui_t *u, const json_t *questions, ui_ask_done_fn done, v
     v->guard = !tui_editor_is_empty(u->editor);
     /* #presentDialog: blocked on the first question while shown; a cfg:// change is an approval */
     const json_t *q0 = json_at(questions, 0);
-    v->hold = ui_signals_hold_blocked(str_eq(json_get_str(q0, "blockedKind"), "permission") ? "permission" : "question",
-                                      json_get_str(q0, "question"));
+    bool permission = str_eq(json_get_str(q0, "blockedKind"), "permission");
+    v->hold = ui_signals_hold_blocked(permission ? "permission" : "question", json_get_str(q0, "question"));
+    if (permission && v->nq == 1 && v->q->nopt && !v->q->multi) v->base.describe = card_describe;
     ui_show_selector(u, &v->base, &v->base);
 }

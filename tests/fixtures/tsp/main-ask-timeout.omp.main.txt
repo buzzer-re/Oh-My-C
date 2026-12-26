@@ -1,0 +1,85 @@
+== counting
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"calls:[[\"ask\", {\"html\": \"<form><fieldset><legend>First?</legend><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"1\\\"> One</label><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"2\\\" checked> Two</label></fieldset></form>\"}]]"}
+settled
+  col omp.assistant {"at":"<n>"}
+live
+  tool omp.tool.ask {"age":"<n>","at":"<n>","collapsed":false,"collapsible":true,"frame":"inline","key":"call_1","name":"ask","preview":"none","status":"running","target":"First?","targetKind":"text","title":"Ask"}
+    text {"spans":[{"s":"muted","t":"Waiting for your answer…"}]}
+live
+  col omp.ask.card {"gap":"md","transition":"layout"}
+    row omp.ask.card.head {"align":"baseline","gap":"sm","justify":"between","motionKey":"head"}
+      text omp.ask.card.tag {"spans":[{"s":"accent","t":"ask"}]}
+    col omp.ask.card.body {"gap":"lg"}
+      col omp.ask.open {"gap":"sm","motionKey":"g0"}
+        text omp.ask.legend {"motionKey":"l0","spans":[{"t":"First?"}],"wrap":"word"}
+        col omp.ask.field {"gap":"xs","motionKey":"q0"}
+          list omp.ask.options {"selected":"@omp.ask.option"}
+            item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"One"}]}
+            item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Two"}],"tone":"accent"}
+            item omp.ask.option {"label":[{"t":"Other…"}]}
+    row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+      text omp.ask.summary {"spans":[{"s":"muted","t":"Submits these answers in <duration>"}],"truncate":"end"}
+      spacer {"grow":1}
+      button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+      button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== timed-out
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    row omp.user.tools {"align":"center","gap":"xs"}
+      icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
+      icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
+      text {"text":"·"}
+      text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
+    md {"text":"calls:[[\"ask\", {\"html\": \"<form><fieldset><legend>First?</legend><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"1\\\"> One</label><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"2\\\" checked> Two</label></fieldset></form>\"}]]"}
+settled
+  col omp.assistant {"at":"<n>"}
+settled
+  tool omp.tool.ask {"at":"<n>","collapsed":true,"collapsible":true,"frame":"card","key":"call_1","name":"ask","preview":{"lines":10},"status":"done","target":"First?","targetKind":"text","title":"Ask","tone":"warning","took":"<n>"}
+    section
+      text {"spans":[{"t":"First?"}],"wrap":"word"}
+      row omp.tool.answer {"align":"baseline","gap":"sm"}
+        icon {"name":"check","tone":"success"}
+        text {"spans":[{"s":"toolOutput","t":"Two"}],"wrap":"word"}
+    text omp.tool.notice {"spans":[{"s":"muted","t":"auto-selected after timeout — not a user choice"}],"wrap":"word"}
+settled
+  col omp.assistant {"actions":{"hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    md {"text":"script done"}
+    row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: <duration> · 240 tokens (200 in · 40 out) · first token <duration> · request <duration>"}
+      icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
+      text {"text":"·"}
+      text {"text":"<duration> · 240 tok this turn"}

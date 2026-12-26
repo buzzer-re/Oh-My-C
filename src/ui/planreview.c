@@ -7,9 +7,10 @@
  * model-tier slider) sit beneath inside the same outlined box. With >= 2 headings on a wide enough
  * terminal a Contents sidebar tracks the scrolled section, jumps between sections, deletes sections
  * (with undo, mirrored through on_plan_edited) and annotates them (feedback for Refine). Focus
- * regions (toc / body / actions) cycle with Tab / Shift+Tab. */
+ * regions (toc / body / actions) cycle with Tab / Shift+Tab. A Tern terminal draws it as a sheet around the plan's
+ * document: overlays/plan_review.c. */
 #include "ui/overlays/hook_selector.h"
-#include "ui/ui.h"
+#include "ui/overlays/plan_review.h"
 #include "tui/fuzzy.h"
 #include "config/settings.h"
 
@@ -26,8 +27,6 @@
 #define MAX_ANNOTATION_CONTEXT_WIDTH 120
 #define MAX_UNDO_ENTRIES 100
 #define FAST_SCROLL_LINES 5
-
-enum { F_TOC, F_BODY, F_ACTIONS };
 
 /* ---------- plan-toc.ts ---------- */
 
@@ -277,106 +276,22 @@ static char *split_row(const char *sidebar, const char *body, int width, int sid
 
 /* ---------- overlay ---------- */
 
-typedef struct {
-    char *note;
-    bool line;      /* target kind: line (else section) */
-    int row;
-    char *context;
-    bool truncated;
-} annot_t;
-
-typedef VEC(annot_t) annots_t;
-
-typedef struct {
-    int level;
-    char *title;
-    char *raw;
-    tui_markdown_t *md;
-    annots_t ann;
-} sec_t;
-
-typedef struct {
-    int section, row;
-    const char *context; /* borrowed from the layout's context table */
-    bool truncated;
-} anchor_t;
-
-typedef struct {
-    char *text;
-    annots_t *ann; /* per section */
-    size_t nsec;
-    strvec_t deleted;
-} undo_t;
-
-typedef struct {
-    int section, index;
-} annsel_t;
-
-struct ui_plan_review {
-    tui_component_t base;
-    tui_t *tui;
-    VEC(sec_t) secs;
-    VEC(int) toc;
-    int title_index, toc_base_level;
-    VEC(int) sec_offsets;
-    VEC(anchor_t) anchors;
-    strvec_t ctx_texts; /* owned context strings the anchors point at */
-    strvec_t body_lines;
-    VEC(undo_t) undo;
-    strvec_t deleted;
-
-    strvec_t options; /* the approval choices */
-    bool *disabled;
-    strvec_t metas;   /* per choice ("" none) */
-    char *refine_label;
-    bool has_feedback; /* Refine is listed while the plan has feedback */
-    char *help_suffix, *editor_label, *prompt_title;
-    char *save_notice; /* the last successful local export, above the key hints (omp 3cbd6f93f0) */
-    int selected;
-    /* slider */
-    bool has_slider;
-    char *slider_caption;
-    strvec_t seg_labels, seg_details;
-    int slider_index;
-
-    int focus, toc_cursor;
-    bool sidebar_shown, pending_scroll_to_toc;
-    double scroll_progress;
-    int scroll, height; /* scroll view */
-    /* the annotation cursor: rows below the scroll top (0 the top row); a change of the body geometry (view size, row
-     * count) puts it back on the top row */
-    int in_view;
-    int geo_w, geo_rows, geo_n, geo_region;
-
-    bool committed;
-    char *committed_label;
-    bool annotating;
-    tui_editor_t *editor;
-    bool target_set, target_line;
-    int target_section, target_row;
-    char *target_context;
-    bool target_truncated;
-    bool editing;
-    annsel_t editing_sel;
-    bool chooser_open;
-    VEC(annsel_t) chooser;
-    int chooser_sel;
-    int annotation_rev;
-
-    ui_plan_review_cb_t cb;
-};
-
-static void annot_free(annot_t *a) {
+void pr_annot_free(annot_t *a) {
     free(a->note);
     free(a->context);
+    free(a->quote);
 }
 
-static annot_t annot_clone(const annot_t *a) {
-    return (annot_t){xstrdup(a->note), a->line, a->row, a->context ? xstrdup(a->context) : NULL, a->truncated};
+annot_t pr_annot_clone(const annot_t *a) {
+    annot_t c = *a;
+    c.note = xstrdup(a->note);
+    c.context = a->context ? xstrdup(a->context) : NULL;
+    c.quote = a->quote ? xstrdup(a->quote) : NULL;
+    return c;
 }
 
 static void annots_free(annots_t *v) {
-    for (size_t i = 0; i < v->n; i++) annot_free(&v->v[i]);
+    for (size_t i = 0; i < v->n; i++) pr_annot_free(&v->v[i]);
     vec_free(v);
 }
 
@@ -390,7 +305,7 @@ static void secs_clear(ui_plan_review_t *p) {
     p->secs.n = 0;
 }
 
-static char *join_sections(const ui_plan_review_t *p) {
+char *pr_join(const ui_plan_review_t *p) {
     sb_t b = SB_INIT;
     for (size_t i = 0; i < p->secs.n; i++) sb_append(&b, p->secs.v[i].raw);
     if (!b.len) return sb_detach(&b);
@@ -425,7 +340,7 @@ static void rebuild_toc(ui_plan_review_t *p) {
     vec_free(&heads);
 }
 
-static void set_sections(ui_plan_review_t *p, const char *plan) {
+void pr_set_sections(ui_plan_review_t *p, const char *plan) {
     secs_clear(p);
     plan_secs_t ps = parse_plan_sections(plan ? plan : "");
     for (size_t i = 0; i < ps.n; i++) {
@@ -435,6 +350,7 @@ static void set_sections(ui_plan_review_t *p, const char *plan) {
     plan_secs_free(&ps);
     rebuild_toc(p);
     p->toc_cursor = MIN(p->toc_cursor, MAX(0, (int)p->toc.n - 1));
+    p->measured = false;
 }
 
 /* sanitizeStatusText: escapes stripped, controls/newlines/tabs -> space, space runs collapsed, trimmed */
@@ -512,6 +428,24 @@ static void render_section(ui_plan_review_t *p, size_t i, int width, strvec_t *o
         strvec_push(out, "");
 }
 
+bool pr_find_line(ui_plan_review_t *p, size_t section, annot_t *a) {
+    strvec_t rendered = {0}, texts = {0};
+    boolvec_t truncs = {0};
+    render_section(p, section, MAX_ANNOTATION_CONTEXT_WIDTH, &rendered);
+    line_contexts(&rendered, &texts, &truncs);
+    int row = resolve_line_row(a->row, a->context, a->truncated, &texts, truncs.v);
+    if (row >= 0) {
+        a->row = row;
+        free(a->context);
+        a->context = xstrdup(texts.v[row]);
+        a->truncated = truncs.v[row];
+    }
+    strvec_free(&rendered);
+    strvec_free(&texts);
+    vec_free(&truncs);
+    return row >= 0;
+}
+
 static int term_rows(ui_plan_review_t *p) {
     int rows = p->tui ? tui_term(p->tui)->rows : 0;
     return rows > 0 ? rows : 40;
@@ -555,7 +489,11 @@ static json_t *annotation_state(const ui_plan_review_t *p) {
             json_set_str(sec, "contentHash", h);
             free(h);
             json_set(e, "section", sec);
-            json_set_str(tg, "kind", a->line ? "line" : "section");
+            json_set_str(tg, "kind", a->quote ? "quote" : a->line ? "line" : "section");
+            if (a->quote) {
+                json_set_str(tg, "quote", a->quote);
+                json_set_int(tg, "at", (int64_t)a->at);
+            }
             if (a->line) {
                 json_set_int(tg, "row", a->row);
                 json_set_str(tg, "context", a->context);
@@ -615,8 +553,13 @@ static void restore_annotation_state(ui_plan_review_t *p, const json_t *state) {
         sec_t *s = &p->secs.v[si];
         const char *kind = json_get_str(tg, "kind");
         if (str_eq(kind, "section")) {
-            if (s->level >= 1) vec_push(&s->ann, ((annot_t){note, false, 0, NULL, false}));
+            if (s->level >= 1) vec_push(&s->ann, ((annot_t){.note = note}));
             else free(note);
+            continue;
+        }
+        const char *quote = str_eq(kind, "quote") ? json_get_str(tg, "quote") : NULL;
+        if (quote) {
+            if (!*quote || !pr_restore_quote(p, (size_t)si, quote, json_get_int(tg, "at", 0), note)) free(note);
             continue;
         }
         const char *ctx = json_get_str(tg, "context");
@@ -624,17 +567,10 @@ static void restore_annotation_state(ui_plan_review_t *p, const json_t *state) {
             free(note);
             continue;
         }
-        strvec_t rendered = {0}, texts = {0};
-        boolvec_t truncs = {0};
-        render_section(p, (size_t)si, MAX_ANNOTATION_CONTEXT_WIDTH, &rendered);
-        line_contexts(&rendered, &texts, &truncs);
-        int row = resolve_line_row((int)json_get_int(tg, "row", 0), ctx, json_get_bool(tg, "contextTruncated", false),
-                                   &texts, truncs.v);
-        if (row >= 0) vec_push(&s->ann, ((annot_t){note, true, row, xstrdup(texts.v[row]), truncs.v[row]}));
-        else free(note);
-        strvec_free(&rendered);
-        strvec_free(&texts);
-        vec_free(&truncs);
+        annot_t a = {.note = note, .line = true, .row = (int)json_get_int(tg, "row", 0), .context = xstrdup(ctx),
+                     .truncated = json_get_bool(tg, "contextTruncated", false)};
+        if (pr_find_line(p, (size_t)si, &a)) vec_push(&s->ann, a);
+        else pr_annot_free(&a);
     }
 }
 
@@ -649,15 +585,15 @@ static char *md_fence_for(const char *text) {
 
 enum { E_REFINE, E_APPROVE, E_SAVE };
 
-static bool refine_listed(const ui_plan_review_t *p) { return p->has_feedback && p->refine_label; }
+bool pr_refine_listed(const ui_plan_review_t *p) { return p->has_feedback && p->refine_label; }
 
 static int n_entries(const ui_plan_review_t *p) {
-    return (refine_listed(p) ? 1 : 0) + (int)p->options.n + (p->cb.on_save ? 1 : 0);
+    return (pr_refine_listed(p) ? 1 : 0) + (int)p->options.n + (p->cb.on_save ? 1 : 0);
 }
 
 /* the entry at `i`: its kind and, for an approval choice, the choice index */
 static int entry_kind(const ui_plan_review_t *p, int i, int *choice) {
-    if (refine_listed(p)) {
+    if (pr_refine_listed(p)) {
         if (i == 0) return E_REFINE;
         i--;
     }
@@ -679,17 +615,15 @@ static const char *entry_label(const ui_plan_review_t *p, int i) {
     return k == E_REFINE ? p->refine_label : k == E_APPROVE ? p->options.v[c] : "Save";
 }
 
-static int coerce_index(ui_plan_review_t *p, int index);
-
 /* Refine arrives preselected; when it leaves, the cursor keeps its option */
 static void set_has_feedback(ui_plan_review_t *p, bool has) {
     if (has == p->has_feedback) return;
     p->has_feedback = has;
     if (!p->refine_label) return;
-    p->selected = has ? 0 : coerce_index(p, MAX(0, p->selected - 1));
+    p->selected = has ? 0 : pr_coerce(p, MAX(0, p->selected - 1));
 }
 
-static void recompute_feedback(ui_plan_review_t *p) {
+void pr_feedback_changed(ui_plan_review_t *p) {
     p->annotation_rev++;
     if (p->cb.on_annotation_state) {
         json_t *st = annotation_state(p);
@@ -717,6 +651,11 @@ static void recompute_feedback(ui_plan_review_t *p) {
         for (size_t k = 0; k < s->ann.n; k++) {
             const annot_t *a = &s->ann.v[k];
             if (a->line) sb_appendf(&b, "> Line: %s\n", a->context);
+            else if (a->quote) {
+                char *quote = pr_quote_line(a->quote);
+                sb_appendf(&b, "> \"%s\"\n", quote);
+                free(quote);
+            }
             if (!strchr(a->note, '\n')) sb_appendf(&b, "- %s\n", a->note);
             else {
                 char *f = md_fence_for(a->note);
@@ -731,7 +670,7 @@ static void recompute_feedback(ui_plan_review_t *p) {
 
 /* ---------- options / slider ---------- */
 
-static int coerce_index(ui_plan_review_t *p, int index) {
+int pr_coerce(ui_plan_review_t *p, int index) {
     int max = n_entries(p) - 1;
     if (max < 0) return -1;
     int c = MAX(0, MIN(index, max));
@@ -764,7 +703,7 @@ static void move_selection(ui_plan_review_t *p, int delta) {
     }
 }
 
-static void move_slider(ui_plan_review_t *p, int delta) {
+void pr_move_slider(ui_plan_review_t *p, int delta) {
     if (!p->has_slider) return;
     int next = MAX(0, MIN((int)p->seg_labels.n - 1, p->slider_index + delta));
     if (next == p->slider_index) return;
@@ -772,24 +711,26 @@ static void move_slider(ui_plan_review_t *p, int delta) {
     if (p->cb.on_slider) p->cb.on_slider(p->cb.ud, next);
 }
 
-static char *join_sections(const ui_plan_review_t *p);
+void pr_commit(ui_plan_review_t *p, const char *choice) {
+    char *label = xstrdup(choice);
+    p->committed = true;
+    free(p->committed_label);
+    p->committed_label = xstrdup(label);
+    if (p->cb.on_pick) p->cb.on_pick(p->cb.ud, label);
+    free(label);
+}
 
 /* #runEntry: Save keeps the review open, the others commit */
 static void confirm_selection(ui_plan_review_t *p) {
     int i = p->selected;
     if (i < 0 || i >= n_entries(p) || entry_disabled(p, i)) return;
     if (entry_kind(p, i, NULL) == E_SAVE) {
-        char *content = join_sections(p);
+        char *content = pr_join(p);
         p->cb.on_save(p->cb.ud, content);
         free(content);
         return;
     }
-    char *label = xstrdup(entry_label(p, i));
-    p->committed = true;
-    free(p->committed_label);
-    p->committed_label = xstrdup(label);
-    if (p->cb.on_pick) p->cb.on_pick(p->cb.ud, label);
-    free(label);
+    pr_commit(p, entry_label(p, i));
 }
 
 /* ---------- scroll view ---------- */
@@ -850,7 +791,7 @@ static void body_scroll(ui_plan_review_t *p, const tui_key_t *k) {
 
 /* ---------- toc ---------- */
 
-static void scrub_body_to_toc(ui_plan_review_t *p) {
+void pr_scrub(ui_plan_review_t *p) {
     if (p->toc_cursor < 0 || p->toc_cursor >= (int)p->toc.n) return;
     int si = p->toc.v[p->toc_cursor];
     if (si < (int)p->sec_offsets.n) {
@@ -859,7 +800,7 @@ static void scrub_body_to_toc(ui_plan_review_t *p) {
     }
 }
 
-static int toc_cursor_from_scroll(ui_plan_review_t *p) {
+int pr_toc_at_scroll(ui_plan_review_t *p) {
     if (!p->toc.n) return 0;
     int current = 0;
     for (size_t i = 0; i < p->secs.n; i++) {
@@ -875,9 +816,9 @@ static int toc_cursor_from_scroll(ui_plan_review_t *p) {
     return pos;
 }
 
-static void set_focus(ui_plan_review_t *p, int f) {
+void pr_set_focus(ui_plan_review_t *p, int f) {
     p->focus = f;
-    if (f == F_TOC) p->toc_cursor = toc_cursor_from_scroll(p);
+    if (f == F_TOC) p->toc_cursor = pr_toc_at_scroll(p);
 }
 
 static void cycle_region(ui_plan_review_t *p, int dir) {
@@ -889,7 +830,7 @@ static void cycle_region(ui_plan_review_t *p, int dir) {
     for (int i = 0; i < n; i++)
         if (regions[i] == p->focus) cur = i;
     int base = cur < 0 ? n - 1 : cur;
-    set_focus(p, regions[((base + dir) % n + n) % n]);
+    pr_set_focus(p, regions[((base + dir) % n + n) % n]);
 }
 
 static void move_toc_cursor(ui_plan_review_t *p, int delta) {
@@ -897,10 +838,20 @@ static void move_toc_cursor(ui_plan_review_t *p, int delta) {
     int next = MAX(0, MIN((int)p->toc.n - 1, p->toc_cursor + delta));
     if (next == p->toc_cursor) return;
     p->toc_cursor = next;
-    scrub_body_to_toc(p);
+    pr_scrub(p);
 }
 
-static void push_undo(ui_plan_review_t *p) {
+void pr_clear_undo(ui_plan_review_t *p) {
+    while (p->undo.n) {
+        undo_t u = vec_pop(&p->undo);
+        free(u.text);
+        for (size_t i = 0; i < u.nsec; i++) annots_free(&u.ann[i]);
+        free(u.ann);
+        strvec_free(&u.deleted);
+    }
+}
+
+void pr_push_undo(ui_plan_review_t *p) {
     if (p->undo.n >= MAX_UNDO_ENTRIES) {
         undo_t *u = &p->undo.v[0];
         free(u->text);
@@ -910,27 +861,27 @@ static void push_undo(ui_plan_review_t *p) {
         memmove(p->undo.v, p->undo.v + 1, (p->undo.n - 1) * sizeof *p->undo.v);
         p->undo.n--;
     }
-    undo_t u = {join_sections(p), xcalloc(MAX(1, p->secs.n), sizeof(annots_t)), p->secs.n, {0}};
+    undo_t u = {pr_join(p), xcalloc(MAX(1, p->secs.n), sizeof(annots_t)), p->secs.n, {0}};
     for (size_t i = 0; i < p->secs.n; i++)
-        for (size_t k = 0; k < p->secs.v[i].ann.n; k++) vec_push(&u.ann[i], annot_clone(&p->secs.v[i].ann.v[k]));
+        for (size_t k = 0; k < p->secs.v[i].ann.n; k++) vec_push(&u.ann[i], pr_annot_clone(&p->secs.v[i].ann.v[k]));
     for (size_t i = 0; i < p->deleted.n; i++) strvec_push(&u.deleted, p->deleted.v[i]);
     vec_push(&p->undo, u);
 }
 
-static void plan_edited(ui_plan_review_t *p) {
+void pr_plan_edited(ui_plan_review_t *p) {
     if (!p->cb.on_plan_edited) return;
-    char *t = join_sections(p);
+    char *t = pr_join(p);
     p->cb.on_plan_edited(p->cb.ud, t);
     free(t);
 }
 
-static void delete_selected_section(ui_plan_review_t *p) {
+void pr_delete_section(ui_plan_review_t *p) {
     if (p->toc_cursor < 0 || p->toc_cursor >= (int)p->toc.n) return;
     int si = p->toc.v[p->toc_cursor];
     if (p->secs.v[si].level == 0) return;
     int end = si + 1;
     while (end < (int)p->secs.n && p->secs.v[end].level > p->secs.v[si].level) end++;
-    push_undo(p);
+    pr_push_undo(p);
     for (int i = si; i < end; i++)
         if (p->secs.v[i].level >= 1 && *p->secs.v[i].title) strvec_push(&p->deleted, p->secs.v[i].title);
     for (int i = end - 1; i >= si; i--) {
@@ -945,14 +896,15 @@ static void delete_selected_section(ui_plan_review_t *p) {
     rebuild_toc(p);
     p->toc_cursor = MIN(p->toc_cursor, MAX(0, (int)p->toc.n - 1));
     p->pending_scroll_to_toc = true;
-    plan_edited(p);
-    recompute_feedback(p);
+    p->measured = false;
+    pr_plan_edited(p);
+    pr_feedback_changed(p);
 }
 
-static void undo_last(ui_plan_review_t *p) {
+void pr_undo(ui_plan_review_t *p) {
     if (!p->undo.n) return;
     undo_t u = vec_pop(&p->undo);
-    set_sections(p, u.text);
+    pr_set_sections(p, u.text);
     for (size_t i = 0; i < p->secs.n; i++) {
         annots_free(&p->secs.v[i].ann);
         if (i < u.nsec) {
@@ -967,8 +919,9 @@ static void undo_last(ui_plan_review_t *p) {
     free(u.text);
     p->toc_cursor = MIN(p->toc_cursor, MAX(0, (int)p->toc.n - 1));
     p->pending_scroll_to_toc = true;
-    plan_edited(p);
-    recompute_feedback(p);
+    p->measured = false;
+    pr_plan_edited(p);
+    pr_feedback_changed(p);
 }
 
 /* ---------- annotations ---------- */
@@ -1099,25 +1052,25 @@ static void submit_annotation(tui_editor_t *ed, const char *value, void *ud) {
     tui_editor_clear(p->editor);
     if (editing) {
         if (es.section >= 0 && es.section < (int)p->secs.n && es.index >= 0 && es.index < (int)p->secs.v[es.section].ann.n) {
-            push_undo(p);
+            pr_push_undo(p);
             annots_t *v = &p->secs.v[es.section].ann;
             if (*note) {
                 free(v->v[es.index].note);
                 v->v[es.index].note = note;
                 note = NULL;
             } else {
-                annot_free(&v->v[es.index]);
+                pr_annot_free(&v->v[es.index]);
                 memmove(v->v + es.index, v->v + es.index + 1, (v->n - es.index - 1) * sizeof *v->v);
                 v->n--;
             }
-            recompute_feedback(p);
+            pr_feedback_changed(p);
         }
     } else if (*note && had_target && tsec >= 0 && tsec < (int)p->secs.n) {
-        push_undo(p);
-        vec_push(&p->secs.v[tsec].ann, ((annot_t){note, tline, tline ? trow : 0, tline ? tctx : NULL, ttrunc}));
+        pr_push_undo(p);
+        vec_push(&p->secs.v[tsec].ann, ((annot_t){.note = note, .line = tline, .row = tline ? trow : 0, .context = tline ? tctx : NULL, .truncated = ttrunc}));
         if (tline) tctx = NULL;
         note = NULL;
-        recompute_feedback(p);
+        pr_feedback_changed(p);
     }
     free(note);
     free(tctx);
@@ -1413,7 +1366,9 @@ static void chooser_lines(ui_plan_review_t *p, int inner, int max_rows, strvec_t
         annsel_t s = p->chooser.v[oi];
         sec_t *sec = &p->secs.v[s.section];
         annot_t *a = &sec->ann.v[s.index];
-        char *target = a->line ? xasprintf("line %s", a->context) : xstrdup("section");
+        char *quote = a->quote ? pr_quote_line(a->quote) : NULL;
+        char *target = a->line ? xasprintf("line %s", a->context) : quote ? xasprintf("\xe2\x80\x9c%s\xe2\x80\x9d", quote) : xstrdup("section");
+        free(quote);
         char *note = sanitize_status(a->note), *st = sanitize_status(*sec->title ? sec->title : "Plan preamble");
         char *marker = oi == p->chooser_sel ? tui_fgs(NULL, TUI_TC_ACCENT, "\xe2\x80\xba ") : xstrdup("  ");
         char *label = xasprintf("%s%s \xc2\xb7 %s \xc2\xb7 %s", marker, st, target, note);
@@ -1572,9 +1527,9 @@ static void pr_render(tui_component_t *c, int width, strvec_t *out) {
     }
     if (p->pending_scroll_to_toc) {
         p->pending_scroll_to_toc = false;
-        scrub_body_to_toc(p);
+        pr_scrub(p);
     }
-    if (p->focus != F_TOC) p->toc_cursor = toc_cursor_from_scroll(p);
+    if (p->focus != F_TOC) p->toc_cursor = pr_toc_at_scroll(p);
     strvec_t body = {0};
     scroll_render(p, body_w, &body);
 
@@ -1614,10 +1569,10 @@ static bool key_is(const tui_key_t *k, const char *ch) { return k->text && !k->m
 static void handle_actions(ui_plan_review_t *p, const tui_key_t *k) {
     bool left = tui_key_matches(k, "left") || (p->has_slider && tui_key_matches(k, "h"));
     bool right = tui_key_matches(k, "right") || (p->has_slider && tui_key_matches(k, "l"));
-    if (left) move_slider(p, -1);
-    else if (right) move_slider(p, 1);
+    if (left) pr_move_slider(p, -1);
+    else if (right) pr_move_slider(p, 1);
     else if (tui_kb(k, "tui.select.up") || tui_key_matches(k, "k")) {
-        if (p->selected == first_enabled(p)) set_focus(p, F_BODY);
+        if (p->selected == first_enabled(p)) pr_set_focus(p, F_BODY);
         else move_selection(p, -1);
     } else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "j")) move_selection(p, 1);
     else if (tui_key_matches(k, "enter") || tui_key_matches(k, "return")) confirm_selection(p);
@@ -1627,15 +1582,15 @@ static void handle_actions(ui_plan_review_t *p, const tui_key_t *k) {
 static void handle_body(ui_plan_review_t *p, const tui_key_t *k) {
     if (key_is(k, "a")) start_body_annotate(p);
     else if (tui_key_matches(k, "left") || tui_key_matches(k, "h")) {
-        if (p->sidebar_shown) set_focus(p, F_TOC);
+        if (p->sidebar_shown) pr_set_focus(p, F_TOC);
     } else if (tui_key_matches(k, "right") || tui_key_matches(k, "l") || tui_key_matches(k, "enter") || tui_key_matches(k, "return"))
-        set_focus(p, F_ACTIONS);
+        pr_set_focus(p, F_ACTIONS);
     else if (tui_kb(k, "tui.select.up") || tui_key_matches(k, "k")) {
-        if (p->scroll <= 0 && cursor_row(p) <= 0 && p->sidebar_shown) set_focus(p, F_TOC);
+        if (p->scroll <= 0 && cursor_row(p) <= 0 && p->sidebar_shown) pr_set_focus(p, F_TOC);
         else move_body(p, -1);
     } else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "j")) {
         /* Down hands off to Actions only once the annotation cursor is on the final row */
-        if (p->scroll >= max_offset(p) && cursor_row(p) >= (int)p->anchors.n - 1) set_focus(p, F_ACTIONS);
+        if (p->scroll >= max_offset(p) && cursor_row(p) >= (int)p->anchors.n - 1) pr_set_focus(p, F_ACTIONS);
         else move_body(p, 1);
     } else body_scroll(p, k);
 }
@@ -1643,11 +1598,11 @@ static void handle_body(ui_plan_review_t *p, const tui_key_t *k) {
 static void handle_toc(ui_plan_review_t *p, const tui_key_t *k) {
     if (tui_kb(k, "tui.select.up") || tui_key_matches(k, "k")) move_toc_cursor(p, -1);
     else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "j")) {
-        if (p->toc_cursor >= (int)p->toc.n - 1) set_focus(p, F_ACTIONS);
+        if (p->toc_cursor >= (int)p->toc.n - 1) pr_set_focus(p, F_ACTIONS);
         else move_toc_cursor(p, 1);
     } else if (tui_key_matches(k, "right") || tui_key_matches(k, "l") || tui_key_matches(k, "enter") || tui_key_matches(k, "return"))
-        set_focus(p, F_BODY);
-    else if (key_is(k, "d") || tui_key_matches(k, "delete")) delete_selected_section(p);
+        pr_set_focus(p, F_BODY);
+    else if (key_is(k, "d") || tui_key_matches(k, "delete")) pr_delete_section(p);
     else if (key_is(k, "a")) start_section_annotate(p);
 }
 
@@ -1655,6 +1610,10 @@ static bool pr_key(tui_component_t *c, const tui_key_t *k) {
     ui_plan_review_t *p = (ui_plan_review_t *)c;
     if (p->committed) return true;
     if (k->kind == TUI_KEY_MOUSE) return true;
+    if (tui_native_rendering()) {
+        pr_native_key(p, k);
+        return true;
+    }
     if (p->chooser_open) {
         handle_chooser(p, k);
     } else if (p->annotating) {
@@ -1668,11 +1627,11 @@ static bool pr_key(tui_component_t *c, const tui_key_t *k) {
         p->committed = true;
         if (p->cb.on_cancel) p->cb.on_cancel(p->cb.ud);
         return true;
-    } else if (p->focus != F_ACTIONS && key_is(k, "u")) undo_last(p);
+    } else if (p->focus != F_ACTIONS && key_is(k, "u")) pr_undo(p);
     else if (p->focus != F_ACTIONS && key_is(k, "e")) edit_current_annotation(p);
     else if (p->cb.on_external_editor && tui_kb(k, "app.editor.external")) p->cb.on_external_editor(p->cb.ud);
     else if (p->cb.on_copy && key_is(k, "c")) {
-        char *t = join_sections(p);
+        char *t = pr_join(p);
         p->cb.on_copy(p->cb.ud, t);
         free(t);
     } else if (tui_key_matches(k, "tab")) cycle_region(p, 1);
@@ -1698,16 +1657,12 @@ static void pr_destroy(tui_component_t *c) {
     vec_free(&p->anchors);
     strvec_free(&p->ctx_texts);
     strvec_free(&p->body_lines);
-    while (p->undo.n) {
-        undo_t u = vec_pop(&p->undo);
-        free(u.text);
-        for (size_t i = 0; i < u.nsec; i++) annots_free(&u.ann[i]);
-        free(u.ann);
-        strvec_free(&u.deleted);
-    }
+    pr_clear_undo(p);
     vec_free(&p->undo);
     strvec_free(&p->deleted);
     strvec_free(&p->options);
+    strvec_free(&p->ids);
+    strvec_free(&p->choice_details);
     free(p->disabled);
     strvec_free(&p->metas);
     free(p->refine_label);
@@ -1731,18 +1686,25 @@ ui_plan_review_t *ui_plan_review_new(tui_t *tui, const char *plan, const ui_plan
                                      const ui_plan_review_cb_t *cb) {
     ui_plan_review_t *p = xcalloc(1, sizeof *p);
     tui_component_init(&p->base, &PR_VT);
+    p->base.describe = pr_describe;
+    p->base.focus_node = pr_focus_node;
     p->tui = tui;
     p->cb = *cb;
     for (size_t i = 0; i < o->noptions; i++) strvec_push(&p->options, o->options[i]);
     p->disabled = xcalloc(MAX(1, o->noptions), sizeof(bool));
     for (size_t i = 0; i < o->ndisabled; i++)
         if (o->disabled[i] >= 0 && (size_t)o->disabled[i] < o->noptions) p->disabled[o->disabled[i]] = true;
-    for (size_t i = 0; i < o->noptions; i++) strvec_push(&p->metas, o->metas && o->metas[i] ? o->metas[i] : "");
+    for (size_t i = 0; i < o->noptions; i++) {
+        strvec_push(&p->metas, o->metas && o->metas[i] ? o->metas[i] : "");
+        strvec_push(&p->ids, o->ids && o->ids[i] ? o->ids[i] : o->options[i]);
+        strvec_push(&p->choice_details, o->details && o->details[i] ? o->details[i] : "");
+    }
+    p->disabled_why = o->disabled_why;
     p->refine_label = o->refine_label ? xstrdup(o->refine_label) : NULL;
     p->help_suffix = o->help_text ? xstrdup(o->help_text) : NULL;
     p->editor_label = o->external_editor_label ? xstrdup(o->external_editor_label) : NULL;
     p->prompt_title = o->prompt_title ? xstrdup(o->prompt_title) : NULL;
-    p->selected = coerce_index(p, o->initial_index);
+    p->selected = pr_coerce(p, o->initial_index);
     if (o->nsegments > 0) {
         p->has_slider = true;
         p->slider_caption = o->slider_caption ? xstrdup(o->slider_caption) : NULL;
@@ -1764,10 +1726,10 @@ ui_plan_review_t *ui_plan_review_new(tui_t *tui, const char *plan, const ui_plan
     if (g_ui && g_ui->editor) snprintf(p->editor->text_fg, sizeof p->editor->text_fg, "%s", g_ui->editor->text_fg);
     tui_editor_set_on_submit(p->editor, submit_annotation, p);
     p->editor->base.tui = tui;
-    set_sections(p, plan);
+    pr_set_sections(p, plan);
     if (o->annotation_state) {
         restore_annotation_state(p, o->annotation_state);
-        if (json_len(json_get(o->annotation_state, "annotations")) > 0) recompute_feedback(p);
+        if (json_len(json_get(o->annotation_state, "annotations")) > 0) pr_feedback_changed(p);
     }
     return p;
 }
@@ -1776,7 +1738,7 @@ tui_component_t *ui_plan_review_component(ui_plan_review_t *p) { return &p->base
 
 void ui_plan_review_set_plan(ui_plan_review_t *p, const char *plan) {
     json_t *st = annotation_state(p);
-    set_sections(p, plan);
+    pr_set_sections(p, plan);
     restore_annotation_state(p, st);
     json_free(st);
     p->scroll = 0;
@@ -1784,14 +1746,8 @@ void ui_plan_review_set_plan(ui_plan_review_t *p, const char *plan) {
     p->in_view = 0;
     p->toc_cursor = 0;
     strvec_free(&p->deleted);
-    while (p->undo.n) {
-        undo_t u = vec_pop(&p->undo);
-        free(u.text);
-        for (size_t i = 0; i < u.nsec; i++) annots_free(&u.ann[i]);
-        free(u.ann);
-        strvec_free(&u.deleted);
-    }
-    recompute_feedback(p);
+    pr_clear_undo(p);
+    pr_feedback_changed(p);
     tui_component_request_render(&p->base);
 }
 
@@ -1806,23 +1762,20 @@ void ui_plan_review_set_choice(ui_plan_review_t *p, size_t index, const char *me
     p->metas.v[index] = xstrdup(meta ? meta : "");
     p->disabled[index] = disabled;
     /* a highlight on a now-disabled choice moves to the nearest enabled one */
-    if (entry_disabled(p, p->selected)) p->selected = coerce_index(p, p->selected);
+    if (entry_disabled(p, p->selected)) p->selected = pr_coerce(p, p->selected);
     if (p->tui) tui_request_render(p->tui);
 }
 
 void ui_plan_review_set_slider(ui_plan_review_t *p, int index) {
     if (p->committed || !p->has_slider) return;
-    move_slider(p, index - p->slider_index);
+    pr_move_slider(p, index - p->slider_index);
 }
 
 /* selectOption: an enabled approval choice, or Refine (offered or not: the caller brings its own feedback) */
 bool ui_plan_review_select(ui_plan_review_t *p, const char *label) {
     if (p->committed) return false;
     if (p->refine_label && !strcmp(label, p->refine_label)) {
-        p->committed = true;
-        free(p->committed_label);
-        p->committed_label = xstrdup(label);
-        if (p->cb.on_pick) p->cb.on_pick(p->cb.ud, label);
+        pr_commit(p, label);
         tui_component_request_render(&p->base);
         return true;
     }
@@ -1836,164 +1789,6 @@ bool ui_plan_review_select(ui_plan_review_t *p, const char *label) {
         return p->committed;
     }
     return false;
-}
-
-/* ---------- plan-save-overlay.ts ---------- */
-
-struct ui_plan_save {
-    tui_component_t base;
-    sb_t value;
-    size_t cursor; /* byte offset */
-    char *suggested;
-    void (*done)(void *ud, const char *path);
-    void *ud;
-    bool finished;
-};
-
-static void ps_render(tui_component_t *c, int width, strvec_t *out) {
-    ui_plan_save_t *s = (ui_plan_save_t *)c;
-    int inner = MAX(0, width - 4);
-    char *prompt = tui_fgs(NULL, TUI_TC_DIM, "Path: ");
-    char *input;
-    int avail = inner - tui_visible_width(prompt);
-    if (!s->value.len) {
-        if (avail <= 0) input = xstrdup(prompt);
-        else {
-            char *sug = tui_truncate_to_width(s->suggested, MAX(0, avail - 1), "\xe2\x80\xa6");
-            char *d = tui_fgs(NULL, TUI_TC_DIM, sug);
-            input = xasprintf("%s%s\x1b[7m \x1b[27m%s", prompt, c->focused ? TUI_CURSOR_MARKER : "", d);
-            free(d);
-            free(sug);
-        }
-    } else {
-        /* Input: text with a reverse-video cursor cell, scrolled to keep the cursor visible */
-        const char *v = sb_cstr(&s->value);
-        char *before = xstrndup(v, s->cursor);
-        const char *at = v + s->cursor;
-        size_t cl = 0;
-        if (*at) {
-            cl = 1;
-            while (at[cl] && ((unsigned char)at[cl] & 0xC0) == 0x80) cl++;
-        }
-        char *cur = cl ? xstrndup(at, cl) : xstrdup(" ");
-        char *after = xstrdup(at + cl);
-        int bw = tui_visible_width(before);
-        int room = MAX(1, avail - 1);
-        char *shown_before = bw > room ? tui_slice_cols(before, bw - room, room) : xstrdup(before);
-        input = xasprintf("%s%s%s\x1b[7m%s\x1b[27m%s", prompt, shown_before, c->focused ? TUI_CURSOR_MARKER : "", cur, after);
-        char *t = tui_truncate_to_width(input, inner, "");
-        free(input);
-        input = t;
-        free(shown_before);
-        free(after);
-        free(cur);
-        free(before);
-    }
-    char *sub = ui_editor_key("tui.input.submit"), *can = ui_editor_key("tui.select.cancel");
-    char *hint = xasprintf("%s save \xc2\xb7 %s cancel", sub, can);
-    char *dh = tui_fgs(NULL, TUI_TC_DIM, hint);
-    strvec_push_own(out, ui_box_top(width, "Save plan"));
-    strvec_push_own(out, ui_box_row(input, width));
-    strvec_push_own(out, ui_box_row(dh, width));
-    strvec_push_own(out, ui_box_bottom(width));
-    free(dh), free(hint), free(sub), free(can), free(input), free(prompt);
-}
-
-static void ps_finish(ui_plan_save_t *s, const char *path) {
-    if (s->finished) return;
-    s->finished = true;
-    s->done(s->ud, path);
-}
-
-static bool ps_key(tui_component_t *c, const tui_key_t *k) {
-    ui_plan_save_t *s = (ui_plan_save_t *)c;
-    if (s->finished) return true;
-    if (tui_kb(k, "tui.select.cancel")) {
-        ps_finish(s, NULL);
-        return true;
-    }
-    if (tui_kb(k, "tui.input.submit") || tui_key_matches(k, "enter")) {
-        char *t = str_trim(sb_cstr(&s->value));
-        ps_finish(s, *t ? t : s->suggested);
-        free(t);
-        return true;
-    }
-    const char *v = sb_cstr(&s->value);
-    if (tui_key_matches(k, "backspace")) {
-        if (s->cursor > 0) {
-            size_t st = s->cursor - 1;
-            while (st > 0 && ((unsigned char)v[st] & 0xC0) == 0x80) st--;
-            char *rest = xstrdup(v + s->cursor);
-            sb_truncate(&s->value, st);
-            sb_append(&s->value, rest);
-            free(rest);
-            s->cursor = st;
-        }
-    } else if (tui_key_matches(k, "delete")) {
-        if (v[s->cursor]) {
-            size_t en = s->cursor + 1;
-            while (v[en] && ((unsigned char)v[en] & 0xC0) == 0x80) en++;
-            char *rest = xstrdup(v + en);
-            sb_truncate(&s->value, s->cursor);
-            sb_append(&s->value, rest);
-            free(rest);
-        }
-    } else if (tui_key_matches(k, "left")) {
-        while (s->cursor > 0) {
-            s->cursor--;
-            if (((unsigned char)v[s->cursor] & 0xC0) != 0x80) break;
-        }
-    } else if (tui_key_matches(k, "right")) {
-        if (v[s->cursor]) {
-            s->cursor++;
-            while (v[s->cursor] && ((unsigned char)v[s->cursor] & 0xC0) == 0x80) s->cursor++;
-        }
-    } else if (tui_key_matches(k, "home") || tui_key_matches(k, "ctrl+a")) s->cursor = 0;
-    else if (tui_key_matches(k, "end") || tui_key_matches(k, "ctrl+e")) s->cursor = s->value.len;
-    else if (tui_key_matches(k, "ctrl+u")) {
-        char *rest = xstrdup(v + s->cursor);
-        sb_clear(&s->value);
-        sb_append(&s->value, rest);
-        free(rest);
-        s->cursor = 0;
-    } else if ((k->kind == TUI_KEY_PASTE || (k->text && !(k->mods & ~TUI_MOD_SHIFT))) && k->text) {
-        char *rest = xstrdup(v + s->cursor);
-        sb_truncate(&s->value, s->cursor);
-        for (const char *q = k->text; *q; q++)
-            if ((unsigned char)*q >= 0x20 && *q != 0x7f) sb_putc(&s->value, *q);
-        size_t nc = s->value.len;
-        sb_append(&s->value, rest);
-        free(rest);
-        s->cursor = nc;
-    }
-    tui_component_request_render(c);
-    return true;
-}
-
-static void ps_destroy(tui_component_t *c) {
-    ui_plan_save_t *s = (ui_plan_save_t *)c;
-    sb_free(&s->value);
-    free(s->suggested);
-    free(s);
-}
-
-static const tui_component_vt PS_VT = {"plan-save", ps_render, ps_key, NULL, ps_destroy};
-
-ui_plan_save_t *ui_plan_save_new(const char *suggested, void (*done)(void *ud, const char *path), void *ud) {
-    ui_plan_save_t *s = xcalloc(1, sizeof *s);
-    tui_component_init(&s->base, &PS_VT);
-    s->suggested = xstrdup(suggested ? suggested : "PLAN.md");
-    s->done = done;
-    s->ud = ud;
-    return s;
-}
-
-tui_component_t *ui_plan_save_component(ui_plan_save_t *s) { return &s->base; }
-
-void ui_plan_save_set_suggested(ui_plan_save_t *s, const char *path) {
-    free(s->suggested);
-    s->suggested = xstrdup(path ? path : "PLAN.md");
-    tui_component_request_render(&s->base);
 }
 
 /* ---------- showHookSelector / showHookConfirm: HookSelectorComponent in the composer's place ---------- */
@@ -2211,124 +2006,4 @@ tui_component_t *ui_hook_confirm(ui_t *u, const char *title, const char *message
 void ui_hook_confirm_dismiss(ui_t *u, tui_component_t *c) {
     if (!c || ui_selector_top(u) != c) return; /* closed meanwhile */
     hc_finish((hook_confirm_t *)c, -1);
-}
-
-/* ---------- showHookEditor: HookEditorComponent (hook style) in the composer's place ---------- */
-
-typedef struct {
-    tui_component_t base;
-    ui_t *u;
-    char *title;
-    tui_editor_t *ed;
-    bool done;
-    void (*cb)(void *ud, const char *text);
-    void *ud;
-} hook_editor_t;
-
-static void he_render(tui_component_t *c, int width, strvec_t *out) {
-    hook_editor_t *h = (hook_editor_t *)c;
-    int inner = MAX(1, width - 4);
-    strvec_t body = {0};
-    strvec_push(&body, ""); /* FormField spaceBeforeControl */
-    h->ed->base.focused = h->base.focused;
-    tui_component_render(&h->ed->base, inner, &body);
-    strvec_push(&body, ""); /* spaceAfterControl */
-    char *fu1 = tui_key_hint("ctrl+q"), *fu2 = tui_key_hint("ctrl+enter");
-    char *intr = ui_editor_key("app.interrupt"), *ext = ui_editor_key("app.editor.external");
-    if (!*intr) free(intr), intr = tui_key_hint("escape");
-    if (!*ext) free(ext), ext = tui_key_hint("ctrl+g");
-    char *hint = xasprintf("%s/%s submit  %s cancel  %s external editor", fu1, fu2, intr, ext);
-    strvec_push_own(&body, tui_fgs(NULL, TUI_TC_DIM, hint)); /* formTheme.hint */
-    strvec_push(&body, "");
-    strvec_push_own(out, ui_box_top(width, h->title));
-    for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
-    strvec_push_own(out, ui_box_bottom(width));
-    free(hint), free(fu1), free(fu2), free(intr), free(ext);
-    strvec_free(&body);
-}
-
-typedef struct {
-    hook_editor_t *h;
-    char *text;
-} he_done_t;
-
-static void he_finish_posted(void *p) {
-    he_done_t *d = p;
-    void (*cb)(void *, const char *) = d->h->cb;
-    void *ud = d->h->ud;
-    ui_close_selector(d->h->u); /* destroys h */
-    if (cb) cb(ud, d->text);
-    free(d->text);
-    free(d);
-}
-
-static void he_finish(hook_editor_t *h, char *text) {
-    if (h->done) {
-        free(text);
-        return;
-    }
-    h->done = true;
-    he_done_t *d = xcalloc(1, sizeof *d);
-    d->h = h;
-    d->text = text;
-    tui_post(h->u->tui, he_finish_posted, d);
-}
-
-static bool he_key(tui_component_t *c, const tui_key_t *k) {
-    hook_editor_t *h = (hook_editor_t *)c;
-    if (h->done) return true;
-    if (tui_editor_autocomplete_open(h->ed)) tui_component_handle_key(&h->ed->base, k); /* an open `@` popup first */
-    else if (tui_kb(k, "app.message.followUp")) he_finish(h, tui_editor_get_text(h->ed));
-    else if (tui_kb(k, "app.interrupt")) he_finish(h, NULL);
-    else if (tui_key_matches(k, "enter")) tui_editor_insert_text(h->ed, "\n"); /* hook style: Enter is a newline */
-    else if (tui_kb(k, "app.editor.external")) { /* #openExternalEditor via editDialogExternally */
-        char *cur = tui_editor_get_expanded_text(h->ed);
-        char *r = ui_dialog_external_edit(h->u, cur);
-        if (r && !h->done) tui_editor_set_text(h->ed, r);
-        free(r);
-        free(cur);
-    } else tui_component_handle_key(&h->ed->base, k);
-    tui_component_request_render(c);
-    return true;
-}
-
-static void he_destroy(tui_component_t *c) {
-    hook_editor_t *h = (hook_editor_t *)c;
-    tui_component_destroy(&h->ed->base);
-    free(h->title);
-    free(h);
-}
-
-static const tui_component_vt HE_VT = {"hook-editor", he_render, he_key, NULL, he_destroy};
-
-tui_editor_t *ui_hook_editor_of(tui_component_t *c) { return c && c->vt == &HE_VT ? ((hook_editor_t *)c)->ed : NULL; }
-
-/* getEditorTheme(): borderMuted frame, accent */
-static char *he_border(void *ud, const char *s) {
-    UNUSED(ud);
-    return tui_fgs(NULL, TUI_TC_BORDER_MUTED, s);
-}
-
-static char *he_accent(void *ud, const char *s) {
-    UNUSED(ud);
-    return tui_fgs(NULL, TUI_TC_ACCENT, s);
-}
-
-void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char *text), void *ud) {
-    hook_editor_t *h = xcalloc(1, sizeof *h);
-    tui_component_init(&h->base, &HE_VT);
-    h->u = u;
-    h->title = xstrdup(title);
-    h->cb = cb;
-    h->ud = ud;
-    h->ed = tui_editor_new();
-    h->ed->disable_submit = true;
-    tui_editor_set_composer(h->ed, "box"); /* the Editor's default border style, not the composer shape */
-    tui_editor_set_chrome_colors(h->ed, he_border, he_accent, NULL, NULL);
-    int rows = u->tui ? tui_term(u->tui)->rows : 40;
-    h->ed->max_height = MAX(3, (rows > 0 ? rows : 40) - 12);
-    if (u->editor) snprintf(h->ed->text_fg, sizeof h->ed->text_fg, "%s", u->editor->text_fg);
-    tui_editor_set_autocomplete(h->ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
-    h->ed->base.tui = u->tui;
-    ui_show_selector(u, &h->base, &h->base);
 }

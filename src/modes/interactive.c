@@ -1713,13 +1713,19 @@ static void form_start(void *ud) {
 static void form_abort(void *ud) {
     ui_t *u = ud;
     tui_component_t *ask = ui_ask_current(u);
-    if (!ui_form_is_dialog(ask)) return;
-    json_t *given = ui_form_dialog_given(ask); /* before the close reports the cancel the tool thread waits on */
+    if (!ask) return;
+    json_t *given = ui_ask_given(ask); /* before the close reports the cancel the tool thread waits on */
     pthread_mutex_lock(&u->mu);
     json_free(u->form_given);
     u->form_given = given;
     pthread_mutex_unlock(&u->mu);
     ui_ask_close(u, NULL); /* destroying it reports a cancel */
+}
+
+/* a deck is drawn by a Tern terminal only */
+static bool ui_decks(void *ud) {
+    UNUSED(ud);
+    return tui_native_rendering();
 }
 
 static json_t *ui_form(void *ud, const char *html, int64_t timeout_ms, bool *timed_out, json_t **notes, json_t **given,
@@ -1778,6 +1784,7 @@ static json_t *ui_form(void *ud, const char *html, int64_t timeout_ms, bool *tim
 
 #define PLAN_KEEP_CONTEXT_INDEX 2
 #define PLAN_KEEP_DISABLE_PERCENT 95.0
+#define PLAN_KEEP_DISABLED "Context is over 95% full"
 
 typedef struct {
     ui_t *u;
@@ -2439,6 +2446,8 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
     /* the approval choices; Refine shows only while the plan has feedback, Save writes a copy and keeps the review */
     const char *options[] = {"Approve and execute", "Approve and compact context", g_pr.keep_label};
     const char *metas[] = {NULL, NULL, keep_meta};
+    static const char *const ids[] = {"execute", "compact", "keep"};
+    static const char *const does[] = {"Start fresh with just the plan", "Summarize this conversation, then execute", NULL};
     int disabled[] = {PLAN_KEEP_CONTEXT_INDEX};
     const char **labels = xcalloc(MAX(1, g_pr.ncycle), sizeof *labels), **details = xcalloc(MAX(1, g_pr.ncycle), sizeof *details);
     for (size_t i = 0; i < g_pr.ncycle; i++) {
@@ -2451,6 +2460,9 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
                                .options = options,
                                .noptions = ARRAY_LEN(options),
                                .metas = metas,
+                               .ids = ids,
+                               .details = does,
+                               .disabled_why = PLAN_KEEP_DISABLED,
                                .refine_label = "Refine plan",
                                .disabled = disabled,
                                .ndisabled = keep_disabled ? 1 : 0,
@@ -4764,7 +4776,8 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
             }
         }
     }
-    if (tui_overlay_visible(t) || ui_selector_open(u)) return false;
+    /* in a Tern terminal a click gives the composer its keys back while a dialog waits over it */
+    if (tui_overlay_visible(t) || (ui_selector_open(u) && tui_focus(t) != &u->editor->base)) return false;
     if (ask_wheel(u, k)) return true;
     if (fullscreen_key(u, k)) return true;
     if (k->kind == TUI_KEY_MOUSE) return inline_mouse(u, k);
@@ -5208,6 +5221,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->reload_task_agents = true; /* reloadTuiPluginState: refreshAgentDiscovery */
     a->env->ui.ask = ui_ask;
     a->env->ui.form = ui_form;
+    a->env->ui.decks = ui_decks;
     a->env->ui.tool_frame = ui_tool_frame;
     a->env->ui.ud = &u;
     ui_approval_install(&u);
@@ -5314,6 +5328,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->wake = NULL;
     a->env->ui.ask = NULL;
     a->env->ui.form = NULL;
+    a->env->ui.decks = NULL;
     a->env->ui.tool_frame = NULL;
     app_set_plan_review_ui(a, false);
     if (g_pr.open) plan_review_hide(&u);

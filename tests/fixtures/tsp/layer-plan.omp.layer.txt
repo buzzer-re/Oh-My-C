@@ -1,0 +1,482 @@
+== opened
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col {"max":{"w":"32ch"},"shrink":0}
+          list omp.plan.toc {"actions":{"click":"select","dblclick":"activate"},"selected":"@omp.plan.toc.depth0"}
+            item omp.plan.toc.depth0 {"label":"Steps"}
+            item omp.plan.toc.depth1 {"label":"Details"}
+            item omp.plan.toc.depth0 {"label":"Risks"}
+            item omp.plan.toc.depth0 {"label":"Tests"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[],"edit":true,"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"approve"},"keys":["enter"],"text":"Approve","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["up"]}
+          kbd {"keys":["down"]}
+          text {"spans":[{"s":"muted","t":"section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["d"]}
+          text {"spans":[{"s":"muted","t":"delete section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== jumped
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col {"max":{"w":"32ch"},"shrink":0}
+          list omp.plan.toc {"actions":{"click":"select","dblclick":"activate"},"selected":"@omp.plan.toc.depth0"}
+            item omp.plan.toc.depth0 {"label":"Steps"}
+            item omp.plan.toc.depth1 {"label":"Details"}
+            item omp.plan.toc.depth0 {"label":"Risks"}
+            item omp.plan.toc.depth0 {"label":"Tests"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[],"edit":true,"jump":{"heading":2,"n":1},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"approve"},"keys":["enter"],"text":"Approve","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["up"]}
+          kbd {"keys":["down"]}
+          text {"spans":[{"s":"muted","t":"section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["d"]}
+          text {"spans":[{"s":"muted","t":"delete section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== deleted
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col {"max":{"w":"32ch"},"shrink":0}
+          list omp.plan.toc {"actions":{"click":"select","dblclick":"activate"},"selected":"@omp.plan.toc.depth0"}
+            item omp.plan.toc.depth0 {"label":"Risks"}
+            item omp.plan.toc.depth0 {"label":"Tests"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[],"edit":true,"jump":{"heading":0,"n":3},"text":"\nWhy it fails.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["up"]}
+          kbd {"keys":["down"]}
+          text {"spans":[{"s":"muted","t":"section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["d"]}
+          text {"spans":[{"s":"muted","t":"delete section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== undone
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col {"max":{"w":"32ch"},"shrink":0}
+          list omp.plan.toc {"actions":{"click":"select","dblclick":"activate"},"selected":"@omp.plan.toc.depth0"}
+            item omp.plan.toc.depth0 {"label":"Steps"}
+            item omp.plan.toc.depth1 {"label":"Details"}
+            item omp.plan.toc.depth0 {"label":"Risks"}
+            item omp.plan.toc.depth0 {"label":"Tests"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"approve"},"keys":["enter"],"text":"Approve","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["up"]}
+          kbd {"keys":["down"]}
+          text {"spans":[{"s":"muted","t":"section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["d"]}
+          text {"spans":[{"s":"muted","t":"delete section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== model
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col {"max":{"w":"32ch"},"shrink":0}
+          list omp.plan.toc {"actions":{"click":"select","dblclick":"activate"},"selected":"@omp.plan.toc.depth0"}
+            item omp.plan.toc.depth0 {"label":"Steps"}
+            item omp.plan.toc.depth1 {"label":"Details"}
+            item omp.plan.toc.depth0 {"label":"Risks"}
+            item omp.plan.toc.depth0 {"label":"Tests"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"approve"},"keys":["enter"],"text":"Approve","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["up"]}
+          kbd {"keys":["down"]}
+          text {"spans":[{"s":"muted","t":"section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["d"]}
+          text {"spans":[{"s":"muted","t":"delete section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== commented
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":86,"id":"c1","note":"which words?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== two-comments
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":29,"id":"c2","note":"not 👩 first","quote":"First do `this`"},{"at":86,"id":"c1","note":"which words?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== comment-edited
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":29,"id":"c2","note":"not 👩 first","quote":"First do `this`"},{"at":86,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that**.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== edited
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":29,"id":"c2","note":"not 👩 first","quote":"First do `this`"},{"at":95,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. First do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== quote-gone
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":29,"id":"c2","note":"not 👩 first","quote":"First do `this`"},{"at":89,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. Do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== uncommented
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":89,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. Do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== saving
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":89,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. Do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+  overlay omp.overlay.planSave {"anchor":"bottom","head":"Save plan","modal":true,"size":"sm"}
+    col {"gap":"md"}
+      input {"cursor":0,"prompt":"Path: ","sendable":false,"text":""}
+      text {"spans":[{"s":"dim","t":"Empty saves to "},{"s":"path","t":"PLAIN_ANSWER_PLAN.md"}],"truncate":"middle"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"save"},"keys":["enter"],"text":"Save","title":"Save  ⏎","tone":"accent","variant":"primary"}
+== save-typed
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":89,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. Do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+  overlay omp.overlay.planSave {"anchor":"bottom","head":"Save plan","modal":true,"size":"sm"}
+    col {"gap":"md"}
+      input {"cursor":7,"prompt":"Path: ","sendable":false,"text":"copy.md"}
+      row omp.actions {"align":"center","gap":"sm"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"save"},"keys":["enter"],"text":"Save","title":"Save  ⏎","tone":"accent","variant":"primary"}
+== saved
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[{"at":89,"id":"c1","note":"which words, exactly?","quote":"words here"}],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. Do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"refine"},"keys":["enter"],"text":"Refine","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== no-comments
+  overlay omp.overlay.planReview {"anchor":"center","head":"Retry the 👩 upload","modal":true,"size":"lg"}
+    col {"gap":"md"}
+      row {"align":"start","gap":"lg"}
+        col {"max":{"w":"32ch"},"shrink":0}
+          list omp.plan.toc {"actions":{"click":"select","dblclick":"activate"},"selected":"@omp.plan.toc.depth0"}
+            item omp.plan.toc.depth0 {"label":"Steps"}
+            item omp.plan.toc.depth1 {"label":"Details"}
+            item omp.plan.toc.depth0 {"label":"Risks"}
+            item omp.plan.toc.depth0 {"label":"Tests"}
+        col omp.plan.body {"grow":1}
+          doc omp.plan.doc {"comment":true,"comments":[],"edit":true,"jump":{"heading":0,"n":4},"text":"\nWhy it fails.\n\n## Steps\n\n1. Do `this`.\n2. Then **that** and more.\n\n### Details\n\nMore é words here.\n\n## Risks\n\n- none known\n\n## Tests\n\nRun them.\n"}
+      row omp.plan.dock {"align":"center","gap":"sm"}
+        buttons omp.plan.approve {"variant":"split"}
+          button {"actions":{"click":"approve"},"keys":["enter"],"text":"Approve","variant":"primary"}
+          menu {"align":"start","icon":"chev","items":[{"detail":"Start fresh with just the plan","id":"execute","label":"Approve and execute"},{"detail":"Summarize this conversation, then execute","id":"compact","label":"Approve and compact context"},{"detail":"<context>","id":"keep","label":"Approve and keep context"}],"title":"Approve options","trigger":"primary"}
+        menu omp.plan.model {"caret":true,"items":[{"checked":false,"detail":"Mock Two","id":"tier:0","label":"smol","radio":"tier"},{"checked":true,"detail":"Mock One","id":"tier:1","label":"default","radio":"tier"}],"text":"Mock One","title":"Model that executes the plan"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"save"},"text":"Save"}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel"}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["left"]}
+          kbd {"keys":["right"]}
+          text {"spans":[{"s":"muted","t":"model"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["up"]}
+          kbd {"keys":["down"]}
+          text {"spans":[{"s":"muted","t":"section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["d"]}
+          text {"spans":[{"s":"muted","t":"delete section"}]}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["u"]}
+          text {"spans":[{"s":"muted","t":"undo"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"double-click to edit"}]}
+        row {"align":"center","gap":"xs"}
+          text {"spans":[{"s":"muted","t":"select text to comment"}]}
+== cancelled

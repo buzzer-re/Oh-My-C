@@ -674,6 +674,367 @@ def ask():
     r.quit()
 
 
+def answers(r):
+    """what the model got back from its tools, in order"""
+    with open(os.environ["MOCK_LOG"]) as f: mine = [l for l in f if r.path("work") in l and l.endswith("\n")]
+    last = json.loads(mine[-1])
+    text = lambda c: c if isinstance(c, str) else "".join(p.get("text", "") for p in c)
+    return [text(m["content"]) for m in last.get("body", last)["messages"] if m["role"] == "tool"]
+
+
+def calls(*c): return "calls:" + json.dumps(list(c))
+
+
+DIALOG = {"role": "omp.dock.dialog"}
+FOLDED = {"k": "col", "role": "omp.editor", "folded": True}
+
+
+def approval_answers(by_keys):
+    """each answer, by key or by click: once, for the session, a remembered scope, denied; the draft stays"""
+    r = Run("approval_keys" if by_keys else "approval_clicks", config="setupVersion: 3\ntools:\n  approvalMode: always-ask-cached\n")
+    r.ready()
+    ask = {"role": "omp.approval"}
+    choice = lambda n: {"event": {"ev": "select"}, "node": {"role": "omp.approval.choices"}, "item_node": {"role": "omp.approval.choice", "label": [{"t": n}]}}
+    long = "\n".join("line %d" % i for i in range(12))
+    r.do(*prompt(calls(["bash", {"command": "echo one"}], ["write", {"path": "a/x.txt", "content": long}], ["write", {"path": "a/y.txt", "content": "y"}],
+                       ["bash", {"command": "echo two"}], ["bash", {"command": "echo three"}], ["glob", {"pattern": "*.txt", "path": "a"}])))
+    r.do({"wait": {"node": ask, "text": "echo one"}}, {"wait": {"node": FOLDED}}, {"sleep": 0.7})
+    r.expect(r.t.live().doc.focus is None, "the focus is on %s" % r.t.live().doc.focus)
+    r.do({"key": "ctrl+enter"} if by_keys else act("approve", ask), {"wait": {"node": ask, "text": "x.txt"}, "timeout": 10}, {"sleep": 0.7})
+    # its details: a page down, all of them, back again; the toggle that keeps a grant
+    r.do({"key": "ctrl+o"} if by_keys else act("expand", {"role": "omp.approval.bar"}), {"wait": {"text": "line 11", "node": {"role": "omp.btn", "text": "Show less"}}})
+    r.do({"key": "pagedown"}, {"sleep": 0.2})
+    if by_keys: r.do({"key": "up"}, {"key": "up"}, {"key": "up"}, {"sleep": 0.1})
+    label = next(n for n in r.inside("dock") if n["p"].get("role") == "omp.approval.choice")["p"]["label"]
+    mark = {"event": {"ev": "select"}, "node": {"role": "omp.approval.choices"}, "item_node": {"role": "omp.approval.choice"}}
+    r.expect(label[1]["t"] == "Remember across sessions", "%s" % label)
+    r.do({"key": "enter"} if by_keys else mark, {"wait": {"text": "Always Approve Directory"}})
+    r.do({"key": "enter"} if by_keys else mark, {"wait": {"no_text": "Always Approve Directory"}})
+    folder = next(n for n in r.inside("dock") if n["p"].get("role") == "omp.approval.choice" and n["p"]["label"][0]["t"].startswith("Approve Directory"))
+    r.do(*([{"key": "down"}, {"key": "enter"}] if by_keys else [choice(folder["p"]["label"][0]["t"])]))  # y.txt is in it: not asked for
+    r.do({"wait": {"node": ask, "text": "echo two"}, "timeout": 10}, {"sleep": 0.7})
+    if not by_keys:  # the composer takes the keys and gives them back
+        r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED, "node": ask}}, {"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft")}})
+        r.expect(r.t.live().doc.focus == r.t.find(FIELD)[1]["id"], "the field did not get the keys")
+    else: r.do({"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft"), "text": "Enter denies and sends your message"}}, {"key": "up"}, {"wait": {"no_text": "Enter denies"}})
+    r.do({"key": "escape"} if by_keys else act("deny", ask), {"wait": {"node": ask, "text": "echo three"}, "timeout": 10}, {"sleep": 0.7})
+    r.expect(r.draft() == "a draft", "the draft is %r" % r.draft())
+    r.do(*([{"key": "ctrl+u"}, {"key": "up"}, {"key": "enter"}] if by_keys else [choice("Approve bash for this session")]))
+    r.do({"wait": {"text": "script done", "no_node": ask}, "timeout": 10}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(r.draft() == ("" if by_keys else "a draft"), "the draft is %r" % r.draft())
+    got = answers(r)
+    want = ["one", "x.txt", "y.txt", "denied by user: bash", "three", "x.txt"]
+    r.expect(len(got) == 6 and all(w in g for w, g in zip(want, got)), "the model got %s" % got)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.1})
+    r.quit()
+
+
+@case
+def approval_keys(): approval_answers(True)
+
+
+@case
+def approval_clicks(): approval_answers(False)
+
+
+@case
+def approval_steers():
+    """a message denies the call and goes first: from under the dialog, and from the composer after a click gave it the keys"""
+    r = Run("approval_steers", config="setupVersion: 3\ntools:\n  approvalMode: always-ask\n")
+    r.ready()
+    ask = {"role": "omp.approval"}
+    for n, click in enumerate((False, True)):
+        r.do(*prompt("bash:echo never%d" % n), {"wait": {"node": ask, "text": "never%d" % n}}, {"sleep": 0.7})
+        if click: r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED}}, {"sleep": 0.1})
+        r.do({"paste": "say:rather %d" % n}, {"wait": {"node": dict(FIELD, text="say:rather %d" % n)}}, {"key": "enter"})
+        r.do({"wait": {"no_node": ask}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+        r.expect(asked(r).endswith("say:rather %d" % n) and "denied by user" in answers(r)[-1], "%r after %s" % (asked(r), answers(r)))
+    r.quit()
+
+
+FORM = """<form><p>Context</p>
+<fieldset><legend>Channel</legend><label><input type="radio" name="channel" value="beta" checked> Beta</label><label><input type="radio" name="channel" value="stable"> Stable</label></fieldset>
+<fieldset><legend>Targets</legend><label><input type="checkbox" name="os" value="linux"> Linux</label><label><input type="checkbox" name="os" value="mac" checked> macOS</label></fieldset>
+<fieldset><legend>Where</legend><label><input type="radio" name="where" value="here"> Here</label><label><input type="radio" name="where" value="there"> There</label></fieldset>
+<label>Region <select name="region"><option value="eu">Europe</option><option value="us">America</option><option value="as">Asia</option></select></label>
+<label>Title <input name="title" value="old"></label>
+<label>Copies <input type="number" name="n" min="1" max="9"></label>
+<label>Day <input type="date" name="day"></label>
+<label>Token <input type="password" name="token"></label>
+<label>Notes <textarea name="notes"></textarea></label></form>"""
+CARD = {"role": "omp.ask.card"}
+
+
+def form_answers(by_keys):
+    """every control of a form answered by keys alone or by Tern's events alone: the model gets the same"""
+    r = Run("form_keys" if by_keys else "form_clicks")
+    r.ready()
+    options = {"role": "omp.ask.options"}
+    pick = lambda text, role="option": {"event": {"ev": "select"}, "node": options, "item_node": {"role": "omp.ask." + role, "label": [{"t": text}]}}
+    box = lambda: next(n for n in r.inside("main") if n["k"] in ("editor", "input"))
+
+    def step(keys, *events):
+        r.do(*(s for x in (keys if by_keys else events) for s in (x, {"sleep": 0.12})))
+
+    def typed(text, *keys):
+        """types into the open box, by keys or as one edit over all of it"""
+        if by_keys: return r.do(*keys, {"keys": text}, {"sleep": 0.15})
+        n = box()
+        r.do({"event": {"ev": "edit", "from": 0, "to": u16(n["p"]["text"]), "text": text, "cursor": u16(text), "len": u16(n["p"]["text"])}, "node": {"id": n["id"]}}, {"sleep": 0.15})
+    r.do(*prompt(calls(["ask", {"html": FORM}])), {"wait": {"node": CARD}}, {"wait": {"node": FOLDED}}, {"sleep": 0.3})
+    r.expect(r.t.live().doc.focus is None, "a radio group has no caret")
+    step([{"keys": "n"}], {"event": {"ev": "action", "act": "note"}, "node": {"role": "omp.ask.option", "label": [{"t": "Beta"}]}})
+    typed("why \U0001F469 not")
+    r.expect(r.t.live().doc.focus == box()["id"], "the note has no caret")
+    step([{"key": "enter"}], act("save-note", {"role": "omp.ask.note.editor"}))
+    r.do({"wait": {"no_node": {"role": "omp.ask.note.editor"}, "text": "why \U0001F469 not"}})
+    step([{"key": "down"}, {"key": "enter"}], pick("Stable"), act("open:1", CARD))
+    step([{"key": "up"}, {"key": "space"}, {"key": "down"}, {"key": "space"}, {"key": "tab"}], pick("Linux", "check"), pick("macOS", "check"), act("open:2", CARD))
+    step([{"key": "down"}, {"key": "down"}], pick("Other\u2026"))
+    typed("over e\u0301 there")
+    step([{"key": "enter"}, {"key": "right"}, {"key": "right"}, {"key": "enter"}], act("open:3", CARD), pick("Asia"), act("open:4", CARD))
+    typed("a n\u00e9w \U0001F469 one", {"key": "ctrl+k"})
+    step([{"key": "enter"}], act("open:5", CARD))
+    typed("12")
+    step([{"key": "enter"}], act("open:6", CARD))
+    r.do({"wait": {"node": {"role": "omp.ask.error"}}})
+    typed("2026-12-31")
+    step([{"key": "enter"}], act("open:7", CARD))
+    typed("s\u00e9cret")
+    r.expect(box()["p"]["text"] == "\u2022" * 6 and not r.t.holds({"text": "s\u00e9cret"}), "the password shows: %s" % box())
+    step([{"key": "enter"}], act("open:8", CARD))
+    if by_keys: r.do({"keys": "one"}, {"key": "shift+enter"}, {"keys": "two"}, {"sleep": 0.15})
+    else: typed("one\ntwo")
+    r.expect(box()["p"]["text"] == "one\ntwo", "the textarea holds %s" % box())
+    # the composer keeps its draft under all of it, takes the keys on a click and gives them back
+    composer = lambda: next(n for n in r.inside("dock") if n["k"] == "editor")
+    r.do({"key": "escape"} if by_keys else {"event": {"ev": "focus"}, "node": {"id": composer()["id"]}}, {"wait": {"no_node": FOLDED}}, {"keys": "/draft"}, {"sleep": 0.2})
+    r.expect(composer()["p"]["text"] == "/draft" and r.t.live().doc.focus == composer()["id"], "the composer has %s" % composer())
+    r.do({"key": "escape"}, {"sleep": 0.1}) if r.t.find({"k": "overlay"}) else None
+    r.do({"key": "shift+tab"} if by_keys else act("open:8", CARD), {"wait": {"node": FOLDED}})
+    step([{"key": "enter"}, {"key": "enter"}], act("submit", CARD))
+    r.do({"wait": {"text": "script done", "no_node": CARD}, "timeout": 15}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(composer()["p"]["text"] == "/draft" and r.t.live().doc.focus == composer()["id"], "after it the composer has %s" % composer())
+    got = answers(r)[-1]
+    data = json.loads(got[got.index("{"):got.rindex("}") + 1])
+    want = {"channel": "stable", "os": ["linux"], "where": "over e\u0301 there", "region": "as", "title": "a n\u00e9w \U0001F469 one", "n": 12, "day": "2026-12-31",
+            "token": "s\u00e9cret", "notes": "one\ntwo"}
+    r.expect(data == want and "why \U0001F469 not" in got and "not chosen" in got, "the model got %s" % got)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.1})
+    r.quit()
+
+
+@case
+def form_keys(): form_answers(True)
+
+
+@case
+def form_clicks(): form_answers(False)
+
+
+@case
+def form_ends():
+    """a form dismissed by click and by keys, skipped by a message, and events that come after its end"""
+    r = Run("form_ends")
+    r.ready()
+    html = '<form><fieldset><legend>Which</legend><label><input type="radio" name="a" value="1"> One</label><label><input type="radio" name="a" value="2"> Two</label></fieldset></form>'
+    ask = prompt(calls(["ask", {"html": html}])) + ({"wait": {"node": CARD}}, {"sleep": 0.3})
+    r.do(*ask, act("cancel", CARD), {"key": "down"}, {"key": "enter"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.do(*ask, {"key": "escape"}, {"sleep": 0.2}, {"key": "escape"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    # a double click answers once, and what is sent to the closed card goes nowhere
+    r.do(*ask)
+    submit = r.t.find({"role": "omp.btn", "text": "Submit"})[1]["id"]
+    r.do(*[{"event": {"ev": "action", "act": "submit"}, "node": {"id": submit}}] * 2, {"wait": {"text": "script done", "no_node": CARD}, "timeout": 10})
+    r.do({"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.do(*ask, act("pick:0:1", CARD), {"sleep": 0.1}, {"event": {"ev": "focus"}, "node": {"k": "editor"}}, {"sleep": 0.2}, {"keys": "say:rather this"})
+    r.do({"wait": {"node": {"role": "omp.ask.skip"}}}, {"key": "enter"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(asked(r).endswith("say:rather this") and '"a": "2"' in answers(r)[-1], "%r after %s" % (asked(r), answers(r)[-1:]))
+    r.quit()
+
+
+@case
+def settings_change():
+    """a cfg:// change asks over the composer: allowed once by key, denied by click, dismissed; the draft stays and has the keys again"""
+    r = Run("settings_change")
+    r.ready()
+    card = {"role": "omp.overlay.hook-select"}
+    change = lambda n: ["write", {"path": "cfg://" + n, "content": "7"}]
+    r.do(*prompt(calls(change("retry.maxRetries"), change("task.maxConcurrency"), change("ask.timeout"))),
+         {"wait": {"node": card, "text": "retry.maxRetries"}}, {"wait": {"node": FOLDED}}, {"keys": "x"}, {"key": "up"}, {"key": "up"}, {"key": "down"}, {"sleep": 0.2})
+    r.expect(r.draft() == "", "a dialog's key went to the draft: %r" % r.draft())
+    r.do({"key": "enter"}, {"wait": {"node": card, "text": "change task.maxConcurrency"}})
+    r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED}}, {"keys": "draft"}, {"wait": {"node": dict(FIELD, text="draft")}})
+    pick = {"event": {"ev": "select"}, "node": {"role": "omp.hook-select.options"}, "item_node": {"k": "item", "label": [{"t": "Deny"}]}}
+    r.do(pick, {"wait": {"text": "change ask.timeout", "node": card}, "timeout": 10}, {"key": "escape"}, {"wait": {"text": "script done", "no_node": card}, "timeout": 15})
+    r.expect(r.draft() == "draft" and r.t.live().doc.focus == r.t.find(FIELD)[1]["id"], "afterwards: %s" % r.field())
+    got = answers(r)
+    r.expect(["set to" in got[0] or "7" in got[0]] + [any(w in g.lower() for w in ("denied", "declined", "not approve")) for g in got[1:]] == [True] * 3, "the model got %s" % got)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.1})
+    r.quit()
+
+
+@case
+def hook_editor():
+    """the multi-line prompt of /tree: typed and edited, its completion by click, cancelled back to the question, sent by button"""
+    r = Run("hook_editor", config="setupVersion: 3\nbranchSummary:\n  enabled: true\n")
+    with open(r.path("work/notes.txt"), "w") as f: f.write("x\n")
+    r.ready()
+    r.say("say:first answer", "first answer")
+    r.say("say:second answer", "second answer")
+    card = {"role": "omp.overlay.hook-editor"}
+    custom = ({"wait": {"text": "Summarize branch?"}}, {"sleep": 0.2}, {"key": "down"}, {"key": "down"}, {"key": "enter"}, {"wait": {"node": card}}, {"sleep": 0.2})
+    box = lambda: next(n for n in r.inside("dock") if n["k"] == "editor")
+    r.do(*prompt("/tree"), {"sleep": 0.8}, {"key": "up"}, {"key": "up"}, {"key": "enter"}, *custom)
+    r.expect(r.t.live().doc.focus == box()["id"], "the box has no caret")
+    r.do({"keys": "one"}, {"key": "enter"}, {"sleep": 0.1}, act("cancel", card), {"wait": {"no_node": card}}, *custom)
+    r.do({"keys": "keep"}, {"key": "enter"}, {"keys": "it @not"}, {"wait": {"node": {"role": "omp.autocomplete"}}})
+    r.do({"event": {"ev": "select"}, "node": {"k": "list", "empty": "No items"}, "item_node": {"k": "item"}}, {"wait": {"no_node": {"role": "omp.autocomplete"}}}, {"sleep": 0.2})
+    text = box()["p"]["text"]
+    r.expect(text == "keep\nit @notes.txt ", "completed to %r" % text)
+    r.do({"event": {"ev": "edit", "from": 0, "to": 4, "text": "say it", "cursor": 6, "len": u16(text)}, "node": {"id": box()["id"]}}, {"sleep": 0.2})
+    r.expect(box()["p"]["text"] == "say it\nit @notes.txt " and box()["p"]["cursor"] == 6, "edited to %s" % box())
+    seen = r.requests()
+    r.do(act("submit", card), {"wait": {"no_node": card}}, {"sleep": 1.5})
+    with open(os.environ["MOCK_LOG"]) as f: new = f.read().split("\n")[seen:]
+    r.expect(any("say it\\nit @notes.txt" in l for l in new), "the summary was asked without the instructions")
+    r.do({"key": "ctrl+u"}, {"sleep": 0.3})
+    r.quit()
+
+
+def review(r, typed=""):
+    """a plan written and proposed: its sheet, with `typed` in the composer before it opens"""
+    plan = "# Retry\n\nWhy \U0001F469 it fails.\n\n## Steps\n\n1. First.\n2. Second.\n\n### Details\n\nMore.\n\n## Risks\n\n- none\n"
+    r.do(*prompt(calls(["write", {"path": "local://retry-plan.md", "content": plan}], *([["bash", {"command": "sleep 2"}]] if typed else []), ["bash", {"command": "propose --title retry"}])),
+         *([{"wait": {"text": "sleep 2"}}, {"keys": typed}, {"wait": {"node": dict(FIELD, text=typed)}}] if typed else []), {"wait": {"node": SHEET}, "timeout": 20}, {"sleep": 0.3})
+    return plan
+
+
+SHEET = {"k": "overlay", "role": "omp.overlay.planReview", "size": "lg", "head": "Retry"}
+DOC = {"role": "omp.plan.doc"}
+
+
+@case
+def plan_review():
+    """the plan as a document: sections by key and click, comments, edits, undo; Refine sends the notes, Approve runs it"""
+    r = Run("plan_review")
+    r.ready()
+    r.do(*prompt("/plan"), {"sleep": 1})
+    plan = review(r)
+    doc = lambda: r.t.find(DOC)[1]["p"]
+    shown = lambda: [n["p"]["label"] for n in r.inside("layer") if n["p"].get("role", "").startswith("omp.plan.toc.depth")]
+    body = plan[plan.index("\n") + 1:]
+    r.expect(doc()["text"] == body and shown() == ["Steps", "Details", "Risks"] and doc()["comments"] == [], "opened as %s" % doc())
+    # by key: down to a section, away with it and those under it, and back
+    r.do({"key": "down"}, {"key": "up"}, {"sleep": 0.1}, {"key": "d"}, {"sleep": 0.2})
+    r.expect(shown() == [] and "## Steps" not in doc()["text"] and "Risks" in doc()["text"], "after d: %s" % doc())
+    r.expect(r.t.holds({"node": {"k": "button", "text": "Refine"}}), "a deletion is no feedback")
+    r.do({"key": "u"}, {"sleep": 0.2})
+    r.expect(doc()["text"] == body and shown() == ["Steps", "Details", "Risks"], "after u: %s" % doc())
+    # by click: a jump to each, counted so that the same one is shown again
+    toc = lambda text: {"event": {"ev": "select"}, "node": {"role": "omp.plan.toc"}, "item_node": {"k": "item", "label": text}}
+    before = doc()["jump"]["n"]
+    r.do(toc("Risks"), {"sleep": 0.1}, toc("Risks"), {"sleep": 0.2})
+    r.expect(doc()["jump"] == {"heading": 2, "n": before + 2}, "jumped to %s" % doc())
+    # an edit of the document reaches the file, a comment on it stays with its words; its offsets count UTF-16
+    edited = body.replace("First.", "At first.")
+    r.do({"event": {"ev": "change", "text": edited}, "node": DOC}, {"sleep": 0.2})
+    at = u16(edited[:edited.index("Second")])
+    r.do({"event": {"ev": "comment", "quote": "Second", "at": at, "note": " and third? "}, "node": DOC}, {"sleep": 0.2})
+    r.expect([(c["quote"], c["at"], c["note"]) for c in doc()["comments"]] == [("Second", at, "and third?")] and shown() == [], "comments %s" % doc())
+    r.do({"event": {"ev": "change", "text": "New.\n" + edited}, "node": DOC}, {"sleep": 0.2})
+    r.expect(doc()["comments"][0]["at"] == at + 5, "the comment moved to %s" % doc()["comments"])
+    r.do({"event": {"ev": "comment", "comment": doc()["comments"][0]["id"], "note": "and a third?"}, "node": DOC}, {"sleep": 0.2})
+    # the notes go to the model, in the draft's place nothing is lost
+    r.do({"key": "enter"}, {"wait": {"no_node": SHEET}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+    with open(os.environ["MOCK_LOG"]) as f: sent = [json.loads(l) for l in f if r.path("work") in l]
+    r.expect(any('> "Second"\n- and a third?' in json.dumps(q, ensure_ascii=False).replace('\\"', '"').replace("\\n", "\n") for q in sent), "the notes were not sent")
+    # another review: cancelled by key, then approved from the menu
+    review(r)
+    r.do({"key": "escape"}, {"wait": {"no_node": SHEET}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+    review(r)
+    r.do({"event": {"ev": "action", "act": "keep"}, "node": {"k": "menu", "title": "Approve options"}}, {"wait": {"no_node": SHEET}, "timeout": 15},
+         {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
+    with open(os.environ["MOCK_LOG"]) as f: last = [l for l in f if r.path("work") in l][-1]
+    r.expect("Plan approved" in last, "the plan does not run: %s" % last[-1500:])
+    r.quit()
+
+
+@case
+def plan_save():
+    """a copy of the plan: a typed path, the suggested one, no copy; the review stays under it"""
+    r = Run("plan_save")
+    r.ready()
+    r.do(*prompt("/plan"), {"sleep": 1})
+    plan = review(r, "a draft")
+    box = {"k": "overlay", "role": "omp.overlay.planSave", "anchor": "bottom", "size": "sm", "head": "Save plan"}
+    save = act("save", {"k": "button", "text": "Save", "role": "omp.btn"})
+    r.do(save, {"wait": {"node": box}}, {"sleep": 0.2})
+    field = lambda: next(n for n in r.inside("layer") if n["k"] == "input")
+    r.expect(r.t.live().doc.focus == field()["id"], "the path has no caret")
+    r.do({"keys": "a.md"}, {"sleep": 0.1}, {"event": {"ev": "edit", "from": 0, "to": 1, "text": "copy", "cursor": 4, "len": 4}, "node": {"k": "input"}}, {"sleep": 0.1})
+    r.expect(field()["p"]["text"] == "copy.md", "the path is %s" % field())
+    r.do({"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.2})
+    with open(r.path("work/copy.md")) as f: r.expect(f.read() == plan, "not the plan")
+    r.do({"wait": {"node": {"k": "toast", "tone": "success"}, "text": "Saved plan to "}})
+    r.do(save, {"wait": {"node": box}}, {"wait": {"text": "Empty saves to "}}, {"sleep": 0.5}, act("cancel", {"k": "button", "title": "Cancel  esc"}), {"wait": {"no_node": box}})
+    r.do(save, {"wait": {"node": box}}, {"sleep": 1.0}, {"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.3})
+    r.expect(len([n for n in os.listdir(r.path("work")) if n.endswith(".md")]) == 2, "saved as %s" % os.listdir(r.path("work")))
+    r.do({"wait": {"node": SHEET}}, act("cancel", {"k": "button", "text": "Cancel"}), {"wait": {"no_node": SHEET}}, {"keys": " typed"}, {"wait": {"node": dict(FIELD, text="a draft typed")}}, {"key": "ctrl+u"})
+    r.quit()
+
+
+def deck_answers(by_keys):
+    """a deck of yes/no cards swiped by keys alone or thrown and clicked: the model gets the same verdicts and notes"""
+    r = Run("deck_keys" if by_keys else "deck_clicks")
+    r.ready()
+    html = "<form><p>Sort them</p><booldeck yes='Fix' no='Ignore'>" + "".join("<card name='c%d'><p>Card %d</p><p>more</p></card>" % (i, i) for i in range(4)) + "</booldeck></form>"
+    top = lambda i: {"role": "omp.swipe.card", "id": next(n["id"] for n in r.inside("main") if n["p"].get("role") == "omp.swipe.card" and n["id"].endswith("k%d" % i))}
+    throw = lambda what, i: act(what, top(i))
+    on = lambda i: ({"wait": {"text": "%d of 4" % (i + 1)}}, {"sleep": 0.1})
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD, "text": "1 of 4"}}, {"sleep": 0.3})
+    r.do({"key": "right"} if by_keys else throw("yes", 0), *on(1))
+    r.expect(bool(r.t.find({"role": "omp.swipe.gone"})) == by_keys, "a thrown card flies off by itself, a decided one is sent away")
+    r.do({"key": "up"} if by_keys else act("note", CARD), {"wait": {"node": {"k": "editor", "placeholder": "Note on this card"}}}, {"sleep": 0.1})
+    box = r.t.find({"k": "editor", "placeholder": "Note on this card"})[1]["id"]
+    r.expect(r.t.live().doc.focus == box, "the note has no caret")
+    r.do({"keys": "not \U0001F469 now"} if by_keys else {"event": {"ev": "edit", "from": 0, "to": 0, "text": "not \U0001F469 now", "cursor": 10, "len": 0}, "node": {"id": box}}, {"sleep": 0.1})
+    # an arrow is the note's while it is open; a click decides and keeps the note
+    r.do(*([{"key": "left"}, {"key": "enter"}, {"sleep": 0.1}, {"key": "left"}] if by_keys else [throw("no", 1)]), *on(2))
+    if not by_keys: r.do({"event": {"ev": "action", "act": "yes", "id": top(2)["id"].replace("k2", "k1")}}, {"sleep": 0.2})  # thrown before: gone
+    r.do({"key": "s"} if by_keys else throw("skip", 2), *on(3))
+    r.do(*([{"key": "down"}, {"sleep": 0.1}, {"key": "down"}] if by_keys else [act("go:1", CARD)]), *on(1))
+    r.expect(r.t.holds({"text": "Answered "}) and r.t.holds({"text": "\u270e not \U0001F469 now"}), "a revisited card forgot")
+    r.do({"key": "h"} if by_keys else throw("no", 1), *on(3), {"key": "y"} if by_keys else act("yes", {"role": "omp.btn", "text": "\u2665"}))
+    r.do({"wait": {"text": "That's every card"}}, {"wait": {"text": "2 Fix"}}, {"sleep": 0.1}, {"key": "enter"} if by_keys else act("submit", CARD))
+    r.do({"wait": {"text": "script done", "no_node": CARD}, "timeout": 15}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    got = answers(r)[-1]
+    r.expect(json.loads(got[got.index("{"):got.index("}") + 1]) == {"c0": True, "c1": False, "c3": True} and "- Card 1: Ignore [c1=false] \u2014 not \U0001F469 now" in got, "the model got %s" % got)
+    r.quit()
+
+
+@case
+def deck_keys(): deck_answers(True)
+
+
+@case
+def deck_clicks(): deck_answers(False)
+
+
+@case
+def deck_skipped():
+    """a message instead of the rest of a deck: what was swiped goes along; then its countdown sends what there is"""
+    r = Run("deck_skipped", config="setupVersion: 3\nask:\n  timeout: 3\n")
+    r.ready()
+    html = "<form><booldeck><card name='a'><p>A?</p></card><card name='b'><p>B?</p></card></booldeck></form>"
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD}}, {"sleep": 0.3}, {"key": "right"}, {"sleep": 0.2}, {"key": "escape"}, {"keys": "say:rather"},
+         {"wait": {"node": {"role": "omp.ask.skip"}}}, {"key": "enter"}, {"wait": {"no_node": CARD}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect(asked(r).endswith("say:rather") and '"a": true' in answers(r)[-1] and "b" not in answers(r)[-1].split("{")[1], "after %s" % answers(r))
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD}}, {"sleep": 0.3}, {"key": "left"}, {"wait": {"no_node": CARD}, "timeout": 10},
+         {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
+    r.expect('"a": false' in answers(r)[-1] and "timeout" in answers(r)[-1], "after the time %s" % answers(r)[-1])
+    r.quit()
+
+
 @case
 def jobs():
     """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
@@ -830,7 +1191,7 @@ def dock_order():
     q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
     r.do(*prompt("calls:" + json.dumps([["ask", q]]), {"wait": {"text": "Submit"}}))
     last = r.region("main")[-1]
-    r.expect(last["k"] == "rows" and "Which one?" in "".join(plain(l) for l in last["p"]["lines"]), "the ask is not at the end: %s" % roles(r))
+    r.expect(last["p"].get("role") == "omp.ask.card", "the ask is not at the end: %s" % roles(r))
     r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "no_node": {"role": "omp.working"}, "idle": 0.5}})
     # a dialog in the composer's place rises over it, in its column; the column stays the same node
     r.do(*prompt("/debug", {"wait": role("omp.dock.dialog", motionKey="dialog")}))

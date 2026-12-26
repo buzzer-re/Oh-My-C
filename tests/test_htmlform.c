@@ -7,6 +7,7 @@
 #include "tui/termcaps.h"
 #include "tui/ansi.h"
 #include "tui/keys.h"
+#include "ui/forms/media.h"
 #include "ui/overlays.h"
 
 #include <stdio.h>
@@ -734,6 +735,43 @@ static void test_dialog_wheel(void) {
     sb_free(&html);
 }
 
+/* a deck: its cards apart, their controls dropped and their sides labelled; the plain parser leaves them as text */
+static void test_deck(void) {
+    const char *html = "<form><p>Pick</p><booldeck yes=' Fix  it '><i>dropped</i>"
+                       "<card name='a'><fieldset><legend>Slow</legend><p>Why</p><input name='x'></fieldset></card>"
+                       "<card name='b' no='Keep'><img src='x.png' alt='A  shot'><table><tr><td>1</td><td><input type=radio name=r></td></tr></table></card>"
+                       "<card></card></booldeck><pre><code class='Language-Mermaid'> a </code></pre></form>";
+    hf_form_t *f = hf_parse_deck(html), *plain = hf_parse(html);
+    CHECK(f->cards.n == 3 && !f->fields.n && f->sections.n == 1 && f->sections.v[0].blocks.n == 2, "cards %zu fields %zu sections %zu",
+          f->cards.n, f->fields.n, f->sections.n);
+    CHECK(f->sections.v[0].blocks.v[1].mermaid, "no diagram");
+    CHECK(!plain->cards.n && plain->fields.n == 2, "the plain parser has %zu cards", plain->cards.n);
+    const hf_card_t *a = &f->cards.v[0], *b = &f->cards.v[1];
+    char *qa = hf_card_question(a), *qb = hf_card_question(b), *ctx = hf_card_context(a);
+    CHECK(!strcmp(a->yes, "Fix it") && !strcmp(a->no, "No") && !strcmp(b->no, "Keep"), "sides %s %s %s", a->yes, a->no, b->no);
+    CHECK(!strcmp(qa, "Slow") && !strcmp(qb, "1") && !strcmp(ctx, "Why"), "questions %s / %s / %s", qa, qb, ctx);
+    json_t *data = json_parse_str("{\"a\":false}"), *answers = hf_answers(f, data);
+    char *s = json_dump(answers, 0);
+    CHECK(!strcmp(s, "[{\"name\":\"a\",\"question\":\"Slow\",\"answer\":\"No\"},{\"name\":\"b\",\"question\":\"1\",\"answer\":\"\"}]"), "answers %s", s);
+    CHECK(hf_named_count(f) == 2, "named %zu", hf_named_count(f));
+    free(s), free(qa), free(qb), free(ctx);
+    json_free(data), json_free(answers);
+    hf_form_free(f);
+    hf_form_free(plain);
+}
+
+/* a drawing as a document of its own: tokens in the theme's colors, a size from its viewBox, nothing it already has twice */
+static void test_standalone_svg(void) {
+    char *a = form_standalone_svg("<svg viewBox=\"0 0 10 20\"><g fill=\"var( --accent )\" stroke='var(--none, red)'/><b c=\"var(--c6)\"/>var(x)</svg>");
+    CHECK(strstr(a, " width=\"10\" height=\"20\"") && strstr(a, "stroke='red'") && strstr(a, "xmlns=") && strstr(a, "var(x)"), "%s", a);
+    CHECK(!strstr(a, "--accent") && !strstr(a, "--c6"), "tokens left: %s", a);
+    char *b = form_standalone_svg("<svg width='3' color='x' font-family='y' xmlns='z'></svg>");
+    CHECK(!strcmp(b, "<svg width='3' color='x' font-family='y' xmlns='z'></svg>"), "%s", b);
+    char *c = form_standalone_svg("<svg"), *d = form_standalone_svg("");
+    CHECK(!strcmp(c, "<svg") && !*d, "a cut one: %s %s", c, d);
+    free(a), free(b), free(c), free(d);
+}
+
 int main(void) {
     const char *td = getenv("TMPDIR");
     char *tmpl = xasprintf("%s/omc-htmlform-XXXXXX", td && *td ? td : "/tmp");
@@ -754,6 +792,9 @@ int main(void) {
     test_dialog_stacked();
     test_dialog_wheel();
     test_table_row_options();
+    test_deck();
+    test_standalone_svg();
+    free(tmpl);
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -18,9 +18,9 @@
  * cut off, app.ask.hide collapses the form to one row, and the faint composer shows the form's key hints. With a
  * timeout, inactivity submits the current values.
  *
- * Tern's native card (native/ask-card.ts, pills a click picks) is not ported: omc has no native rendering. */
-#include "ui/overlays.h"
-#include "ui/ui.h"
+ * A Tern terminal draws the same state as nodes: ui/forms/html_form.c. */
+#include "ui/forms/html_form.h"
+#include "ui/forms/swipe_deck.h"
 #include "ui/signals.h"
 
 #include "config/settings.h"
@@ -57,89 +57,12 @@
 #define DROPDOWN_PAGE 5
 #define OTHER_PLACEHOLDER "type your own"
 #define WELL_PLACEHOLDER "type your answer" /* a folded text field's well when the form gives no placeholder */
-#define PILL_LIMIT 4        /* native/ask-card.ts: option pills a folded question shows */
-#define PILL_LABEL_WIDTH 20 /* widest a pill's label grows, in cells, before it is cut */
 #define MAX_FORM_IMAGE_BYTES (10 * 1024 * 1024)
 #define FETCH_TIMEOUT_MS 10000
 
-enum { STOP_OPTION, STOP_OTHER, STOP_SELECT, STOP_TEXT, STOP_SUBMIT };
-
-typedef struct {
-    int kind;
-    hf_field_t *field;
-    int option;
-} stop_t;
-
-enum { MEDIA_LOADING, MEDIA_FAILED, MEDIA_READY };
-
-struct media_job;
-
-typedef struct {
-    const hf_block_t *blk;
-    int state;
-    char *reason;      /* failed */
-    char *b64, *mime;  /* ready raster (NULL b64: an SVG drawing, which omc cannot rasterize) */
-    char *key;         /* image key (Kitty ids) */
-    struct media_job *job;
-} media_t;
-
-/* blocks [start, end) of one form section */
-typedef struct {
-    size_t section, start, end;
-} part_t;
-typedef VEC(part_t) parts_t;
-
-/* a question group: the section parts it shows while open, and the fields in them */
-typedef struct {
-    parts_t parts;
-    VEC(hf_field_t *) fields;
-} group_t;
-
-typedef struct fd {
-    tui_component_t base;
-    ui_form_opts_t o;
-    hf_form_t *form;
-    uint64_t id;
-    VEC(stop_t) stops;
-    bool **checked;          /* per field index (choice) */
-    ui_input_t *inputs;      /* per field index (single-line text) */
-    tui_editor_t **editors;  /* per field index (textarea) */
-    ui_input_t *others;      /* per field index (choice with `other`) */
-    char **other_seen;       /* per field index: a radio group's Other text as last seen */
-    int focus;
-    bool sole; /* the keys reach one field only: Enter on it submits (omp 05c0e53513) */
-    parts_t intro;           /* context above every question group */
-    VEC(group_t) groups;     /* question groups, the one holding focus open */
-    int *field_group;        /* per field index: its group */
-    int scroll;              /* first column row the body shows */
-    /* set while ↑ scrolls up to the open question's cut-off head: the body keeps its offset instead of following
-     * focus until another key brings focus back */
-    bool peek;
-    struct {
-        bool valid;
-        int focus, offset, rows, head, end;
-    } view; /* the last body render: the focus it showed, its offset, height, and the open question's rows [head, end) */
-    int frame_row, frame_rows; /* where the last render landed in the frame: the card's rows for wheel hit-testing */
-    char *height_key;
-    int height_rows;
-    hf_field_t *open;        /* dropdown showing its options */
-    int highlight;
-    int64_t deadline;
-    int remaining;           /* -1: no countdown */
-    int timer_id;
-    VEC(media_t) media;
-    int media_version;
-    bool hidden, closed;
-    char ***notes;            /* per field index (choice): per option, the saved note (NULL: none) */
-    int hold;                 /* the run shows `blocked` on this form (ui_signals_hold_blocked); 0: none */
-    tui_editor_t *note_ed;    /* the note being edited (NULL: none) */
-    hf_field_t *note_field;
-    int note_option;
-} fd_t;
-
 static const tui_component_vt FD_VT;
 static pthread_mutex_t g_live_mu = PTHREAD_MUTEX_INITIALIZER;
-static fd_t *g_live;
+static form_pics_t *g_live; /* the open ask's pictures: what lands for another one is dropped */
 static uint64_t g_next_id = 1;
 
 /* ---------- text helpers ---------- */
@@ -274,20 +197,20 @@ static int term_rows(const fd_t *v) {
 
 /* ---------- state ---------- */
 
-static size_t fidx(const hf_field_t *f) { return f->index; }
+size_t fd_idx(const hf_field_t *f) { return f->index; }
 
-static bool is_dropdown(const hf_field_t *f) { return f->select && !f->multi; }
+bool fd_is_dropdown(const hf_field_t *f) { return f->select && !f->multi; }
 
-static char *text_value(const fd_t *v, const hf_field_t *f) {
-    if (f->multiline) return tui_editor_get_expanded_text(v->editors[fidx(f)]);
-    return xstrdup(ui_input_value(&v->inputs[fidx(f)]));
+char *fd_text_value(const fd_t *v, const hf_field_t *f) {
+    if (f->multiline) return tui_editor_get_expanded_text(v->editors[fd_idx(f)]);
+    return xstrdup(ui_input_value(&v->inputs[fd_idx(f)]));
 }
 
 /* #otherChosen: the Other answer counts when it has text and, for a radio group, no option is picked; typing into
  * a radio group's Other drops the picked option */
-static bool other_chosen(fd_t *v, const hf_field_t *f) {
+bool fd_other_chosen(fd_t *v, const hf_field_t *f) {
     if (!f->other) return false;
-    size_t i = fidx(f);
+    size_t i = fd_idx(f);
     const char *text = ui_input_value(&v->others[i]);
     if (!f->multi && strcmp(text, v->other_seen[i] ? v->other_seen[i] : "")) {
         free(v->other_seen[i]);
@@ -308,13 +231,13 @@ static bool other_chosen(fd_t *v, const hf_field_t *f) {
 
 static json_t *field_value(fd_t *v, const hf_field_t *f) {
     if (f->kind == HF_TEXT) {
-        char *t = text_value(v, f);
+        char *t = fd_text_value(v, f);
         json_t *r = hf_text_value(f, t);
         free(t);
         return r;
     }
-    const char *other = other_chosen(v, f) ? ui_input_value(&v->others[fidx(f)]) : NULL;
-    return hf_choice_value(f, v->checked[fidx(f)], other);
+    const char *other = fd_other_chosen(v, f) ? ui_input_value(&v->others[fd_idx(f)]) : NULL;
+    return hf_choice_value(f, v->checked[fd_idx(f)], other);
 }
 
 static json_t *form_data(fd_t *v) {
@@ -329,23 +252,23 @@ static json_t *form_data(fd_t *v) {
     return d;
 }
 
-static int current(const fd_t *v, const hf_field_t *f) {
+int fd_current(const fd_t *v, const hf_field_t *f) {
     for (size_t k = 0; k < f->opts.n; k++)
-        if (v->checked[fidx(f)][k]) return (int)k;
+        if (v->checked[fd_idx(f)][k]) return (int)k;
     return -1;
 }
 
-static void choose(fd_t *v, const hf_field_t *f, int option) {
-    memset(v->checked[fidx(f)], 0, f->opts.n * sizeof(bool));
-    v->checked[fidx(f)][option] = true;
+void fd_choose(fd_t *v, const hf_field_t *f, int option) {
+    memset(v->checked[fd_idx(f)], 0, f->opts.n * sizeof(bool));
+    v->checked[fd_idx(f)][option] = true;
 }
 
-static void toggle(fd_t *v, const hf_field_t *f, int option) {
+void fd_toggle(fd_t *v, const hf_field_t *f, int option) {
     if (!f->multi) {
-        choose(v, f, option);
+        fd_choose(v, f, option);
         return;
     }
-    v->checked[fidx(f)][option] = !v->checked[fidx(f)][option];
+    v->checked[fd_idx(f)][option] = !v->checked[fd_idx(f)][option];
 }
 
 /* #step: the nearest enabled option `delta` steps from `from`, clamped to the ends; `from` when none */
@@ -385,7 +308,7 @@ typedef struct media_job {
     char *src, *cwd;
     tui_t *tui;
     volatile sig_atomic_t cancel;
-    char *b64, *mime, *reason;
+    char *b64, *mime, *reason, *svg;
 } media_job_t;
 
 static bool svg_like(const uint8_t *d, size_t n) {
@@ -494,8 +417,10 @@ static void media_load(media_job_t *j) {
     else if (img_sniff(d, MIN(n, 64), &m) && img_fmt_mime(m.fmt)) {
         j->b64 = base64_encode(d, n);
         j->mime = xstrdup(img_fmt_mime(m.fmt));
-    } else if (svg_like(d, n)) j->mime = xstrdup("image/svg+xml");
-    else j->reason = xstrdup("not a PNG, JPEG, GIF, WebP or SVG image");
+    } else if (svg_like(d, n)) {
+        j->mime = xstrdup("image/svg+xml");
+        j->svg = xstrndup((char *)d, n);
+    } else j->reason = xstrdup("not a PNG, JPEG, GIF, WebP or SVG image");
     free(d);
 }
 
@@ -505,10 +430,11 @@ static void media_job_free(media_job_t *j) {
     free(j->b64);
     free(j->mime);
     free(j->reason);
+    free(j->svg);
     free(j);
 }
 
-static void media_settle(fd_t *v, media_t *m, media_job_t *j) {
+static void media_settle(form_pics_t *p, media_t *m, media_job_t *j) {
     m->job = NULL;
     if (j->reason) {
         m->state = MEDIA_FAILED;
@@ -518,20 +444,21 @@ static void media_settle(fd_t *v, media_t *m, media_job_t *j) {
         m->state = MEDIA_READY;
         m->b64 = j->b64;
         m->mime = j->mime;
-        j->b64 = j->mime = NULL;
+        m->svg = j->svg;
+        j->b64 = j->mime = j->svg = NULL;
     }
-    v->media_version++;
+    p->version++;
 }
 
 /* UI thread: a background load landed */
 static void media_done(void *ud) {
     media_job_t *j = ud;
     pthread_mutex_lock(&g_live_mu);
-    fd_t *v = g_live && g_live->id == j->owner && !j->cancel ? g_live : NULL;
+    form_pics_t *p = g_live && g_live->id == j->owner && !j->cancel ? g_live : NULL;
     pthread_mutex_unlock(&g_live_mu);
-    if (v && j->slot < v->media.n && v->media.v[j->slot].job == j) {
-        media_settle(v, &v->media.v[j->slot], j);
-        request(v);
+    if (p && j->slot < p->v.n && p->v.v[j->slot].job == j) {
+        media_settle(p, &p->v.v[j->slot], j);
+        tui_request_render(p->tui);
     }
     media_job_free(j);
 }
@@ -543,39 +470,63 @@ static void *media_thread(void *p) {
     return NULL;
 }
 
+void form_pics_open(form_pics_t *p, tui_t *tui, const char *cwd) {
+    p->tui = tui;
+    p->cwd = cwd;
+    pthread_mutex_lock(&g_live_mu);
+    p->id = g_next_id++;
+    g_live = p;
+    pthread_mutex_unlock(&g_live_mu);
+}
+
 /* an inline <svg> is ready at once; an <img> loads in the background and re-renders when it lands */
-static void init_media(fd_t *v, const hf_block_t *blk) {
+void form_pics_load(form_pics_t *p, const hf_block_t *blk) {
     media_t m = {.blk = blk, .state = MEDIA_LOADING};
-    m.key = xasprintf("askform-%llu-%zu", (unsigned long long)v->id, v->media.n);
+    if (blk->kind != HF_B_IMAGE && blk->kind != HF_B_SVG) return;
+    m.key = xasprintf("askform-%llu-%zu", (unsigned long long)p->id, p->v.n);
     if (blk->kind == HF_B_SVG) {
         m.state = MEDIA_READY;
         m.mime = xstrdup("image/svg+xml");
-        vec_push(&v->media, m);
+        vec_push(&p->v, m);
         return;
     }
     media_job_t *j = xcalloc(1, sizeof *j);
-    j->owner = v->id;
-    j->slot = v->media.n;
+    j->owner = p->id;
+    j->slot = p->v.n;
     j->src = xstrdup(blk->src);
-    j->cwd = xstrdup(v->o.cwd ? v->o.cwd : ".");
-    j->tui = v->o.tui;
+    j->cwd = xstrdup(p->cwd ? p->cwd : ".");
+    j->tui = p->tui;
     m.job = j;
-    vec_push(&v->media, m);
+    vec_push(&p->v, m);
     pthread_t th;
-    if (!v->o.tui || pthread_create(&th, NULL, media_thread, j) != 0) {
+    if (!p->tui || pthread_create(&th, NULL, media_thread, j) != 0) {
         /* no UI loop (tests): load inline */
         media_load(j);
-        media_settle(v, &v->media.v[v->media.n - 1], j);
+        media_settle(p, &p->v.v[p->v.n - 1], j);
         media_job_free(j);
         return;
     }
     pthread_detach(th);
 }
 
-static media_t *media_of(fd_t *v, const hf_block_t *blk) {
-    for (size_t i = 0; i < v->media.n; i++)
-        if (v->media.v[i].blk == blk) return &v->media.v[i];
+media_t *form_pics_of(form_pics_t *p, const hf_block_t *blk) {
+    for (size_t i = 0; i < p->v.n; i++)
+        if (p->v.v[i].blk == blk) return &p->v.v[i];
     return NULL;
+}
+
+void form_pics_close(form_pics_t *p) {
+    pthread_mutex_lock(&g_live_mu);
+    if (g_live == p) g_live = NULL;
+    pthread_mutex_unlock(&g_live_mu);
+    for (size_t i = 0; i < p->v.n; i++) {
+        media_t *m = &p->v.v[i];
+        if (m->job) m->job->cancel = 1; /* the job frees itself when its load lands */
+        /* the picture's id'd Kitty placement outlives a repaint: it leaves with the form */
+        if (m->state == MEDIA_READY) tui_image_release(m->key);
+        free(m->reason), free(m->b64), free(m->mime), free(m->key), free(m->svg);
+    }
+    vec_free(&p->v);
 }
 
 /* rows one picture may fill: a third of the terminal, within sensible bounds */
@@ -619,15 +570,13 @@ static void stop_countdown(fd_t *v) {
     v->remaining = -1;
 }
 
-static void reset_countdown(fd_t *v) {
+void fd_reset_countdown(fd_t *v) {
     if (v->remaining < 0 || v->o.timeout_ms <= 0) return;
     v->deadline = mono_ms() + v->o.timeout_ms;
     v->remaining = (int)((v->o.timeout_ms + 999) / 1000);
 }
 
 static const fd_t *g_closed; /* the dialog a key just closed (compared, never dereferenced) */
-
-static void ask_unmount(ui_t *u, tui_component_t *ask);
 
 static void finish(fd_t *v, json_t *data, json_t *notes, bool timed_out) {
     g_closed = v;
@@ -655,9 +604,9 @@ static json_t *option_notes(fd_t *v) {
     json_t *arr = json_arr();
     for (size_t i = 0; i < v->form->fields.n; i++) {
         hf_field_t *f = v->form->fields.v[i];
-        size_t fi = fidx(f);
+        size_t fi = fd_idx(f);
         if (f->kind == HF_TEXT || !v->notes[fi] || !*f->name) continue;
-        other_chosen(v, f);
+        fd_other_chosen(v, f);
         for (size_t k = 0; k < f->opts.n; k++) {
             const char *saved = v->notes[fi][k];
             char *text = saved ? str_trim(saved) : NULL;
@@ -708,10 +657,10 @@ static bool matches_note_key(const tui_key_t *k, bool dropdown) {
 
 /* the marker after a noted option, chosen (success) or not (dim) (NULL: none; owned) */
 static char *note_tag(fd_t *v, const hf_field_t *f, int option, int *width) {
-    char **n = v->notes[fidx(f)];
+    char **n = v->notes[fd_idx(f)];
     if (width) *width = 0;
     if (!n || option < 0 || !n[option]) return NULL;
-    bool chosen = v->checked[fidx(f)][option];
+    bool chosen = v->checked[fd_idx(f)][option];
     const char *text = "  \xe2\x9c\x8e note";
     if (width) *width = tui_visible_width(text);
     return fg(chosen ? TUI_TC_SUCCESS : TUI_TC_DIM, text);
@@ -725,30 +674,30 @@ static char *note_hint(fd_t *v) {
     return r;
 }
 
-static void close_note(fd_t *v) {
+void fd_close_note(fd_t *v) {
     if (v->note_ed) tui_component_destroy(&v->note_ed->base);
     v->note_ed = NULL;
     v->note_field = NULL;
 }
 
-static void save_note(fd_t *v) {
+void fd_save_note(fd_t *v) {
     char *raw = tui_editor_get_expanded_text(v->note_ed), *text = str_trim(raw);
     free(raw);
-    char **n = v->notes[fidx(v->note_field)];
+    char **n = v->notes[fd_idx(v->note_field)];
     free(n[v->note_option]);
     n[v->note_option] = *text ? text : NULL;
     if (!*text) free(text);
-    close_note(v);
+    fd_close_note(v);
 }
 
-static void start_note(fd_t *v, int target) {
+void fd_start_note(fd_t *v, int target) {
     const stop_t *s = &v->stops.v[v->focus];
     if (v->hidden || (s->kind != STOP_OPTION && s->kind != STOP_SELECT)) return;
     v->peek = false; /* the editor draws under the focused stop, so the body must show it */
     hf_field_t *f = s->field;
-    int option = target >= 0 ? target : s->kind == STOP_OPTION ? s->option : v->open ? v->highlight : current(v, f);
+    int option = target >= 0 ? target : s->kind == STOP_OPTION ? s->option : v->open ? v->highlight : fd_current(v, f);
     if (option < 0 || option >= (int)f->opts.n || f->opts.v[option].disabled) return;
-    close_note(v);
+    fd_close_note(v);
     tui_editor_t *ed = tui_editor_new();
     tui_editor_set_composer(ed, "borderless");
     free(ed->gutter);
@@ -760,12 +709,14 @@ static void start_note(fd_t *v, int target) {
         snprintf(ed->text_fg, sizeof ed->text_fg, "%s", v->o.draft->text_fg);
         ed->use_terminal_cursor = v->o.draft->use_terminal_cursor;
     }
-    const char *saved = v->notes[fidx(f)] ? v->notes[fidx(f)][option] : NULL;
+    const char *saved = v->notes[fd_idx(f)] ? v->notes[fd_idx(f)][option] : NULL;
     tui_editor_set_text(ed, saved ? saved : "");
-    tui_editor_set_autocomplete(ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
-    tui_editor_set_autocomplete_max_visible(ed, 5);
-    ed->cl = 0; /* a saved note reopens at its start */
-    ed->cc = 0;
+    if (!tui_native_rendering()) { /* in a Tern terminal it reopens at its end, as in omp, and has no list to complete from */
+        tui_editor_set_autocomplete(ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
+        tui_editor_set_autocomplete_max_visible(ed, 5);
+        ed->cl = 0; /* a saved note reopens at its start */
+        ed->cc = 0;
+    }
     v->note_ed = ed;
     v->note_field = f;
     v->note_option = option;
@@ -773,8 +724,8 @@ static void start_note(fd_t *v, int target) {
 
 static void note_key(fd_t *v, const tui_key_t *k) {
     if (tui_editor_autocomplete_open(v->note_ed)) tui_editor_handle_key(v->note_ed, k); /* an open `@` popup first */
-    else if (tui_kb(k, "tui.select.cancel")) close_note(v);
-    else if (tui_kb(k, "tui.input.submit")) save_note(v);
+    else if (tui_kb(k, "tui.select.cancel")) fd_close_note(v);
+    else if (tui_kb(k, "tui.input.submit")) fd_save_note(v);
     else tui_editor_handle_key(v->note_ed, k);
 }
 
@@ -783,7 +734,7 @@ static void on_tick(void *ud) {
     int64_t left = v->deadline - mono_ms();
     if (left <= 0) {
         stop_countdown(v);
-        if (v->note_ed) save_note(v);
+        if (v->note_ed) fd_save_note(v);
         finish(v, form_data(v), option_notes(v), true);
         return;
     }
@@ -794,20 +745,20 @@ static void on_tick(void *ud) {
 /* ---------- focus ---------- */
 
 /* the field of stop `i`; NULL for Submit */
-static hf_field_t *field_of_stop(const fd_t *v, int i) {
+hf_field_t *fd_field_of_stop(const fd_t *v, int i) {
     if (i < 0 || i >= (int)v->stops.n) return NULL;
     const stop_t *s = &v->stops.v[i];
     return s->kind == STOP_SUBMIT ? NULL : s->field;
 }
 
 /* #groupOfStop: the question group holding stop `i`; groups.n for Submit */
-static int group_of_stop(const fd_t *v, int i) {
-    hf_field_t *f = field_of_stop(v, i);
+int fd_group_of_stop(const fd_t *v, int i) {
+    hf_field_t *f = fd_field_of_stop(v, i);
     if (!f) return (int)v->groups.n;
-    return v->field_group[fidx(f)];
+    return v->field_group[fd_idx(f)];
 }
 
-static void set_focus(fd_t *v, int index) {
+void fd_set_focus(fd_t *v, int index) {
     v->focus = MAX(0, MIN((int)v->stops.n - 1, index));
     v->peek = false;
 }
@@ -816,14 +767,14 @@ static void set_focus(fd_t *v, int index) {
  * off scrolls up toward that head first, a body less a row at a time; the next ↑ at the head crosses into the previous
  * question */
 static void move_stop(fd_t *v, int delta) {
-    int group = group_of_stop(v, v->focus);
+    int group = fd_group_of_stop(v, v->focus);
     if (delta < 0 && v->view.valid && v->view.focus == v->focus && v->view.offset > v->view.head &&
-        (v->focus == 0 || group_of_stop(v, v->focus - 1) != group)) {
+        (v->focus == 0 || fd_group_of_stop(v, v->focus - 1) != group)) {
         v->peek = true;
         v->scroll = MAX(v->view.head, v->view.offset - MAX(1, v->view.rows - 1));
         return;
     }
-    set_focus(v, v->focus + delta);
+    fd_set_focus(v, v->focus + delta);
 }
 
 static const void *field_of(const stop_t *s) { return s->kind == STOP_SUBMIT ? (const void *)s : (const void *)s->field; }
@@ -831,14 +782,14 @@ static const void *field_of(const stop_t *s) { return s->kind == STOP_SUBMIT ? (
 
 /* #answerStop: the stop where `f`'s answer is: its checked option, its chosen Other, else its first stop; Submit's
  * stop when `f` has none (omp 6b213b6d3b) */
-static int answer_stop(fd_t *v, const hf_field_t *f) {
+int fd_answer_stop(fd_t *v, const hf_field_t *f) {
     int first = -1;
     for (size_t at = 0; at < v->stops.n; at++) {
         const stop_t *st = &v->stops.v[at];
         if (st->kind == STOP_SUBMIT || st->field != f) continue;
         if (first < 0) first = (int)at;
-        if ((st->kind == STOP_OPTION && f->kind == HF_CHOICE && v->checked[fidx(f)][st->option]) ||
-            (st->kind == STOP_OTHER && other_chosen(v, f)))
+        if ((st->kind == STOP_OPTION && f->kind == HF_CHOICE && v->checked[fd_idx(f)][st->option]) ||
+            (st->kind == STOP_OTHER && fd_other_chosen(v, f)))
             return (int)at;
     }
     return first >= 0 ? first : (int)v->stops.n - 1;
@@ -850,24 +801,22 @@ static void move_field(fd_t *v, int delta) {
     int i = v->focus;
     while (i + delta >= 0 && i + delta < (int)v->stops.n && field_of(&v->stops.v[i]) == cur) i += delta;
     const stop_t *t = &v->stops.v[i];
-    set_focus(v, t->kind != STOP_SUBMIT ? answer_stop(v, t->field) : i);
+    fd_set_focus(v, t->kind != STOP_SUBMIT ? fd_answer_stop(v, t->field) : i);
 }
-
-static void submit(fd_t *v);
 
 /* #advance: Enter on a field moves to the next one, or submits when the form asks only this one */
 static void advance(fd_t *v) {
-    if (v->sole) submit(v);
+    if (v->sole) fd_submit(v);
     else move_field(v, 1);
 }
 
 /* #jumpQuestion: open the previous or next question group at its first field's answer; past the last, Submit */
 static void jump_question(fd_t *v, int delta) {
-    int target = group_of_stop(v, v->focus) + delta;
+    int target = fd_group_of_stop(v, v->focus) + delta;
     for (int i = 0; i < (int)v->stops.n; i++)
-        if (group_of_stop(v, i) == target) {
-            hf_field_t *f = field_of_stop(v, i);
-            set_focus(v, f ? answer_stop(v, f) : i);
+        if (fd_group_of_stop(v, i) == target) {
+            hf_field_t *f = fd_field_of_stop(v, i);
+            fd_set_focus(v, f ? fd_answer_stop(v, f) : i);
             return;
         }
 }
@@ -891,10 +840,12 @@ static void page(fd_t *v, int delta) {
 }
 
 /* send the answers as entered, rule breaks included: they are flagged, never blocking (omp b9330f5da9) */
-static void submit(fd_t *v) {
+void fd_submit(fd_t *v) {
     stop_countdown(v);
     finish(v, form_data(v), option_notes(v), false);
 }
+
+void fd_cancel(fd_t *v) { finish(v, NULL, NULL, false); }
 
 /* ---------- keys ---------- */
 
@@ -907,7 +858,7 @@ static const char *printable(const tui_key_t *k) {
 
 static void text_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
     bool up = tui_kb(k, "tui.select.up"), down = tui_kb(k, "tui.select.down");
-    size_t i = fidx(f);
+    size_t i = fd_idx(f);
     if (!f->multiline) {
         if (up || down) {
             move_stop(v, down ? 1 : -1);
@@ -938,11 +889,11 @@ static void other_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
         move_stop(v, tui_kb(k, "tui.select.down") ? 1 : -1);
         return;
     }
-    ui_input_t *in = &v->others[fidx(f)];
+    ui_input_t *in = &v->others[fd_idx(f)];
     if (is_confirm(k)) {
         /* back on Other after picking an option: Enter makes the kept text the answer again */
         char *t = str_trim(ui_input_value(in));
-        if (!f->multi && *t) memset(v->checked[fidx(f)], 0, f->opts.n * sizeof(bool));
+        if (!f->multi && *t) memset(v->checked[fd_idx(f)], 0, f->opts.n * sizeof(bool));
         free(t);
         advance(v);
         return;
@@ -953,17 +904,17 @@ static void other_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
 /* a closed dropdown: ←/→ change it, Space opens it, a letter jumps to a matching option */
 static void select_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
     if (matches_note_key(k, true)) {
-        start_note(v, -1);
+        fd_start_note(v, -1);
         return;
     }
-    int cur = current(v, f);
+    int cur = fd_current(v, f);
     if (tui_kb(k, "tui.select.up") || tui_kb(k, "tui.select.down")) {
         move_stop(v, tui_kb(k, "tui.select.down") ? 1 : -1);
         return;
     }
     if (tui_key_matches(k, "left") || tui_key_matches(k, "right")) {
         int next = step(f, cur, tui_key_matches(k, "right") ? 1 : -1);
-        if (next >= 0) choose(v, f, next);
+        if (next >= 0) fd_choose(v, f, next);
         return;
     }
     if (tui_key_matches(k, "space")) {
@@ -977,14 +928,14 @@ static void select_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
     }
     const char *typed = printable(k);
     int m = typed ? type_ahead(f, cur, typed) : -2;
-    if (m >= 0) choose(v, f, m);
+    if (m >= 0) fd_choose(v, f, m);
 }
 
 /* an open dropdown owns the keys until a pick (Enter/Space), Esc or Tab closes it */
 static void dropdown_key(fd_t *v, const tui_key_t *k) {
     hf_field_t *f = v->open;
     if (matches_note_key(k, true)) {
-        start_note(v, v->highlight);
+        fd_start_note(v, v->highlight);
         return;
     }
     if (tui_kb(k, "tui.select.cancel")) {
@@ -1000,7 +951,7 @@ static void dropdown_key(fd_t *v, const tui_key_t *k) {
         return;
     }
     if (tui_key_matches(k, "space") || is_confirm(k)) {
-        if (v->highlight >= 0) choose(v, f, v->highlight);
+        if (v->highlight >= 0) fd_choose(v, f, v->highlight);
         v->open = NULL;
         return;
     }
@@ -1034,9 +985,9 @@ static bool paste_into(fd_t *v, const char *text) {
     bool keep_lines = false, note = false;
     if (v->note_ed) ed = v->note_ed, note = true;
     else if (s && s->kind == STOP_TEXT) {
-        if (s->field->multiline) ed = v->editors[fidx(s->field)], keep_lines = true;
-        else in = &v->inputs[fidx(s->field)];
-    } else if (s && s->kind == STOP_OTHER && !v->open) in = &v->others[fidx(s->field)];
+        if (s->field->multiline) ed = v->editors[fd_idx(s->field)], keep_lines = true;
+        else in = &v->inputs[fd_idx(s->field)];
+    } else if (s && s->kind == STOP_OTHER && !v->open) in = &v->others[fd_idx(s->field)];
     if (!ed && !in) return false;
     sb_t b = SB_INIT;
     for (const char *p = text; *p; p++) {
@@ -1068,9 +1019,9 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     fd_t *v = (fd_t *)c;
     if (v->closed) return true;
     g_closed = NULL;
-    reset_countdown(v);
+    fd_reset_countdown(v);
     if (tui_kb(k, "app.ask.hide")) {
-        set_hidden(v, !v->hidden);
+        if (!tui_native_rendering()) set_hidden(v, !v->hidden); /* a Tern terminal draws it in the transcript: it hides nothing */
         request(v);
         return true;
     }
@@ -1139,20 +1090,20 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     else if (tui_key_matches(k, "left") || tui_key_matches(k, "right")) jump_question(v, tui_key_matches(k, "right") ? 1 : -1);
     else if (s->kind == STOP_SUBMIT) {
         if (confirm) {
-            submit(v);
+            fd_submit(v);
             if (g_closed == v) { /* submitted: v is gone */
                 g_closed = NULL;
                 return true;
             }
         }
-    } else if (matches_note_key(k, false)) start_note(v, -1);
-    else if (tui_key_matches(k, "space")) toggle(v, s->field, s->option);
+    } else if (matches_note_key(k, false)) fd_start_note(v, -1);
+    else if (tui_key_matches(k, "space")) fd_toggle(v, s->field, s->option);
     else if (confirm) {
         /* Enter picks a radio; on a checkbox group with nothing checked it checks the focused box */
         bool none = true;
         for (size_t q = 0; q < s->field->opts.n; q++)
-            if (v->checked[fidx(s->field)][q]) none = false;
-        if (!s->field->multi || none) toggle(v, s->field, s->option);
+            if (v->checked[fd_idx(s->field)][q]) none = false;
+        if (!s->field->multi || none) fd_toggle(v, s->field, s->option);
         advance(v);
     }
     if (g_closed == v) { /* a sole field's Enter submitted: v is gone */
@@ -1166,7 +1117,7 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
 /* ---------- rows ---------- */
 
 /* whether the keyboard can reach `f`: a text field, or a choice with an enabled option or an Other answer */
-static bool reachable(const hf_field_t *f) {
+bool fd_reachable(const hf_field_t *f) {
     if (f->kind == HF_TEXT || f->other) return true;
     for (size_t k = 0; k < f->opts.n; k++)
         if (!f->opts.v[k].disabled) return true;
@@ -1175,8 +1126,8 @@ static bool reachable(const hf_field_t *f) {
 
 /* #error: why `f`'s answer breaks the form's rules, shown as a warning (Submit sends it regardless); an empty field is
  * flagged only once the highlight has moved past it. Owned, NULL when none. */
-static char *live_error(fd_t *v, const hf_field_t *f) {
-    if (!reachable(f)) return NULL;
+char *fd_live_error(fd_t *v, const hf_field_t *f) {
+    if (!fd_reachable(f)) return NULL;
     json_t *x = field_value(v, f);
     bool blank = !x || (json_is_arr(x) && !json_len(x));
     if (x && json_is_str(x)) {
@@ -1184,9 +1135,9 @@ static char *live_error(fd_t *v, const hf_field_t *f) {
         blank = !*t;
         free(t);
     }
-    const hf_field_t *active = v->focus >= 0 && v->focus < (int)v->stops.n ? field_of_stop(v, v->focus) : NULL;
+    const hf_field_t *active = v->focus >= 0 && v->focus < (int)v->stops.n ? fd_field_of_stop(v, v->focus) : NULL;
     char *e = NULL;
-    if (!(blank && active && fidx(active) <= fidx(f))) e = hf_field_error(f, x);
+    if (!(blank && active && fd_idx(active) <= fd_idx(f))) e = hf_field_error(f, x);
     json_free(x);
     return e;
 }
@@ -1195,7 +1146,7 @@ static char *live_error(fd_t *v, const hf_field_t *f) {
 static size_t live_error_count(fd_t *v) {
     size_t n = 0;
     for (size_t i = 0; i < v->form->fields.n; i++) {
-        char *e = live_error(v, v->form->fields.v[i]);
+        char *e = fd_live_error(v, v->form->fields.v[i]);
         n += e != NULL;
         free(e);
     }
@@ -1203,7 +1154,7 @@ static size_t live_error_count(fd_t *v) {
 }
 
 /* #answered: `f` holds an answer that passes its rules */
-static bool answered(fd_t *v, const hf_field_t *f) {
+bool fd_answered(fd_t *v, const hf_field_t *f) {
     json_t *x = field_value(v, f);
     bool r = false;
     if (x && !(json_is_str(x) && !*json_sv(x)) && !(json_is_arr(x) && !json_len(x))) {
@@ -1216,20 +1167,20 @@ static bool answered(fd_t *v, const hf_field_t *f) {
 }
 
 /* #progress: `2 of 5 answered`, for forms of two or more questions the keyboard reaches (NULL otherwise) */
-static char *progress_text(fd_t *v) {
+char *fd_progress(fd_t *v) {
     size_t named = 0, done = 0;
     for (size_t i = 0; i < v->form->fields.n; i++) {
         hf_field_t *f = v->form->fields.v[i];
-        if (!*f->name || !reachable(f)) continue;
+        if (!*f->name || !fd_reachable(f)) continue;
         named++;
-        done += answered(v, f);
+        done += fd_answered(v, f);
     }
     return named < 2 ? NULL : xasprintf("%zu of %zu answered", done, named);
 }
 
 static char *title_text(fd_t *v) {
     const char *t = v->o.title ? v->o.title : DEFAULT_TITLE;
-    char *p = progress_text(v);
+    char *p = fd_progress(v);
     char *base = p ? xasprintf("%s \xc2\xb7 %s", t, p) : xstrdup(t);
     free(p);
     if (v->remaining < 0) return base;
@@ -1285,8 +1236,8 @@ static char *input_row(const ui_input_t *in, int width, bool focused, bool mask,
 
 /* `○ Other: <text>`: an inline input while focused, else the text or a dim prompt */
 static char *other_line(fd_t *v, hf_field_t *f, bool focused, int width) {
-    bool chosen = other_chosen(v, f);
-    ui_input_t *in = &v->others[fidx(f)];
+    bool chosen = fd_other_chosen(v, f);
+    ui_input_t *in = &v->others[fd_idx(f)];
     char *cur = cursor_prefix(focused);
     char *mk = fg(chosen ? TUI_TC_SUCCESS : TUI_TC_DIM, marker_sym(f->multi, chosen));
     char *lab = fg(focused ? TUI_TC_ACCENT : chosen ? TUI_TC_TOOL_OUTPUT : TUI_TC_TEXT, HF_OTHER_LABEL ": ");
@@ -1336,7 +1287,7 @@ static void label_lines(const hf_field_t *f, bool focused, const char *suffix, i
 
 /* a dropdown's label and its one value row: `‹ us-east-1 (N. Virginia) ›  1/8` */
 static void dropdown_field_lines(fd_t *v, const hf_field_t *f, bool focused, int width, strvec_t *out) {
-    int cur = current(v, f);
+    int cur = fd_current(v, f);
     int enabled = 0;
     for (size_t k = 0; k < f->opts.n; k++) enabled += !f->opts.v[k].disabled;
     char *position = NULL;
@@ -1420,13 +1371,13 @@ static void text_field_lines(fd_t *v, const hf_field_t *f, bool focused, int wid
     free(ind);
     free(bar);
     int inner = MAX(1, width - FIELD_INDENT);
-    char *value = text_value(v, f);
+    char *value = fd_text_value(v, f);
     strvec_t rows = {0};
     bool live = v->base.focused && !v->hidden && !v->note_ed;
     if (f->multiline) {
         int height = textarea_rows(f);
         if (focused) {
-            tui_editor_t *ed = v->editors[fidx(f)];
+            tui_editor_t *ed = v->editors[fd_idx(f)];
             ed->base.focused = live;
             ed->base.tui = v->base.tui;
             tui_component_render(&ed->base, inner, &rows);
@@ -1468,7 +1419,7 @@ static void text_field_lines(fd_t *v, const hf_field_t *f, bool focused, int wid
             free(ph);
             free(d);
         }
-        strvec_push_own(&rows, input_row(&v->inputs[fidx(f)], inner, live, str_eq(f->type, "password"), ov, hw_cursor(v)));
+        strvec_push_own(&rows, input_row(&v->inputs[fd_idx(f)], inner, live, str_eq(f->type, "password"), ov, hw_cursor(v)));
         free(ov);
     } else if (*value) {
         char *shown;
@@ -1515,7 +1466,7 @@ static void push_run(runs_t *r, strvec_t lines, bool stop) {
 /* #fieldRuns: rows of one open field in runs, each flagged when it is a focus stop; stops are numbered from
  * first_stop */
 static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int first_stop, runs_t *out) {
-    char *err = live_error(v, f);
+    char *err = fd_live_error(v, f);
     strvec_t err_lines = {0};
     if (err) {
         char *t = trunc_to(err, MAX(1, width - FIELD_INDENT)), *e = fg(TUI_TC_ERROR, t), *ind = pad(FIELD_INDENT);
@@ -1525,7 +1476,7 @@ static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int 
         free(ind);
     }
     free(err);
-    if (f->kind == HF_TEXT || is_dropdown(f)) {
+    if (f->kind == HF_TEXT || fd_is_dropdown(f)) {
         bool focused = focused_stop == first_stop;
         strvec_t lines = {0};
         if (f->kind == HF_TEXT) text_field_lines(v, f, focused, width, &lines);
@@ -1537,7 +1488,7 @@ static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int 
         push_run(out, lines, has_stop);
         return;
     }
-    other_chosen(v, f); /* settle typing into a radio group's Other before drawing its options */
+    fd_other_chosen(v, f); /* settle typing into a radio group's Other before drawing its options */
     if (f->label.n) {
         strvec_t lines = {0};
         hang("  ", &f->label, (base_t){TUI_TC_TEXT, false}, width, &lines);
@@ -1548,7 +1499,7 @@ static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int 
         const hf_option_t *o = &f->opts.v[i];
         bool focused = !o->disabled && focused_stop == stop;
         if (!o->disabled) stop++;
-        bool ch = v->checked[fidx(f)][i];
+        bool ch = v->checked[fd_idx(f)][i];
         char *cur = cursor_prefix(focused);
         char *mk = fg(ch ? TUI_TC_SUCCESS : TUI_TC_DIM, marker_sym(f->multi, ch));
         tui_tc_t color = o->disabled ? TUI_TC_DIM : focused ? TUI_TC_ACCENT : ch ? TUI_TC_TOOL_OUTPUT : TUI_TC_TEXT;
@@ -1615,7 +1566,7 @@ static void context_rows(fd_t *v, const hf_block_t *blk, int width, strvec_t *ou
     }
     case HF_B_IMAGE:
     case HF_B_SVG: {
-        media_t *m = media_of(v, blk);
+        media_t *m = form_pics_of(&v->pics, blk);
         size_t before = out->n;
         if (m) media_rows(v, blk, m, width, out);
         if (out->n > before) *picture = true;
@@ -1637,22 +1588,7 @@ static void context_rows(fd_t *v, const hf_block_t *blk, int width, strvec_t *ou
 
 /* ---------- folded questions (chrome/ask-fold.ts, native/ask-card.ts foldPills) ---------- */
 
-enum { SUM_ANSWER, SUM_WELL, SUM_PILLS };
-
-typedef struct {
-    char *label;
-    bool chosen;
-} pill_t;
-
-/* FoldSummary: the typed answer, an empty field's placeholder, or the options as pills */
-typedef struct {
-    int kind;
-    char *text; /* answer / well placeholder */
-    char *note; /* the first chosen option's note, one line (NULL: none) */
-    VEC(pill_t) pills;
-} summary_t;
-
-static void summary_free(summary_t *s) {
+void fd_summary_free(summary_t *s) {
     free(s->text);
     free(s->note);
     for (size_t i = 0; i < s->pills.n; i++) free(s->pills.v[i].label);
@@ -1669,10 +1605,10 @@ static char *one_space(const char *s, bool trim) {
 }
 
 /* #foldSummary */
-static void fold_summary(fd_t *v, const hf_field_t *f, summary_t *out) {
+void fd_fold_summary(fd_t *v, const hf_field_t *f, summary_t *out) {
     memset(out, 0, sizeof *out);
     if (f->kind == HF_TEXT) {
-        char *value = text_value(v, f), *t = str_trim(value);
+        char *value = fd_text_value(v, f), *t = str_trim(value);
         if (!*t) {
             char *ph = sanitize(f->placeholder);
             out->kind = SUM_WELL;
@@ -1692,8 +1628,8 @@ static void fold_summary(fd_t *v, const hf_field_t *f, summary_t *out) {
         return;
     }
     /* before reading the checks: typing a radio group's Other drops its picked option */
-    bool other = other_chosen(v, f);
-    const bool *checked = v->checked[fidx(f)];
+    bool other = fd_other_chosen(v, f);
+    const bool *checked = v->checked[fd_idx(f)];
     out->kind = SUM_PILLS;
     for (size_t k = 0; k < f->opts.n; k++) {
         if (f->opts.v[k].disabled && !checked[k]) continue;
@@ -1703,13 +1639,13 @@ static void fold_summary(fd_t *v, const hf_field_t *f, summary_t *out) {
         vec_push(&out->pills, p);
     }
     if (other) {
-        char *typed = one_space(ui_input_value(&v->others[fidx(f)]), true);
+        char *typed = one_space(ui_input_value(&v->others[fd_idx(f)]), true);
         pill_t p = {xasprintf("%s: %s", HF_OTHER_LABEL, typed), true};
         vec_push(&out->pills, p);
         free(typed);
     }
     /* one note: the first checked option's, else the first one written */
-    char **notes = v->notes[fidx(f)];
+    char **notes = v->notes[fd_idx(f)];
     for (int pass = 0; pass < 2 && !out->note; pass++)
         for (size_t k = 0; notes && k < f->opts.n && !out->note; k++) {
             if ((pass == 0 && !checked[k]) || !notes[k]) continue;
@@ -1790,8 +1726,8 @@ static char *summary_line(const summary_t *s) {
 
 /* renderFoldedQuestion: the mark and wrapped question, then its summary cut to one row, then its error */
 static void folded_rows(fd_t *v, const hf_field_t *f, int width, strvec_t *out) {
-    char *err = live_error(v, f);
-    char *mark = err ? fg(TUI_TC_ERROR, "!") : answered(v, f) ? fg(TUI_TC_SUCCESS, "\xe2\x9c\x93") : fg(TUI_TC_DIM, "\xe2\x97\x8b");
+    char *err = fd_live_error(v, f);
+    char *mark = err ? fg(TUI_TC_ERROR, "!") : fd_answered(v, f) ? fg(TUI_TC_SUCCESS, "\xe2\x9c\x93") : fg(TUI_TC_DIM, "\xe2\x97\x8b");
     int inner = MAX(1, width - (int)strlen(FOLD_INDENT));
     char *q = sanitize(f->question && *f->question ? f->question : f->name), *qs = fg(TUI_TC_TEXT, q);
     strvec_t wrapped = {0};
@@ -1799,7 +1735,7 @@ static void folded_rows(fd_t *v, const hf_field_t *f, int width, strvec_t *out) 
     for (size_t i = 0; i < wrapped.n; i++) strvec_push_own(out, i ? xasprintf(FOLD_INDENT "%s", wrapped.v[i]) : xasprintf("%s %s", mark, wrapped.v[i]));
     strvec_free(&wrapped);
     summary_t sum;
-    fold_summary(v, f, &sum);
+    fd_fold_summary(v, f, &sum);
     char *line = summary_line(&sum);
     if (*line) {
         char *t = tui_truncate_to_width(line, inner, NULL);
@@ -1815,7 +1751,7 @@ static void folded_rows(fd_t *v, const hf_field_t *f, int width, strvec_t *out) 
         free(e);
     }
     free(line);
-    summary_free(&sum);
+    fd_summary_free(&sum);
     free(qs);
     free(q);
     free(mark);
@@ -1847,7 +1783,7 @@ static void build_groups(fd_t *v) {
         if (!sec->fieldset) {
             for (size_t bi = 0; bi < end; bi++) {
                 const hf_block_t *blk = &sec->blocks.v[bi];
-                if (blk->kind != HF_B_FIELD || !reachable(blk->field)) continue;
+                if (blk->kind != HF_B_FIELD || !fd_reachable(blk->field)) continue;
                 size_t through = MAX(bi + 1, blk->options_end);
                 size_t next = end;
                 for (size_t k = bi + 1; k < end; k++)
@@ -1880,7 +1816,7 @@ static void build_groups(fd_t *v) {
     free(lead.v);
     v->field_group = xcalloc(form->fields.n + 1, sizeof *v->field_group);
     for (size_t g = 0; g < v->groups.n; g++)
-        for (size_t i = 0; i < v->groups.v[g].fields.n; i++) v->field_group[fidx(v->groups.v[g].fields.v[i])] = (int)g;
+        for (size_t i = 0; i < v->groups.v[g].fields.n; i++) v->field_group[fd_idx(v->groups.v[g].fields.v[i])] = (int)g;
 }
 
 /* ---------- layout ---------- */
@@ -1923,7 +1859,7 @@ static int emit(layout_t *L, strvec_t *rows, bool tight) {
 }
 
 /* #isFoldCaption: `blocks[at]` is the caption of a folded field right after it, which shows it as its question */
-static bool is_fold_caption(const hf_section_t *sec, size_t at, const hf_field_t *focused) {
+bool fd_is_fold_caption(const hf_section_t *sec, size_t at, const hf_field_t *focused) {
     if (at + 1 >= sec->blocks.n) return false;
     const hf_block_t *blk = &sec->blocks.v[at], *next = &sec->blocks.v[at + 1];
     if (blk->kind != HF_B_TEXT || next->kind != HF_B_FIELD || next->field == focused) return false;
@@ -1941,7 +1877,7 @@ static int first_stop_of(const fd_t *v, const hf_field_t *f) {
 }
 
 static void emit_parts(fd_t *v, layout_t *L, const parts_t *parts, int focus, int highlight, int width) {
-    const hf_field_t *focus_field = field_of_stop(v, focus);
+    const hf_field_t *focus_field = fd_field_of_stop(v, focus);
     for (size_t pi = 0; pi < parts->n; pi++) {
         const part_t *p = &parts->v[pi];
         const hf_section_t *sec = &v->form->sections.v[p->section];
@@ -1956,7 +1892,7 @@ static void emit_parts(fd_t *v, layout_t *L, const parts_t *parts, int focus, in
         for (size_t at = p->start; at < p->end; at++) {
             const hf_block_t *blk = &sec->blocks.v[at];
             if (blk->kind != HF_B_FIELD) {
-                if (is_fold_caption(sec, at, focus_field)) continue;
+                if (fd_is_fold_caption(sec, at, focus_field)) continue;
                 strvec_t rows = {0};
                 bool picture;
                 context_rows(v, blk, width, &rows, &picture);
@@ -1994,7 +1930,7 @@ static void emit_parts(fd_t *v, layout_t *L, const parts_t *parts, int focus, in
                 row += (int)runs.v[r].lines.n;
             }
             if (f->kind == HF_CHOICE && v->open == f) {
-                char *fe = live_error(v, f);
+                char *fe = fd_live_error(v, f);
                 int err_rows = fe ? 1 : 0;
                 free(fe);
                 L->has_dropdown = true;
@@ -2014,8 +1950,8 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
     memset(L, 0, sizeof *L);
     L->width = width;
     L->note_row = -1;
-    const hf_field_t *focus_field = field_of_stop(v, focus);
-    int open = group_of_stop(v, focus);
+    const hf_field_t *focus_field = fd_field_of_stop(v, focus);
+    int open = fd_group_of_stop(v, focus);
     emit_parts(v, L, &v->intro, focus, highlight, width);
     for (size_t g = 0; g < v->groups.n; g++) {
         const group_t *grp = &v->groups.v[g];
@@ -2065,9 +2001,9 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
 static int body_rows(fd_t *v, int width) {
     int trows = term_rows(v);
     sb_t key = SB_INIT;
-    sb_appendf(&key, "%d:%d:%d:", width, trows, v->media_version);
+    sb_appendf(&key, "%d:%d:%d:", width, trows, v->pics.version);
     for (size_t i = 0; i < v->form->fields.n; i++) {
-        char *e = live_error(v, v->form->fields.v[i]);
+        char *e = fd_live_error(v, v->form->fields.v[i]);
         if (e) sb_appendf(&key, "%zu=%s%c", i, e, 1);
         free(e);
     }
@@ -2081,7 +2017,7 @@ static int body_rows(fd_t *v, int width) {
     int rows = 1;
     /* a field opens alike whichever of its stops holds focus, so its first stop measures it */
     for (int s = 0; s < (int)v->stops.n && rows < cap; s++) {
-        if (s > 0 && field_of_stop(v, s - 1) == field_of_stop(v, s)) continue;
+        if (s > 0 && fd_field_of_stop(v, s - 1) == fd_field_of_stop(v, s)) continue;
         layout_t L;
         build_layout(v, width, s, -1, &L);
         rows = MAX(rows, (int)L.lines.n);
@@ -2109,7 +2045,7 @@ static void dropdown_box(fd_t *v, int width, int max_rows, strvec_t *out) {
     }
     int inner = MAX(4, MIN(width - FIELD_INDENT - 4, widest + 4));
     int first = MAX(0, MIN(n - visible, v->highlight - visible / 2));
-    int cur = current(v, f);
+    int cur = fd_current(v, f);
     const char *h = tui_sym("boxRound.horizontal");
     for (int edge = 0; edge < 2; edge++) {
         if (edge == 1) {
@@ -2313,7 +2249,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
         int from = MAX(0, top), to = MIN(rows, bottom);
         strvec_t drawn = {0};
         if (top >= 0 && bottom <= rows) {
-            media_t *m = media_of(v, p->blk);
+            media_t *m = form_pics_of(&v->pics, p->blk);
             if (m) media_rows(v, p->blk, m, L->width, &drawn);
         } else {
             char *alt = media_name(p->blk);
@@ -2500,18 +2436,8 @@ static void fd_destroy(tui_component_t *c) {
     fd_t *v = (fd_t *)c;
     stop_countdown(v);
     if (v->hold) ui_signals_release_blocked(v->hold);
-    pthread_mutex_lock(&g_live_mu);
-    if (g_live == v) g_live = NULL;
-    pthread_mutex_unlock(&g_live_mu);
-    for (size_t i = 0; i < v->media.n; i++) {
-        media_t *m = &v->media.v[i];
-        if (m->job) m->job->cancel = 1; /* the job frees itself when its load lands */
-        /* the picture's id'd Kitty placement outlives a repaint: it leaves with the form */
-        if (m->state == MEDIA_READY) tui_image_release(m->key);
-        free(m->reason), free(m->b64), free(m->mime), free(m->key);
-    }
-    free(v->media.v);
-    close_note(v);
+    form_pics_close(&v->pics);
+    fd_close_note(v);
     size_t n = v->form->fields.n;
     for (size_t i = 0; i < n; i++) {
         if (v->notes[i])
@@ -2572,10 +2498,7 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
     v->o.cwd = o->cwd ? xstrdup(o->cwd) : NULL;
     v->remaining = -1;
     v->form = hf_parse(html);
-    pthread_mutex_lock(&g_live_mu);
-    v->id = g_next_id++;
-    g_live = v;
-    pthread_mutex_unlock(&g_live_mu);
+    form_pics_open(&v->pics, o->tui, v->o.cwd);
     size_t n = v->form->fields.n;
     v->checked = xcalloc(n + 1, sizeof *v->checked);
     v->inputs = xcalloc(n + 1, sizeof *v->inputs);
@@ -2588,10 +2511,10 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
         const hf_section_t *sec = &v->form->sections.v[si];
         for (size_t bi = 0; bi < sec->blocks.n; bi++) {
             const hf_block_t *blk = &sec->blocks.v[bi];
-            if (blk->kind == HF_B_IMAGE || blk->kind == HF_B_SVG) init_media(v, blk);
+            form_pics_load(&v->pics, blk);
             if (blk->kind != HF_B_FIELD) continue;
             hf_field_t *f = blk->field;
-            size_t i = fidx(f);
+            size_t i = fd_idx(f);
             if (f->kind == HF_TEXT) {
                 if (f->multiline) {
                     tui_editor_t *ed = tui_editor_new();
@@ -2624,7 +2547,7 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
                 if (!f->multi) memset(v->checked[i], 0, f->opts.n * sizeof(bool)); /* several checked radios: the last wins */
                 v->checked[i][k] = true;
             }
-            if (is_dropdown(f)) {
+            if (fd_is_dropdown(f)) {
                 bool any = false;
                 for (size_t k = 0; k < f->opts.n; k++) any |= !f->opts.v[k].disabled;
                 if (any) {
@@ -2659,7 +2582,7 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
         v->sole = distinct == 1;
     }
     /* open where the answer is, so Enter accepts a preselected choice instead of overwriting it */
-    if (v->stops.n > 1) v->focus = answer_stop(v, v->stops.v[0].field);
+    if (v->stops.n > 1) v->focus = fd_answer_stop(v, v->stops.v[0].field);
     if (o->timeout_ms > 0) {
         v->deadline = mono_ms() + o->timeout_ms;
         v->remaining = (int)((o->timeout_ms + 999) / 1000);
@@ -2725,6 +2648,20 @@ static struct {
     tui_component_t *ask; /* the ask waiting for answers (not owned by the slot) */
 } g_slot;
 
+static tui_component_t *g_slot_comp; /* natively the ask's nodes are this component's */
+
+static tui_node_t *slot_describe(tui_component_t *c) {
+    if (!tui_native_rendering()) return NULL;
+    if (!g_slot.ask) return tui_describe_nothing();
+    return ui_form_is_dialog(g_slot.ask) ? html_form_describe((fd_t *)g_slot.ask, c) : deck_describe(g_slot.ask, c);
+}
+
+/* the waiting ask has the keys: its card, below which a Tern terminal finds the open text box */
+static tui_node_t *ask_focus_node(tui_component_t *c) {
+    UNUSED(c);
+    return g_slot_comp ? g_slot_comp->node : NULL;
+}
+
 /* the dock's ask slot: the ask alone; the working row under it brings its own blank row (omp #mountAsk) */
 static void slot_render(tui_component_t *c, int width, strvec_t *out) {
     UNUSED(c);
@@ -2743,6 +2680,7 @@ static void slot_destroy(tui_component_t *c) {
         tui_component_destroy(a);
     }
     g_slot.u = NULL;
+    g_slot_comp = NULL;
     free(c);
 }
 
@@ -2752,6 +2690,8 @@ tui_component_t *ui_ask_slot_new(ui_t *u) {
     g_slot.u = u;
     tui_component_t *c = xcalloc(1, sizeof *c);
     tui_component_init(c, &SLOT_VT);
+    c->describe = slot_describe;
+    g_slot_comp = c;
     return c;
 }
 
@@ -2808,8 +2748,9 @@ static char *skip_notice(void *ud) {
 
 tui_component_t *ui_ask_slot_ask(void) { return g_slot.ask; }
 
-static void ask_mount(ui_t *u, tui_component_t *ask) {
+void ask_mount(ui_t *u, tui_component_t *ask) {
     g_slot.ask = ask;
+    ask->focus_node = ask_focus_node;
     tui_attach(u->tui, ask);
     ui_status_set_awaiting_answer(u, true);
     char *text = tui_editor_get_text(u->editor), *t = str_trim(text);
@@ -2821,7 +2762,7 @@ static void ask_mount(ui_t *u, tui_component_t *ask) {
     else ui_ask_focus(u);
 }
 
-static void ask_unmount(ui_t *u, tui_component_t *ask) {
+void ask_unmount(ui_t *u, tui_component_t *ask) {
     bool had_keys = tui_focus(u->tui) == ask;
     if (g_slot.ask == ask) g_slot.ask = NULL;
     ui_status_set_awaiting_answer(u, g_slot.ask != NULL);
@@ -2831,16 +2772,27 @@ static void ask_unmount(ui_t *u, tui_component_t *ask) {
     tui_request_render(u->tui);
 }
 
+json_t *ui_ask_given(tui_component_t *ask) { return deck_is_dialog(ask) ? deck_given(ask) : ui_form_dialog_given(ask); }
+
 void ui_ask_close(ui_t *u, json_t **given) {
     if (given) *given = NULL;
     if (!g_slot.ask) return;
-    if (given) *given = ui_form_dialog_given(g_slot.ask);
+    if (given) *given = ui_ask_given(g_slot.ask);
     ask_unmount(u, g_slot.ask); /* destroying it reports a cancel */
 }
 
 void ui_form_dialog_show(ui_t *u, const char *html, int64_t timeout_ms, const char *cwd, ui_form_done_fn done, void *ud) {
     ui_form_opts_t o = {.ui = u, .tui = u->tui, .draft = u->editor, .timeout_ms = timeout_ms, .cwd = (char *)cwd,
                         .done = done, .ud = ud, .skip_notice = skip_notice, .release_keys = focus_composer, .hook_ud = u};
+    hf_form_t *form = hf_parse_deck(html);
+    size_t named = 0;
+    for (size_t i = 0; i < form->fields.n; i++) named += *form->fields.v[i]->name != 0;
+    if (form->cards.n && !named) { /* the tool asks a deck only where one can be shown (ui.decks) */
+        if (g_slot.ask) ui_ask_close(u, NULL);
+        ask_mount(u, deck_new(form, &o));
+        return;
+    }
+    hf_form_free(form);
     tui_component_t *c = ui_form_dialog_new(html, &o);
     /* #presentDialog: blocked on the question of the form's first named field while it is shown */
     fd_t *v = (fd_t *)c;

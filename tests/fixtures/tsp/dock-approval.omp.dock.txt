@@ -1,0 +1,469 @@
+== bash
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== bash-moved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices {"selected":"@omp.approval.choice"}
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎"}
+== bash-deny
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc","tone":"error","variant":"danger"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎"}
+== bash-draft
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"Enter denies and sends your message","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc","tone":"error","variant":"danger"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎"}
+== bash-draft-navigated
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices {"selected":"@omp.approval.choice"}
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎"}
+== composer-focused
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices {"selected":"@omp.approval.choice"}
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎"}
+== write
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.write"}
+            text omp.approval.title {"grow":1,"text":"write","truncate":"end"}
+            button omp.btn {"actions":{"click":"expand"},"keys":["ctrl","o"],"text":"Show all","title":"Show every detail of this call  Ctrl+O"}
+          text omp.approval.notes {"text":"# Reason: target not yet approved","wrap":"word"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              text {"spans":[{"s":"dim","t":"Path:"},{"t":" out.txt · Content: line 1 …"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Folder:"},{"t":" <dir> — 2 entries (1 folder, 1 file)"}],"wrap":"word"}
+              text {"spans":[{"t":"  - .git/"}],"wrap":"word"}
+              text {"spans":[{"t":"  - notes.txt"}],"wrap":"word"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"s":"dim icon","t":""},{"t":"Remember across sessions"}]}
+          item omp.approval.choice {"label":[{"t":"Approve Directory: <dir>"}]}
+          item omp.approval.choice {"label":[{"t":"Approve File"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve Once","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== write-remember
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.write"}
+            text omp.approval.title {"grow":1,"text":"write","truncate":"end"}
+            button omp.btn {"actions":{"click":"expand"},"keys":["ctrl","o"],"text":"Show all","title":"Show every detail of this call  Ctrl+O"}
+          text omp.approval.notes {"text":"# Reason: target not yet approved","wrap":"word"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              text {"spans":[{"s":"dim","t":"Path:"},{"t":" out.txt · Content: line 1 …"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Folder:"},{"t":" <dir> — 2 entries (1 folder, 1 file)"}],"wrap":"word"}
+              text {"spans":[{"t":"  - .git/"}],"wrap":"word"}
+              text {"spans":[{"t":"  - notes.txt"}],"wrap":"word"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"s":"accent icon","t":""},{"t":"Remember across sessions"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve Directory: <dir>"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve File"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve Once","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== write-full
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.write"}
+            text omp.approval.title {"grow":1,"text":"write","truncate":"end"}
+            button omp.btn {"actions":{"click":"expand"},"keys":["ctrl","o"],"text":"Show less","title":"Summarize this call  Ctrl+O"}
+          text omp.approval.notes {"text":"# Reason: target not yet approved","wrap":"word"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              text {"spans":[{"s":"dim","t":"Path:"},{"t":" out.txt"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Content:"}],"wrap":"word"}
+              text {"spans":[{"t":"line 1"}],"wrap":"word"}
+              text {"spans":[{"t":"line 2"}],"wrap":"word"}
+              text {"spans":[{"t":"line 3"}],"wrap":"word"}
+              text {"spans":[{"t":"line 4"}],"wrap":"word"}
+              text {"spans":[{"t":"line 5"}],"wrap":"word"}
+              text {"spans":[{"t":"line 6"}],"wrap":"word"}
+              text {"spans":[{"t":"line 7"}],"wrap":"word"}
+              text {"spans":[{"t":"line 8"}],"wrap":"word"}
+              text {"spans":[{"t":"line 9"}],"wrap":"word"}
+              text {"spans":[{"t":"line 10"}],"wrap":"word"}
+              text {"spans":[{"t":"line 11"}],"wrap":"word"}
+              text {"spans":[{"t":"line 12"}],"wrap":"word"}
+              text {"spans":[{"t":"line 13"}],"wrap":"word"}
+              text {"spans":[{"t":"line 14"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Folder:"},{"t":" <dir> — 2 entries (1 folder, 1 file)"}],"wrap":"word"}
+              text {"spans":[{"t":"  - .git/"}],"wrap":"word"}
+              text {"spans":[{"t":"  - notes.txt"}],"wrap":"word"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"s":"accent icon","t":""},{"t":"Remember across sessions"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve Directory: <dir>"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve File"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve Once","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== write-scrolled
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.write"}
+            text omp.approval.title {"grow":1,"text":"write","truncate":"end"}
+            button omp.btn {"actions":{"click":"expand"},"keys":["ctrl","o"],"text":"Show less","title":"Summarize this call  Ctrl+O"}
+          text omp.approval.notes {"text":"# Reason: target not yet approved","wrap":"word"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              text {"spans":[{"s":"dim","t":"Path:"},{"t":" out.txt"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Content:"}],"wrap":"word"}
+              text {"spans":[{"t":"line 1"}],"wrap":"word"}
+              text {"spans":[{"t":"line 2"}],"wrap":"word"}
+              text {"spans":[{"t":"line 3"}],"wrap":"word"}
+              text {"spans":[{"t":"line 4"}],"wrap":"word"}
+              text {"spans":[{"t":"line 5"}],"wrap":"word"}
+              text {"spans":[{"t":"line 6"}],"wrap":"word"}
+              text {"spans":[{"t":"line 7"}],"wrap":"word"}
+              text {"spans":[{"t":"line 8"}],"wrap":"word"}
+              text {"spans":[{"t":"line 9"}],"wrap":"word"}
+              text {"spans":[{"t":"line 10"}],"wrap":"word"}
+              text {"spans":[{"t":"line 11"}],"wrap":"word"}
+              text {"spans":[{"t":"line 12"}],"wrap":"word"}
+              text {"spans":[{"t":"line 13"}],"wrap":"word"}
+              text {"spans":[{"t":"line 14"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Folder:"},{"t":" <dir> — 2 entries (1 folder, 1 file)"}],"wrap":"word"}
+              text {"spans":[{"t":"  - .git/"}],"wrap":"word"}
+              text {"spans":[{"t":"  - notes.txt"}],"wrap":"word"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"s":"accent icon","t":""},{"t":"Remember across sessions"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve Directory: <dir>"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve File"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve Once","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== write-summary
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.write"}
+            text omp.approval.title {"grow":1,"text":"write","truncate":"end"}
+            button omp.btn {"actions":{"click":"expand"},"keys":["ctrl","o"],"text":"Show all","title":"Show every detail of this call  Ctrl+O"}
+          text omp.approval.notes {"text":"# Reason: target not yet approved","wrap":"word"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              text {"spans":[{"s":"dim","t":"Path:"},{"t":" out.txt · Content: line 1 …"}],"wrap":"word"}
+              text {"spans":[{"s":"dim","t":"Folder:"},{"t":" <dir> — 2 entries (1 folder, 1 file)"}],"wrap":"word"}
+              text {"spans":[{"t":"  - .git/"}],"wrap":"word"}
+              text {"spans":[{"t":"  - notes.txt"}],"wrap":"word"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"s":"accent icon","t":""},{"t":"Remember across sessions"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve Directory: <dir>"}]}
+          item omp.approval.choice {"label":[{"t":"Always Approve File"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve Once","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== second-bash
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Checking"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.approval {"gap":"md"}
+        col omp.approval.term
+          row omp.approval.bar {"align":"center","gap":"sm"}
+            icon omp.approval.icon {"name":"tool.bash"}
+            text omp.approval.title {"grow":1,"text":"bash","truncate":"end"}
+          list omp.approval.code {"max":{"lines":8}}
+            col omp.approval.details
+              row omp.approval.cmd {"align":"start","gap":"sm"}
+                text omp.approval.ps1 {"text":"$"}
+                text omp.approval.shell {"text":"<command>"}
+        list omp.approval.choices
+          item omp.approval.choice {"label":[{"t":"Approve bash for this session"}]}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.approval.hint {"text":"","truncate":"end"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"deny"},"keys":["escape"],"text":"Deny","title":"Deny this call  esc"}
+          button omp.btn {"actions":{"click":"approve"},"keys":["ctrl","enter"],"text":"Approve","title":"Approve this call  Ctrl+⏎","tone":"accent","variant":"primary"}
+== denied
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}

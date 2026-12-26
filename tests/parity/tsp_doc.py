@@ -25,6 +25,8 @@ STRINGS = [
     (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
     (re.compile(r"\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?\b"), "<day>"),
     (re.compile(r"\b(state|code_challenge)=[\w-]+"), r"\1=<random>"),
+    (re.compile(r"\b127\.0\.0\.1:\d+"), "127.0.0.1:<port>"),
+    (re.compile(r"^~[\d.]+[km]? / [\d.]+[km]$"), "<context>"),  # a plan's keep-context meter: each program counts its own prompt
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
@@ -143,6 +145,7 @@ def lines(n, ids, strip, depth, out):
         text = p["text"]
         for d in strip: text = text.replace(d, "<dir>")
         p["cursor"] += len(text) - len(p["text"])
+    if role == "omp.approval.shell": n, p = dict(n, k="text"), {"text": "<command>"}  # omp's `shell` view, which omc has not
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
         p["head"] = [dict(x, t=re.sub(r"^[\d.]+K? tokens$", "<n> tokens", x["t"])) for x in p["head"]]

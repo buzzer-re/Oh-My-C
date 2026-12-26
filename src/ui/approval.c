@@ -8,18 +8,24 @@
  * The composer stays mounted beneath the dialog and takes every other key: while it holds a draft Enter sends it, and
  * a message sent that way (queued as steering) denies the call and is delivered first; the arrows still move the
  * highlight, and Enter on a navigated choice other than Deny takes it instead.
- * Page Up/Down scroll the details; with a full prompt the expand key (`app.tools.expand`) swaps it in, wrapped. */
+ * Page Up/Down scroll the details; with a full prompt the expand key (`app.tools.expand`) swaps it in, wrapped.
+ *
+ * A Tern terminal draws it as nodes (port of omp coding-agent ui/overlays/panels/approval-dialog.tsx): the call as a small
+ * terminal, the scopes it can be granted in as a list, and Approve and Deny as buttons only. */
+#include "ui/overlays/common.h"
 #include "ui/ui.h"
 
 #include "config/settings.h"
 #include "tools/approval.h"
 #include "ui/signals.h"
 
+#include <ctype.h>
 #include <pthread.h>
 #include <time.h>
 
 #define MAX_DETAIL_ROWS 8     /* PREVIEW_LIMITS.COLLAPSED_ITEMS */
 #define APPROVE_ARM_MS 500
+#define DETAIL_ROWS 8         /* natively: details shown before they scroll */
 #define DENY_AND_SEND_LABEL "Deny and send message"
 
 enum { ANS_ONCE = -1, ANS_SESSION = -2, ANS_DENY = -3, ANS_REMEMBER = -4 }; /* >= 0: grant index */
@@ -53,6 +59,10 @@ typedef struct {
     /* an arrow moved the highlight while a draft is open: Enter confirms the highlighted choice instead of the
      * forced deny-and-send; a fresh draft starts unnavigated (was_drafting: the draft flag last seen) */
     bool navigated, was_drafting;
+    char *shell;        /* a bash call's whole command, natively in place of its details */
+    int64_t scrolls;    /* natively: scroll requests so far, and the last one */
+    const char *scroll_by;
+    size_t steered;     /* messages queued as steering when it opened, or since some of them left */
     int hold; /* the run shows `blocked` on this approval (ui_signals_hold_blocked); 0: released */
 } approval_view_t;
 
@@ -135,6 +145,9 @@ static bool drafting(approval_view_t *v) {
     v->was_drafting = d;
     return d;
 }
+
+/* what is highlighted: with a draft Enter sends it, which denies, until the arrows were used */
+static int shown_choice(approval_view_t *v, bool draft) { return draft && !v->strict && !v->navigated ? (int)v->choices.n - 1 : v->choice; }
 
 /* the approve keys (appApproveKeys: the bindings, else Ctrl+Enter / Ctrl+Q) formatted, slash-joined */
 static char *approve_keys_hint(void) {
@@ -232,7 +245,7 @@ static void approval_render(tui_component_t *c, int width, strvec_t *out) {
         while ((int)body.n < rows) strvec_push(&body, "");
     }
     bool draft = drafting(v);
-    int shown = draft && !v->strict && !v->navigated ? (int)v->choices.n - 1 : v->choice;
+    int shown = shown_choice(v, draft);
     strvec_push_own(out, ui_box_top(width, v->title));
     for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
     for (size_t i = 0; i < v->choices.n; i++) {
@@ -316,14 +329,9 @@ static void choose(approval_view_t *v, int answer) {
     if (answer == ANS_REMEMBER || answer == ANS_DENY || armed(v)) take(v, answer);
 }
 
-/* a key for the composer: a message it queues as steering denies the call and is delivered first */
-static bool edit_draft(approval_view_t *v, const tui_key_t *k) {
+/* the messages queued as steering from `before` on deny the call and are delivered first */
+static void deny_with_steering(approval_view_t *v, size_t before, size_t after) {
     agent_t *ag = v->u->app->agent;
-    size_t before = agent_steering_count(ag);
-    tui_editor_handle_key(v->u->editor, k);
-    size_t after = agent_steering_count(ag);
-    request(v);
-    if (after <= before) return false;
     agent_prioritize_steering(ag, before);
     pthread_mutex_lock(&g_mu);
     g_ndenying = 0;
@@ -331,13 +339,52 @@ static bool edit_draft(approval_view_t *v, const tui_key_t *k) {
         g_denying[g_ndenying++] = agent_steering_at(ag, i);
     pthread_mutex_unlock(&g_mu);
     finish(v, ANS_DENY);
-    return true;
+}
+
+/* a key for the composer: a message it queues as steering denies the call */
+static void edit_draft(approval_view_t *v, const tui_key_t *k) {
+    agent_t *ag = v->u->app->agent;
+    size_t before = agent_steering_count(ag);
+    tui_editor_handle_key(v->u->editor, k);
+    size_t after = agent_steering_count(ag);
+    request(v);
+    if (after > before) deny_with_steering(v, before, after);
+    else v->steered = after;
+}
+
+static bool is_button(int answer) { return answer == ANS_ONCE || answer == ANS_DENY; }
+
+/* The place of choice `i` in the order the arrows follow: natively the rows of the list, then the Approve button, then Deny,
+ * else as listed. */
+static int order_of(const approval_view_t *v, int i) {
+    int n = (int)v->choices.n, at = 0, answer = v->choices.v[i].answer;
+    if (!tui_native_rendering()) return i;
+    if (answer == ANS_DENY) return n - 1;
+    if (answer == ANS_ONCE) return n - 2;
+    for (int k = 0; k < i; k++) at += !is_button(v->choices.v[k].answer);
+    return at;
 }
 
 static void move_choice(approval_view_t *v, int delta) {
-    int n = (int)v->choices.n;
-    v->choice = ((v->choice + delta) % n + n) % n;
+    int n = (int)v->choices.n, to = ((order_of(v, v->choice) + delta) % n + n) % n;
+    for (int i = 0; i < n; i++)
+        if (order_of(v, i) == to) {
+            v->choice = i;
+            break;
+        }
     v->navigated = true;
+    request(v);
+}
+
+static void select_answer(approval_view_t *v, int answer) {
+    for (size_t i = 0; i < v->choices.n; i++)
+        if (v->choices.v[i].answer == answer) v->choice = (int)i;
+}
+
+static void toggle_full(approval_view_t *v) {
+    if (!v->has_full) return;
+    v->expanded = !v->expanded;
+    v->scroll = 0;
     request(v);
 }
 
@@ -349,9 +396,7 @@ static bool approval_key(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (v->has_full && tui_kb(k, "app.tools.expand")) {
-        v->expanded = !v->expanded;
-        v->scroll = 0;
-        request(v);
+        toggle_full(v);
         return true;
     }
     bool draft = drafting(v);
@@ -378,7 +423,7 @@ static bool approval_key(tui_component_t *c, const tui_key_t *k) {
         }
         bool submit = tui_kb(k, "tui.input.submit");
         /* a navigated highlight off Deny confirms that choice; on Deny, Enter steers with the draft */
-        int answer = v->choices.v[v->navigated ? v->choice : (int)v->choices.n - 1].answer;
+        int answer = v->choices.v[shown_choice(v, true)].answer;
         if (submit && !v->strict && answer != ANS_DENY) {
             choose(v, answer);
             return true;
@@ -393,9 +438,16 @@ static bool approval_key(tui_component_t *c, const tui_key_t *k) {
     else if (!v->strict && tui_kb(k, "tui.select.down")) move_choice(v, 1);
     else if (tui_kb(k, "tui.select.pageUp")) {
         v->scroll = MAX(0, v->scroll - page);
+        v->scrolls++, v->scroll_by = "page-up";
         request(v);
     } else if (tui_kb(k, "tui.select.pageDown")) {
         v->scroll += page;
+        v->scrolls++, v->scroll_by = "page-down";
+        request(v);
+    } else if (tui_native_rendering() && !v->strict && is_button(v->choices.v[v->choice].answer) &&
+               (tui_key_matches(k, "left") || tui_key_matches(k, "right"))) { /* between the two buttons, Approve on the right */
+        select_answer(v, tui_key_matches(k, "left") ? ANS_DENY : ANS_ONCE);
+        v->navigated = true;
         request(v);
     } else if (tui_kb(k, "tui.select.confirm")) {
         if (armed(v)) take(v, v->choices.v[v->choice].answer);
@@ -403,6 +455,204 @@ static bool approval_key(tui_component_t *c, const tui_key_t *k) {
         edit_draft(v, k);
     }
     return true;
+}
+
+/* ---------- the dialog in a Tern terminal (panels/approval-dialog.tsx) ---------- */
+
+/* a compound command's segment: `  \xe2\x9c\x93 cmd (allowed: ...)`, `  ? cmd (requires approval)`; as spans, NULL: another line */
+static json_t *segment_spans(const char *line) {
+    static const char MET[] = "\xe2\x9c\x93";
+    size_t pad = strspn(line, " \t");
+    const char *mark = line + pad;
+    bool met = str_starts(mark, MET);
+    if (!met && *mark != '?') return NULL;
+    const char *rest = mark + (met ? sizeof MET - 1 : 1);
+    if (*rest != ' ') return NULL;
+    rest++;
+    json_t *spans = json_arr();
+    if (pad) {
+        char *lead = xstrndup(line, pad);
+        msg_span(spans, lead, NULL);
+        free(lead);
+    }
+    msg_span(spans, met ? MET : "?", met ? "success" : "warning");
+    msg_span(spans, " ", NULL);
+    if (met) return msg_span(spans, rest, "dim");
+    const char *why = NULL;
+    for (const char *p = rest; (p = strstr(p, " (")); p++) why = p;
+    if (!why || why == rest) return msg_span(spans, rest, "accent strong");
+    char *cmd = xstrndup(rest, (size_t)(why - rest));
+    msg_span(spans, cmd, "accent strong");
+    free(cmd);
+    return msg_span(spans, why, "warning");
+}
+
+/* a line of the call: a leading `Label:` of up to 31 characters is dim */
+static json_t *code_spans(const char *line) {
+    json_t *spans = segment_spans(line);
+    if (spans) return spans;
+    size_t n = 0;
+    if (isalpha((unsigned char)*line))
+        for (n = 1; n <= 30 && (isalnum((unsigned char)line[n]) || line[n] == '_' || line[n] == ' ' || line[n] == '-');) n++;
+    if (!n || line[n] != ':' || (line[n + 1] && !isspace((unsigned char)line[n + 1]))) return msg_span(NULL, line, NULL);
+    char *label = xstrndup(line, n + 1);
+    spans = msg_span(NULL, label, "dim");
+    free(label);
+    return line[n + 1] ? msg_span(spans, line + n + 1, NULL) : spans;
+}
+
+static bool same_lines(const strvec_t *a, const strvec_t *b) {
+    if (a->n != b->n) return false;
+    for (size_t i = 0; i < a->n; i++)
+        if (strcmp(a->v[i], b->v[i])) return false;
+    return true;
+}
+
+static tui_node_t *details_box(approval_view_t *v, tui_node_t *term) {
+    tui_node_t *list = msg_node(term, "list", "details-scroll", "omp.approval.code"), *col = msg_node(list, "col", "details", "omp.approval.details");
+    json_t *max = json_obj();
+    json_set_int(max, "lines", DETAIL_ROWS);
+    tui_node_set(list, "max", max);
+    if (v->scrolls) tui_node_set_scroll(col, (tui_scroll_req_t){v->scroll_by, v->scrolls});
+    return col;
+}
+
+/* the call as a small terminal: its icon and name, where it comes from as comments, and the command or its details */
+static void call_node(approval_view_t *v, tui_node_t *parent) {
+    static const char TOOL_TITLE[] = "Allow tool: ";
+    const char *tool = str_starts(v->title, TOOL_TITLE) ? v->title + sizeof TOOL_TITLE - 1 : NULL;
+    tui_node_t *term = msg_node(parent, "col", "term", "omp.approval.term"), *bar = msg_node(term, "row", "bar", "omp.approval.bar");
+    tui_node_set_str(bar, "align", "center");
+    tui_node_set_str(bar, "gap", "sm");
+    if (tool) { /* `tool.webSearch` of web_search */
+        sb_t name = SB_INIT;
+        sb_append(&name, "tool.");
+        for (const char *p = tool; *p; p++) {
+            if (*p == '_' && (isalnum((unsigned char)p[1]) || p[1] == '_')) sb_putc(&name, (char)toupper((unsigned char)*++p));
+            else sb_putc(&name, *p);
+        }
+        msg_icon(bar, "icon", "omp.approval.icon", sb_cstr(&name));
+        sb_free(&name);
+    }
+    tui_node_t *title = msg_text(bar, "title", "omp.approval.title", tool ? tool : v->title);
+    tui_node_set_int(title, "grow", 1);
+    tui_node_set_str(title, "truncate", "end");
+    if (!v->shell && v->has_full && !same_lines(&v->full, &v->summary)) {
+        const char *key = dock_key("app.tools.expand", "ctrl+o");
+        char *tip = dock_tooltip(v->expanded ? "Summarize this call" : "Show every detail of this call", key);
+        ov_button(bar, "expand", v->expanded ? "Show less" : "Show all", &(ov_button_t){.title = tip, .keycap = key});
+        free(tip);
+    }
+    size_t notes = 0;
+    sb_t b = SB_INIT;
+    for (; notes < v->summary.n; notes++) {
+        const char *line = v->summary.v[notes];
+        if (!str_starts(line, "Origin: ") && !str_starts(line, "Reason: ")) break;
+        sb_appendf(&b, "%s# %s", notes ? "\n" : "", line);
+    }
+    if (notes) tui_node_set_str(msg_text(term, "notes", "omp.approval.notes", sb_cstr(&b)), "wrap", "word");
+    sb_free(&b);
+
+    char key[24];
+    if (v->shell) {
+        tui_node_t *col = details_box(v, term), *cmd = msg_node(col, "row", "cmd", "omp.approval.cmd");
+        tui_node_set_str(cmd, "align", "start");
+        tui_node_set_str(cmd, "gap", "sm");
+        msg_text(cmd, "ps1", "omp.approval.ps1", "$");
+        tui_node_t *shell = msg_text(cmd, "shell", "omp.approval.shell", v->shell);
+        tui_node_set_str(shell, "wrap", "word");
+        tui_node_set_int(shell, "grow", 1);
+        const strvec_t *from = v->has_full ? &v->full : &v->summary;
+        for (size_t i = 0, n = 0; i < from->n; i++) {
+            json_t *spans = segment_spans(from->v[i]);
+            if (!spans) continue;
+            snprintf(key, sizeof key, "segment%zu", n++);
+            tui_node_set_str(msg_spans(col, key, "omp.approval.segment", spans), "wrap", "word");
+        }
+        return;
+    }
+    const strvec_t *from = v->expanded && v->has_full ? &v->full : &v->summary;
+    if (from->n <= notes) return;
+    tui_node_t *col = details_box(v, term);
+    for (size_t i = notes; i < from->n; i++) {
+        snprintf(key, sizeof key, "%zu", i - notes);
+        tui_node_set_str(msg_spans(col, key, NULL, code_spans(from->v[i])), "wrap", "word");
+    }
+}
+
+static const char *choice_id(int answer) { return answer == ANS_REMEMBER ? "remember" : answer == ANS_SESSION ? "session" : answer == 0 ? "grant0" : "grant1"; }
+
+static bool approval_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    approval_view_t *v = ud;
+    int answer = ANS_DENY;
+    if (v->closed) return true;
+    if (ev->type == TUI_EV_ACTION && str_eq(ev->act, "expand")) {
+        ui_focus_editor_area(v->u); /* back to the dialog, should the composer have the keys */
+        toggle_full(v);
+        return true;
+    }
+    if (ev->type == TUI_EV_ACTION && str_eq(ev->act, "approve")) answer = ANS_ONCE;
+    else if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) {
+        size_t i = 0;
+        while (i < v->choices.n && (is_button(v->choices.v[i].answer) || !str_eq(ev->item, choice_id(v->choices.v[i].answer)))) i++;
+        if (i == v->choices.n) return true;
+        answer = v->choices.v[i].answer;
+    } else if (ev->type != TUI_EV_ACTION || !str_eq(ev->act, "deny")) return false;
+    ui_focus_editor_area(v->u);
+    choose(v, answer);
+    return true;
+}
+
+/* a message the composer sent by itself, while it had the keys */
+static void check_steered(void *ud) {
+    approval_view_t *v = g_view;
+    size_t now = v && v == ud && !v->closed ? agent_steering_count(v->u->app->agent) : 0;
+    if (v && v == ud && now > v->steered) deny_with_steering(v, v->steered, now);
+}
+
+static tui_node_t *approval_describe(tui_component_t *c) {
+    approval_view_t *v = (approval_view_t *)c;
+    if (!tui_native_rendering() || v->closed) return NULL;
+    size_t queued = agent_steering_count(v->u->app->agent);
+    if (queued > v->steered) tui_post(v->u->tui, check_steered, v);
+    else v->steered = queued;
+    tui_node_t *root = msg_node(NULL, "col", NULL, "omp.approval");
+    tui_node_set_str(root, "gap", "md");
+    ov_handle(root, c, approval_event);
+    call_node(v, root);
+
+    bool draft = drafting(v);
+    int current = v->choices.v[shown_choice(v, draft)].answer;
+    if (v->choices.n > 2) {
+        tui_node_t *list = msg_node(root, "list", "choices", "omp.approval.choices");
+        if (!is_button(current)) tui_node_set_str(list, "selected", choice_id(current));
+        for (size_t i = 0; i < v->choices.n; i++) {
+            const choice_t *ch = &v->choices.v[i];
+            if (is_button(ch->answer)) continue;
+            json_t *label;
+            if (ch->answer == ANS_REMEMBER) {
+                char *mark = xasprintf("%s ", tui_sym(v->remember_always ? "checkbox.checked" : "checkbox.unchecked"));
+                label = msg_span(msg_span(NULL, mark, v->remember_always ? "accent" : "dim"), "Remember across sessions", NULL);
+                free(mark);
+            } else label = msg_span(NULL, ch->label, NULL);
+            tui_node_set(msg_node(list, "item", choice_id(ch->answer), "omp.approval.choice"), "label", label);
+        }
+    }
+
+    tui_node_t *actions = msg_node(root, "row", "actions", "omp.actions");
+    tui_node_set_str(actions, "align", "center");
+    tui_node_set_str(actions, "gap", "sm");
+    tui_node_set_str(msg_text(actions, "hint", "omp.approval.hint", draft && !v->navigated && !v->strict ? "Enter denies and sends your message" : ""),
+                     "truncate", "end");
+    tui_node_set_int(msg_node(actions, "spacer", NULL, NULL), "grow", 1);
+    const char *deny = dock_key("tui.select.cancel", "escape"), *approve = dock_key("app.approval.approve", "ctrl+enter");
+    char *deny_tip = dock_tooltip("Deny this call", deny), *approve_tip = dock_tooltip("Approve this call", approve);
+    ov_button(actions, "deny", "Deny", &(ov_button_t){.title = deny_tip, .tone = current == ANS_DENY ? "error" : NULL, .keycap = deny});
+    ov_button(actions, "approve", v->ngrants ? "Approve Once" : "Approve",
+              &(ov_button_t){.title = approve_tip, .tone = current == ANS_ONCE ? "accent" : NULL, .keycap = approve});
+    free(deny_tip), free(approve_tip);
+    return root;
 }
 
 static void approval_destroy(tui_component_t *c) {
@@ -422,6 +672,7 @@ static void approval_destroy(tui_component_t *c) {
     }
     v->u->editor->base.focused = false;
     free(v->title);
+    free(v->shell);
     strvec_free(&v->summary);
     strvec_free(&v->full);
     free(v->session_label);
@@ -447,6 +698,7 @@ static void show_request(void *ud) {
     }
     approval_view_t *v = xcalloc(1, sizeof *v);
     tui_component_init(&v->base, &APPROVAL_VT);
+    v->base.describe = approval_describe;
     v->u = u;
     v->req = r;
     const approval_prompt_t *p = r->prompt;
@@ -462,6 +714,7 @@ static void show_request(void *ud) {
         strvec_free(&fl);
         v->has_full = true;
     }
+    if (p->shell) v->shell = tui_replace_tabs(p->shell);
     if (p->session) v->session_label = xstrdup(p->session);
     for (size_t i = 0; i < p->ngrants && i < 2; i++) {
         v->grant_label[i] = xstrdup(p->grants[i].label);
@@ -476,6 +729,7 @@ static void show_request(void *ud) {
         if (v->choices.v[i].answer == ANS_ONCE) v->choice = (int)i;
     v->armed_at = mono_ms() + APPROVE_ARM_MS;
     v->strict = str_eq(settings_str("tools.approvalKeys", "default"), "strict");
+    v->steered = agent_steering_count(u->app->agent);
     g_view = v;
     ui_show_selector(u, &v->base, &v->base);
     v->hold = ui_signals_hold_blocked("permission", compact);

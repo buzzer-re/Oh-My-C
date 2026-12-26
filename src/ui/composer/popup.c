@@ -10,10 +10,10 @@
 
 #include <ctype.h>
 
-/* the field, from the node the popup hangs under */
-static void anchor_to_caret(tui_node_t *n) {
+/* `field`: its keypath from the node the popup hangs under */
+static void anchor_to_caret(tui_node_t *n, const char *field) {
     json_t *anchor = json_obj();
-    json_set_str(anchor, "caret", "line/input");
+    json_set_str(anchor, "caret", field);
     tui_node_set(n, "anchor", anchor);
 }
 
@@ -97,19 +97,18 @@ static char *typed_mark(const tui_editor_t *ed) {
 }
 
 static bool list_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
-    ui_t *u = ud;
-    const tui_select_list_t *l = u->editor->ac_list;
+    tui_editor_t *ed = ud;
+    const tui_select_list_t *l = ed->ac_list;
     if ((ev->type != TUI_EV_SELECT && ev->type != TUI_EV_ACTIVATE) || !l || !ev->item) return false;
     for (size_t i = 0; i < tui_node_count(n); i++) {
         if (!str_eq(tui_node_key(tui_node_at(n, i)), ev->item)) continue;
-        tui_editor_completion_pick(u->editor, i, ev->type == TUI_EV_ACTIVATE);
+        tui_editor_completion_pick(ed, i, ev->type == TUI_EV_ACTIVATE);
         break;
     }
     return true;
 }
 
-static void list_row(ui_t *u, tui_node_t *list, const tui_select_item_t *it, const char *mark) {
-    const tui_editor_t *ed = u->editor;
+static void list_row(ui_t *u, const tui_editor_t *ed, tui_node_t *list, const tui_select_item_t *it, const char *mark) {
     bool taken = false; /* a key names one row */
     for (size_t i = 0; i < tui_node_count(list) && !taken; i++) taken = str_eq(tui_node_key(tui_node_at(list, i)), it->value);
     tui_node_t *n = msg_node(list, "item", *it->value && !taken ? it->value : NULL, NULL);
@@ -117,6 +116,11 @@ static void list_row(ui_t *u, tui_node_t *list, const tui_select_item_t *it, con
     row_info_t info = {0};
     bool command = ed->ac_list->layout.wrap_description && ed->ac_fn == tui_ac_default_provider && !lists_choices(ed);
     if (command) info = command_info(u, label);
+    else if (ed->ac_fn == tui_ac_at_provider) { /* a path of a dialog's field: its kind, and the folder it is in */
+        const char *path = it->description ? it->description : "", *slash = strrchr(path, '/');
+        info.icon = *label && label[strlen(label) - 1] == '/' ? "folder" : "file";
+        info.detail = slash && slash > path ? xstrndup(path, (size_t)(slash - path)) : xstrdup("");
+    }
     else if (it->icon) info.icon = *it->value && it->value[strlen(it->value) - 1] == '/' ? "folder" : "file";
     if (info.icon) tui_node_set_str(n, "icon", info.icon);
     json_t *spans = !info.icon && *glyph ? msg_span(NULL, glyph, "muted") : NULL;
@@ -134,19 +138,19 @@ static void list_row(ui_t *u, tui_node_t *list, const tui_select_item_t *it, con
     free(label), free(lower), free(glyph), free(detail), free(state), free(info.detail), free(info.state);
 }
 
-static tui_node_t *completion_list(ui_t *u) {
-    const tui_editor_t *ed = u->editor;
+tui_node_t *composer_completion(ui_t *u, tui_editor_t *ed, const char *field, int max_lines) {
     const tui_select_list_t *l = ed->ac_list;
+    if (!l) return NULL;
     tui_node_t *overlay = msg_node(NULL, "overlay", "complete", "omp.autocomplete");
-    anchor_to_caret(overlay);
+    anchor_to_caret(overlay, field);
     tui_node_t *list = msg_node(msg_node(overlay, "col", NULL, "omp.select"), "list", "list", NULL);
     json_t *max = json_obj();
-    json_set_int(max, "lines", ed->ac_max_visible);
+    json_set_int(max, "lines", max_lines);
     tui_node_set(list, "max", max);
     tui_node_set_str(list, "empty", "No items");
-    tui_node_set_handlers(list, &(tui_handlers_t){.on_event = list_event, .ud = u});
+    tui_node_set_handlers(list, &(tui_handlers_t){.on_event = list_event, .ud = ed});
     char *mark = typed_mark(ed);
-    for (size_t i = 0; i < l->visible.n; i++) list_row(u, list, &l->items.v[l->visible.v[i]], mark);
+    for (size_t i = 0; i < l->visible.n; i++) list_row(u, ed, list, &l->items.v[l->visible.v[i]], mark);
     free(mark);
     if (l->selected < tui_node_count(list)) {
         const char *key = tui_node_key(tui_node_at(list, l->selected));
@@ -284,7 +288,7 @@ static tui_node_t *mention_picker(ui_t *u) {
                                            {"flow", "up"}, {"preview", "none"}, {"empty", "No matching mentions"}};
     for (size_t i = 0; i < ARRAY_LEN(FIXED); i++) tui_node_set_str(n, FIXED[i][0], FIXED[i][1]);
     tui_node_set_bool(n, "modal", false);
-    anchor_to_caret(n);
+    anchor_to_caret(n, "line/input");
     tui_node_set(n, "columns", columns());
     char *typed = NULL;
     if (s->bare) typed = xstrdup(v->prefix);
@@ -331,5 +335,5 @@ static tui_node_t *mention_picker(ui_t *u) {
 
 tui_node_t *composer_popup(ui_t *u) {
     if (u->editor->msnap) return mention_picker(u);
-    return u->editor->ac_list ? completion_list(u) : NULL;
+    return composer_completion(u, u->editor, "line/input", u->editor->ac_max_visible);
 }

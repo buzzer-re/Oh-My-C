@@ -2385,6 +2385,8 @@ void approval_prompt_build(const approval_call_t *c, const char *reason, const c
     if (summary) strvec_push_own(&compact, summary);
     if (compact_block) strvec_push(&compact, compact_block);
     out->full = strvec_join(&full, "\n");
+    const char *command = str_eq(c->tool, "bash") ? json_get_str(c->args, "command") : NULL;
+    if (command && *command) out->shell = sanitize(command);
     out->compact = strvec_join(&compact, "\n");
     strvec_free(&full);
     strvec_free(&compact);
@@ -2400,6 +2402,7 @@ void approval_prompt_free(approval_prompt_t *p) {
     free(p->full);
     free(p->compact);
     free(p->session);
+    free(p->shell);
     for (size_t i = 0; i < p->ngrants; i++) {
         free(p->grants[i].label);
         free(p->grants[i].always_label);

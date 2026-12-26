@@ -348,6 +348,8 @@ tui_component_t *ui_ask_current(const ui_t *u); /* the ask waiting above the com
 bool ui_ask_focus(ui_t *u);                     /* focusAsk: the keys to the waiting ask; false when none waits */
 bool ui_ask_holds_keys(const ui_t *u);          /* askHoldsKeys: an ask waits and the composer lacks the keys */
 bool ui_ask_draft_skips(ui_t *u);               /* #draftSkipsAsk: sending the draft now skips the ask */
+/* what the user answered so far in `ask`, a form or a deck (owned, NULL: nothing) */
+json_t *ui_ask_given(tui_component_t *ask);
 /* close the waiting ask as cancelled; *given (when non-NULL) gets its givenAnswers first */
 void ui_ask_close(ui_t *u, json_t **given);
 
@@ -369,6 +371,8 @@ typedef struct {
     size_t noptions;
     const int *disabled;               /* indices into options that render dimmed and cannot be picked */
     size_t ndisabled;
+    const char *disabled_why;          /* why those cannot be picked (static), for a Tern terminal's menu, like: */
+    const char *const *ids, *const *details; /* per option: its id, and what it does (NULL: none) */
     const char *const *metas;          /* per option: a dim `(meta)` after its label (NULL entries / array: none) */
     const char *refine_label;          /* "Refine plan": listed first, preselected, only while the plan has feedback */
     const char *help_text;             /* trailing footer hint (the cancel hint) */

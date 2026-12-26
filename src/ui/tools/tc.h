@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/json.h"
 #include "text/htmlform.h"
+#include "tui/node.h"
 #include "tui/lang.h"
 #include "tui/term/json.h"
 #include "tui/theme.h"
@@ -253,6 +254,8 @@ void tc_wrap_prefixed(const char *prefix, const char *cont, const char *content,
 char *tc_form_sanitize(const char *s);                       /* tabs expanded, control bytes dropped, \n kept */
 char *tc_form_trunc(const char *s, int w, const char *ellipsis); /* truncateToWidth; a plain string's ellipsis unreset */
 void tc_form_table(const hf_block_t *blk, int width, strvec_t *out); /* a table block's rows */
+json_t *tc_form_spans(const hf_spans_t *spans);              /* a form's text as the spans of a node */
+tui_node_t *tc_form_block(const hf_block_t *b);              /* a content block as its node, a picture as its stand-in */
 
 /* web helpers (tc_web.c) */
 char *tc_url_domain(const char *url);                        /* hostname without www. */

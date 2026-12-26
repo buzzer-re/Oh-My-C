@@ -162,8 +162,13 @@ static void navigate(ui_t *u, bool summarize, const char *custom) {
     }
 }
 
-/* a cancelled editor leaves the summary already chosen, so omp summarizes with the default prompt */
-static void custom_done(void *ud, const char *text) { navigate((ui_t *)ud, true, text); }
+static void summary_prompt(ui_t *u);
+
+/* cancelling the custom prompt returns to the summary choice */
+static void custom_done(void *ud, const char *text) {
+    if (text) navigate((ui_t *)ud, true, text);
+    else summary_prompt(ud);
+}
 
 static void summary_choice(void *ud, int index) {
     ui_t *u = ud;

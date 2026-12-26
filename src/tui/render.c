@@ -613,7 +613,8 @@ typedef VEC(tui_node_t *) nodes_t;
 /* the node that has the keys: the focused component's, or the one below it that the component names */
 static tui_node_t *focused_node(const tui_t *t) {
     tui_component_t *c = t->focus;
-    if (!c || !c->node) return NULL;
+    if (!c) return NULL;
+    if (!c->node) return c->focus_node ? c->focus_node(c) : NULL; /* one that shows inside another component names a node of that */
     tui_node_t *n = c->focus_node && mount_of(c->node)->described ? c->focus_node(c) : NULL;
     return n ? n : c->node;
 }
