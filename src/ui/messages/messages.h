@@ -97,6 +97,7 @@ json_t *msg_ansi_spans(const char *styled); /* styled text as spans: attributes 
  * text terminal only the row is made: its look draws `term`. */
 tui_node_t *msg_notice(tui_node_t *parent, const char *tone, const char *icon, json_t *message, tui_node_t *const *body, size_t nbody);
 char *msg_grouped(int64_t v); /* 1234567 -> 1,234,567 (owned) */
+char *msg_compaction_name(const char *method); /* compactionLabel: its icon and what it did (owned) */
 /* an icon that acts on a click, with its name as tooltip and for screen readers */
 void msg_tool(tui_node_t *parent, const char *key, const char *role, const char *name, const char *act, const char *title, const char *aria);
 /* The `actions.hold` menu of a turn (turn-actions.ts turnHoldEntries). */

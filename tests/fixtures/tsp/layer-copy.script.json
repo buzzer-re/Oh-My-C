@@ -1,0 +1,19 @@
+[
+ {"wait": {"node": {"k": "editor"}, "text": "Print it all", "idle": 1.5}, "timeout": 60},
+ {"paste": "/copy"}, {"wait": {"idle": 0.5}}, {"key": "enter"}, {"wait": {"node": {"k": "picker"}, "idle": 1.0}, "timeout": 20},
+ {"snapshot": "opened"},
+ {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "prompt"},
+ {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "notes"},
+ {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "command"},
+ {"key": "up"}, {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "calls"},
+ {"key": "up"}, {"wait": {"idle": 0.5}}, {"snapshot": "call"},
+ {"event": {"ev": "select", "item": "00001003"}, "node": {"k": "picker"}}, {"wait": {"idle": 0.5}}, {"snapshot": "reply"},
+ {"event": {"ev": "action", "act": "blocks"}, "node": {"k": "picker"}}, {"wait": {"idle": 0.5}}, {"snapshot": "blocks"},
+ {"key": "down"}, {"key": "down"}, {"wait": {"idle": 0.5}}, {"snapshot": "link"},
+ {"key": "left"}, {"wait": {"idle": 0.5}}, {"snapshot": "back"},
+ {"event": {"ev": "activate", "item": "00001003"}, "node": {"k": "picker"}}, {"wait": {"idle": 0.5}}, {"snapshot": "activated"},
+ {"key": "escape"}, {"wait": {"no_node": {"k": "picker"}, "idle": 0.8}, "timeout": 20},
+ {"snapshot": "closed"},
+ {"key": "ctrl+c"}, {"sleep": 0.3}, {"key": "ctrl+c"},
+ {"wait": {"exit": true}, "timeout": 20}
+]

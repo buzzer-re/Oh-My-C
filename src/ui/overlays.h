@@ -112,6 +112,7 @@ typedef struct {
     /* Shift+L label edit saved; label NULL removes it */
     void (*on_label)(void *ud, const char *entry_id, const char *label);
     void *ud;
+    const char *session_name; /* NULL: none; copied */
 } ui_tree_cb_t;
 /* `entries`: the session's entries (borrowed for the component's lifetime); `filter_mode` one of
  * default / no-tools / user-only / labeled-only / all (treeFilterMode). Callbacks run on the UI thread. */

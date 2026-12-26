@@ -24,11 +24,18 @@ static const struct {
                {"spotlight", "Spotlit", "compacted"},              {"shake", "Shaken", "shaken"},
                {"smolscan", "Smolscanned", "compacted"},           {NULL, "Compacted", "compacted"}};
 
-static size_t method_of(const json_t *msg) {
-    const char *m = json_get_str(msg, "method");
+static size_t method_of(const char *m) {
     size_t i = 0;
     while (METHODS[i].method && !str_eq(METHODS[i].method, m)) i++;
     return i;
+}
+
+char *msg_compaction_name(const char *method) {
+    size_t m = method_of(method);
+    char *key = xasprintf("icon.compact.%s", METHODS[m].method ? METHODS[m].method : "generic");
+    char *name = *tui_sym(key) ? xasprintf("%s %s", tui_sym(key), METHODS[m].done) : xstrdup(METHODS[m].done);
+    free(key);
+    return name;
 }
 
 /* compactionDetail: the token counts, a warning, then the summary */
@@ -60,7 +67,7 @@ static tui_node_t *divider(msgview_t *v, const char *role, const char *label, bo
 
 static tui_node_t *compaction(msgview_t *v) {
     const json_t *msg = v->msg;
-    size_t m = method_of(msg);
+    size_t m = method_of(json_get_str(msg, "method"));
     int64_t before = json_get_int(msg, "tokensBefore", 0), after = json_get_int(msg, "tokensAfter", -1);
     const char *warning = json_get_str(msg, "warning"), *summary = json_get_str(msg, "summary");
     bool amounts = after >= 0 && before > 0;
@@ -69,8 +76,7 @@ static tui_node_t *compaction(msgview_t *v) {
                           : xasprintf("%s %s", tui_sym("icon.camera"), METHODS[m].term);
     tui_node_t *section = divider(v, "omp.compaction", label, warning != NULL, detail);
     if (tui_native_rendering()) {
-        char *key = xasprintf("icon.compact.%s", METHODS[m].method ? METHODS[m].method : "generic");
-        char *name = *tui_sym(key) ? xasprintf("%s %s", tui_sym(key), METHODS[m].done) : xstrdup(METHODS[m].done);
+        char *name = msg_compaction_name(json_get_str(msg, "method"));
         json_t *head = msg_span(NULL, name, "muted");
         if (amounts) {
             char *from = xasprintf(" \xc2\xb7 %s", b), *to = xasprintf("%s tokens", a);
@@ -89,7 +95,7 @@ static tui_node_t *compaction(msgview_t *v) {
         tui_node_set_str(msg_spans(section, "caption", "omp.compaction.caption", msg_span(NULL, caption, "dim")), "key", "caption");
         if (warning) tui_node_set_key(msg_notice(section, "warning", NULL, msg_str(warning), NULL, 0), "warning");
         tui_node_set_str(msg_md(section, "summary", summary ? summary : ""), "key", "summary");
-        free(caption), free(name), free(key);
+        free(caption), free(name);
     }
     free(label), free(detail), free(a), free(b);
     return section;

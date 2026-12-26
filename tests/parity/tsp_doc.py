@@ -244,9 +244,25 @@ def facts(n, ids, strip, out):
 OMP_ACTIONS = ("icon", "refresh")
 
 
+def session_tree(p):
+    """/tree without what either program journals beside the conversation, each at a place of its own; the entries of this run by number"""
+    label = lambda x: "".join(t["t"] for t in x["label"])
+    own = {x["id"] for x in p["items"] if label(x).startswith("[custom: ")}
+    live = {}
+    for x in p["items"]:
+        if x["id"] not in own and not x["id"].startswith("0000"): live[x["id"]] = "<entry %d>" % len(live)
+    p = json.loads(json.dumps(dict(p, items=[x for x in p["items"] if x["id"] not in own], order=[x for x in p["order"] if x not in own])))
+    for x in p["items"]: x["id"] = live.get(x["id"], x["id"])
+    p.update(total="<n>", order=[live.get(x, x) for x in p["order"]], current=[live.get(x, x) for x in p["current"]])
+    if "selected" in p: p["selected"] = live.get(p["selected"], p["selected"])
+    if isinstance(p["empty"], list): p["empty"][0]["t"] = re.sub(r"^\d+", "<n>", p["empty"][0]["t"])
+    return p
+
+
 def both_have(n):
     """`n` without the debug tools and picker buttons only omp has"""
     p = n.get("p") or {}
+    if n["k"] == "picker" and p.get("title") == "Session tree": n = dict(n, p=(p := session_tree(p)))
     label = p.get("label")
     if n["k"] == "item" and isinstance(label, list) and "".join(t["t"] for t in label) in DEBUG_TOOLS: return None
     if n["k"] == "picker" and p.get("actions"): n = dict(n, p=dict(p, actions=[a for a in p["actions"] if a["id"] not in OMP_ACTIONS]))

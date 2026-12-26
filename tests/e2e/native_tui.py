@@ -4,7 +4,7 @@ terminal over, and every way out. After each case the shell must have its termin
 wait in its input, and the fake Tern must have seen no protocol error or warning.
 usage: native_tui.py <omc> <models.yml> <scratch dir> [case...]     cases run three at a time, each in a process of its own
 Prints "native ok (N cases)" or what failed."""
-import json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
+import base64, json, os, re, shutil, signal, struct, subprocess, sys, termios, time, zlib, socket
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1831,6 +1831,76 @@ def sessions():
     here = next(x for x in picker_of(r)["items"] if x["id"] == picker_of(r)["selected"])
     r.expect("Current" in json.dumps(here.get("badges")), "the current session is not selected: %s" % here)
     r.do(click(plan), GONE, {"wait": {"text": "Here is the plan.", "idle": 0.4}})
+    typed(r)
+    r.quit()
+
+
+BRANCHES = [{"user": "Write the parser"}, {"say": "A parser is there.\n\n```c\nint parse(void);\n```\n\nSee https://example.com/spec"},
+            {"user": "Add tests for it"}, {"tool": "bash", "args": {"command": "make test"}, "text": "ok 3\n", "details": {}}, {"say": "Three tests."},
+            {"user": "Now the docs"}, {"say": "Documented."}, {"parent": "00001006"}, {"user": "Benchmark it instead"}, {"say": "Fast enough."},
+            {"parent": "00001003"}, {"user": "Add a fuzzer"}, {"say": "> It found\n> a bug."}, {"user": "Fix the bug"}, {"say": "Fixed."}]
+
+
+def with_history(name, turns=BRANCHES, **kw):
+    """a run that resumes a saved conversation (tests/tui/mksession.py's spec)"""
+    r = Run(name)
+    r.t.finish()
+    with open(r.path("spec.json"), "w") as f: json.dump(turns, f)
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "../tui/mksession.py"), r.path("spec.json"), r.path("work"), r.path("session.jsonl")], check=True, timeout=20)
+    r = Run(name, "--resume", r.path("session.jsonl"), again=True, **kw)
+    r.ready()
+    return r
+
+
+@case
+def tree():
+    """/tree by clicks and by keys: tabs, search, a label, the graph; a pick moves there, on a prompt with its text in the draft"""
+    r = with_history("tree")
+    r.do({"keys": "kept"}, {"wait": {"node": dict(FIELD, text="kept")}})
+    command(r, "/tree")
+    r.expect(picker_of(r)["tab"] == "branches" and r.t.holds({"node": SPLIT}), "no graph: %s" % picker_of(r))
+    r.do(act("tab", PICKER, value="default"), {"wait": {"node": dict(PICKER, tab="default")}}, click("00001004", "select"), {"wait": {"node": dict(PICKER, selected="00001004")}},
+         {"key": "home"}, {"keys": "fuzz"}, {"wait": {"node": dict(PICKER, query="fuzz"), "idle": 0.3}})
+    r.expect(listed(r) == ["0000100c"], "the search left %s" % listed(r))
+    r.do(act("clear", PICKER), {"wait": {"node": dict(PICKER, query="")}}, act("label", PICKER), {"wait": {"node": {"k": "input"}}}, {"keys": "ma"},
+         {"event": {"ev": "edit", "from": 2, "to": 2, "text": "rk", "cursor": 4, "len": 2}, "node": {"k": "input"}}, {"wait": {"node": {"k": "input", "text": "mark"}}}, act("label-save", PICKER),
+         {"wait": {"no_node": {"k": "input"}, "idle": 0.3}})
+    r.expect("mark" in json.dumps([x for x in picker_of(r)["items"] if x.get("badges")]), "no label")
+    r.do(act("label", PICKER), {"wait": {"node": {"k": "input"}}}, act("close", PICKER), {"wait": {"no_node": {"k": "input"}}}, {"key": "escape"}, GONE)
+    with open(r.path("session.jsonl")) as f: r.expect('"mark"' in f.read(), "the label is not saved")
+    typed(r)
+    # a reply: the conversation goes back there; a prompt: before it, its text in the field
+    command(r, "/tree")
+    r.do(act("tab", PICKER, value="default"), {"wait": {"node": dict(PICKER, tab="default")}}, click("00001003"), GONE, {"wait": {"no_text": "Fixed.", "idle": 0.4}})
+    r.expect(r.t.holds({"text": "A parser is there."}), "the history is gone")
+    command(r, "/tree")
+    r.do(act("resume-branch", {"k": "el", "title": "Benchmark it instead \u00b7 \u2192 Fast enough. \u00b7 from mid-turn"}), GONE, {"wait": {"text": "Fast enough.", "idle": 0.4}})
+    command(r, "/tree")
+    r.do({"key": "alt+u"}, {"wait": {"node": dict(PICKER, tab="user-only"), "idle": 0.3}}, click("00001006", "select"), click("00001007", "select"), {"key": "end"}, {"key": "up"}, {"wait": {"idle": 0.2}})
+    want = picker_of(r)["selected"]
+    text = "".join(t["t"] for t in next(x for x in picker_of(r)["items"] if x["id"] == want)["label"]).split(": ", 1)[1]
+    r.do({"key": "enter"}, GONE, {"wait": {"node": dict(FIELD, text=text), "idle": 0.3}})
+    r.do({"key": "ctrl+u"}, {"sleep": 0.2})
+    r.quit()
+
+
+@case
+def copy():
+    """/copy by clicks and by keys: a turn, a block of it, a section of the preview; the draft stays"""
+    r = with_history("copy")
+    copied = lambda: base64.b64decode(re.findall(rb"\x1b\]52;c;([^\x07\x1b]*)", r.t.grid)[-1]).decode()
+    command(r, "/copy")
+    r.do({"key": "enter"}, GONE, {"wait": {"text": "Copied assistant message to clipboard"}})
+    r.expect(copied() == "Fixed.", "copied %r" % copied())
+    command(r, "/copy")
+    r.do(click("00001003"), {"wait": {"idle": 0.3}}, act("blocks", PICKER), {"wait": {"node": dict(PICKER, noun="blocks")}}, {"key": "enter"}, GONE, {"wait": {"text": "Copied c code to clipboard"}})
+    r.expect(copied() == "int parse(void);", "copied %r" % copied())
+    command(r, "/copy")
+    r.do(click("00001003", "select"), {"wait": {"node": dict(PICKER, selected="00001003")}}, act("pick", {"role": "omp.picker.block", "head": "link"}), GONE, {"wait": {"text": "Copied link to clipboard"}})
+    r.expect(copied() == "https://example.com/spec", "copied %r" % copied())
+    command(r, "/copy")
+    r.do(click("00001003", "select"), {"key": "right"}, {"wait": {"node": dict(PICKER, noun="blocks")}}, click("copy-block:00001003:1", "select"),
+         {"wait": {"node": dict(PICKER, selected="copy-block:00001003:1")}}, act("back", PICKER), {"wait": {"node": dict(PICKER, noun="turns")}}, act("close", PICKER), GONE)
     typed(r)
     r.quit()
 

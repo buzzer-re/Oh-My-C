@@ -305,7 +305,7 @@ void tc_tree_open(ui_t *u) {
         add_notice(u, "warning", "Cannot switch branches while the agent is running.");
         return;
     }
-    ui_tree_cb_t cb = {tree_select, tree_cancel, tree_label, u};
+    ui_tree_cb_t cb = {tree_select, tree_cancel, tree_label, u, ui_session_title(u)};
     int rows = tui_term(u->tui)->rows;
     tui_component_t *c = ui_tree_selector_new(s->entries, s->leaf_id, rows, settings_str("treeFilterMode", "branches"), &cb);
     ui_show_selector(u, c, c);
