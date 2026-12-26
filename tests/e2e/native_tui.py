@@ -979,6 +979,7 @@ def plan_save():
     r.expect(field()["p"]["text"] == "copy.md", "the path is %s" % field())
     r.do({"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.2})
     with open(r.path("work/copy.md")) as f: r.expect(f.read() == plan, "not the plan")
+    r.do({"wait": {"node": {"k": "toast", "tone": "success"}, "text": "Saved plan to "}})
     r.do(save, {"wait": {"node": box}}, {"wait": {"text": "Empty saves to "}}, {"sleep": 0.5}, act("cancel", {"k": "button", "title": "Cancel  esc"}), {"wait": {"no_node": box}})
     r.do(save, {"wait": {"node": box}}, {"sleep": 1.0}, {"key": "enter"}, {"wait": {"no_node": box}}, {"sleep": 0.3})
     r.expect(len([n for n in os.listdir(r.path("work")) if n.endswith(".md")]) == 2, "saved as %s" % os.listdir(r.path("work")))
