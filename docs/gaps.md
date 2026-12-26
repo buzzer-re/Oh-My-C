@@ -312,7 +312,7 @@ The key table (`src/tui/keys.c` `DEFAULTS[]`) holds omp's whole registry: the 32
 | Todo reminders, todo auto-clear, live todo panel | — | 🟡 | stop-time reminders (TodoReminderComponent notice card) ✅; auto-clear and live panel ❌ |
 | Auto-compaction loader, retry countdown, TTSR notice | string-matched notices → working row | ✅ | |
 | Retry fallback events | — | ❌ | |
-| Smooth streaming / tool-args reveal | `chat.c`, `ui_apply_partial` | ✅ | |
+| Smooth streaming / tool-args reveal | `chat.c`, `ui_apply_partial` | 🟡 | replies are paced; streamed tool arguments show as they arrive, omp paces them too (`tool-args-reveal.ts`) |
 | Session title generation | `src/coding/title.c` | ✅ | |
 | Terminal title (OSC 0) | `src/ui/signals.c` | ✅ | `π <sep> <label>`, push/pop title stack |
 | Turn-end / error / ask desktop notification | `src/tui/notify.c`, `src/ui/signals.c` | ✅ | OSC 9 / OSC 99 line / BEL + D-Bus, multiplexer routing |
