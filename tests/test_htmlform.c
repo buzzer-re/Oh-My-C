@@ -794,6 +794,7 @@ int main(void) {
     test_table_row_options();
     test_deck();
     test_standalone_svg();
+    free(tmpl);
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
