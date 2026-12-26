@@ -1,0 +1,68 @@
+== opened
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-editor
+        col omp.hook-editor.head {"gap":"xs"}
+          text omp.hook-editor.title {"spans":[{"t":"Custom summarization instructions"}],"wrap":"word"}
+        col omp.hook-editor.field
+          editor {"cursor":0,"maxLines":28,"placeholder":[{"t":"Type here"}],"sendable":false,"text":""}
+        row omp.actions {"align":"center","gap":"sm"}
+          button omp.btn {"actions":{"click":"external"},"keys":["ctrl","g"],"text":"Open in editor","title":"Edit in your external editor  Ctrl+G"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["ctrl","q"],"text":"Submit","title":"Submit  Ctrl+Q · New line  ⏎","tone":"accent","variant":"primary"}
+== typed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-editor
+        col omp.hook-editor.head {"gap":"xs"}
+          text omp.hook-editor.title {"spans":[{"t":"Custom summarization instructions"}],"wrap":"word"}
+        col omp.hook-editor.field
+          editor {"cursor":9,"maxLines":28,"sendable":false,"text":"keep\nit é"}
+        row omp.actions {"align":"center","gap":"sm"}
+          button omp.btn {"actions":{"click":"external"},"keys":["ctrl","g"],"text":"Open in editor","title":"Edit in your external editor  Ctrl+G"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["ctrl","q"],"text":"Submit","title":"Submit  Ctrl+Q · New line  ⏎","tone":"accent","variant":"primary"}
+== completing
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-editor
+        col omp.hook-editor.head {"gap":"xs"}
+          text omp.hook-editor.title {"spans":[{"t":"Custom summarization instructions"}],"wrap":"word"}
+        col omp.hook-editor.field
+          editor {"cursor":14,"ghost":"es.txt","maxLines":28,"sendable":false,"text":"keep\nit é @not"}
+        row omp.actions {"align":"center","gap":"sm"}
+          button omp.btn {"actions":{"click":"external"},"keys":["ctrl","g"],"text":"Open in editor","title":"Edit in your external editor  Ctrl+G"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["ctrl","q"],"text":"Submit","title":"Submit  Ctrl+Q · New line  ⏎","tone":"accent","variant":"primary"}
+== completed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-editor
+        col omp.hook-editor.head {"gap":"xs"}
+          text omp.hook-editor.title {"spans":[{"t":"Custom summarization instructions"}],"wrap":"word"}
+        col omp.hook-editor.field
+          editor {"cursor":21,"maxLines":28,"sendable":false,"text":"keep\nit é @notes.txt "}
+        row omp.actions {"align":"center","gap":"sm"}
+          button omp.btn {"actions":{"click":"external"},"keys":["ctrl","g"],"text":"Open in editor","title":"Edit in your external editor  Ctrl+G"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["ctrl","q"],"text":"Submit","title":"Submit  Ctrl+Q · New line  ⏎","tone":"accent","variant":"primary"}

@@ -857,6 +857,55 @@ def form_ends():
 
 
 @case
+def settings_change():
+    """a cfg:// change asks over the composer: allowed once by key, denied by click, dismissed; the draft stays and has the keys again"""
+    r = Run("settings_change")
+    r.ready()
+    card = {"role": "omp.overlay.hook-select"}
+    change = lambda n: ["write", {"path": "cfg://" + n, "content": "7"}]
+    r.do(*prompt(calls(change("retry.maxRetries"), change("task.maxConcurrency"), change("ask.timeout"))),
+         {"wait": {"node": card, "text": "retry.maxRetries"}}, {"wait": {"node": FOLDED}}, {"keys": "x"}, {"key": "up"}, {"key": "up"}, {"key": "down"}, {"sleep": 0.2})
+    r.expect(r.draft() == "", "a dialog's key went to the draft: %r" % r.draft())
+    r.do({"key": "enter"}, {"wait": {"node": card, "text": "change task.maxConcurrency"}})
+    r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED}}, {"keys": "draft"}, {"wait": {"node": dict(FIELD, text="draft")}})
+    pick = {"event": {"ev": "select"}, "node": {"role": "omp.hook-select.options"}, "item_node": {"k": "item", "label": [{"t": "Deny"}]}}
+    r.do(pick, {"wait": {"text": "change ask.timeout", "node": card}, "timeout": 10}, {"key": "escape"}, {"wait": {"text": "script done", "no_node": card}, "timeout": 15})
+    r.expect(r.draft() == "draft" and r.t.live().doc.focus == r.t.find(FIELD)[1]["id"], "afterwards: %s" % r.field())
+    got = answers(r)
+    r.expect(["set to" in got[0] or "7" in got[0]] + [any(w in g.lower() for w in ("denied", "declined", "not approve")) for g in got[1:]] == [True] * 3, "the model got %s" % got)
+    r.do({"key": "ctrl+u"}, {"sleep": 0.1})
+    r.quit()
+
+
+@case
+def hook_editor():
+    """the multi-line prompt of /tree: typed and edited, its completion by click, cancelled back to the question, sent by button"""
+    r = Run("hook_editor", config="setupVersion: 3\nbranchSummary:\n  enabled: true\n")
+    with open(r.path("work/notes.txt"), "w") as f: f.write("x\n")
+    r.ready()
+    r.say("say:first answer", "first answer")
+    r.say("say:second answer", "second answer")
+    card = {"role": "omp.overlay.hook-editor"}
+    custom = ({"wait": {"text": "Summarize branch?"}}, {"sleep": 0.2}, {"key": "down"}, {"key": "down"}, {"key": "enter"}, {"wait": {"node": card}}, {"sleep": 0.2})
+    box = lambda: next(n for n in r.inside("dock") if n["k"] == "editor")
+    r.do(*prompt("/tree"), {"sleep": 0.8}, {"key": "up"}, {"key": "up"}, {"key": "enter"}, *custom)
+    r.expect(r.t.live().doc.focus == box()["id"], "the box has no caret")
+    r.do({"keys": "one"}, {"key": "enter"}, {"sleep": 0.1}, act("cancel", card), {"wait": {"no_node": card}}, *custom)
+    r.do({"keys": "keep"}, {"key": "enter"}, {"keys": "it @not"}, {"wait": {"node": {"role": "omp.autocomplete"}}})
+    r.do({"event": {"ev": "select"}, "node": {"k": "list", "empty": "No items"}, "item_node": {"k": "item"}}, {"wait": {"no_node": {"role": "omp.autocomplete"}}}, {"sleep": 0.2})
+    text = box()["p"]["text"]
+    r.expect(text == "keep\nit @notes.txt ", "completed to %r" % text)
+    r.do({"event": {"ev": "edit", "from": 0, "to": 4, "text": "say it", "cursor": 6, "len": u16(text)}, "node": {"id": box()["id"]}}, {"sleep": 0.2})
+    r.expect(box()["p"]["text"] == "say it\nit @notes.txt " and box()["p"]["cursor"] == 6, "edited to %s" % box())
+    seen = r.requests()
+    r.do(act("submit", card), {"wait": {"no_node": card}}, {"sleep": 1.5})
+    with open(os.environ["MOCK_LOG"]) as f: new = f.read().split("\n")[seen:]
+    r.expect(any("say it\\nit @notes.txt" in l for l in new), "the summary was asked without the instructions")
+    r.do({"key": "ctrl+u"}, {"sleep": 0.3})
+    r.quit()
+
+
+@case
 def jobs():
     """the tiles of a wait card: a settled job's shows its output and hides it again, a subagent's opens its chat"""
     r = Run("jobs")

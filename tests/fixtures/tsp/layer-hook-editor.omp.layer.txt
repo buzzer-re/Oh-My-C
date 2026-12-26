@@ -1,0 +1,5 @@
+== completing
+  overlay omp.autocomplete {"anchor":{"caret":"@editor"}}
+    col omp.select
+      list {"empty":"No items","max":{"lines":10},"selected":"@item"}
+        item {"icon":"file","label":[{"s":"mark","t":"not"},{"t":"es.txt"}]}
