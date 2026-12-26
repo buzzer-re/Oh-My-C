@@ -594,11 +594,13 @@ static bool covers(const json_t *r, const char *email, const strvec_t *ids) {
     return hit;
 }
 
+typedef VEC(const json_t *) reports_t;
+
 json_t *usage_unreported_accounts(const json_t *reports, const json_t *accounts) {
     json_t *out = json_arr(), *a;
     json_arr_foreach(accounts, i, a) {
         const char *prov = json_get_str(a, "provider");
-        VEC(const json_t *) pr = {0};
+        reports_t pr = {0};
         json_t *r;
         json_arr_foreach(reports, k, r) if (str_eq(json_get_str(r, "provider"), prov)) vec_push(&pr, r);
         bool unreported;
@@ -613,7 +615,7 @@ json_t *usage_unreported_accounts(const json_t *reports, const json_t *accounts)
             if (!org && ids.n == 0) unreported = false;
             else {
                 bool saw_org = false;
-                VEC(const json_t *) same = {0}, no_org = {0};
+                reports_t same = {0}, no_org = {0};
                 for (size_t k = 0; k < pr.n; k++) {
                     const char *mo = json_get_str(json_get_obj(pr.v[k], "metadata"), "orgId");
                     if (mo && *mo) {
@@ -622,7 +624,7 @@ json_t *usage_unreported_accounts(const json_t *reports, const json_t *accounts)
                     } else vec_push(&no_org, pr.v[k]);
                 }
                 if (org || saw_org) {
-                    VEC(const json_t *) *cand = org ? (void *)&same : (void *)&no_org;
+                    const reports_t *cand = org ? &same : &no_org;
                     if (cand->n == 0) unreported = true;
                     else if (ids.n == 0) unreported = false;
                     else {

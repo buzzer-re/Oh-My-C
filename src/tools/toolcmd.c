@@ -1255,7 +1255,7 @@ static bool is_prefix_word(const char *w) {
 char *toolcmd_invoked(const char *cmd, const strvec_t *names) {
     if (!names || !names->n || !cmd) return NULL;
     segments_t segs = {0};
-    shell_segments(cmd, (void *)&segs);
+    shell_segments(cmd, &segs);
     char *hit = NULL;
     for (size_t s = 0; s < segs.n && !hit; s++) {
         for (size_t w = 0; w < segs.v[s].n; w++) {
@@ -1265,16 +1265,16 @@ char *toolcmd_invoked(const char *cmd, const strvec_t *names) {
             break;
         }
     }
-    segments_free((void *)&segs);
+    segments_free(&segs);
     return hit;
 }
 
 bool toolcmd_starts_with(const char *cmd, const strvec_t *names) {
     if (!names || !names->n || !cmd) return false;
     segments_t segs = {0};
-    shell_segments(cmd, (void *)&segs);
+    shell_segments(cmd, &segs);
     bool r = segs.n && segs.v[0].n && strvec_contains(names, segs.v[0].v[0]);
-    segments_free((void *)&segs);
+    segments_free(&segs);
     return r;
 }
 

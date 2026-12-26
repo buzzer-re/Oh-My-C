@@ -208,6 +208,26 @@ static void test_resets(void) {
     free(exp);
 }
 
+/* accounts of one provider told apart by organization */
+static void test_unreported_orgs(void) {
+    json_t *reports = json_parse_str("[{\"provider\":\"anthropic\",\"limits\":[],\"metadata\":{\"email\":\"a@x\",\"orgId\":\"O1\"}},"
+                                     "{\"provider\":\"anthropic\",\"limits\":[],\"metadata\":{\"email\":\"c@x\"}}]");
+    json_t *accounts = json_parse_str("[{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"a@x\",\"orgId\":\"o1\"},"
+                                      "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"b@x\",\"orgId\":\"o1\"},"
+                                      "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"a@x\",\"orgId\":\"o2\"},"
+                                      "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"orgId\":\"o1\"},"
+                                      "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"c@x\"},"
+                                      "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"a@x\"}]");
+    json_t *u = usage_unreported_accounts(reports, accounts);
+    char *got = json_dump(u, 0);
+    eqs(got, "[{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"b@x\",\"orgId\":\"o1\"},"
+             "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"a@x\",\"orgId\":\"o2\"},"
+             "{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"a@x\"}]", "unreported by organization");
+    json_free(u);
+    json_free(accounts);
+    json_free(reports);
+}
+
 static void test_unreported(void) {
     json_t *reports = json_parse_str("[{\"provider\":\"anthropic\",\"fetchedAt\":1,\"limits\":[],\"metadata\":{\"email\":\"a@x\"}}]");
     json_t *accounts = json_parse_str("[{\"provider\":\"anthropic\",\"type\":\"oauth\",\"email\":\"a@x\"},"
@@ -446,6 +466,7 @@ int main(void) {
     test_fractions();
     test_resets();
     test_unreported();
+    test_unreported_orgs();
     test_report_text();
     test_usage_row();
     test_activity();
