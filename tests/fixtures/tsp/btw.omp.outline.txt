@@ -1,0 +1,47 @@
+== answered
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
+== focused
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
+== followed up
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
+== back in the chat
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
+== minimized
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
+== sent to main
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  main: settled block
+  main: settled block
+  dock: composer
+== two topics
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: live block
+  main: settled block
+  main: settled block
+  main: live block
+  dock: composer
