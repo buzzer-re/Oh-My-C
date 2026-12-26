@@ -358,6 +358,10 @@ void mv_set_expanded(msgview_t *v, bool on) {
     if (g_ui) tui_request_render(g_ui->tui);
 }
 
+msgview_t *toolcard_of(tui_component_t *c) {
+    return c->vt == &MV_VT && ((msgview_t *)c)->kind == MV_TOOL ? (msgview_t *)c : NULL;
+}
+
 msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));
     tui_component_init(&v->base, &MV_VT);

@@ -202,6 +202,7 @@ static void refresh(tray_feed_t *f) {
     }
     moved |= sync_main(f);
     if (moved) changed(f);
+    fleet_threads_changed(f->u);
 }
 
 static void due(void *ud) {
@@ -267,6 +268,7 @@ void tray_free(ui_t *u) { /* the TUI, and its timers, may be gone */
     tray_feed_t *f = u->tray;
     if (!f) return;
     u->tray = NULL;
+    fleet_threads_free();
     for (size_t i = 0; i < f->model.cards.n; i++) json_free(f->model.cards.v[i].face);
     vec_free(&f->model.cards);
     free(f->model.peek);
@@ -434,11 +436,12 @@ static void dismiss(tray_feed_t *f, const json_t *card) {
     if (str_eq(json_get_str(card, "item"), "agent") && !tray_active(json_get_str(card, "status"))) tray_memory_dismiss(f->memory, json_get_str(card, "ref"));
 }
 
-/* `tray.thread`: the closer look, else the agent's chat, else the jobs sheet where it lists the job. `fleet.open`, a receipt's or a wait
- * card's: the chat first. */
+/* `tray.thread`: unfolded in the transcript, else the closer look, else the agent's chat, else the jobs sheet where it lists the job.
+ * `fleet.open`, a wait card's: the chat first. */
 static void thread(tray_feed_t *f, const char *ref, const json_t *card, const json_t *agent, bool chat) {
     bool openable = card || agent ? json_get_bool(card ? card : agent, "openable", false) : false;
     if (chat && openable) open_agent(f, ref);
+    else if (fleet_thread_open(f->u, ref)) close_peek(f);
     else if (json_get_bool(card, "look", false)) peek(f, ref);
     else if (openable) open_agent(f, ref);
     else if (!agent) {
@@ -480,6 +483,8 @@ void tray_act(ui_t *u, const char *act, const char *value) {
         }
     } else if (str_eq(name, "tray.thread") || str_eq(name, "fleet.open")) {
         if (*ref && !done) thread(f, ref, card, agent, str_eq(name, "fleet.open"));
+    } else if (str_eq(name, "agent.fold")) {
+        fleet_thread_fold(u, ref);
     } else if (str_eq(name, "tray.peek")) {
         if (!card) close_peek(f);
         else if (json_get_bool(card, "look", false)) peek(f, ref);

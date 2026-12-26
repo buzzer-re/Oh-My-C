@@ -6,6 +6,8 @@
  * destructor in chat.c frees it:
  *   {"result": {content, details} | absent, "partial": bool, "isError": bool, "startMs": n, "endMs": n,
  *    "group": [ {id, args, result, done, isError}, ... ]   (grouped reads only)} */
+#include "modes/tray.h"
+#include "ui/dock/dock.h"
 #include "tui/motion.h"
 #include "coding/goal.h"
 #include "config/settings.h"
@@ -557,7 +559,8 @@ static bool card_action(msgview_t *v, const tui_event_t *ev) {
     char *act = tui_event_act(ev, &ref);
     bool agent = str_eq(act, "fleet.open"), job = str_eq(act, "job.output");
     free(act);
-    if ((!agent && !job) || !*ref || !g_ui) return false;
+    if (g_ui && !agent && !job) return dock_tray_event(v->base.node, ev, g_ui); /* a thread's buttons */
+    if (!*ref || !g_ui) return false;
     if (agent) {
         tui_post(g_ui->tui, open_agent, xstrdup(ref));
         return true;
@@ -698,12 +701,20 @@ tui_node_t *toolcard_describe(msgview_t *v) {
     tui_node_t *n = tc_describe(&c);
     free(summary);
     if (n) tui_node_set_handlers(n, &(tui_handlers_t){.on_event = on_card_event, .ud = v});
+    if (n && g_ui) fleet_thread_describe(g_ui, v, n);
     return n;
 }
 
 static void image_rows(const json_t *image, const char *key, int width, strvec_t *out) {
     ui_image_rows(json_get_str(image, "data"), json_get_str(image, "mimeType"), key, width, 0, out);
 }
+
+void toolcard_fold(msgview_t *v, bool collapsed) {
+    fold_set(state_of(v), collapsed);
+    v->dirty = true;
+}
+
+const json_t *toolcard_details(msgview_t *v) { return json_get_obj(json_get_obj(state_of(v), "result"), "details"); }
 
 void toolcards_init(void) {
     tc_image_rows_fn = image_rows;

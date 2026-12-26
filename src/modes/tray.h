@@ -11,6 +11,7 @@
 
 #include "agent/agent.h"
 #include "core/json.h"
+#include "tui/node.h"
 
 struct ui;
 typedef struct tray_feed tray_feed_t;
@@ -74,5 +75,14 @@ void tray_follow_main(struct ui *u, agent_event_type_t type, const char *id, con
 void tray_receipts(struct ui *u);            /* a finished background agent leaves a receipt in the transcript; UI thread */
 bool tray_open_tape(struct ui *u);           /* `/hub` where the tray is drawn: the Tape; false elsewhere */
 void tray_free(struct ui *u);
+
+/* ---------- threads (fleetthreads.c) ---------- */
+
+bool fleet_thread_open(struct ui *u, const char *ref); /* unfolds an agent or a job in the shown transcript; false: it has no card there */
+void fleet_thread_fold(struct ui *u, const char *ref);
+void fleet_threads_changed(struct ui *u); /* the unfolded ones show live steps */
+void fleet_threads_free(void);
+struct msgview;
+void fleet_thread_describe(struct ui *u, struct msgview *v, tui_node_t *card); /* adds them to a card's description */
 
 #endif

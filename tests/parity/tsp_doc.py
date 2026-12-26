@@ -282,7 +282,14 @@ def tray_region(s, strip, out):
 
     def find(n):
         p = n.get("p") or {}
-        if p.get("role") in ("omp.tray", "omp.tray.caption", "omp.fleet.receipt", "omp.fleet.sent", "omp.overlay.tape", "omp.composer.to"):
+        acts = [c for c in n.get("c") or [] if (c.get("p") or {}).get("role") == "omp.job.acts"]
+        if acts: n = dict(n, p={k: p[k] for k in ("role", "collapsed", "key")}, c=acts)  # a job's thread; omp's card goes on following the job
+        if n["k"] == "agent" and p.get("open") or acts:
+            p.pop("thinking", None)
+            found = []
+            lines(n, ids, strip, 1, found)
+            out.extend(found)
+        elif p.get("role") in ("omp.tray", "omp.tray.caption", "omp.fleet.receipt", "omp.fleet.sent", "omp.overlay.tape", "omp.composer.to"):
             found = []
             lines(n, ids, strip, 1, found)
             out.extend(re.sub(r"(?<=mock-1 · )\w+", "<level>", x) for x in found)  # omp picks the task agent's effort with a request of its own

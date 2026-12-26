@@ -40,7 +40,7 @@ typedef enum {
     UI_DELIVER_ADVICE,   /* the advisor's notes: their card */
 } ui_delivery_t;
 
-typedef struct {
+typedef struct msgview {
     tui_component_t base;
     mv_kind_t kind;
     json_t *msg;        /* assistant / custom message or summary entry (owned clone) */
@@ -403,6 +403,9 @@ msgview_t *toolcard_group_swap(msgview_t *group);
 /* toolcards.c - tool cards (MV_TOOL views keep their card state in `msg`) */
 /* the card as its node (an owned reference) */
 tui_node_t *toolcard_describe(msgview_t *v);
+msgview_t *toolcard_of(tui_component_t *c);     /* a child of the transcript that is a call's card; NULL: something else */
+void toolcard_fold(msgview_t *v, bool collapsed); /* as a click on its head does */
+const json_t *toolcard_details(msgview_t *v);   /* of its result so far, borrowed; NULL without one */
 void toolcards_init(void); /* the UI's hooks for the renderers in ui/tools */
 bool toolcard_concise(const msgview_t *v);
 void toolcard_set_replay_ts(int64_t ts); /* the replayed message's timestamp (concise rows' clock) */ /* drawn as its concise row (display.toolActivity: concise) */
