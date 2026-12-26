@@ -29,6 +29,12 @@ typedef struct {
 void model_rows_describe(tui_node_t *picker, model_rows_t *r, const ui_model_browser_t *b, model_grouping_t by, const char *current);
 json_t *model_columns(void); /* MODEL_PICKER_COLUMNS */
 
+/* ModelBrowser: the browser as a column of its own (search field, list, the selection's detail), appended to `parent`, for lists
+ * that show no roles, no current model and no context warnings */
+void model_browser_tree(tui_node_t *parent, const ui_model_browser_t *b);
+/* what its field and its list did; true: taken, `*picked` when a model was chosen (it is the selected one) */
+bool model_browser_event(ui_model_browser_t *b, const tui_event_t *ev, bool *picked);
+
 /* modelPreview (full): name, id, badges, facts, roles and description, appended to `parent` */
 void model_preview(tui_node_t *parent, const ui_model_browser_t *b, const ui_model_item_t *it, const char *current);
 

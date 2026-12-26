@@ -8,11 +8,10 @@
  * definition with the agent-creation architect prompt on the session model and saves it to the project or user
  * agents directory. Settings: task.disabledAgents, task.agentModelOverrides, task.agentPrewalk, task.agentAdvisor
  * (global config.yml). */
+#include "ui/agentshub.h"
+
 #include "tui/native/backend.h"
-#include "ui/modelbrowser.h"
-#include "ui/overlays.h"
 #include "ui/tools/tc.h"
-#include "ui/ui.h"
 
 #include "config/model_resolver.h"
 #include "config/settings.h"
@@ -23,78 +22,17 @@
 #include "tui/fuzzy.h"
 
 #include <ctype.h>
-#include <pthread.h>
 
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 
-enum { P_MODEL, P_PREWALK, P_ADVISOR };
-static const char *const PROP[] = {"model", "prewalk", "advisor"};
-enum { SRC_PROJECT, SRC_USER, SRC_BUNDLED };
-static const char *const SRC_LABEL[] = {"Project", "User", "Bundled"};
-static const char *const SRC_TAG[] = {"project", "user", "bundled"};
-
-typedef struct {
-    char *name, *description, *file_path, *model; /* model: the definition's comma pattern list or NULL */
-    json_t *prewalk, *advisor;                    /* frontmatter: bool / string / NULL (owned clones) */
-    int source;
-    bool disabled;
-    char *ovr[3]; /* task.agentModelOverrides / agentPrewalk / agentAdvisor entries */
-} hagent_t;
-
-enum { E_ALL, E_SOURCE, E_NEW, E_SEP };
-typedef struct {
-    int kind, source;
-    char *label, *annotation;
-} hentry_t;
-
-enum { ST_NONE, ST_CHIPS, ST_PATTERN };
-enum { A_TOGGLE, A_PROPERTY, A_SET, A_PICK, A_PATTERN };
-typedef struct {
-    char *styled;
-    int action, property;
-    char *value; /* A_SET (NULL clears) */
-} chip_t;
-
-typedef struct {
-    int start, end, index;
-} crange_t;
-
-typedef struct agents_hub {
-    tui_component_t base;
-    ui_t *u;
-    VEC(hagent_t) agents;
-    VEC(hentry_t) entries;
-    size_t active;   /* entry index */
-    bool focus_list; /* "list" vs "scope" */
-    VEC(int) rows;   /* agent indices; -1 = "+ New agent…" */
-    int row_index, row_hover, list_scroll, list_row_start, sidebar_scroll;
-    sb_t search;
-    char *notice, *load_error;
-    /* strips */
-    int strip, strip_agent, strip_property; /* strip_property -1: the agent strip */
-    VEC(chip_t) chips;
-    size_t chip_index;
-    VEC(crange_t) ranges;
-    sb_t pattern;
-    /* model browser assignment */
-    ui_model_browser_t *b;
-    int assign_agent, assign_property; /* assign_agent -1: not assigning */
-    /* create flow */
-    bool create_input, generating;
-    sb_t create_text;
-    int create_scope; /* SRC_PROJECT / SRC_USER */
-    char *spec_id, *spec_when, *spec_prompt, *create_error;
-    sb_t streaming;
-    pthread_t gen_th;
-    bool gen_live;
-    volatile sig_atomic_t gen_cancel;
-    int content_rows, sidebar_w, body_w;
-} hub_t;
+const char *const AHUB_PROP[3] = {"model", "prewalk", "advisor"};
+const char *const AHUB_SRC_LABEL[3] = {"Project", "User", "Bundled"};
+const char *const AHUB_SRC_TAG[3] = {"project", "user", "bundled"};
 
 /* ---------- data (agents-hub-deps.ts) ---------- */
 
 static void hagent_free(hagent_t *a) {
-    free(a->name), free(a->description), free(a->file_path), free(a->model);
+    free(a->name), free(a->description), free(a->prompt), free(a->file_path), free(a->model);
     json_free(a->prewalk), json_free(a->advisor);
     for (int i = 0; i < 3; i++) free(a->ovr[i]);
 }
@@ -138,6 +76,7 @@ static void load_agents(hub_t *h) {
         hagent_t a = {0};
         a.name = xstrdup(k);
         a.description = xstrdup(json_get_str(v, "description") ? json_get_str(v, "description") : "");
+        a.prompt = str_trim(json_get_str(v, "body") ? json_get_str(v, "body") : "");
         const char *src = json_get_str(v, "source");
         if (!src || str_eq(src, "bundled")) {
             a.source = SRC_BUNDLED;
@@ -160,7 +99,7 @@ static void load_agents(hub_t *h) {
 
 /* resolveAgentModelPatterns (no request model): the settings override, the agent's own model (bar
  * session-inheriting aliases, `@task` excepted), else the session's active / default model */
-static strvec_t effective_model_patterns(hub_t *h, const hagent_t *a) {
+strvec_t ahub_model_patterns(const hub_t *h, const hagent_t *a) {
     strvec_t pats = mr_configured_patterns(a->ovr[P_MODEL]);
     if (pats.n) return pats;
     strvec_free(&pats);
@@ -184,7 +123,7 @@ static strvec_t effective_model_patterns(hub_t *h, const hagent_t *a) {
 }
 
 /* resolvePatterns: "provider/id[:level]" of the first pattern that resolves, or NULL */
-static char *resolve_patterns(const strvec_t *pats) {
+char *ahub_resolve(const strvec_t *pats) {
     if (!pats->n) return NULL;
     mr_result_t r;
     if (!mr_resolve_override(pats, &r) || !r.model) return NULL;
@@ -226,6 +165,8 @@ static char *effective_advisor(const hagent_t *a) {
     return agent_pattern ? xstrdup(agent_pattern) : NULL;
 }
 
+char *ahub_effective(const hagent_t *a, int prop) { return prop == P_PREWALK ? effective_prewalk(a) : effective_advisor(a); }
+
 static void set_disabled(const char *name, bool disabled) {
     json_t *g = json_get(json_get_obj(settings_global(), "task"), "disabledAgents"), *x;
     json_t *arr = json_arr();
@@ -265,7 +206,7 @@ static void build_sidebar(hub_t *h) {
     if (any) {
         push_entry(h, E_SEP, -1, "", NULL);
         for (int s = 0; s < 3; s++)
-            if (counts[s]) push_entry(h, E_SOURCE, s, SRC_LABEL[s], xasprintf("%d", counts[s]));
+            if (counts[s]) push_entry(h, E_SOURCE, s, AHUB_SRC_LABEL[s], xasprintf("%d", counts[s]));
     }
     push_entry(h, E_SEP, -1, "", NULL);
     push_entry(h, E_NEW, -1, "New agent", NULL);
@@ -277,33 +218,42 @@ static void build_sidebar(hub_t *h) {
 static void build_rows(hub_t *h) {
     h->rows.n = 0;
     const hentry_t *e = &h->entries.v[h->active];
-    const char *q = sb_cstr(&h->search);
-    tui_fuzzy_query_t *fq = *q ? tui_fuzzy_query_new(q) : NULL;
+    const char *q = ui_input_value(&h->search);
+    VEC(tui_fuzzy_query_t *) words = {0};
+    if (tui_native_rendering()) { /* each word on its own */
+        for (const char *p = q; *(p += strspn(p, " \t")); p += strcspn(p, " \t")) {
+            char *w = xstrndup(p, strcspn(p, " \t"));
+            vec_push(&words, tui_fuzzy_query_new(w));
+            free(w);
+        }
+    } else if (*q) vec_push(&words, tui_fuzzy_query_new(q));
     for (size_t i = 0; i < h->agents.n; i++) {
         const hagent_t *a = &h->agents.v[i];
         if (e->kind == E_SOURCE && a->source != e->source) continue;
-        if (fq) {
-            char *text = xasprintf("%s %s %s %s", a->name, a->description, SRC_LABEL[a->source], a->ovr[P_MODEL] ? a->ovr[P_MODEL] : "");
-            bool ok = tui_fuzzy_query_match(fq, text, NULL);
+        if (words.n) {
+            char *text = xasprintf("%s %s %s %s", a->name, a->description, AHUB_SRC_LABEL[a->source], a->ovr[P_MODEL] ? a->ovr[P_MODEL] : "");
+            bool ok = true;
+            for (size_t w = 0; ok && w < words.n; w++) ok = tui_fuzzy_query_match(words.v[w], text, NULL);
             free(text);
             if (!ok) continue;
         }
         vec_push(&h->rows, (int)i);
     }
-    if (fq) tui_fuzzy_query_free(fq);
+    for (size_t w = 0; w < words.n; w++) tui_fuzzy_query_free(words.v[w]);
+    vec_free(&words);
     vec_push(&h->rows, -1);
 }
 
 static void clamp_row(hub_t *h) { h->row_index = MAX(0, MIN(h->row_index, (int)h->rows.n - 1)); }
 
-static hagent_t *selected_agent(hub_t *h) {
+hagent_t *ahub_selected(const hub_t *h) {
     if (h->row_index < 0 || h->row_index >= (int)h->rows.n) return NULL;
     int ai = h->rows.v[h->row_index];
     return ai >= 0 ? &h->agents.v[ai] : NULL;
 }
 
-static void reload(hub_t *h) {
-    hagent_t *sel = selected_agent(h);
+void ahub_reload(hub_t *h) {
+    hagent_t *sel = ahub_selected(h);
     char *name = sel ? xstrdup(sel->name) : NULL;
     free(h->load_error);
     h->load_error = NULL;
@@ -324,7 +274,7 @@ static void set_notice(hub_t *h, char *owned) {
     h->notice = owned;
 }
 
-static void toggle_agent(hub_t *h, hagent_t *a) {
+void ahub_toggle(hub_t *h, hagent_t *a) {
     a->disabled = !a->disabled;
     set_disabled(a->name, a->disabled);
     set_notice(h, xasprintf("%s %s", a->name, a->disabled ? "disabled" : "enabled"));
@@ -332,8 +282,8 @@ static void toggle_agent(hub_t *h, hagent_t *a) {
 
 static char *describe_property(hub_t *h, const hagent_t *a, int prop) {
     if (prop == P_MODEL) {
-        strvec_t pats = effective_model_patterns(h, a);
-        char *resolved = resolve_patterns(&pats);
+        strvec_t pats = ahub_model_patterns(h, a);
+        char *resolved = ahub_resolve(&pats);
         char *joined = pats.n ? strvec_join(&pats, ",") : NULL;
         const char *base = a->ovr[P_MODEL] ? a->ovr[P_MODEL] : joined ? joined : "session model";
         char *r = xasprintf("%s model: %s%s%s", a->name, base, resolved ? " \xe2\x86\x92 " : "", resolved ? resolved : "");
@@ -342,8 +292,8 @@ static char *describe_property(hub_t *h, const hagent_t *a, int prop) {
         strvec_free(&pats);
         return r;
     }
-    char *p = prop == P_PREWALK ? effective_prewalk(a) : effective_advisor(a);
-    char *r = p ? xasprintf("%s %s: on (%s)", a->name, PROP[prop], p) : xasprintf("%s %s: off", a->name, PROP[prop]);
+    char *p = ahub_effective(a, prop);
+    char *r = p ? xasprintf("%s %s: on (%s)", a->name, AHUB_PROP[prop], p) : xasprintf("%s %s: off", a->name, AHUB_PROP[prop]);
     free(p);
     return r;
 }
@@ -374,10 +324,9 @@ static void push_chip(hub_t *h, char *styled, int action, int prop, const char *
     vec_push(&h->chips, c);
 }
 
-static char *property_summary(hub_t *h, const hagent_t *a, int prop) {
-    UNUSED(h);
+char *ahub_property_summary(const hagent_t *a, int prop) {
     if (prop == P_MODEL) return xstrdup(a->ovr[P_MODEL] ? a->ovr[P_MODEL] : "auto");
-    char *p = prop == P_PREWALK ? effective_prewalk(a) : effective_advisor(a);
+    char *p = ahub_effective(a, prop);
     return p ? p : xstrdup("off");
 }
 
@@ -388,8 +337,8 @@ static void open_agent_strip(hub_t *h, int ai) {
     push_chip(h, S(a->disabled ? TUI_TC_SUCCESS : TUI_TC_DIM, t), A_TOGGLE, 0, NULL);
     free(t);
     for (int p = 0; p < 3; p++) {
-        char *sum = property_summary(h, a, p), *ds = xasprintf(": %s", sum);
-        char *x = S(TUI_TC_ACCENT, PROP[p]), *y = S(TUI_TC_DIM, ds);
+        char *sum = ahub_property_summary(a, p), *ds = xasprintf(": %s", sum);
+        char *x = S(TUI_TC_ACCENT, AHUB_PROP[p]), *y = S(TUI_TC_DIM, ds);
         push_chip(h, xasprintf("%s%s", x, y), A_PROPERTY, p, NULL);
         free(sum), free(ds), free(x), free(y);
     }
@@ -406,7 +355,7 @@ static char *mark(const char *label, bool active) {
     return r;
 }
 
-static void open_property_strip(hub_t *h, int ai, int prop) {
+void ahub_open_property(hub_t *h, int ai, int prop) {
     chips_free(h);
     hagent_t *a = &h->agents.v[ai];
     char *cur = a->ovr[prop] ? str_lower(a->ovr[prop]) : NULL;
@@ -429,8 +378,7 @@ static void open_property_strip(hub_t *h, int ai, int prop) {
 }
 
 static void open_pattern_strip(hub_t *h, int ai, int prop) {
-    sb_clear(&h->pattern);
-    if (h->agents.v[ai].ovr[prop]) sb_append(&h->pattern, h->agents.v[ai].ovr[prop]);
+    ui_input_set(&h->pattern, h->agents.v[ai].ovr[prop] ? h->agents.v[ai].ovr[prop] : "");
     h->strip = ST_PATTERN;
     h->strip_agent = ai;
     h->strip_property = prop;
@@ -442,12 +390,27 @@ static void close_strip(hub_t *h) {
     h->ranges.n = 0;
 }
 
+/* buildBrowserItems(getAvailableModels()) in sortModelItems order (MRU); the agents hub shows no role chips */
+static ui_model_browser_t *every_model(void) {
+    ui_model_browser_t *b = ui_session_model_browser();
+    if (!tui_native_rendering()) { /* in cells the models with roles still lead */
+        for (size_t i = 0; i < b->nroles; i++) free(b->roles[i].role), free(b->roles[i].label);
+        b->nroles = 0;
+        return b;
+    }
+    ui_model_browser_t *plain = ui_model_browser_new();
+    const ai_model_t **models = xmalloc((b->items.n + 1) * sizeof *models);
+    for (size_t i = 0; i < b->items.n; i++) models[i] = b->items.v[i].model;
+    ui_model_sort_items(models, b->items.n, NULL, 0, &b->mru);
+    for (size_t i = 0; i < b->items.n; i++) ui_model_browser_add(plain, models[i]);
+    free(models);
+    ui_model_browser_free(b);
+    return plain;
+}
+
 static void start_assign(hub_t *h, int ai, int prop) {
     ui_model_browser_free(h->b);
-    /* buildBrowserItems(getAvailableModels()) in sortModelItems order (MRU); the agents hub shows no role chips */
-    h->b = ui_session_model_browser();
-    for (size_t i = 0; i < h->b->nroles; i++) free(h->b->roles[i].role), free(h->b->roles[i].label);
-    h->b->nroles = 0;
+    h->b = every_model();
     h->b->show_provider = true;
     h->b->empty_text = xstrdup("  No models available \xe2\x80\x94 configure a provider in /models first.");
     ui_model_browser_done_adding(h->b);
@@ -462,16 +425,26 @@ static void cancel_assign(hub_t *h) {
     h->b = NULL;
 }
 
-static void activate_chip(hub_t *h) {
+void ahub_assign(hub_t *h) {
+    const ui_model_item_t *it = ui_model_browser_selected(h->b);
+    if (!it) return;
+    char *sel = xstrdup(it->selector);
+    int ai = h->assign_agent, p = h->assign_property;
+    cancel_assign(h);
+    set_override(h, &h->agents.v[ai], p, sel);
+    free(sel);
+}
+
+void ahub_activate_chip(hub_t *h) {
     if (h->strip != ST_CHIPS || h->chip_index >= h->chips.n) return;
     chip_t c = h->chips.v[h->chip_index];
     int ai = h->strip_agent;
     switch (c.action) {
     case A_TOGGLE:
-        toggle_agent(h, &h->agents.v[ai]);
+        ahub_toggle(h, &h->agents.v[ai]);
         close_strip(h);
         return;
-    case A_PROPERTY: open_property_strip(h, ai, c.property); return;
+    case A_PROPERTY: ahub_open_property(h, ai, c.property); return;
     case A_SET: {
         char *v = c.value ? xstrdup(c.value) : NULL;
         int p = c.property;
@@ -491,34 +464,34 @@ static void activate_chip(hub_t *h) {
 }
 
 /* Esc: a property strip steps back to the agent strip, the pattern input to its property strip */
-static void strip_back(hub_t *h) {
+void ahub_strip_back(hub_t *h) {
     if (h->strip == ST_CHIPS && h->strip_property >= 0) open_agent_strip(h, h->strip_agent);
-    else if (h->strip == ST_PATTERN) open_property_strip(h, h->strip_agent, h->strip_property);
+    else if (h->strip == ST_PATTERN) ahub_open_property(h, h->strip_agent, h->strip_property);
     else close_strip(h);
 }
 
 /* ---------- create flow ---------- */
 
-static bool create_active(const hub_t *h) { return h->create_input || h->generating || h->spec_id; }
+bool ahub_create_active(const hub_t *h) { return h->create_input || h->generating || h->spec_id; }
 
 static void clear_spec(hub_t *h) {
     free(h->spec_id), free(h->spec_when), free(h->spec_prompt);
     h->spec_id = h->spec_when = h->spec_prompt = NULL;
 }
 
-static void begin_create(hub_t *h) {
+void ahub_begin_create(hub_t *h) {
     if (h->generating) return;
     free(h->create_error);
     h->create_error = NULL;
     clear_spec(h);
-    sb_clear(&h->create_text);
+    ui_input_set(&h->create_text, "");
     h->create_input = true;
 }
 
 static void clear_create(hub_t *h) {
     h->create_input = false;
     h->generating = false;
-    sb_clear(&h->create_text);
+    ui_input_set(&h->create_text, "");
     clear_spec(h);
     free(h->create_error);
     h->create_error = NULL;
@@ -683,9 +656,8 @@ static void *gen_main(void *p) {
 }
 
 static void generate(hub_t *h) {
-    char *d = str_trim(sb_cstr(&h->create_text));
-    sb_clear(&h->create_text);
-    sb_append(&h->create_text, d);
+    char *d = str_trim(ui_input_value(&h->create_text));
+    if (!tui_native_rendering()) ui_input_set(&h->create_text, d);
     if (!*d) {
         free(h->create_error);
         h->create_error = xstrdup("Description is required.");
@@ -752,7 +724,7 @@ static void save_spec(hub_t *h) {
     clear_create(h);
     set_notice(h, xasprintf("Created agent %s at %s", id, sp));
     free(sp), free(id), free(file), free(dir);
-    reload(h);
+    ahub_reload(h);
 }
 
 /* ---------- rendering ---------- */
@@ -820,12 +792,12 @@ static void status_row(hub_t *h, int width, strvec_t *out) {
         free(x);
     } else if (h->assign_agent >= 0) {
         const hagent_t *a = &h->agents.v[h->assign_agent];
-        char *what = h->assign_property == P_MODEL ? xstrdup("model override") : xasprintf("%s model", PROP[h->assign_property]);
+        char *what = h->assign_property == P_MODEL ? xstrdup("model override") : xasprintf("%s model", AHUB_PROP[h->assign_property]);
         char *bn = tui_bold(a->name), *enter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
         char *x = xasprintf(" Picking %s for %s \xe2\x80\x94 %s assigns, %s cancels", what, bn, enter, cancel);
         t = S(TUI_TC_ACCENT, x);
         free(what), free(bn), free(enter), free(cancel), free(x);
-    } else if (create_active(h)) t = S(TUI_TC_ACCENT, " New agent \xe2\x80\x94 describe it and let the architect draft it");
+    } else if (ahub_create_active(h)) t = S(TUI_TC_ACCENT, " New agent \xe2\x80\x94 describe it and let the architect draft it");
     else if (h->notice) {
         char *x = xasprintf(" %s", h->notice);
         t = S(TUI_TC_SUCCESS, x);
@@ -843,7 +815,7 @@ static void status_row(hub_t *h, int width, strvec_t *out) {
 
 static void render_list(hub_t *h, int width, int rows, strvec_t *out) {
     size_t base = out->n;
-    const char *q = sb_cstr(&h->search);
+    const char *q = ui_input_value(&h->search);
     char *st;
     if (*q) {
         char *in = render_input("", q, tui_visible_width(q) + 1);
@@ -908,7 +880,7 @@ static void render_list(hub_t *h, int width, int rows, strvec_t *out) {
             free(t), free(x);
         }
         free(pw), free(ad);
-        char *tag = S(TUI_TC_DIM, SRC_TAG[a->source]);
+        char *tag = S(TUI_TC_DIM, AHUB_SRC_TAG[a->source]);
         line = xasprintf(" %s %s %s  %s", cursor, dot, ns, tag);
         int rw = tui_visible_width(sb_cstr(&right)), lw = tui_visible_width(line);
         if (rw > 0 && lw + rw + 2 <= width) {
@@ -933,13 +905,13 @@ static void render_list(hub_t *h, int width, int rows, strvec_t *out) {
     sb_repeat(&rule, "\xe2\x94\x80", MAX(1, width));
     strvec_push_own(out, S(TUI_TC_BORDER, sb_cstr(&rule)));
     sb_free(&rule);
-    hagent_t *a = selected_agent(h);
+    hagent_t *a = ahub_selected(h);
     if (a) {
         char *d = tui_replace_tabs(a->description), *dd = S(TUI_TC_DIM, d);
         push_trunc(out, xasprintf(" %s", dd), width);
         free(d), free(dd);
-        strvec_t pats = effective_model_patterns(h, a);
-        char *res = resolve_patterns(&pats), *mk = S(TUI_TC_MUTED, "model:");
+        strvec_t pats = ahub_model_patterns(h, a);
+        char *res = ahub_resolve(&pats), *mk = S(TUI_TC_MUTED, "model:");
         char *pl = pats.n ? strvec_join(&pats, ",") : NULL, *pv = pl ? tui_replace_tabs(pl) : S(TUI_TC_DIM, "(session model)");
         char *arrow = NULL;
         if (res) {
@@ -1020,7 +992,7 @@ static void render_create(hub_t *h, int width, int rows, strvec_t *out) {
         strvec_push(out, "");
         if (h->create_input && !h->generating) {
             /* Editor without a border, "> " prompt gutter, cursor at the end of the text */
-            strvec_t lines = str_split(sb_cstr(&h->create_text), "\n");
+            strvec_t lines = str_split(ui_input_value(&h->create_text), "\n");
             if (!lines.n) strvec_push(&lines, "");
             int iw = MAX(20, width - 2);
             for (size_t i = 0; i < lines.n; i++) {
@@ -1065,7 +1037,7 @@ static void render_create(hub_t *h, int width, int rows, strvec_t *out) {
 
 static void render_body(hub_t *h, int width, int rows, strvec_t *out) {
     status_row(h, width, out);
-    if (create_active(h)) render_create(h, width, rows - 1, out);
+    if (ahub_create_active(h)) render_create(h, width, rows - 1, out);
     else if (h->assign_agent >= 0 && h->b) {
         ui_model_browser_set_max_visible(h->b, rows - 1 - 5);
         h->b->focused = true;
@@ -1096,7 +1068,7 @@ static char *footer_hint(hub_t *h) {
         free(lr);
     } else if (h->assign_agent >= 0) {
         r = xasprintf("%s pick \xc2\xb7 %s models \xc2\xb7 type to search \xc2\xb7 %s cancel", enter, ud, cancel);
-    } else if (create_active(h)) {
+    } else if (ahub_create_active(h)) {
         char *tab = tui_key_hint("tab");
         if (h->spec_id) {
             char *rk = tui_key_hint("r");
@@ -1126,7 +1098,7 @@ static char *footer_hint(hub_t *h) {
         free(re);
     } else {
         char *sp = tui_key_hint("space"), *cr = tui_key_hint("ctrl+r");
-        r = xasprintf("%s configure \xc2\xb7 %s enable/disable \xc2\xb7 %s rows \xc2\xb7 type to search \xc2\xb7 %s reload \xc2\xb7 %s close", enter, sp, ud, cr, cancel);
+        r = xasprintf("%s configure \xc2\xb7 %s enable/disable \xc2\xb7 %s rows \xc2\xb7 type to search \xc2\xb7 %s ahub_reload \xc2\xb7 %s close", enter, sp, ud, cr, cancel);
         free(sp), free(cr);
     }
     free(enter), free(cancel), free(ud);
@@ -1137,14 +1109,14 @@ static char *render_strip(hub_t *h, int width) {
     h->ranges.n = 0;
     const hagent_t *a = &h->agents.v[h->strip_agent];
     if (h->strip == ST_PATTERN) {
-        char *lt = xasprintf("%s %s pattern:", a->name, PROP[h->strip_property]), *label = S(TUI_TC_ACCENT, lt);
+        char *lt = xasprintf("%s %s pattern:", a->name, AHUB_PROP[h->strip_property]), *label = S(TUI_TC_ACCENT, lt);
         int iw = MAX(8, MIN(40, width - tui_visible_width(lt) - 4));
-        char *in = render_input("> ", sb_cstr(&h->pattern), iw), *line = xasprintf("%s %s", label, in);
+        char *in = render_input("> ", ui_input_value(&h->pattern), iw), *line = xasprintf("%s %s", label, in);
         char *r = tui_truncate_to_width(line, width, NULL);
         free(lt), free(label), free(in), free(line);
         return r;
     }
-    char *an = S(TUI_TC_ACCENT, a->name), *tail = h->strip_property >= 0 ? xasprintf(" \xc2\xb7 %s \xe2\x86\x92", PROP[h->strip_property]) : xstrdup(" \xe2\x86\x92");
+    char *an = S(TUI_TC_ACCENT, a->name), *tail = h->strip_property >= 0 ? xasprintf(" \xc2\xb7 %s \xe2\x86\x92", AHUB_PROP[h->strip_property]) : xstrdup(" \xe2\x86\x92");
     char *dt = S(TUI_TC_DIM, tail), *prefix = xasprintf("%s%s ", an, dt);
     free(an), free(tail), free(dt);
     /* HubFrame.renderChips from the first chip */
@@ -1240,7 +1212,7 @@ static void hub_render(tui_component_t *c, int width, strvec_t *out) {
 static const char *const MOUSE_ON = "\x1b[?1000h\x1b[?1003h\x1b[?1006h";
 static const char *const MOUSE_OFF = "\x1b[?1006l\x1b[?1003l\x1b[?1000l";
 
-static void close_hub(hub_t *h) {
+void ahub_close(hub_t *h) {
     ui_t *u = h->u;
     tui_overlay_hide(u->tui, &h->base);
     if (!tui_native_rendering()) tui_term_puts(tui_term(u->tui), MOUSE_OFF);
@@ -1252,25 +1224,28 @@ static void close_hub(hub_t *h) {
 
 static bool is_enter(const tui_key_t *k) { return tui_key_matches(k, "enter") || tui_key_matches(k, "return"); }
 
+void ahub_set_scope(hub_t *h, size_t entry) {
+    h->active = entry;
+    build_rows(h);
+    h->row_index = 0;
+    h->list_scroll = 0;
+}
+
 static void move_sidebar(hub_t *h, int delta) {
     int n = (int)h->entries.n, i = (int)h->active;
     for (int step = 0; step < n; step++) {
         i = (i + delta + n) % n;
         if (h->entries.v[i].kind != E_SEP) {
-            h->active = (size_t)i;
-            if (h->entries.v[i].kind != E_NEW) {
-                build_rows(h);
-                h->row_index = 0;
-                h->list_scroll = 0;
-            }
+            if (h->entries.v[i].kind == E_NEW) h->active = (size_t)i;
+            else ahub_set_scope(h, (size_t)i);
             return;
         }
     }
 }
 
-static void activate_row(hub_t *h, int idx) {
+void ahub_activate_row(hub_t *h, int idx) {
     if (idx < 0 || idx >= (int)h->rows.n) return;
-    if (h->rows.v[idx] < 0) begin_create(h);
+    if (h->rows.v[idx] < 0) ahub_begin_create(h);
     else open_agent_strip(h, h->rows.v[idx]);
 }
 
@@ -1292,6 +1267,34 @@ static bool line_input(sb_t *s, const tui_key_t *k) {
         return true;
     }
     return false;
+}
+
+/* editField: a Tern terminal shows the caret, and the keys move it */
+static bool field_key(ui_input_t *in, const tui_key_t *k) {
+    if (!tui_native_rendering()) {
+        bool took = line_input(&in->v, k);
+        in->cur = in->v.len;
+        return took;
+    }
+    const char *v = ui_input_value(in);
+    if (tui_key_matches(k, "home")) { /* of the line: the description has several */
+        while (in->cur > 0 && v[in->cur - 1] != '\n') in->cur--;
+        return true;
+    }
+    if (tui_key_matches(k, "end")) {
+        in->cur += strcspn(v + in->cur, "\n");
+        return true;
+    }
+    return ui_input_key(in, k);
+}
+
+/* into the description, whose lines stay */
+static void insert(ui_input_t *in, const char *text) {
+    size_t at = in->cur;
+    char *next = xasprintf("%.*s%s%s", (int)at, ui_input_value(in), text, ui_input_value(in) + at);
+    ui_input_set(in, next);
+    in->cur = at + strlen(text);
+    free(next);
 }
 
 static bool parse_sgr(const char *s, int *button, int *col, int *row, bool *release) {
@@ -1317,7 +1320,7 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
             for (size_t i = 0; i < h->ranges.n; i++)
                 if (col >= h->ranges.v[i].start && col < h->ranges.v[i].end) {
                     h->chip_index = (size_t)h->ranges.v[i].index;
-                    activate_chip(h);
+                    ahub_activate_chip(h);
                     return;
                 }
         return;
@@ -1331,20 +1334,11 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
     if (h->assign_agent >= 0) {
         if (over_body && h->b && body_line >= 0) {
             int r = ui_model_browser_mouse(h->b, body_line, wheel, motion, click);
-            if (r == UI_MB_ACTIVATE) {
-                const ui_model_item_t *it = ui_model_browser_selected(h->b);
-                if (it) {
-                    char *sel = xstrdup(it->selector);
-                    int ai = h->assign_agent, p = h->assign_property;
-                    cancel_assign(h);
-                    set_override(h, &h->agents.v[ai], p, sel);
-                    free(sel);
-                }
-            }
+            if (r == UI_MB_ACTIVATE) ahub_assign(h);
         }
         return;
     }
-    if (create_active(h) || h->strip) return;
+    if (ahub_create_active(h) || h->strip) return;
     if (wheel) {
         if (over_side) h->sidebar_scroll = MAX(0, MIN(MAX(0, (int)h->entries.n - h->content_rows), h->sidebar_scroll + wheel));
         else if (over_body) h->row_index = MAX(0, MIN((int)h->rows.n - 1, h->row_index + wheel));
@@ -1359,7 +1353,7 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
     if (over_side) {
         int idx = h->sidebar_scroll + line;
         if (idx < (int)h->entries.n && h->entries.v[idx].kind != E_SEP) {
-            if (h->entries.v[idx].kind == E_NEW) begin_create(h);
+            if (h->entries.v[idx].kind == E_NEW) ahub_begin_create(h);
             else {
                 h->active = (size_t)idx;
                 build_rows(h);
@@ -1373,7 +1367,7 @@ static void hub_mouse(hub_t *h, const tui_key_t *k) {
         h->focus_list = true;
         int ll = line - h->list_row_start + h->list_scroll;
         if (ll >= 0 && ll < (int)h->rows.n) {
-            if (ll == h->row_index) activate_row(h, ll);
+            if (ll == h->row_index) ahub_activate_row(h, ll);
             else h->row_index = ll;
         }
     }
@@ -1401,14 +1395,14 @@ static void create_key(hub_t *h, const tui_key_t *k) {
         return;
     }
     if (is_enter(k)) {
-        sb_putc(&h->create_text, '\n');
+        insert(&h->create_text, "\n");
         return;
     }
     if (k->kind == TUI_KEY_PASTE && tui_key_text(k)) {
-        sb_append(&h->create_text, tui_key_text(k));
+        insert(&h->create_text, tui_key_text(k));
         return;
     }
-    line_input(&h->create_text, k);
+    field_key(&h->create_text, k);
 }
 
 static bool hub_key(tui_component_t *c, const tui_key_t *k) {
@@ -1419,52 +1413,43 @@ static bool hub_key(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (h->strip) {
-        if (tui_kb(k, "tui.select.cancel")) strip_back(h);
+        if (tui_kb(k, "tui.select.cancel")) ahub_strip_back(h);
         else if (h->strip == ST_PATTERN) {
             if (is_enter(k)) {
-                char *v = xstrdup(sb_cstr(&h->pattern));
+                char *v = xstrdup(ui_input_value(&h->pattern));
                 int ai = h->strip_agent, p = h->strip_property;
                 close_strip(h);
                 set_override(h, &h->agents.v[ai], p, v);
                 free(v);
-            } else line_input(&h->pattern, k);
+            } else field_key(&h->pattern, k);
         } else if (tui_key_matches(k, "left") || tui_key_matches(k, "up") || tui_key_matches(k, "shift+tab"))
             h->chip_index = (h->chip_index + h->chips.n - 1) % MAX(1, h->chips.n);
         else if (tui_key_matches(k, "right") || tui_key_matches(k, "down") || tui_key_matches(k, "tab"))
             h->chip_index = (h->chip_index + 1) % MAX(1, h->chips.n);
-        else if (is_enter(k)) activate_chip(h);
+        else if (is_enter(k)) ahub_activate_chip(h);
         return true;
     }
-    if (create_active(h)) {
+    if (ahub_create_active(h)) {
         create_key(h, k);
         return true;
     }
     if (tui_kb(k, "tui.select.cancel")) {
         if (h->assign_agent >= 0) cancel_assign(h);
-        else if (h->search.len) {
-            sb_clear(&h->search);
+        else if (h->search.v.len) {
+            ui_input_set(&h->search, "");
             build_rows(h);
             clamp_row(h);
-        } else close_hub(h);
+        } else ahub_close(h);
         return true;
     }
     if (h->assign_agent >= 0) {
         int r = ui_model_browser_key(h->b, k);
         if (r == UI_MB_CANCEL) cancel_assign(h);
-        else if (r == UI_MB_ACTIVATE) {
-            const ui_model_item_t *it = ui_model_browser_selected(h->b);
-            if (it) {
-                char *sel = xstrdup(it->selector);
-                int ai = h->assign_agent, p = h->assign_property;
-                cancel_assign(h);
-                set_override(h, &h->agents.v[ai], p, sel);
-                free(sel);
-            }
-        }
+        else if (r == UI_MB_ACTIVATE) ahub_assign(h);
         return true;
     }
     if (tui_key_matches(k, "ctrl+r")) {
-        reload(h);
+        ahub_reload(h);
         return true;
     }
     if (tui_key_matches(k, "tab") || tui_key_matches(k, "shift+tab")) {
@@ -1489,7 +1474,7 @@ static bool hub_key(tui_component_t *c, const tui_key_t *k) {
             return true;
         }
         if (is_enter(k)) {
-            if (h->entries.v[h->active].kind == E_NEW) begin_create(h);
+            if (h->entries.v[h->active].kind == E_NEW) ahub_begin_create(h);
             else h->focus_list = true;
             return true;
         }
@@ -1503,22 +1488,22 @@ static bool hub_key(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (is_enter(k)) {
-        activate_row(h, h->row_index);
+        ahub_activate_row(h, h->row_index);
         return true;
     }
     const char *t = tui_key_text(k);
-    if (t && !strcmp(t, " ") && !h->search.len) {
-        hagent_t *a = selected_agent(h);
-        if (a) toggle_agent(h, a);
+    if (t && !strcmp(t, " ") && !h->search.v.len) {
+        hagent_t *a = ahub_selected(h);
+        if (a) ahub_toggle(h, a);
         return true;
     }
     /* type-to-filter */
-    size_t before = h->search.len;
-    if (!line_input(&h->search, k)) return true;
-    if (h->search.len < before) {
+    size_t before = h->search.v.len;
+    if (!field_key(&h->search, k)) return true;
+    if (h->search.v.len < before) {
         build_rows(h);
         clamp_row(h);
-    } else if (h->search.len > before) {
+    } else if (h->search.v.len > before) {
         h->focus_list = true;
         build_rows(h);
         h->row_index = 0;
@@ -1541,9 +1526,9 @@ static void hub_destroy(tui_component_t *c) {
     chips_free(h);
     vec_free(&h->chips);
     vec_free(&h->ranges);
-    sb_free(&h->search);
-    sb_free(&h->pattern);
-    sb_free(&h->create_text);
+    ui_input_free(&h->search);
+    ui_input_free(&h->pattern);
+    ui_input_free(&h->create_text);
     sb_free(&h->streaming);
     clear_spec(h);
     free(h->create_error);
@@ -1558,6 +1543,7 @@ static const tui_component_vt HUB_VT = {"agents-hub", hub_render, hub_key, NULL,
 void ui_agents_hub_open(ui_t *u) {
     hub_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HUB_VT);
+    h->base.describe = ahub_describe;
     h->base.wants_mouse = true;
     h->u = u;
     h->focus_list = true;
@@ -1565,7 +1551,7 @@ void ui_agents_hub_open(ui_t *u) {
     h->assign_agent = -1;
     h->strip_agent = -1;
     h->content_rows = 10;
-    reload(h);
+    ahub_reload(h);
     tui_alt_screen(u->tui, true);
     if (!tui_native_rendering()) tui_term_puts(tui_term(u->tui), MOUSE_ON);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};

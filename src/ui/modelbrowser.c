@@ -92,10 +92,10 @@ static bool null_field(const ai_model_t *m, const char *key) {
 
 static bool null_window(const ai_model_t *m) { return null_field(m, "contextWindow"); }
 
-static char *context_cell(const ai_model_t *m) {
+static char *context_cell_in(const ai_model_t *m, const char *symbol) {
     if (m->context_window <= 0 || null_window(m)) return xstrdup("");
     char *n = lower_num((double)m->context_window);
-    char *icon = xstrdup(tui_sym("icon.context"));
+    char *icon = xstrdup(symbol);
     size_t il = strlen(icon);
     if (il && icon[il - 1] == ':') icon[il - 1] = 0;
     char *r = xasprintf("%s %s", n, icon);
@@ -105,11 +105,14 @@ static char *context_cell(const ai_model_t *m) {
 }
 
 /* brain-icon intelligence score delivered with the catalog (raw "int") */
-static char *intelligence_cell(const ai_model_t *m) {
+static char *intelligence_cell_in(const ai_model_t *m, const char *symbol) {
     json_t *v = m && m->raw ? json_get(m->raw, "int") : NULL;
     if (!json_is_num(v) || !isfinite(v->u.num.d)) return xstrdup("");
-    return xasprintf("%s %.0f", tui_sym("icon.intelligence"), round(v->u.num.d));
+    return xasprintf("%s %.0f", symbol, round(v->u.num.d));
 }
+
+static char *context_cell(const ai_model_t *m) { return context_cell_in(m, tui_sym("icon.context")); }
+static char *intelligence_cell(const ai_model_t *m) { return intelligence_cell_in(m, tui_sym("icon.intelligence")); }
 
 /* metaColumnsWidth */
 static int meta_width(const int *w) {
@@ -552,6 +555,68 @@ static char *thinking_glyph(const char *level) {
     return xstrndup(sym, strcspn(sym, " "));
 }
 
+/* detailFacts: what the detail says after the name */
+static void detail_facts(const ai_model_t *m, const char *intelligence, strvec_t *facts) {
+    if (m->context_window > 0 && !null_window(m)) {
+        char *n = lower_num((double)m->context_window);
+        strvec_push_own(facts, xasprintf("%s ctx", n));
+        free(n);
+    }
+    if (m->max_tokens > 0 && !null_field(m, "maxTokens")) {
+        char *n = lower_num((double)m->max_tokens);
+        strvec_push_own(facts, xasprintf("%s out", n));
+        free(n);
+    }
+    /* formatCostDetail: a declared pricing state in words, else the per-million price */
+    if (declared_pricing(m)) {
+        strvec_push(facts, pricing_label(declared_pricing(m), true));
+    } else {
+        char *cp = cost_pair(m);
+        strvec_push_own(facts, xasprintf("%s per M", cp));
+        free(cp);
+    }
+    if (m->reasoning) strvec_push(facts, "reasoning");
+    if (m->input_image) strvec_push(facts, "vision");
+    char *iq = intelligence_cell_in(m, intelligence);
+    if (*iq) strvec_push(facts, iq);
+    free(iq);
+    {
+        char *key = xasprintf("%s/%s", m->provider, m->id);
+        double tps, ttft;
+        if (model_perf_get(key, &tps, &ttft, NULL)) {
+            strvec_push_own(facts, tps >= 10 ? xasprintf("~%.0ft/s", round(tps)) : xasprintf("~%.1ft/s", tps));
+            if (ttft >= 0)
+                strvec_push_own(facts, ttft >= 10000 ? xasprintf("%.0fs ttft", round(ttft / 1000)) : xasprintf("%.1fs ttft", ttft / 1000));
+        } else {
+            json_t *ct = json_get(m->raw, "tps");
+            if (json_is_num(ct) && ct->u.num.d > 0 && isfinite(ct->u.num.d))
+                strvec_push_own(facts, ct->u.num.d >= 10 ? xasprintf("~%.0ft/s", round(ct->u.num.d)) : xasprintf("~%.1ft/s", ct->u.num.d));
+        }
+        free(key);
+    }
+}
+
+char *ui_model_facts(const ai_model_t *m) {
+    strvec_t facts = {0};
+    detail_facts(m, tui_sym_in("unicode", "icon.intelligence"), &facts);
+    char *r = strvec_join(&facts, " \xc2\xb7 ");
+    strvec_free(&facts);
+    return r;
+}
+
+char *ui_model_metrics(const ai_model_t *m) {
+    char *cells[] = {intelligence_cell_in(m, tui_sym_in("unicode", "icon.intelligence")), model_perf_cell(m, true),
+                     context_cell_in(m, tui_sym_in("unicode", "icon.context")), cost_pair(m)};
+    strvec_t shown = {0};
+    for (size_t i = 0; i < ARRAY_LEN(cells); i++) {
+        if (*cells[i]) strvec_push(&shown, cells[i]);
+        free(cells[i]);
+    }
+    char *r = strvec_join(&shown, "  ");
+    strvec_free(&shown);
+    return r;
+}
+
 static void detail_lines(const ui_model_browser_t *b, int width, strvec_t *out) {
     const ui_model_item_t *sel = ui_model_browser_selected(b);
     if (!sel) {
@@ -566,43 +631,7 @@ static void detail_lines(const ui_model_browser_t *b, int width, strvec_t *out) 
     if (json_get_bool(m->raw, "isNew", false)) strvec_push(&facts, "new");
     if (json_get_bool(m->raw, "isBeta", false)) strvec_push(&facts, "beta");
     if (json_get_bool(m->raw, "isRecommended", false)) strvec_push(&facts, "recommended");
-    if (m->context_window > 0 && !null_window(m)) {
-        char *n = lower_num((double)m->context_window);
-        strvec_push_own(&facts, xasprintf("%s ctx", n));
-        free(n);
-    }
-    if (m->max_tokens > 0 && !null_field(m, "maxTokens")) {
-        char *n = lower_num((double)m->max_tokens);
-        strvec_push_own(&facts, xasprintf("%s out", n));
-        free(n);
-    }
-    /* formatCostDetail: a declared pricing state in words, else the per-million price */
-    if (declared_pricing(m)) {
-        strvec_push(&facts, pricing_label(declared_pricing(m), true));
-    } else {
-        char *cp = cost_pair(m);
-        strvec_push_own(&facts, xasprintf("%s per M", cp));
-        free(cp);
-    }
-    if (m->reasoning) strvec_push(&facts, "reasoning");
-    if (m->input_image) strvec_push(&facts, "vision");
-    char *iq = intelligence_cell(m);
-    if (*iq) strvec_push(&facts, iq);
-    free(iq);
-    {
-        char *key = xasprintf("%s/%s", m->provider, m->id);
-        double tps, ttft;
-        if (model_perf_get(key, &tps, &ttft, NULL)) {
-            strvec_push_own(&facts, tps >= 10 ? xasprintf("~%.0ft/s", round(tps)) : xasprintf("~%.1ft/s", tps));
-            if (ttft >= 0)
-                strvec_push_own(&facts, ttft >= 10000 ? xasprintf("%.0fs ttft", round(ttft / 1000)) : xasprintf("%.1fs ttft", ttft / 1000));
-        } else {
-            json_t *ct = json_get(m->raw, "tps");
-            if (json_is_num(ct) && ct->u.num.d > 0 && isfinite(ct->u.num.d))
-                strvec_push_own(&facts, ct->u.num.d >= 10 ? xasprintf("~%.0ft/s", round(ct->u.num.d)) : xasprintf("~%.1ft/s", ct->u.num.d));
-        }
-        free(key);
-    }
+    detail_facts(m, tui_sym("icon.intelligence"), &facts);
     {
         const char *desc = json_get_str(m->raw, "description");
         if (desc && *desc) {

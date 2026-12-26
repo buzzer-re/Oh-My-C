@@ -265,6 +265,93 @@ void model_rows_describe(tui_node_t *picker, model_rows_t *r, const ui_model_bro
     tui_node_set_int(picker, "total", (int64_t)b->items.n);
 }
 
+/* ---------- the standalone browser ---------- */
+
+static void model_item(tui_node_t *list, const ui_model_browser_t *b, const ui_model_item_t *it) {
+    const ai_model_t *m = it->model;
+    tui_node_t *n = msg_node(list, "item", it->selector, NULL);
+    char *provider = b->show_provider ? xasprintf("%s/", catalog_provider_display_name(m->provider)) : NULL, *metrics = ui_model_metrics(m);
+    json_t *label = provider ? msg_span(NULL, provider, "dim") : NULL;
+    tui_node_set(n, "label", msg_span(label, m->id, NULL));
+    tui_node_set(n, "value", msg_span(NULL, metrics, "dim"));
+    free(provider), free(metrics);
+}
+
+static void model_detail(tui_node_t *parent, const ai_model_t *m) {
+    static const struct {
+        const char *flag, *text, *tone;
+    } BADGES[] = {{"isNew", "new", "accent"}, {"isBeta", "beta", "warning"}, {"isRecommended", "recommended", "success"}};
+    tui_node_t *head = msg_node(parent, "row", NULL, NULL);
+    tui_node_set_str(head, "gap", "sm");
+    tui_node_set_str(head, "align", "center");
+    tui_node_set_bool(head, "wrap", true);
+    msg_spans(head, NULL, NULL, msg_span(NULL, m->name, "strong"));
+    for (size_t i = 0; i < ARRAY_LEN(BADGES); i++)
+        if (json_get_bool(m->raw, BADGES[i].flag, false)) {
+            tui_node_t *n = msg_node(head, "badge", NULL, NULL);
+            tui_node_set_str(n, "text", BADGES[i].text);
+            tui_node_set_str(n, "tone", BADGES[i].tone);
+        }
+    char *facts = ui_model_facts(m), *about = dock_status_text(json_get_str(m->raw, "description"));
+    tui_node_set_str(msg_spans(parent, NULL, NULL, msg_span(NULL, facts, "muted")), "wrap", "word");
+    if (*about) {
+        tui_node_t *n = msg_spans(parent, NULL, NULL, msg_span(NULL, about, "dim"));
+        tui_node_set_str(n, "wrap", "word");
+        tui_node_set_int(n, "lines", 2);
+    }
+    free(facts), free(about);
+}
+
+void model_browser_tree(tui_node_t *parent, const ui_model_browser_t *b) {
+    const char *query = b->query ? b->query : "";
+    const ui_model_item_t *sel = ui_model_browser_selected(b);
+    char *filter = str_trim(query);
+    tui_node_t *col = msg_node(parent, "col", NULL, NULL), *row = msg_node(col, "row", NULL, NULL);
+    tui_node_set_str(col, "gap", "sm");
+    tui_node_set_str(row, "align", "center");
+    tui_node_set_str(row, "gap", "sm");
+    msg_spans(row, NULL, NULL, msg_span(NULL, tui_sym_in("unicode", "icon.search"), "accent"));
+    tui_node_t *input = msg_node(row, "input", NULL, NULL);
+    tui_node_set_int(input, "cursor", pt_utf16_at(query, b->caret));
+    tui_node_set_str(input, "prompt", "> ");
+    tui_node_set_bool(input, "sendable", false);
+    tui_node_set_str(input, "text", query);
+
+    tui_node_t *list = msg_node(col, "list", "list", "omp.model-browser.list");
+    if (sel) tui_node_set_str(list, "selected", sel->selector);
+    if (*filter) tui_node_set(list, "filter", msg_str(filter));
+    tui_node_set_bool(list, "virtual", true);
+    tui_node_set_int(list, "grow", 1);
+    if (!b->visible.n) {
+        char *note = str_trim(b->empty_text ? b->empty_text : "");
+        const char *text = *note ? note : *filter ? "No matching models" : "No models available in this scope";
+        tui_node_set(list, "empty", msg_span(NULL, text, "muted"));
+        free(note);
+    }
+    for (size_t i = 0; i < b->visible.n; i++) {
+        if (b->visible.v[i] == UI_MB_SEPARATOR) msg_node(list, "rule", "separator", NULL);
+        else model_item(list, b, &b->items.v[b->visible.v[i]]);
+    }
+    tui_node_t *detail = msg_node(col, "col", "detail", "omp.model-browser.detail");
+    tui_node_set_str(detail, "gap", "none");
+    if (sel) model_detail(detail, sel->model);
+    free(filter);
+}
+
+bool model_browser_event(ui_model_browser_t *b, const tui_event_t *ev, bool *picked) {
+    *picked = false;
+    if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) { /* a list highlights on the way: both pick */
+        *picked = ev->item && ui_model_browser_select(b, ev->item);
+        return true;
+    }
+    ui_input_t field = {0};
+    ui_input_set(&field, b->query ? b->query : "");
+    bool edited = ov_input_event(&field, ev, false);
+    if (edited) ui_model_browser_edit_query(b, ui_input_value(&field), field.cur);
+    ui_input_free(&field);
+    return edited;
+}
+
 /* ---------- the preview ---------- */
 
 static void fact(json_t *facts, const char *name, json_t *value) {

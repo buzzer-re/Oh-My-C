@@ -66,6 +66,8 @@ void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assi
 void ui_model_order_groups(const ai_model_t *const *models, size_t n, const strvec_t *mru, long *groups);
 /* priceWith(model, sep): `$3·15` (sep "·"), `free`, the credit badge (owned) */
 char *ui_model_price(const ai_model_t *m, const char *sep);
+char *ui_model_facts(const ai_model_t *m);   /* for a Tern terminal: detailFacts without badges and blurb: `200k ctx · 32k out · $3/15 per M` (owned) */
+char *ui_model_metrics(const ai_model_t *m); /* a row's columns in one text: `200k ◫  $3/15` (owned) */
 char *ui_model_cost_leg(double n); /* formatCostLeg: `0.25`, `12.5`; `?` unknown (owned) */
 /* getRoleInfo(role): its chip text (`tag ?? role`, owned) and whether modelTags hides it (modelhub.c) */
 char *ui_model_role_tag(const char *role, bool *hidden);

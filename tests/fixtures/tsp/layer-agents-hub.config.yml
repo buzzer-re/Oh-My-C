@@ -1,0 +1,5 @@
+disabledProviders: [local, web, stencil]
+task:
+  disabledAgents: [triage]
+  agentModelOverrides:
+    scout: beta/beta-chat
