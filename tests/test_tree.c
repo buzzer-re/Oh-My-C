@@ -262,7 +262,7 @@ static void key(tui_component_t *c, const char *bytes) {
 static void test_tree_selector(void) {
     char ids[16][64];
     session_t *s = seeded(ids);
-    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL};
+    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL, NULL};
     tui_component_t *c = ui_tree_selector_new(s->entries, ids[14], 40, "default", &cb);
     strvec_t out = {0};
     plain(c, 120, &out);
@@ -802,7 +802,7 @@ static void test_extended_length_cwd(void) {
 static void test_tree_branches(void) {
     char ids[16][64];
     session_t *s = seeded(ids);
-    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL};
+    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL, NULL};
     tui_component_t *c = ui_tree_selector_new(s->entries, ids[14], 40, "branches", &cb);
     strvec_t out = {0};
     plain(c, 120, &out);
@@ -855,7 +855,7 @@ static void test_tree_hidden_fork(void) {
     add(s, user("hi again"));
     add(s, assistant("still here"));
     add(s, user("more"));
-    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL};
+    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL, NULL};
     tui_component_t *c = ui_tree_selector_new(s->entries, s->leaf_id, 40, "default", &cb);
     strvec_t out = {0};
     plain(c, 120, &out);

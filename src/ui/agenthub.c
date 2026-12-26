@@ -1112,12 +1112,6 @@ static void viewer_submit(tui_editor_t *ed, const char *text, void *ud) {
     tui_request_render(v->u->tui);
 }
 
-void atv_send(atv_t *v) {
-    char *text = tui_editor_get_expanded_text(v->ed);
-    viewer_submit(v->ed, text, v);
-    free(text);
-}
-
 void atv_escape(atv_t *v) {
     if (v->ed && !tui_editor_is_empty(v->ed)) {
         tui_editor_clear(v->ed);
