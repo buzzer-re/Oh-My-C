@@ -2000,7 +2000,7 @@ for tsp in dock-turn dock-queue dock-retry dock-compaction; do
 done
 # the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
 # a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
-for tsp in resumed messages retry-cancel handoff-prompt; do
+for tsp in resumed messages retry-cancel handoff-prompt mcp-output; do
     CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done

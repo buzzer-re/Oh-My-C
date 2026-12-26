@@ -1,0 +1,176 @@
+== servers
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+    icon {"name":"info"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Connected to MCP server: good."}],"wrap":"word"}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," \u001b[38;2;156;163;176mTested connection to \"good\".\u001b[<duration>",""]}
+    rule
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;0;255;<duration> Successfully connected to \"good\"\u001b[<duration>"," ","   Server: mock v1","   Tools: 1"," ","   Available tools:","     • echo_text"," ",""]}
+    rule
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"nosuch\" not found.\n\nTip: Run /mcp list to see available servers."}],"wrap":"word"}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;255;179;71mSome servers failed to connect:\u001b[<duration>"," ","   bad: MCP subprocess exited with code 1 before responding"," ",""]}
+    rule
+settled
+  col
+    spacer
+    rows {"cols":120,"lines":[" \u001b[38;2;255;179;<duration> Could not connect to \"bad\" yet\u001b[<duration>"]}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;0;255;<duration> Enabled \"bad\" (user config)\u001b[<duration>"," ","   Status: \u001b[38;2;255;179;71mNot connected yet\u001b[<duration>"," ",""]}
+    rule
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;156;163;<duration> Disabled \"bad\" (user config)\u001b[<duration>"," ",""]}
+    rule
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"bad\" not found in project config."}],"wrap":"word"}
+== a sign-in
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+    icon {"name":"info"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Connected to MCP server: good."}],"wrap":"word"}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," \u001b[38;2;156;163;176mTested connection to \"good\".\u001b[<duration>",""]}
+    rule
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;0;255;<duration> Successfully connected to \"good\"\u001b[<duration>"," ","   Server: mock v1","   Tools: 1"," ","   Available tools:","     • echo_text"," ",""]}
+    rule
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"nosuch\" not found.\n\nTip: Run /mcp list to see available servers."}],"wrap":"word"}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;255;179;71mSome servers failed to connect:\u001b[<duration>"," ","   bad: MCP subprocess exited with code 1 before responding"," ",""]}
+    rule
+settled
+  col
+    spacer
+    rows {"cols":120,"lines":[" \u001b[38;2;255;179;<duration> Could not connect to \"bad\" yet\u001b[<duration>"]}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;0;255;<duration> Enabled \"bad\" (user config)\u001b[<duration>"," ","   Status: \u001b[38;2;255;179;71mNot connected yet\u001b[<duration>"," ",""]}
+    rule
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;156;163;<duration> Disabled \"bad\" (user config)\u001b[<duration>"," ",""]}
+    rule
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"bad\" not found in project config."}],"wrap":"word"}
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"signed\" is disabled. Run /mcp enable signed first."}],"wrap":"word"}
+== stopped
+live
+  spacer {"size":"sm"}
+live
+  card omp.welcome
+    row omp.welcome.lockup {"align":"center","gap":"md"}
+      image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
+      col omp.welcome.mark
+        text omp.welcome.wordmark {"spans":[{"s":"strong","t":"omp"}],"wrap":"none"}
+        text omp.welcome.version {"spans":[{"s":"dim mono","t":"<version>"}],"wrap":"none"}
+    row omp.welcome.tip {"align":"start","gap":"sm"}
+      icon omp.welcome.tip-icon {"name":"lightbulb"}
+      text omp.welcome.tip-text {"text":"<tip>"}
+live
+  spacer {"size":"sm"}
+settled
+  row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
+    icon {"name":"info"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Connected to MCP server: good."}],"wrap":"word"}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," \u001b[38;2;156;163;176mTested connection to \"good\".\u001b[<duration>",""]}
+    rule
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;0;255;<duration> Successfully connected to \"good\"\u001b[<duration>"," ","   Server: mock v1","   Tools: 1"," ","   Available tools:","     • echo_text"," ",""]}
+    rule
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"nosuch\" not found.\n\nTip: Run /mcp list to see available servers."}],"wrap":"word"}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;255;179;71mSome servers failed to connect:\u001b[<duration>"," ","   bad: MCP subprocess exited with code 1 before responding"," ",""]}
+    rule
+settled
+  col
+    spacer
+    rows {"cols":120,"lines":[" \u001b[38;2;255;179;<duration> Could not connect to \"bad\" yet\u001b[<duration>"]}
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;0;255;<duration> Enabled \"bad\" (user config)\u001b[<duration>"," ","   Status: \u001b[38;2;255;179;71mNot connected yet\u001b[<duration>"," ",""]}
+    rule
+settled
+  col
+    rule
+    rows {"cols":120,"lines":[""," "," \u001b[38;2;156;163;<duration> Disabled \"bad\" (user config)\u001b[<duration>"," ",""]}
+    rule
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"bad\" not found in project config."}],"wrap":"word"}
+settled
+  row omp.notice.error {"align":"start","gap":"sm","tone":"error"}
+    icon {"aria":"Error","name":"error","tone":"error"}
+    text {"grow":1,"shrink":1,"spans":[{"t":"Server \"signed\" is disabled. Run /mcp enable signed first."}],"wrap":"word"}

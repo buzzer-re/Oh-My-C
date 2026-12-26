@@ -1,0 +1,38 @@
+== servers
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== a sign-in
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
+== stopped
+surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  main: settled block
+  dock: composer
