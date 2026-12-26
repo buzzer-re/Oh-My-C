@@ -232,16 +232,20 @@ static int by_preference(const void *a, const void *b) {
     return x->order < y->order ? -1 : x->order > y->order;
 }
 
-/* the list price, blended 3:1: what most routes charge, else the lowest; 0: no route has one */
+/* the list price, blended 3:1. Three times the input as a sum: a product and the addition after it may be fused, which rounds
+ * once where JavaScript rounds twice (0.19999999999999998 for 0.2) */
+static double blended(const ai_model_t *m) { return (m->cost_input + m->cost_input + m->cost_input + m->cost_output) / 4; }
+
+/* what most routes charge, else the lowest; 0: no route has one */
 static double list_price(const group_t *g) {
     double best = 0;
     size_t most = 0;
     for (size_t i = 0; i < g->routes.n; i++) {
-        double mine = (3 * g->routes.v[i].m->cost_input + g->routes.v[i].m->cost_output) / 4;
+        double mine = blended(g->routes.v[i].m);
         size_t same = 0;
         if (!(mine > 0) || !isfinite(mine)) continue;
         for (size_t k = 0; k < g->routes.n; k++)
-            same += fabs((3 * g->routes.v[k].m->cost_input + g->routes.v[k].m->cost_output) / 4 - mine) < 5e-7;
+            same += fabs(blended(g->routes.v[k].m) - mine) < 5e-7;
         if (same > most || (same == most && mine < best)) best = mine, most = same;
     }
     return best;
