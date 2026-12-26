@@ -46,10 +46,13 @@ bool tui_component_handle_key(tui_component_t *c, const tui_key_t *k) {
     return c->vt->handle_key(c, k);
 }
 
+static void mount_leave(tui_component_t *c);
+
 void tui_component_destroy(tui_component_t *c) {
     if (!c) return;
     if (c->node && tui_node_parent(c->node)) tui_node_remove(tui_node_parent(c->node), c->node);
     else if (c->node) tui_node_unref(c->node);
+    mount_leave(c);
     if (c->tui && tui_focus(c->tui) == c) tui_set_focus(c->tui, NULL);
     if (c->vt && c->vt->destroy) c->vt->destroy(c);
     else free(c);
@@ -494,10 +497,18 @@ static mount_t *mount_of(const tui_node_t *n) { return tui_node_slot(n, &MOUNT_S
 static void mount_free(void *ud) {
     mount_t *m = ud;
     if (m->moving) return;
-    m->comp->node = NULL;
+    if (m->comp) m->comp->node = NULL;
     if (m->run) tui_node_unref(m->run);
     strvec_free(&m->rows);
     free(m);
+}
+
+/* The component is off the surface. An event on its node may be what took it off: the node then lives until the event is
+ * done with it, and is no longer the component's. */
+static void mount_leave(tui_component_t *c) {
+    if (!c->node) return;
+    mount_of(c->node)->comp = NULL;
+    c->node = NULL;
 }
 
 static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out);
@@ -1163,6 +1174,7 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
         tui_node_t *layer = tui_surface_region(t->surface, TUI_REGION_LAYER), *sheet = t->overlays.v[i].node;
         tui_node_remove(layer, tui_node_parent(sheet) == layer ? sheet : c->node);
         tui_node_unref(sheet);
+        mount_leave(c);
         memmove(t->overlays.v + i, t->overlays.v + i + 1, (t->overlays.n - i - 1) * sizeof(overlay_t));
         t->overlays.n--;
         /* fix up later overlays that remembered c as their previous focus */
