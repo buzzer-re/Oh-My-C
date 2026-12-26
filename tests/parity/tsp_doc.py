@@ -44,9 +44,47 @@ def names(n, ids):
     for c in n.get("c") or []: names(c, ids)
 
 
+# settings, choices and pages only one has (omc has no plugins, release channels, side conversations or per-session presets, but a choice
+# of the context icon and no live calls), and rows omp 19.8.14 words otherwise than the 19.8.11 omc follows
+OWN_SETTINGS = {"update.channel", "steeringTarget", "statusLine.contextIcon",
+                "speech.speed", "speech.voice", "tts.localSpeed", "tts.localVoice", "tools.textToolCalls", "edit.recoverInlineEdits", "isolation.backend"}
+OWN_CHOICES = {"modelRoleStorage": {"session"}}
+LAST_SECTIONS = {}
+
+
+def prefs(p, ids, strip, pad, out):
+    """a settings page: its rows one by one, and only when they are not those of the snapshot before"""
+    dump = lambda v: json.dumps(normal(v, ids, strip), ensure_ascii=False, separators=(",", ":"))
+    pages, sections, rows = p.pop("pages", []), p.pop("sections", []), []
+    out.append(pad + "  pages " + dump([x for x in pages if x["id"] != "plugins"]))
+    for s in sections:
+        rows.append(pad + "  section " + dump({k: v for k, v in s.items() if k != "rows"}))
+        for r in sorted(s["rows"], key=lambda r: r["id"]):  # each version registers them in an order of its own
+            c = r["control"]
+            if r["id"] in OWN_SETTINGS or r["id"].startswith("live."): continue
+            if r["id"] in OWN_CHOICES: c = r["control"] = dict(c, options=[o for o in c["options"] if o["value"] not in OWN_CHOICES[r["id"]]])
+            if r.get("defaultLabel") == "[object Object]": r["defaultLabel"] = "Unlimited"  # what omp makes of an empty map
+            if r["id"] == "compaction.methodOrder": c["values"] = sorted(c["values"])  # 19.8.14 has another default order
+            rows.append(pad + "    " + dump(r))
+    if LAST_SECTIONS.get("rows") == rows: rows = [pad + "  sections as before"]
+    else: LAST_SECTIONS["rows"] = rows
+    out.extend(rows)
+
+
 def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
+    if n["k"] == "prefs":
+        rows = []
+        prefs(p, ids, strip, "  " * depth, rows)
+        out.append("  " * depth + "prefs " + json.dumps(normal(p, ids, strip), ensure_ascii=False, separators=(",", ":")))
+        out.extend(rows)
+        for c in n.get("c") or []: lines(c, ids, strip, depth + 1, out)
+        return
+    if role == "omp.prefs.preview.status":  # clicks nothing carries out, in omp neither; what each program's prompt takes
+        for seg in (n.get("c") or [{}])[0].get("c") or []:
+            seg["p"].pop("actions", None)
+            for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
