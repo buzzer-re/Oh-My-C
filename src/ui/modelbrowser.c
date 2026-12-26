@@ -6,7 +6,9 @@
 #include "config/auth.h"
 #include "config/settings.h"
 #include "tui/fuzzy.h"
-#include "ui/overlays.h"
+#include "tui/native/backend.h"
+#include "ui/modelrank.h"
+#include "ui/overlays/select_sheet.h"
 
 #include "tui/symbols.h"
 
@@ -55,7 +57,7 @@ bool ui_model_is_free(const ai_model_t *m) {
 
 static bool is_free(const ai_model_t *m) { return ui_model_is_free(m); }
 
-static char *cost_leg(double n) {
+char *ui_model_cost_leg(double n) {
     if (!isfinite(n) || n < 0) return xstrdup("?");
     char buf[64];
     if (n > 0 && n < 0.01) snprintf(buf, sizeof buf, "%.10g", n);
@@ -75,7 +77,7 @@ static char *cost_pair(const ai_model_t *m) {
     const char *d = declared_pricing(m);
     if (d) return xstrdup(pricing_label(d, false));
     if (has_free_rates(m)) return xstrdup("free");
-    char *a = cost_leg(m->cost_input), *b = cost_leg(m->cost_output);
+    char *a = ui_model_cost_leg(m->cost_input), *b = ui_model_cost_leg(m->cost_output);
     char *r = xasprintf("$%s/%s", a, b);
     free(a);
     free(b);
@@ -133,7 +135,7 @@ ui_model_browser_t *ui_model_browser_new(void) {
 
 void ui_model_browser_free(ui_model_browser_t *b) {
     if (!b) return;
-    ui_model_browser_clear_items(b);
+    ui_model_browser_clear_items(b); /* and the ranker */
     vec_free(&b->items);
     vec_free(&b->visible);
     free(b->query);
@@ -159,11 +161,17 @@ void ui_model_browser_add_labeled(ui_model_browser_t *b, const ai_model_t *m, co
     vec_push(&b->items, it);
 }
 
+static void drop_rank(ui_model_browser_t *b) {
+    ui_model_rank_free(b->rank);
+    b->rank = NULL;
+}
+
 void ui_model_browser_clear_items(ui_model_browser_t *b) {
     for (size_t i = 0; i < b->items.n; i++) {
         free(b->items.v[i].selector);
         free(b->items.v[i].label);
     }
+    drop_rank(b);
     b->items.n = 0;
     b->visible.n = 0;
     b->selected = 0;
@@ -271,8 +279,8 @@ static scoped_row_t *rank_scoped(const ui_model_browser_t *b, const char *query,
     return rows;
 }
 
-static void refilter(ui_model_browser_t *b, const char *keep) {
-    b->visible.n = 0;
+/* the items the query finds in a text terminal: the whole-text matches by relevance, those of a `provider/model` query first */
+static size_t *rank_rows(const ui_model_browser_t *b, size_t *found) {
     size_t n = b->items.n;
     char **texts = xcalloc(n ? n : 1, sizeof *texts);
     for (size_t i = 0; i < n; i++)
@@ -284,9 +292,9 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
         free(label);
     }
     size_t *idx = xmalloc((n ? n : 1) * sizeof *idx);
-    size_t m = tui_fuzzy_rank(b->query ? b->query : "", (const char *const *)texts, n, idx);
+    size_t m = tui_fuzzy_rank(b->query, (const char *const *)texts, n, idx);
     size_t nscoped = 0;
-    scoped_row_t *scoped = b->query ? rank_scoped(b, b->query, &nscoped) : NULL;
+    scoped_row_t *scoped = rank_scoped(b, b->query, &nscoped);
     if (nscoped) { /* scoped rows, then the whole-text matches not among them (ids holding `/` stay reachable) */
         bool *seen = xcalloc(n ? n : 1, sizeof *seen);
         size_t *all = xmalloc((n ? n : 1) * sizeof *all), k = 0;
@@ -299,6 +307,25 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
         m = k;
     }
     free(scoped);
+    for (size_t i = 0; i < n; i++) free(texts[i]);
+    free(texts);
+    *found = m;
+    return idx;
+}
+
+static void refilter(ui_model_browser_t *b, const char *keep) {
+    static uint64_t revs;
+    b->visible.n = 0;
+    b->rev = ++revs;
+    size_t m = b->items.n, *idx;
+    if (!b->query || !b->query[strspn(b->query, " \t\r\n")]) {
+        idx = xmalloc((m ? m : 1) * sizeof *idx);
+        for (size_t i = 0; i < m; i++) idx[i] = i;
+    } else if (tui_native_rendering() && m && !b->items.v[0].label) {
+        /* omp's ranking, which knows the user's models. In cells the list keeps the order it has had. */
+        if (!b->rank) b->rank = ui_model_rank_new(b, true);
+        idx = ui_model_rank_query(b->rank, b->query, &m);
+    } else idx = rank_rows(b, &m);
     /* #insertSeparator: a rule after the leading recent/role-assigned rows */
     size_t first_other = m;
     if (b->hub)
@@ -309,8 +336,6 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
         vec_push(&b->visible, idx[i]);
     }
     free(idx);
-    for (size_t i = 0; i < n; i++) free(texts[i]);
-    free(texts);
     b->selected = 0;
     if (keep)
         for (size_t i = 0; i < b->visible.n; i++)
@@ -331,6 +356,7 @@ static void ensure_visible(ui_model_browser_t *b) {
 }
 
 void ui_model_browser_done_adding(ui_model_browser_t *b) {
+    drop_rank(b);
     refilter(b, b->current);
     ensure_visible(b);
 }
@@ -356,12 +382,36 @@ bool ui_model_browser_select(ui_model_browser_t *b, const char *selector) {
 void ui_model_browser_set_query(ui_model_browser_t *b, const char *q) {
     free(b->query);
     b->query = q && *q ? xstrdup(q) : NULL;
+    b->caret = b->query ? strlen(b->query) : 0;
     refilter(b, NULL);
     b->window = 0;
     ensure_visible(b);
 }
 
+/* the next model at or after `*at` of `rows`; SIZE_MAX: none is left */
+static size_t next_model(const size_t *rows, size_t n, size_t *at) {
+    while (*at < n && rows[*at] == UI_MB_SEPARATOR) (*at)++;
+    return *at < n ? rows[(*at)++] : SIZE_MAX;
+}
+
+void ui_model_browser_edit_query(ui_model_browser_t *b, const char *q, size_t caret) {
+    bool same = !strcmp(q, b->query ? b->query : "");
+    if (!same) {
+        size_t n = b->visible.n, from = 0, to = 0, *before = xmalloc((n ? n : 1) * sizeof *before);
+        if (n) memcpy(before, b->visible.v, n * sizeof *before);
+        size_t chosen = b->selected < n ? before[b->selected] : SIZE_MAX, a = SIZE_MAX;
+        ui_model_browser_set_query(b, q);
+        do a = next_model(before, n, &from);
+        while (a != SIZE_MAX && a == next_model(b->visible.v, b->visible.n, &to) && a != chosen);
+        if (a != SIZE_MAX && a == chosen && to && b->visible.v[to - 1] == chosen) b->selected = to - 1;
+        ensure_visible(b);
+        free(before);
+    }
+    b->caret = caret;
+}
+
 void ui_model_browser_set_roles(ui_model_browser_t *b, const ui_role_assign_t *roles, size_t n, const strvec_t *mru) {
+    drop_rank(b);
     b->hub = true;
     b->roles = xcalloc(n ? n : 1, sizeof *b->roles);
     b->nroles = n;
@@ -383,7 +433,28 @@ const ui_model_item_t *ui_model_browser_selected(const ui_model_browser_t *b) {
     return &b->items.v[b->visible.v[b->selected]];
 }
 
+/* moveSelection: `delta` models on, the rule skipped */
+static void step_models(ui_model_browser_t *b, int delta, bool wrap) {
+    long n = (long)b->visible.n, at = (long)b->selected;
+    int left = abs(delta), d = delta < 0 ? -1 : 1;
+    for (long tries = 0; tries < n && left > 0; tries++) {
+        long next = at + d;
+        if (next < 0 || next >= n) {
+            if (!wrap) break;
+            next = d > 0 ? 0 : n - 1;
+        }
+        at = next;
+        left -= b->visible.v[at] != UI_MB_SEPARATOR;
+    }
+    if (n) b->selected = (size_t)at;
+    ensure_visible(b);
+}
+
 static void move_sel(ui_model_browser_t *b, int delta, bool wrap) {
+    if (tui_native_rendering()) {
+        step_models(b, delta, wrap);
+        return;
+    }
     long n = (long)b->visible.n;
     if (!n) return;
     long s = (long)b->selected + delta;
@@ -403,6 +474,10 @@ static void move_sel(ui_model_browser_t *b, int delta, bool wrap) {
 int ui_model_browser_key(ui_model_browser_t *b, const tui_key_t *k) {
     if (tui_kb(k, "tui.select.cancel")) {
         if (b->query && *b->query) {
+            if (tui_native_rendering()) {
+                ui_model_browser_edit_query(b, "", 0);
+                return UI_MB_HANDLED;
+            }
             free(b->query);
             b->query = NULL;
             const ui_model_item_t *cur = ui_model_browser_selected(b);
@@ -422,7 +497,15 @@ int ui_model_browser_key(ui_model_browser_t *b, const tui_key_t *k) {
     else if (tui_key_matches(k, "end")) move_sel(b, (int)b->visible.n, false);
     else if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j"))
         return ui_model_browser_selected(b) ? UI_MB_ACTIVATE : UI_MB_HANDLED;
-    else {
+    else if (tui_native_rendering()) {
+        ui_input_t line = {0};
+        ui_input_set(&line, b->query);
+        line.cur = MIN(b->caret, line.v.len);
+        bool taken = sheet_line_key(&line, k);
+        if (taken) ui_model_browser_edit_query(b, ui_input_value(&line), line.cur);
+        ui_input_free(&line);
+        return taken ? UI_MB_HANDLED : UI_MB_IGNORED;
+    } else {
         const char *before = b->query ? b->query : "";
         char *next = NULL;
         const char *txt = tui_key_text(k);

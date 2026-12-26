@@ -20,6 +20,9 @@ typedef struct {
     int window;      /* first visible row */
     int max_visible;
     char *query;
+    size_t caret;    /* byte offset in `query`; a Tern terminal only: in cells the query is edited at its end */
+    struct ui_model_rank *rank; /* of `items`, made when a query first needs it */
+    uint64_t rev;    /* another number whenever `visible` was made anew */
     char *current;    /* current model selector (green dot) */
     bool focused, show_provider;
     /* setPickerNames (the /switch picker): rows show model names with the provider after them, dim, and the detail
@@ -63,11 +66,18 @@ void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assi
 void ui_model_order_groups(const ai_model_t *const *models, size_t n, const strvec_t *mru, long *groups);
 /* priceWith(model, sep): `$3·15` (sep "·"), `free`, the credit badge (owned) */
 char *ui_model_price(const ai_model_t *m, const char *sep);
+char *ui_model_cost_leg(double n); /* formatCostLeg: `0.25`, `12.5`; `?` unknown (owned) */
 /* getRoleInfo(role): its chip text (`tag ?? role`, owned) and whether modelTags hides it (modelhub.c) */
 char *ui_model_role_tag(const char *role, bool *hidden);
+char *ui_model_role_name(const char *role); /* its name: `Fast` for smol (owned) */
+/* getConfiguredThinkingLevelMetadata(level).label: `min` for minimal */
+const char *ui_thinking_label(const char *level);
 /* mouse (routeMouse): wheel pans, motion hovers, click selects / activates; line is browser-local */
 int ui_model_browser_mouse(ui_model_browser_t *b, int line, int wheel, bool motion, bool click);
 void ui_model_browser_set_query(ui_model_browser_t *b, const char *q);
+/* #applyQuery with an edited query (its caret in bytes): the selection goes back to the first row unless every row up to it is
+ * the same */
+void ui_model_browser_edit_query(ui_model_browser_t *b, const char *q, size_t caret);
 bool ui_model_browser_select(ui_model_browser_t *b, const char *selector);
 
 enum { UI_MB_IGNORED, UI_MB_HANDLED, UI_MB_ACTIVATE, UI_MB_CANCEL };

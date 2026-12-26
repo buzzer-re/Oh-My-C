@@ -104,6 +104,8 @@ char *ui_model_role_tag(const char *role, bool *hidden) {
     return t;
 }
 
+char *ui_model_role_name(const char *role) { return role_info(role).name; }
+
 static const char *const KINDS[] = {"all", "chat", "tiny", "image", "tts", "stt", "search", "judge", "embedding", "rerank", "video"};
 
 static const char *model_kind(const ai_model_t *m) { return catalog_model_kind(m); }

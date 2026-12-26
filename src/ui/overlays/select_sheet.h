@@ -18,7 +18,9 @@ json_t *sheet_item(json_t *items, const char *id, const char *label, const char 
 json_t *sheet_column(json_t *columns, const char *id, const char *head, const char *format, int priority); /* `head` NULL, 0: unset */
 json_t *sheet_mark(const char *text, const char *seed);
 json_t *sheet_provider_mark(const char *provider); /* providerMark: the terminal's logo, its initials without one */
-/* editSearchLine: a key or a paste typed into a list's search; false: no edit, or one that would only pad an empty query */
+/* editLine: a key or a paste typed into a line; false: no edit. editSearchLine: the same for a list's search, but not what would
+ * only pad an empty query */
+bool sheet_line_key(ui_input_t *in, const tui_key_t *k);
 bool sheet_search_key(ui_input_t *in, const tui_key_t *k);
 /* ranges of UTF-16 units in `label`, NULL without any: fuzzyHits (each word of `query`, whole or letter by letter) and
  * tokenHits (each occurrence of the lowercase `tokens`) */

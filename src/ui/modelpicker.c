@@ -14,8 +14,8 @@
  * kept, omp c9e8ae3134); otherwise it refetches the discovered lists over five minutes old or that failed, each at most
  * once a minute (catalog_view_due). The open picker and Models hub re-read the catalog as each part lands (omp
  * 3df74c1c91). */
-#include "ui/modelbrowser.h"
-#include "ui/overlays.h"
+#include "ui/overlays/model_browser.h"
+#include "ui/overlays/model_frontier.h"
 #include "ui/ui.h"
 
 #include "coding/compaction.h"
@@ -43,6 +43,10 @@ typedef struct {
     char *last_query;
     char *scope;    /* NULL: all models; else the provider listed */
     char *thinking; /* the slider's pending level (#thinking); NULL until moved */
+    /* what a Tern terminal is sent of the catalog, kept until it changes */
+    model_rows_t rows;
+    model_frontier_t frontier;
+    json_t *scopes;
 } picker_t;
 
 /* ----- the thinking slider (model-picker.ts thinkingSteps / thinkingStep / #slider) ----- */
@@ -205,6 +209,7 @@ static void sync_items(picker_t *p, bool refresh) {
     bool changed = role_mode != p->role_mode;
     if (!changed && !refresh) return;
     p->role_mode = role_mode;
+    model_rows_drop_items(&p->rows); /* other rows, or the same without their warnings */
     if (role_mode) {
         free(p->scope);
         p->scope = NULL;
@@ -259,6 +264,7 @@ static void set_scope(picker_t *p, const char *picked) {
     char *before = sel ? xstrdup(sel->selector) : NULL;
     free(p->scope);
     p->scope = id ? xstrdup(id) : NULL;
+    model_frontier_free(&p->frontier);
     sync_items(p, true);
     sel = ui_model_browser_selected(p->b);
     const char *target = p->task_mode ? p->task_selector : p->current;
@@ -309,12 +315,16 @@ static char *footer(const picker_t *p) {
     return r;
 }
 
-static void picker_render(tui_component_t *c, int width, strvec_t *out) {
-    picker_t *p = (picker_t *)c;
+static void set_max_visible(picker_t *p) {
     int term_rows = tui_term(p->u->tui)->rows;
     if (term_rows < 16) term_rows = 16;
     int budget = (int)(term_rows * 0.4) - CHROME_ROWS - BROWSER_FRAME_ROWS;
     ui_model_browser_set_max_visible(p->b, MAX(MIN_VISIBLE, budget));
+}
+
+static void picker_render(tui_component_t *c, int width, strvec_t *out) {
+    picker_t *p = (picker_t *)c;
+    set_max_visible(p);
     int inner = MAX(1, width - 4);
     int tone = p->task_mode ? (int)TUI_TC_ERROR : -1;
     int prev = ui_box_tone(tone);
@@ -462,15 +472,40 @@ static void activate(picker_t *p, const ui_model_item_t *it) {
     free(level);
 }
 
+static void toggle_task(picker_t *p) {
+    p->task_mode = !p->task_mode;
+    sync_items(p, true);
+    const char *target = p->task_mode ? p->task_selector : p->current;
+    if (target) ui_model_browser_select(p->b, target);
+    tui_request_render(p->u->tui);
+}
+
+/* the query changed: quick roles for a leading `@`, else models */
+static void query_changed(picker_t *p) {
+    if (!strcmp(p->last_query, query_of(p))) return;
+    free(p->last_query);
+    p->last_query = xstrdup(query_of(p));
+    sync_items(p, false);
+}
+
+/* closing on the current model's row with the slider moved keeps that level (onKeepThinking) */
+static void picker_leave(picker_t *p) {
+    const ui_model_item_t *sel = ui_model_browser_selected(p->b);
+    const char *kept = sel && sel->model && p->current && str_eq(sel->selector, p->current) ? pending_thinking(p, sel->model) : NULL;
+    app_t *a = p->u->app;
+    if (kept && !str_eq(kept, configured_level(a))) {
+        ai_effort_t e;
+        if (str_eq(kept, "auto")) app_set_thinking_auto(a);
+        else if (effort_parse(kept, &e) == 0) app_set_thinking(a, e);
+    }
+    picker_close(p);
+}
+
 static bool picker_key(tui_component_t *c, const tui_key_t *k) {
     picker_t *p = (picker_t *)c;
     if (k->kind == TUI_KEY_MOUSE) return true; /* keyboard-only outside fullscreen overlays */
     if (tui_kb(k, "app.model.selectTemporary")) {
-        p->task_mode = !p->task_mode;
-        sync_items(p, true);
-        const char *target = p->task_mode ? p->task_selector : p->current;
-        if (target) ui_model_browser_select(p->b, target);
-        tui_request_render(p->u->tui);
+        toggle_task(p);
         return true;
     }
     if (!p->role_mode) {
@@ -495,22 +530,9 @@ static bool picker_key(tui_component_t *c, const tui_key_t *k) {
         }
     }
     int r = ui_model_browser_key(p->b, k);
-    if (strcmp(p->last_query, query_of(p))) {
-        free(p->last_query);
-        p->last_query = xstrdup(query_of(p));
-        sync_items(p, false);
-    }
+    query_changed(p);
     if (r == UI_MB_CANCEL) {
-        /* closing on the current model's row with the slider moved keeps that level (onKeepThinking) */
-        const ui_model_item_t *sel = ui_model_browser_selected(p->b);
-        const char *kept = sel && sel->model && p->current && str_eq(sel->selector, p->current) ? pending_thinking(p, sel->model) : NULL;
-        app_t *a = p->u->app;
-        if (kept && !str_eq(kept, configured_level(a))) {
-            ai_effort_t e;
-            if (str_eq(kept, "auto")) app_set_thinking_auto(a);
-            else if (effort_parse(kept, &e) == 0) app_set_thinking(a, e);
-        }
-        picker_close(p);
+        picker_leave(p);
         return true;
     }
     if (r == UI_MB_ACTIVATE) {
@@ -522,8 +544,181 @@ static bool picker_key(tui_component_t *c, const tui_key_t *k) {
     return true;
 }
 
+/* ---------- the picker in a Tern terminal (pickers/model-picker.tsx) ---------- */
+
+#define PROVIDER_SCOPE "provider:"
+
+/* the rail: a scope per provider with models */
+static json_t *scope_list(picker_t *p) {
+    strvec_t ids = picker_scopes(p);
+    json_t *out = json_arr();
+    for (size_t i = 0; i < ids.n; i++) {
+        int64_t count = 0;
+        for (size_t k = 0; k < p->models.n; k++) count += !strcmp(p->models.v[k]->provider, ids.v[i]);
+        json_t *o = json_obj();
+        json_set(o, "id", json_str_own(xasprintf(PROVIDER_SCOPE "%s", ids.v[i])));
+        json_set_str(o, "label", catalog_provider_display_name(ids.v[i]));
+        json_set(o, "mark", sheet_provider_mark(ids.v[i]));
+        json_set_int(o, "count", count);
+        json_push(out, o);
+    }
+    strvec_free(&ids);
+    return out;
+}
+
+static void describe_items(picker_t *p) {
+    if (p->rows.items) return;
+    if (p->role_mode) {
+        model_rows_items(&p->rows, p->b, p->b->items.v, p->b->items.n); /* no query hides a role from the browser's items */
+        return;
+    }
+    VEC(ui_model_item_t) all = {0};
+    for (size_t i = 0; i < p->models.n; i++)
+        vec_push(&all, ((ui_model_item_t){.model = p->models.v[i], .selector = xasprintf("%s/%s", p->models.v[i]->provider, p->models.v[i]->id)}));
+    model_rows_items(&p->rows, p->b, all.v, all.n);
+    for (size_t i = 0; i < all.n; i++) free(all.v[i].selector);
+    vec_free(&all);
+}
+
+static json_t *level_bar(const picker_t *p) {
+    slider_t s;
+    if (!slider_of(p, &s)) return NULL;
+    const ui_model_item_t *it = ui_model_browser_selected(p->b);
+    json_t *level = json_obj(), *steps = json_arr(), *keys = json_arr();
+    json_set_str(level, "label", "Thinking");
+    for (size_t i = 0; i < s.n; i++) {
+        json_t *step = json_obj();
+        json_set_str(step, "id", s.steps[i]);
+        json_set_str(step, "label", step_label(s.steps[i]));
+        json_push(steps, step);
+    }
+    json_set(level, "steps", steps);
+    json_set_str(level, "value", s.value);
+    json_set_str(level, "detail", it->selector);
+    json_set_str(level, "icon", "brain");
+    json_push_str(keys, "left"), json_push_str(keys, "right");
+    json_set(level, "keys", keys);
+    if (s.disabled) json_set(level, "disabled", json_str_own(xasprintf(it->model->reasoning ? "%s picks its own effort" : "%s does not reason", it->model->name)));
+    return level;
+}
+
+static void set_level(picker_t *p, const char *value) {
+    slider_t s;
+    if (!value || !slider_of(p, &s) || s.disabled) return;
+    for (size_t i = 0; i < s.n; i++) {
+        if (strcmp(s.steps[i], value)) continue;
+        free(p->thinking);
+        p->thinking = xstrdup(value);
+    }
+}
+
+static bool picker_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    picker_t *p = ud;
+    if (ev->type == TUI_EV_SELECT || ev->type == TUI_EV_ACTIVATE) {
+        if (str_eq(tui_node_kind(n), "chart")) { /* a point of the frontier */
+            model_frontier_select(&p->frontier, p->b, ev->item);
+        } else if (ui_model_browser_select(p->b, ev->item) && ev->type == TUI_EV_ACTIVATE) {
+            activate(p, ui_model_browser_selected(p->b)); /* and p is gone */
+            return true;
+        }
+    } else if (ev->type != TUI_EV_ACTION || !ev->act) {
+        return false;
+    } else if (!strcmp(ev->act, "close") && !*query_of(p)) {
+        picker_leave(p);
+        return true;
+    } else if (!strcmp(ev->act, "close") || !strcmp(ev->act, "clear")) {
+        ui_model_browser_edit_query(p->b, "", 0);
+        query_changed(p);
+    } else if (!strcmp(ev->act, "task")) {
+        if (!p->role_mode) toggle_task(p);
+    } else if (!strcmp(ev->act, "scope")) {
+        const char *id = ev->value;
+        if (str_eq(id, "all")) set_scope(p, NULL);
+        else if (id && str_starts(id, PROVIDER_SCOPE)) {
+            strvec_t known = picker_scopes(p);
+            if (strvec_contains(&known, id + strlen(PROVIDER_SCOPE))) set_scope(p, id + strlen(PROVIDER_SCOPE));
+            strvec_free(&known);
+        }
+    } else if (!strcmp(ev->act, "level")) {
+        set_level(p, ev->value);
+    } else {
+        return false;
+    }
+    tui_request_render(p->u->tui);
+    return true;
+}
+
+/* the switch between the session's model and that of Task subagents, in the sheet's head */
+static json_t *task_action(const picker_t *p) {
+    const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.model.selectTemporary");
+    json_t *bar = json_arr(), *a, *caps;
+    if (p->role_mode || !keys || !keys->n) return bar;
+    a = ov_action("task", "Task / Main", NULL);
+    caps = json_arr();
+    strvec_t parts = str_split(keys->v[0], "+");
+    for (size_t i = 0; i < parts.n; i++) json_push_str(caps, parts.v[i]);
+    strvec_free(&parts);
+    json_set(a, "keys", caps);
+    json_set_bool(a, "on", p->task_mode);
+    json_set_bool(a, "head", true);
+    json_set_str(a, "icon", "users");
+    json_push(bar, a);
+    return bar;
+}
+
+static tui_node_t *picker_describe(tui_component_t *c) {
+    picker_t *p = (picker_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    set_max_visible(p);
+    describe_items(p);
+    tui_node_t *n = msg_node(NULL, "picker", NULL, NULL);
+    static const char *const FIXED[][2] = {{"icon", "cpu"}, {"size", "md"}, {"anchor", "composer"}, {"search", "list"}, {"density", "snug"}, {"layout", "rows"}};
+    ov_handle(n, c, picker_event);
+    for (size_t i = 0; i < ARRAY_LEN(FIXED); i++) tui_node_set_str(n, FIXED[i][0], FIXED[i][1]);
+    tui_node_set_str(n, "noun", p->role_mode ? "roles" : "models");
+    tui_node_set_str(n, "preview", p->role_mode ? "none" : "aside");
+    tui_node_set_str(n, "placeholder", p->task_mode ? "Search Task models\xe2\x80\xa6" : "Search, @ for roles\xe2\x80\xa6");
+    char *query = str_trim(query_of(p));
+    model_rows_describe(n, &p->rows, p->b, (model_grouping_t){.rest = p->role_mode ? NULL : *query ? "Matches" : "All"},
+                        p->role_mode ? p->current_role : p->task_mode ? p->task_selector : p->current);
+    free(query);
+    tui_node_set(n, "level", level_bar(p));
+    tui_node_set(n, "actions", task_action(p));
+    if (p->role_mode) {
+        char *key = tui_key_hint("ctrl+p");
+        tui_node_set(n, "empty", json_str_own(xasprintf("No quick roles in the %s cycle", key)));
+        free(key);
+        return n;
+    }
+    tui_node_set_str(n, "empty", "No models available");
+    if (!p->scopes) p->scopes = scope_list(p);
+    tui_node_set(n, "scopes", json_ref(p->scopes));
+    tui_node_set(n, "scope", p->scope ? json_str_own(xasprintf(PROVIDER_SCOPE "%s", p->scope)) : json_str("all"));
+    tui_node_set_str(n, "scopeStyle", "rail");
+    if (!p->frontier.points) {
+        VEC(const ai_model_t *) listed = {0};
+        for (size_t i = 0; i < p->models.n; i++)
+            if (!p->scope || !strcmp(p->models.v[i]->provider, p->scope)) vec_push(&listed, p->models.v[i]);
+        model_frontier_build(&p->frontier, p->b, listed.v, listed.n);
+        vec_free(&listed);
+    }
+    const ui_model_item_t *sel = ui_model_browser_selected(p->b);
+    msg_text(n, "frontier-head", "omp.picker.title", "Frontier");
+    tui_node_set_handlers(model_frontier_chart(n, &p->frontier, sel ? sel->selector : NULL), &(tui_handlers_t){.on_event = picker_event, .ud = p});
+    return n;
+}
+
+static void drop_catalog(picker_t *p) {
+    model_rows_drop_items(&p->rows);
+    model_frontier_free(&p->frontier);
+    json_free(p->scopes);
+    p->scopes = NULL;
+}
+
 static void picker_destroy(tui_component_t *c) {
     picker_t *p = (picker_t *)c;
+    drop_catalog(p);
+    model_rows_free(&p->rows);
     ui_model_browser_free(p->b);
     vec_free(&p->models);
     app_role_cycle_free(p->roles, p->nroles);
@@ -542,12 +737,14 @@ static const tui_component_vt PICKER_VT = {"model-picker", picker_render, picker
 /* #syncFromRegistryState after the catalog moved: the session's models again, with the query, scope, mode and highlight
  * kept */
 static void picker_reload(picker_t *p) {
+    drop_catalog(p);
     ui_model_browser_t *nb = ui_session_model_browser();
     p->models.n = 0;
     for (size_t i = 0; i < nb->items.n; i++) vec_push(&p->models, nb->items.v[i].model);
     const ui_model_item_t *sel = ui_model_browser_selected(p->b);
     char *keep = sel ? xstrdup(sel->selector) : NULL;
     if (p->b->query && *p->b->query) ui_model_browser_set_query(nb, p->b->query);
+    nb->caret = p->b->caret;
     nb->ctx_tokens = p->b->ctx_tokens;
     nb->mark_over_context = p->b->mark_over_context;
     nb->show_provider = p->b->show_provider;
@@ -643,6 +840,7 @@ void ui_overlay_model_picker(ui_t *u) {
     app_t *a = u->app;
     picker_t *p = xcalloc(1, sizeof *p);
     tui_component_init(&p->base, &PICKER_VT);
+    p->base.describe = picker_describe;
     p->u = u;
     p->b = ui_session_model_browser();
     p->b->picker_names = true; /* the rail names the provider, the detail the exact selector: rows show names */
