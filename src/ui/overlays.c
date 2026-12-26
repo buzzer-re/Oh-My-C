@@ -111,6 +111,12 @@ static const struct {
     {"persistent", "persistent", "Sustained reasoning for long-running tasks"},
 };
 
+const char *ui_thinking_label(const char *level) {
+    for (size_t k = 0; k < ARRAY_LEN(THINKING_META); k++)
+        if (str_eq(THINKING_META[k].value, level)) return THINKING_META[k].label;
+    return level;
+}
+
 static void thinking_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud) {
     ui_t *u = ud;
     char *level = xstrdup(it->value);

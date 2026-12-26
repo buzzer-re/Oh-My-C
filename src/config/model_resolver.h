@@ -181,6 +181,8 @@ const char *mr_rate_limit_reason(const char *error_message);
 
 /* ---------- model usage (MRU) ---------- */
 void mr_usage_record(const char *model_key);
+/* buildModelProviderPriorityRank: `modelProviderOrder`, then omp's own order of providers; lowercase, first is best (owned) */
+strvec_t mr_provider_priority(void);
 strvec_t mr_usage_order(void); /* most recent first */
 
 #endif

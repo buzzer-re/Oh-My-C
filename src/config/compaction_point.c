@@ -325,36 +325,46 @@ static char *share_text(double share) {
     return r;
 }
 
+/* resolveTrigger + formatBasis: the trigger, and why it is there: `fixed`, `fixed 300K, capped by window`, `85% of 400K base` or
+ * `12.5% of window` (owned) */
+static char *trigger_basis(const cp_settings_t *s, int64_t window, int64_t *tokens) {
+    *tokens = cp_threshold_tokens(window, s);
+    if (s->threshold_tokens > 0) {
+        if (*tokens >= s->threshold_tokens) return xstrdup("fixed");
+        char *from = cp_format_window(s->threshold_tokens), *r = xasprintf("fixed %s, capped by window", from);
+        free(from);
+        return r;
+    }
+    bool from_base = s->base_window > 0 && s->base_window < window;
+    /* the default's absolute ceiling on a wide window */
+    if (!(s->threshold_percent > 0) && s->base_window <= 0 && *tokens < prompt_budget(window, s)) return xstrdup("fixed");
+    int64_t scaled = from_base ? s->base_window : window;
+    char *share = share_text(s->threshold_percent > 0 ? MIN(99.0, MAX(1.0, s->threshold_percent)) : (double)*tokens / (double)scaled * 100);
+    char *base = from_base ? cp_format_window(scaled) : NULL;
+    char *r = base ? xasprintf("%s of %s base", share, base) : xasprintf("%s of window", share);
+    free(share), free(base);
+    return r;
+}
+
+int64_t cp_describe(const ai_model_t *m, char **basis, char **source) {
+    cp_settings_t all = configured(), s = all;
+    pair_t p;
+    *basis = *source = NULL;
+    if (match_threshold(model_thresholds(), m, NULL, source, &p)) s = apply_pair(s, &p);
+    else *source = xstrdup(all.threshold_tokens > 0 || all.threshold_percent > 0 ? "global" : "default");
+    int64_t tokens = 0;
+    if (s.enabled && m->context_window > 0) *basis = trigger_basis(&s, m->context_window, &tokens);
+    return tokens;
+}
+
 /* summarizePlan */
 static char *summarize(const plan_t *pl) {
     if (!pl->settings.enabled) return xstrdup("auto-compaction is off");
     if (pl->window <= 0) return NULL;
-    const cp_settings_t *s = &pl->settings;
-    int64_t tokens = cp_threshold_tokens(pl->window, s);
-    char *tw = cp_format_window(tokens), *r;
-    if (s->threshold_tokens <= 0 && !(s->threshold_percent > 0) && s->base_window <= 0 && tokens < prompt_budget(pl->window, s)) {
-        r = xasprintf("compacts at exactly %s", tw); /* the default's absolute ceiling on a wide window */
-    } else if (s->threshold_tokens > 0) {
-        if (tokens < s->threshold_tokens) {
-            char *cf = cp_format_window(s->threshold_tokens);
-            r = xasprintf("compacts at %s \xc2\xb7 fixed %s, capped by window", tw, cf);
-            free(cf);
-        } else
-            r = xasprintf("compacts at exactly %s", tw);
-    } else {
-        bool from_base = s->base_window > 0 && s->base_window < pl->window;
-        int64_t scaled = from_base ? s->base_window : pl->window;
-        double share = s->threshold_percent > 0 ? MIN(99.0, MAX(1.0, s->threshold_percent)) : (double)tokens / (double)scaled * 100;
-        char *sh = share_text(share);
-        if (from_base) {
-            char *b = cp_format_window(scaled);
-            r = xasprintf("compacts at %s \xc2\xb7 %s of %s base", tw, sh, b);
-            free(b);
-        } else
-            r = xasprintf("compacts at %s \xc2\xb7 %s of window", tw, sh);
-        free(sh);
-    }
-    free(tw);
+    int64_t tokens;
+    char *basis = trigger_basis(&pl->settings, pl->window, &tokens), *at = cp_format_window(tokens);
+    char *r = !strcmp(basis, "fixed") ? xasprintf("compacts at exactly %s", at) : xasprintf("compacts at %s \xc2\xb7 %s", at, basis);
+    free(basis), free(at);
     return r;
 }
 

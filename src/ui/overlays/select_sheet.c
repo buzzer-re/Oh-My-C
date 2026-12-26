@@ -92,6 +92,11 @@ json_t *sheet_provider_mark(const char *provider) {
 bool sheet_search_key(ui_input_t *in, const tui_key_t *k) {
     const char *text = ui_input_value(in), *typed = tui_key_text(k);
     if (!*text && (tui_key_matches(k, "backspace") || (typed && *typed && !typed[strspn(typed, " \t\r\n")]))) return false;
+    return sheet_line_key(in, k);
+}
+
+bool sheet_line_key(ui_input_t *in, const tui_key_t *k) {
+    const char *text = ui_input_value(in);
     /* editLine's words end at blanks only */
     bool left = tui_kb(k, "tui.editor.cursorWordLeft"), right = tui_kb(k, "tui.editor.cursorWordRight");
     bool back = tui_kb(k, "tui.editor.deleteWordBackward"), ahead = tui_kb(k, "tui.editor.deleteWordForward");

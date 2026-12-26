@@ -610,7 +610,7 @@ char *mr_expand_role_alias(const char *value) {
 
 static const char *const PROVIDER_ORDER[] = {
     "openai-codex", "anthropic", "openai", "google", "google-vertex", "kimi-code-global", "kimi-code", "moonshot",
-    "qwen-portal", "alibaba-token-plan", "zai", "xai-oauth", "xai", "mistral", "deepseek", "groq", "fireworks",
+    "qwen-portal", "alibaba-token-plan", "zai", "xai-oauth", "xai", "mistral", "coralbricks-subscription", "deepseek", "groq", "fireworks",
     "cerebras", "baseten", "deepinfra", "openrouter", "aimlapi", "together", "alibaba-coding-plan", "umans",
     "opencode-zen", "gitlab-duo", "opencode-go", "kilo", "vercel-ai-gateway",
     "cloudflare-ai-gateway", "nanogpt", "github-copilot"};
@@ -621,19 +621,22 @@ typedef struct {
     const mr_pool_t *pool;
 } prefs_t;
 
-static void prefs_init(prefs_t *p, const mr_pool_t *pool) {
-    memset(p, 0, sizeof *p);
-    p->pool = pool;
-    p->usage = mr_usage_order();
+strvec_t mr_provider_priority(void) {
+    strvec_t prio = {0};
     json_t *po = settings_get("modelProviderOrder"), *x;
     json_arr_foreach(po, i, x) if (json_is_str(x)) {
         char *l = trim_dup(json_sv(x), strlen(json_sv(x)));
         for (char *c = l; *c; c++) *c = (char)tolower((unsigned char)*c);
-        if (*l && !strvec_contains(&p->prio, l)) strvec_push(&p->prio, l);
+        if (*l && !strvec_contains(&prio, l)) strvec_push(&prio, l);
         free(l);
     }
     for (size_t i = 0; i < ARRAY_LEN(PROVIDER_ORDER); i++)
-        if (!strvec_contains(&p->prio, PROVIDER_ORDER[i])) strvec_push(&p->prio, PROVIDER_ORDER[i]);
+        if (!strvec_contains(&prio, PROVIDER_ORDER[i])) strvec_push(&prio, PROVIDER_ORDER[i]);
+    return prio;
+}
+
+static void prefs_init(prefs_t *p, const mr_pool_t *pool) {
+    *p = (prefs_t){.usage = mr_usage_order(), .prio = mr_provider_priority(), .pool = pool};
 }
 
 static void prefs_free(prefs_t *p) {

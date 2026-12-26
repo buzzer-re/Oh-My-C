@@ -31,6 +31,9 @@ bool cp_reaches(const ai_model_t *m, int64_t window);
 bool cp_parse_input(const char *input, json_t **out_entry, char **err);
 /* the model's own exact entry as editable text (`90k`, `f1500k`, `80%`) or NULL (owned) */
 char *cp_draft(const ai_model_t *m);
+/* describeModelCompactionPoint: where auto-compaction starts for the model (0: it is off, or the window is unknown), why in a
+ * few words (NULL then) and what sets it: the matching key, `global` or `default` (both owned) */
+int64_t cp_describe(const ai_model_t *m, char **basis, char **source);
 /* previewModelCompactionPoint: one short line or NULL (owned) */
 char *cp_preview(const ai_model_t *m, const char *input);
 /* setModelCompactionPoint: 0 saved (*status owned: "Compaction limit for p/id: … · …"), -1 error (*err owned) */
