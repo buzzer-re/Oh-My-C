@@ -343,7 +343,7 @@ def composer_completion():
     r.expect(r.t.find(pop)[1]["p"]["anchor"] == {"caret": r.t.find(FIELD)[1]["id"]}, "anchor %s" % r.t.find(pop)[1]["p"])
     r.do({"event": {"ev": "select", "item": find("move")}, "node": {"k": "list"}}, {"wait": {"node": dict(FIELD, text="/move ", cursor=6)}})
     r.do({"key": "ctrl+u"}, {"keys": "/hotk"}, {"wait": {"node": pop, "idle": 0.3}})
-    r.do({"event": {"ev": "activate", "item": find("hotkeys")}, "node": {"k": "list"}}, {"wait": {"text": "Keyboard Shortcuts"}})  # it runs
+    r.do({"event": {"ev": "activate", "item": find("hotkeys")}, "node": {"k": "list"}}, {"wait": {"node": {"role": "omp.overlay.hotkeys"}}})  # it runs
     r.do({"key": "escape"}, {"wait": {"surface": "s:1", "node": dict(FIELD, text=""), "idle": 0.3}})
     # the palette: a scope entered and left, a query cleared, closed
     p = lambda: r.t.find(picker)[1]["p"]
@@ -437,7 +437,10 @@ def composer_dialog():
     r.expect(len(r.sent("f")) == frames, "the glow was sent: %s" % r.sent("f")[frames:][:2])
     r.do({"key": "ctrl+c"}, {"wait": {"node": {"role": "omp.dock.dialog"}, "text": "Clear the prompt?"}}, {"wait": {"node": dict(col, folded=True)}})
     r.expect(r.t.find(FIELD)[1]["id"] == field and r.draft() == "ultrathink" and r.t.live().doc.focus is None, "under the dialog: %s" % r.field())
-    r.do({"event": {"ev": "focus"}, "node": FIELD}, {"sleep": 0.2})  # the dialog keeps the keys
+    # a click gives the prompt the keys while the card stays, a click on the card gives them back
+    r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": dict(col, folded=True)}}, {"keys": "!"}, {"wait": {"node": dict(FIELD, text="ultrathink!")}}, {"key": "backspace"})
+    r.expect(r.t.holds({"node": {"role": "omp.dock.dialog"}}), "the card went")
+    r.do({"event": {"ev": "focus"}, "node": {"role": "omp.overlay.hook-confirm"}}, {"wait": {"node": dict(col, folded=True)}})
     r.do({"key": "escape"}, {"wait": {"no_node": {"role": "omp.dock.dialog"}}}, {"wait": {"no_node": dict(col, folded=True)}})
     r.expect(r.t.live().doc.focus == field, "the focus is on %s" % r.t.live().doc.focus)
     r.do({"keys": " on"}, {"wait": {"node": dict(FIELD, text="ultrathink on")}}, {"key": "ctrl+u"}, {"wait": {"node": dict(FIELD, text="")}})
@@ -1170,7 +1173,7 @@ def dock_jobs():
     r.do({"wait": {"node": {"role": "omp.hud.job", "aria": "Nightly build, two"}}, "timeout": 10}, {"sleep": 1.5})
     sent = [f for f in r.sent("f")[frames:] if any(not str(o[1]).startswith("dock/composer") for o in f["ops"])]
     r.expect(len(sent) == 1, "%d frames for one line of output: %s" % (len(sent), r.ops(frames)))
-    r.do(act("jobs.open=echo-one", {"role": "omp.hud.job"}), {"wait": {"text": "Background Jobs"}}, {"key": "escape"}, {"wait": {"no_text": "Background Jobs"}})
+    r.do(act("jobs.open=echo-one", {"role": "omp.hud.job"}), {"wait": {"node": {"role": "omp.overlay.jobs"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
     r.do(act("jobs.cancel=echo-one", {"role": "omp.hud.job"}), {"wait": {"no_node": {"role": "omp.hud.jobs"}}, "timeout": 10})
     r.quit()
 
@@ -1224,7 +1227,7 @@ def dock_pills():
     r.do(*prompt("bash:sleep 40", {"wait": {"node": {"k": "tool", "status": "running"}}}, {"sleep": 0.5}))
     r.do(*prompt("go on", {"wait": role("omp.hud.seg", aria="1 job running")}))
     r.expect(not r.t.holds({"node": {"role": "omp.hud.jobs"}}) and dock(r)[0] == "omp.hud", "dock %s" % dock(r))
-    r.do(act("jobs.open", {"role": "omp.hud.seg", "aria": "1 job running"}), {"wait": {"text": "Background Jobs"}}, {"key": "escape"}, {"wait": {"no_text": "Background Jobs"}})
+    r.do(act("jobs.open", {"role": "omp.hud.seg", "aria": "1 job running"}), {"wait": {"node": {"role": "omp.overlay.jobs"}}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.jobs"}}})
     r.quit()
 
 
@@ -1302,7 +1305,7 @@ def facts():
     r.expect(not clocks, "a running clock was sent again: %s" % clocks[:2])
     r.do({"wait": {"text": "Tool said:", "idle": 1}, "timeout": 20})
     r.expect(any(n["k"] == "elapsed" and n["p"].get("stopped") for n in r.t.live().doc.nodes.values()), "the clock goes on after the turn")
-    r.do(act("status.cache", bar), {"wait": {"text": "Session Info", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Session Info", "idle": 0.3}})
+    r.do(act("status.cache", bar), {"wait": {"node": {"role": "omp.overlay.sessionInfo"}, "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_node": {"role": "omp.overlay.sessionInfo"}, "idle": 0.3}})
     r.do(act("status.tree", bar), {"wait": {"text": "Session Tree", "idle": 0.3}}, {"key": "escape"}, {"wait": {"no_text": "Session Tree", "idle": 0.3}})
     # the folder picked on Tern's chip
     r.do(act("session.move", bar, value=r.path("work/else where")), {"wait": {"text": "Moved to", "idle": 0.5}})
@@ -1817,7 +1820,6 @@ def hook_cards():
     command(r, "/debug", menu)
     r.do({"key": "escape"}, {"wait": {"no_node": menu, "idle": 0.3}})
     typed(r)
-    r.quit()
     r.quit()
 
 

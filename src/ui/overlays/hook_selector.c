@@ -36,6 +36,12 @@ static void option_buttons(tui_node_t *row, const hook_card_t *v) {
     }
 }
 
+bool hook_card_focus(ui_t *u, const tui_event_t *ev) {
+    if (ev->type != TUI_EV_FOCUS) return false;
+    ui_focus_editor_area(u);
+    return true;
+}
+
 tui_node_t *hook_card(ui_t *u, const hook_card_t *v, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud)) {
     tui_node_t *card = msg_node(NULL, "col", NULL, v->confirm ? "omp.overlay.hook-confirm" : "omp.overlay.hook-select");
     ov_handle(card, c, on_event);

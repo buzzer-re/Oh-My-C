@@ -13,6 +13,7 @@
  * A Tern terminal draws it as nodes (port of omp coding-agent ui/overlays/panels/approval-dialog.tsx): the call as a small
  * terminal, the scopes it can be granted in as a list, and Approve and Deny as buttons only. */
 #include "ui/overlays/common.h"
+#include "ui/overlays/hook_selector.h"
 #include "ui/ui.h"
 
 #include "config/settings.h"
@@ -586,7 +587,7 @@ static bool approval_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     UNUSED(n);
     approval_view_t *v = ud;
     int answer = ANS_DENY;
-    if (v->closed) return true;
+    if (v->closed || hook_card_focus(v->u, ev)) return true;
     if (ev->type == TUI_EV_ACTION && str_eq(ev->act, "expand")) {
         ui_focus_editor_area(v->u); /* back to the dialog, should the composer have the keys */
         toggle_full(v);

@@ -132,6 +132,7 @@ static bool hook_sel_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     hook_sel_t *h = ud;
     int option = h->sel;
     (void)n;
+    if (hook_card_focus(h->u, ev)) return true;
     hook_did_t did = hook_card_event(ev, &option);
     if (did == HOOK_IGNORED) return false;
     if (option < (int)h->labels.n) hook_finish(h, did == HOOK_CANCEL ? -1 : option);

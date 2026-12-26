@@ -17,6 +17,8 @@ typedef struct {
     int lines;                   /* the list's height; 0: what the pane leaves (showHookSelector) */
     bool confirm;                /* a question: buttons instead of the list */
 } hook_card_t;
+/* a click on a card over the composer takes the keys back from it; false: another event */
+bool hook_card_focus(ui_t *u, const tui_event_t *ev);
 /* `on_event` gets what the card sends (ud: `c`) */
 tui_node_t *hook_card(ui_t *u, const hook_card_t *v, tui_component_t *c, bool (*on_event)(tui_node_t *n, const tui_event_t *ev, void *ud));
 

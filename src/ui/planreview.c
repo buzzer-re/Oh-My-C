@@ -1940,6 +1940,7 @@ static bool hc_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     hook_confirm_t *h = ud;
     int option = h->sel < (int)h->vis.n ? h->vis.v[h->sel] : -1;
     (void)n;
+    if (hook_card_focus(h->u, ev)) return true;
     hook_did_t did = hook_card_event(ev, &option);
     if (did == HOOK_IGNORED) return false;
     if (did == HOOK_CANCEL) hc_finish(h, -1);
