@@ -45,10 +45,11 @@ bool tui_component_handle_key(tui_component_t *c, const tui_key_t *k) {
     return c->vt->handle_key(c, k);
 }
 
+static void mount_drop(tui_component_t *c);
+
 void tui_component_destroy(tui_component_t *c) {
     if (!c) return;
-    if (c->node && tui_node_parent(c->node)) tui_node_remove(tui_node_parent(c->node), c->node);
-    else if (c->node) tui_node_unref(c->node);
+    if (c->node) mount_drop(c);
     if (c->tui && tui_focus(c->tui) == c) tui_set_focus(c->tui, NULL);
     if (c->vt && c->vt->destroy) c->vt->destroy(c);
     else free(c);
@@ -493,10 +494,19 @@ static mount_t *mount_of(const tui_node_t *n) { return tui_node_slot(n, &MOUNT_S
 static void mount_free(void *ud) {
     mount_t *m = ud;
     if (m->moving) return;
-    m->comp->node = NULL;
+    if (m->comp) m->comp->node = NULL;
     if (m->run) tui_node_unref(m->run);
     strvec_free(&m->rows);
     free(m);
+}
+
+/* `c` goes; whoever handles a key or an event of its node still holds the node, so that may outlive it */
+static void mount_drop(tui_component_t *c) {
+    tui_node_t *n = c->node, *parent = tui_node_parent(n);
+    mount_of(n)->comp = NULL;
+    c->node = NULL;
+    if (parent) tui_node_remove(parent, n);
+    else tui_node_unref(n);
 }
 
 static bool native_rows(tui_t *t, mount_t *m, int width, strvec_t *out);
