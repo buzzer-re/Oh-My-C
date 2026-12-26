@@ -1,0 +1,101 @@
+== opened
+  overlay {"anchor":"bottom","modal":true,"size":"lg"}
+    card omp.dialog.move {"head":"Move to directory"}
+      col omp.form.field {"gap":"sm"}
+        input {"cursor":0,"prompt":"Path: ","sendable":false,"text":""}
+        text {"hidden":true,"text":""}
+      list {"selected":"@item"}
+        item {"detail":[{"s":"path","t":"<dir>/alpha"}],"label":"alpha/"}
+        item {"detail":[{"s":"path","t":"<dir>/beta"}],"label":"beta/"}
+      row {"align":"center","gap":"md","wrap":true}
+        text {"spans":[{"s":"dim","t":"Type to filter"}]}
+        row omp.overlay.hints {"gap":"md","wrap":true}
+          row {"align":"center","gap":"xs"}
+            kbd {"keys":["up"]}
+            kbd {"keys":["down"]}
+            text {"spans":[{"s":"muted","t":"navigate"}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"accept"},"keys":["tab"],"text":"Accept","title":"Accept  ⇥"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"confirm"},"keys":["enter"],"text":"Confirm","title":"Confirm  ⏎","tone":"accent","variant":"primary"}
+== moved
+  overlay {"anchor":"bottom","modal":true,"size":"lg"}
+    card omp.dialog.move {"head":"Move to directory"}
+      col omp.form.field {"gap":"sm"}
+        input {"cursor":0,"prompt":"Path: ","sendable":false,"text":""}
+        text {"hidden":true,"text":""}
+      list {"selected":"@item"}
+        item {"detail":[{"s":"path","t":"<dir>/alpha"}],"label":"alpha/"}
+        item {"detail":[{"s":"path","t":"<dir>/beta"}],"label":"beta/"}
+      row {"align":"center","gap":"md","wrap":true}
+        text {"spans":[{"s":"dim","t":"Type to filter"}]}
+        row omp.overlay.hints {"gap":"md","wrap":true}
+          row {"align":"center","gap":"xs"}
+            kbd {"keys":["up"]}
+            kbd {"keys":["down"]}
+            text {"spans":[{"s":"muted","t":"navigate"}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"accept"},"keys":["tab"],"text":"Accept","title":"Accept  ⇥"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"confirm"},"keys":["enter"],"text":"Confirm","title":"Confirm  ⏎","tone":"accent","variant":"primary"}
+== accepted
+  overlay {"anchor":"bottom","modal":true,"size":"lg"}
+    card omp.dialog.move {"head":"Move to directory"}
+      col omp.form.field {"gap":"sm"}
+        input {"cursor":10,"prompt":"Path: ","sendable":false,"text":"<dir>/beta"}
+        text {"hidden":true,"text":""}
+      list {"empty":[{"s":"dim","t":"No matching directories"}]}
+      row {"align":"center","gap":"md","wrap":true}
+        text {"spans":[{"s":"dim","t":"Type to filter"}]}
+        row omp.overlay.hints {"gap":"md","wrap":true}
+          row {"align":"center","gap":"xs"}
+            kbd {"keys":["up"]}
+            kbd {"keys":["down"]}
+            text {"spans":[{"s":"muted","t":"navigate"}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"accept"},"keys":["tab"],"text":"Accept","title":"Accept  ⇥"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"confirm"},"keys":["enter"],"text":"Confirm","title":"Confirm  ⏎","tone":"accent","variant":"primary"}
+== filtered
+  overlay {"anchor":"bottom","modal":true,"size":"lg"}
+    card omp.dialog.move {"head":"Move to directory"}
+      col omp.form.field {"gap":"sm"}
+        input {"cursor":2,"prompt":"Path: ","sendable":false,"text":"al"}
+        text {"hidden":true,"text":""}
+      list {"empty":[{"s":"dim","t":"No matching directories"}],"selected":"@item"}
+        item {"detail":[{"s":"path","t":"<dir>/alpha"}],"label":"alpha/"}
+      row {"align":"center","gap":"md","wrap":true}
+        text {"spans":[{"s":"dim","t":"Type to filter"}]}
+        row omp.overlay.hints {"gap":"md","wrap":true}
+          row {"align":"center","gap":"xs"}
+            kbd {"keys":["up"]}
+            kbd {"keys":["down"]}
+            text {"spans":[{"s":"muted","t":"navigate"}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"accept"},"keys":["tab"],"text":"Accept","title":"Accept  ⇥"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"confirm"},"keys":["enter"],"text":"Confirm","title":"Confirm  ⏎","tone":"accent","variant":"primary"}
+== empty
+  overlay {"anchor":"bottom","modal":true,"size":"lg"}
+    card omp.dialog.move {"head":"Move to directory"}
+      col omp.form.field {"gap":"sm"}
+        input {"cursor":4,"prompt":"Path: ","sendable":false,"text":"alzz"}
+        text {"hidden":true,"text":""}
+      list {"empty":[{"s":"dim","t":"No matching directories"}]}
+      row {"align":"center","gap":"md","wrap":true}
+        text {"spans":[{"s":"dim","t":"Type to filter"}]}
+        row omp.overlay.hints {"gap":"md","wrap":true}
+          row {"align":"center","gap":"xs"}
+            kbd {"keys":["up"]}
+            kbd {"keys":["down"]}
+            text {"spans":[{"s":"muted","t":"navigate"}]}
+      row omp.actions {"align":"center","gap":"sm"}
+        button omp.btn {"actions":{"click":"accept"},"keys":["tab"],"text":"Accept","title":"Accept  ⇥"}
+        spacer {"grow":1}
+        button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+        button omp.btn {"actions":{"click":"confirm"},"keys":["enter"],"text":"Confirm","title":"Confirm  ⏎","tone":"accent","variant":"primary"}
+== closed
