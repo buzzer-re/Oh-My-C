@@ -20,6 +20,7 @@ STRINGS = [
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|m|h)\b(?: \d+s\b)?"), "<duration>"),
     (re.compile(r"\b\d{13}-\w+\.json\b"), "<request>.json"),
+    (re.compile(r"\b(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?\b"), "<day>"),
     (re.compile(r"\b127\.0\.0\.1:\d+"), "127.0.0.1:<port>"),
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
 ]
@@ -71,6 +72,17 @@ def prefs(p, ids, strip, pad, out):
     out.extend(rows)
 
 
+DAY = next(pattern for pattern, to in STRINGS if to == "<day>")
+
+
+def calendar(p):
+    """a chart over days without what the day of the run decides: which column a day is in, and the months above them"""
+    if len(p.get("cells") or []) == 7:
+        days = [(c, t) for cells, tips in zip(p["cells"], p["tips"]) for c, t in zip(cells, tips)]
+        p = dict(p, cols="<months>", tips=None, cells=sorted((c, DAY.sub("<day>", t)) for c, t in days if c), quiet=sorted({DAY.sub("<day>", t) for c, t in days if c == 0}))
+    return p
+
+
 def lines(n, ids, strip, depth, out):
     p = dict(n.get("p") or {})
     role = p.pop("role", None)
@@ -85,6 +97,7 @@ def lines(n, ids, strip, depth, out):
         for seg in (n.get("c") or [{}])[0].get("c") or []:
             seg["p"].pop("actions", None)
             for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
+    if n["k"] == "chart": p = calendar(p)
     if role in RANDOM_ROLES: p = {"text": RANDOM_ROLES[role]}
     if n["k"] == "meter" and p.get("style") == "ring": p["value"] = "<left>"  # a countdown
     if role == "omp.compaction" and isinstance(p.get("head"), list):  # the kept context holds each program's own prompt
