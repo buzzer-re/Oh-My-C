@@ -72,7 +72,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == moved
@@ -83,7 +83,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == sections
@@ -94,7 +94,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == searched
