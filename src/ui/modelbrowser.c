@@ -904,35 +904,6 @@ static const char *date_suffix(const char *id) {
     return id + n - 8;
 }
 
-static const ui_role_assign_t *g_sort_roles;
-static size_t g_sort_nroles;
-static const strvec_t *g_sort_mru;
-static bool g_skip_role;
-
-static int role_rank(const ai_model_t *m) {
-    /* SESSION_ROLE_IDS: only the roles the session runs pin a row above recent use; background roles (tiny, memory,
-     * commit, vision, …) sort by recency like any other model (omp 12cd4a6d01) */
-    static const char *const IDS[] = {"default", "smol", "slow", "plan"};
-    size_t i = 0;
-    for (; i < ARRAY_LEN(IDS); i++) {
-        for (size_t k = 0; k < g_sort_nroles; k++)
-            if (!strcmp(g_sort_roles[k].role, IDS[i]) && g_sort_roles[k].model == m) return (int)i;
-    }
-    return (int)i;
-}
-
-static long mru_index(const ai_model_t *m) {
-    char *k = xasprintf("%s/%s", m->provider, m->id);
-    long r = LONG_MAX;
-    for (size_t i = 0; g_sort_mru && i < g_sort_mru->n; i++)
-        if (!strcmp(g_sort_mru->v[i], k)) {
-            r = (long)i;
-            break;
-        }
-    free(k);
-    return r;
-}
-
 /* String.localeCompare approximation: case-insensitive first, then lowercase before uppercase */
 static int locale_cmp(const char *a, const char *b) {
     int c = strcasecmp(a, b);
@@ -940,34 +911,86 @@ static int locale_cmp(const char *a, const char *b) {
     return -strcmp(a, b);
 }
 
-static int item_cmp(const void *pa, const void *pb) {
-    const ai_model_t *a = *(const ai_model_t *const *)pa, *b = *(const ai_model_t *const *)pb;
-    int ra = g_skip_role ? 0 : role_rank(a), rb = g_skip_role ? 0 : role_rank(b);
-    if (ra != rb) return ra - rb;
-    long ma = mru_index(a), mb = mru_index(b);
-    if (ma != mb) return ma < mb ? -1 : 1;
-    int pc = locale_cmp(a->provider, b->provider);
-    if (pc) return pc;
-    double pa_ = json_get_num(a->raw, "priority", 9007199254740991.0), pb_ = json_get_num(b->raw, "priority", 9007199254740991.0);
-    if (pa_ != pb_) return pa_ < pb_ ? -1 : 1;
-    double va = version_number(a->id), vb = version_number(b->id);
-    if (va != vb) return vb < va ? -1 : 1;
-    bool la = str_ends(a->id, "-latest"), lb = str_ends(b->id, "-latest");
-    const char *da = date_suffix(a->id), *db = date_suffix(b->id);
-    bool ra_ = la || *da, rb_ = lb || *db;
-    if (ra_ != rb_) return ra_ ? -1 : 1;
-    if (!ra_) return locale_cmp(a->id, b->id);
-    if (la != lb) return la ? -1 : 1;
-    if (*da && *db) return strcmp(db, da);
-    return locale_cmp(a->id, b->id);
+/* what the display order looks at, once per model */
+typedef struct {
+    const ai_model_t *m;
+    size_t at; /* insertion order breaks the remaining ties */
+    int role;
+    size_t mru;
+    double priority, version;
+    const char *date;
+    bool latest;
+} order_key_t;
+
+static int role_rank(const ai_model_t *m, const ui_role_assign_t *roles, size_t nroles) {
+    /* SESSION_ROLE_IDS: only the roles the session runs pin a row above recent use; background roles (tiny, memory,
+     * commit, vision, …) sort by recency like any other model (omp 12cd4a6d01) */
+    static const char *const IDS[] = {"default", "smol", "slow", "plan"};
+    size_t i = 0;
+    for (; i < ARRAY_LEN(IDS); i++)
+        for (size_t k = 0; k < nroles; k++)
+            if (!strcmp(roles[k].role, IDS[i]) && roles[k].model == m) return (int)i;
+    return (int)i;
 }
 
-int ui_model_order_cmp(const ai_model_t *a, const ai_model_t *b, const strvec_t *mru) {
-    g_sort_mru = mru;
-    g_skip_role = true;
-    int c = item_cmp(&a, &b);
-    g_skip_role = false;
-    return c;
+static int order_cmp(const order_key_t *a, const order_key_t *b) {
+    if (a->role != b->role) return a->role - b->role;
+    if (a->mru != b->mru) return a->mru < b->mru ? -1 : 1;
+    int c = locale_cmp(a->m->provider, b->m->provider);
+    if (c) return c;
+    if (a->priority != b->priority) return a->priority < b->priority ? -1 : 1;
+    if (a->version != b->version) return b->version < a->version ? -1 : 1;
+    bool dated = a->latest || *a->date, dated_b = b->latest || *b->date;
+    if (dated != dated_b) return dated ? -1 : 1;
+    if (!dated) return locale_cmp(a->m->id, b->m->id);
+    if (a->latest != b->latest) return a->latest ? -1 : 1;
+    if (*a->date && *b->date) return strcmp(b->date, a->date);
+    return locale_cmp(a->m->id, b->m->id);
+}
+
+static int order_key_cmp(const void *pa, const void *pb) {
+    const order_key_t *a = pa, *b = pb;
+    int c = order_cmp(a, b);
+    return c ? c : a->at < b->at ? -1 : a->at > b->at;
+}
+
+/* the models in display order (owned); without roles none leads by its role */
+static order_key_t *ordered(const ai_model_t *const *models, size_t n, const ui_role_assign_t *roles, size_t nroles, const strvec_t *mru) {
+    hmap_t used;
+    hmap_init(&used);
+    for (size_t i = mru ? mru->n : 0; i-- > 0;) hmap_put(&used, mru->v[i], (void *)(uintptr_t)(i + 1));
+    order_key_t *keys = xcalloc(n ? n : 1, sizeof *keys);
+    for (size_t i = 0; i < n; i++) {
+        const ai_model_t *m = models[i];
+        size_t at = 0;
+        if (used.n) {
+            char *selector = xasprintf("%s/%s", m->provider, m->id);
+            at = (size_t)(uintptr_t)hmap_get(&used, selector);
+            free(selector);
+        }
+        keys[i] = (order_key_t){.m = m, .at = i, .role = role_rank(m, roles, nroles), .mru = at ? at : SIZE_MAX,
+                                .priority = json_get_num(m->raw, "priority", 9007199254740991.0), .version = version_number(m->id),
+                                .date = date_suffix(m->id), .latest = str_ends(m->id, "-latest")};
+    }
+    xqsort(keys, n, sizeof *keys, order_key_cmp);
+    hmap_free(&used, NULL);
+    return keys;
+}
+
+void ui_model_order_groups(const ai_model_t *const *models, size_t n, const strvec_t *mru, long *groups) {
+    order_key_t *keys = ordered(models, n, NULL, 0, mru);
+    long g = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (i > 0 && order_cmp(&keys[i - 1], &keys[i]) != 0) g++;
+        groups[keys[i].at] = g;
+    }
+    free(keys);
+}
+
+void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles, const strvec_t *mru) {
+    order_key_t *keys = ordered(models, n, roles, nroles, mru);
+    for (size_t i = 0; i < n; i++) models[i] = keys[i].m;
+    free(keys);
 }
 
 char *ui_model_price(const ai_model_t *m, const char *sep) {
@@ -981,21 +1004,4 @@ char *ui_model_price(const ai_model_t *m, const char *sep) {
         }
     }
     return pair;
-}
-
-void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles,
-                         const strvec_t *mru) {
-    g_sort_roles = roles;
-    g_sort_nroles = nroles;
-    g_sort_mru = mru;
-    /* stable: insertion order breaks remaining ties */
-    for (size_t i = 1; i < n; i++) {
-        const ai_model_t *x = models[i];
-        size_t j = i;
-        while (j > 0 && item_cmp(&models[j - 1], &x) > 0) {
-            models[j] = models[j - 1];
-            j--;
-        }
-        models[j] = x;
-    }
 }
