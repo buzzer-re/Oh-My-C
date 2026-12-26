@@ -132,7 +132,7 @@ def lines(n, ids, strip, depth, out):
     if role == "omp.prefs.preview.status":  # clicks nothing carries out, in omp neither; what each program's prompt takes
         for seg in (n.get("c") or [{}])[0].get("c") or []:
             seg["p"].pop("actions", None)
-            for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=(?:omp|omc|again)/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
+            for s in seg["p"].get("spans") or []: s["t"] = re.sub(r"^[\d.]+%/|^\S*/(?=<run>/$)", "<n>/", re.sub(r"(?:omp|omc|again)/$", "<run>/", s["t"]))
     if role == "omp.jobs.widget": return  # omc has no job widgets and traces no shell steps
     if role == "omp.jobs.command": n, p = dict(n, k="code"), {"text": "<command>"}
     if role == "omp.jobs.follow": p["title"] = p["title"].split(";")[0]

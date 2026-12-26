@@ -72,7 +72,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == switch reset
@@ -149,7 +149,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == theme menu
@@ -160,7 +160,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
 == theme previewed
   prefs {"editing":{"option":"alabaster","row":"theme.dark"},"focus":"theme.dark","lead":"Theme, composer, status line and how the transcript renders.","page":"appearance","title":"omp settings"}
@@ -170,7 +170,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
 == theme filtered
   prefs {"editing":{"cursor":2,"draft":"da","option":"light-aurora-day","row":"theme.dark"},"focus":"theme.dark","lead":"Theme, composer, status line and how the transcript renders.","page":"appearance","title":"omp settings"}
@@ -246,7 +246,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
 == theme kept
   prefs {"focus":"theme.dark","lead":"Theme, composer, status line and how the transcript renders.","page":"appearance","title":"omp settings"}
@@ -322,7 +322,7 @@
       status omp.status {"transparent":false}
         seg omp.status.pi {"icon":"omp","priority":11,"side":"left","spans":[],"tone":"muted"}
         seg omp.status.model {"icon":"model","priority":1009,"side":"left","spans":[{"s":"statusLineModel","t":"Mock One"},{"s":"dim","t":" · "},{"s":"thinkingHigh","t":"high"}]}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":5,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1002,"side":"left","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == preset previewed
@@ -405,7 +405,7 @@
       {"control":{"k":"switch","on":true},"hint":"Render images inline in the terminal","id":"terminal.showImages","label":"Show Inline Images"}
     col omp.prefs.preview.status
       status omp.status {"transparent":false}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":2,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":2,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1003,"side":"right","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == bar item off
@@ -480,7 +480,7 @@
       {"control":{"k":"switch","on":true},"hint":"Render images inline in the terminal","id":"terminal.showImages","label":"Show Inline Images"}
     col omp.prefs.preview.status
       status omp.status {"transparent":false}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":2,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":2,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1003,"side":"right","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
 == bar reordered
   prefs {"focus":"composer.bar","lead":"Theme, composer, status line and how the transcript renders.","page":"appearance","title":"omp settings"}
@@ -554,7 +554,7 @@
       {"control":{"k":"switch","on":true},"hint":"Render images inline in the terminal","id":"terminal.showImages","label":"Show Inline Images"}
     col omp.prefs.preview.status
       status omp.status {"transparent":false}
-        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":2,"side":"left","spans":[{"s":"statusLinePath dim","t":"tspd/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
+        seg omp.status.path {"icon":"scratch-folder","min":{"w":"12ch"},"priority":2,"side":"left","spans":[{"s":"statusLinePath dim","t":"<n>/<run>/"},{"s":"statusLinePath strong","t":"work"}]}
         seg omp.status.context_pct {"icon":"context","priority":1003,"side":"right","spans":[{"s":"statusLineContext","t":"<n>/100K"},{"s":"statusLineContext icon","t":"󰁨"}]}
     input omp.prefs.search {"cursor":0,"placeholder":"Search settings","text":""}
 == interaction
@@ -1025,7 +1025,7 @@
       {"control":{"k":"switch","on":true},"hint":"Remind the agent about open todos before stopping and mid-run; off also disables mid-run nudges","id":"todo.reminders","label":"Todo Reminders"}
       {"control":{"k":"number","labels":{"1":"1 reminder","2":"2 reminders","3":"3 reminders","5":"5 reminders"},"value":3},"hint":"Maximum number of todo reminders before giving up","id":"todo.remindersMax","label":"Todo Reminder Limit"}
     section {"id":"grep-browser","title":"Grep & Browser"}
-      {"control":{"k":"text","mono":true,"value":""},"hint":"Default HTTP CDP discovery endpoint (for example http://127.<version>:9222) to attach to instead of launching a browser. An explicit app on the tool call takes precedence.","id":"browser.cdpUrl","label":"Browser CDP URL"}
+      {"control":{"k":"text","mono":true,"value":""},"hint":"Default HTTP CDP discovery endpoint (for example http://localhost:<port>) to attach to instead of launching a browser. An explicit app on the tool call takes precedence.","id":"browser.cdpUrl","label":"Browser CDP URL"}
       {"control":{"k":"switch","on":true},"hint":"Use cmux WKWebView surfaces for browser automation when a cmux socket is available (not for subagents). Set PI_BROWSER_CMUX=0 or PI_BROWSER_CMUX=1 to override.","id":"browser.cmux","label":"cmux Browser"}
       {"control":{"k":"switch","on":true},"hint":"Freeze OMP-owned headless Chromium tabs when a turn settles so animated pages stop burning CPU/GPU while idle. WebKit tabs are not frozen: their pages keep animating until closed or reaped by browser.idleCloseSec. Tabs unfreeze automatically on next use; pass persist:true on open to opt a tab out.","id":"browser.freezeOnTurnEnd","label":"Freeze Browser Tabs On Turn End"}
       {"control":{"k":"switch","on":true},"hint":"Run the browser without a window (disable to show it). omp's WebKit tabs gain or lose their windows at once where the engine ships its viewer (macOS); elsewhere a visible browser is Chromium, launched in the new mode by the next open.","id":"browser.headless","label":"Headless Browser"}
