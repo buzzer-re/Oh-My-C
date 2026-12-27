@@ -366,6 +366,12 @@ static bool shows(const char *wire, const char *part) {
     return false;
 }
 
+/* fills the stack the next call uses, so that a string it forgets to start shows in its output */
+static __attribute__((noinline)) void dirty_stack(void) {
+    volatile char junk[16384];
+    for (size_t i = 0; i < sizeof junk; i++) junk[i] = i % 97 ? 'j' : 0;
+}
+
 static void test_nodes(void) {
     json_t *args = J("{\"command\":\"ls\"}"), *res = J("{\"content\":[{\"type\":\"text\",\"text\":\"a\"}],\"details\":{}}");
     tc_call_t c = call("bash", args, NULL, false);
@@ -433,6 +439,20 @@ static void test_nodes(void) {
             "\"# a.c (2 replacements)\\n-3│f(1)\\n+3│g(1)\\n-9│f(2)\\n+9│g(2)\"}}");
     c = call("ast_edit", args, res, false);
     NODE("ast_edit", "\"target\":\"a.c\"", "\"proposed\"", "@@ -3 +3 @@\\n-f(1)\\n+g(1)\\n@@ -9 +9 @@\\n-f(2)\\n+g(2)");
+    json_free(args);
+    json_free(res);
+
+    /* an edit that only adds, or only removes, names one count */
+    args = J("{\"path\":\"a.c\"}");
+    res = J("{\"content\":[],\"details\":{\"path\":\"a.c\",\"op\":\"update\",\"diff\":\" 1|a\\n+2|b\\n+3|c\"}}");
+    c = call("edit", args, res, false);
+    dirty_stack();
+    NODE("edit that adds", "\"meta\":[\"+2\"]");
+    json_free(res);
+    res = J("{\"content\":[],\"details\":{\"path\":\"a.c\",\"op\":\"update\",\"diff\":\" 1|a\\n-2|b\"}}");
+    c = call("edit", args, res, false);
+    dirty_stack();
+    NODE("edit that removes", "\"meta\":[\"\xe2\x88\x92" "1\"]");
     json_free(args);
     json_free(res);
 #undef NODE
