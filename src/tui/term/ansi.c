@@ -141,8 +141,7 @@ void pt_ansi_lines(const char *text, strvec_t *out) {
     }
     screen_t s = {0};
     strvec_push(&s.strings, "");
-    tui_sgr_t sgr;
-    tui_sgr_reset(&sgr);
+    tui_sgr_t sgr = {0};
     cur_line(&s);
     for (size_t i = 0; i < n;) {
         const char *p = src + i;

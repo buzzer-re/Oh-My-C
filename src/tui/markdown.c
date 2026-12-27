@@ -1260,8 +1260,7 @@ static void inline_line_break(sb_t *b) {
 
 static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, int depth) {
     istyle_t st = {0};
-    tui_sgr_t pre; /* the source's own SGR state (omp 962054a8bf SgrState) */
-    tui_sgr_reset(&pre);
+    tui_sgr_t pre = {0}; /* the source's own SGR state (omp 962054a8bf SgrState) */
     st.pre = &pre;
     scan_cache_t sc;
     em_index_t ed[2][2] = {{{0}}};

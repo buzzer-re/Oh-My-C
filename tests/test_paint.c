@@ -393,6 +393,21 @@ static void test_checklist(void) {
 
 /* ---------- text kinds ---------- */
 
+/* fills the stack the next call uses, so that a state it forgets to clear shows in its output */
+static __attribute__((noinline)) void dirty_stack(void) {
+    volatile char junk[16384];
+    for (size_t i = 0; i < sizeof junk; i++) junk[i] = i % 97 ? 'j' : 0;
+}
+
+/* plain output that has to be replayed carries no style and no link */
+static void test_ansi_clean(void) {
+    strvec_t out = {0};
+    dirty_stack();
+    pt_ansi_lines("one\rtwo\n\x1b[31mred\x1b[0m\n", &out);
+    CHECK(out.n == 3 && !strcmp(out.v[0], "two") && strstr(out.v[1], "red") && !strstr(out.v[1], "\x1b]8;"), "replayed: %s / %s", out.v[0], out.n > 1 ? out.v[1] : "");
+    strvec_free(&out);
+}
+
 static void test_text_kinds(void) {
     ROWS(20, "{\"k\":\"code\",\"p\":{\"text\":\"a\\u001b]52;c;ZXZpbA==\\u0007b\\n\\u001b[2Jc\\u001b]8;;https://x.test\\u0007d\"}}", "ab\ncd");
     ROWS(20, "{\"k\":\"code\",\"p\":{\"text\":\"a\\nb\\nc\",\"numbers\":true,\"nums\":[9,10,20],\"marks\":[{\"line\":10}]}}",
@@ -1024,6 +1039,7 @@ int main(void) {
     test_motion();
     test_containers();
     test_checklist();
+    test_ansi_clean();
     test_text_kinds();
     test_md();
     test_chrome();

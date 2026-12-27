@@ -37,6 +37,7 @@ typedef struct {
     char link[512];               /* active OSC 8 hyperlink params+uri ("" none) */
 } tui_sgr_t;
 
+/* as SGR 0 does: the link stays. Start a state with `= {0}`, not with this. */
 void tui_sgr_reset(tui_sgr_t *st);
 /* Update state from an escape sequence (only SGR and OSC 8 matter). */
 void tui_sgr_feed(tui_sgr_t *st, const char *seq, size_t n);

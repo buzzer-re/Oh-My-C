@@ -673,10 +673,10 @@ static void test_user_images(void) {
 }
 
 static bool links_to(const char *dir, const char *text, const char *want) {
-    char *got = msg_resolve_links(xstrdup(text), dir), *expect = str_replace(want, "$", dir);
+    char *base = msg_file_url(dir), *got = msg_resolve_links(xstrdup(text), dir), *expect = str_replace(want, "file://$", base);
     bool same = str_eq(got, expect);
     if (!same) fprintf(stderr, "  links: %s\n  want:  %s\n", got, expect);
-    free(got), free(expect);
+    free(base), free(got), free(expect);
     return same;
 }
 

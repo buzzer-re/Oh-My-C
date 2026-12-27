@@ -2,6 +2,8 @@
  * test/program-resume.test.ts, and the directory's address (osc7Url in test/title-generator.test.ts). */
 #include "cli/args.h"
 #include "coding/program_resume.h"
+#include "coding/selfupdate.h"
+#include "core/fs.h"
 #include "ui/title.h"
 
 #include <unistd.h>
@@ -19,6 +21,7 @@ static int failures;
     } while (0)
 
 static strvec_t written;
+static char *self; /* the program as it was called: a full path to something that runs */
 static char *file, *cwd;
 static char *file_now(void *ud) { return (void)ud, file ? xstrdup(file) : NULL; }
 static char *dir_now(void *ud) { return (void)ud, xstrdup(cwd); }
@@ -57,6 +60,13 @@ static void expect(int line, size_t count, const char *name, const char *want) {
     free(got);
 }
 #define EXPECT(count, name, want) expect(__LINE__, count, name, want)
+/* `$` in `want` is the program */
+static void expect_argv(int line, size_t count, const char *want) {
+    char *w = str_replace(want, "$", self);
+    expect(line, count, "argv", w);
+    free(w);
+}
+#define EXPECT_ARGV(count, want) expect_argv(__LINE__, count, want)
 
 static void start(const char *token, int argc, char **argv) {
     strvec_free(&written);
@@ -91,18 +101,17 @@ static void test_vectors(void) {
 }
 
 static void test_reports(void) {
-    char self[] = "/bin/sh"; /* any program with a full path */
     char *argv[] = {self, "--model", "opus", "initial prompt", NULL};
     file = NULL, cwd = "/tmp/work-a";
     start(TOKEN, 4, argv);
     CHECK(!getenv("OSC7577_TOKEN"), "a child would inherit the token");
-    EXPECT(1, "argv", "/bin/sh|--model|opus");
+    EXPECT_ARGV(1, "$|--model|opus");
     EXPECT(1, "cwd", "/tmp/work-a");
     program_resume_report();
     EXPECT(1, "cwd", "/tmp/work-a");
     file = "/tmp/sessions/abc.jsonl";
     program_resume_report();
-    EXPECT(2, "argv", "/bin/sh|--restore|/tmp/sessions/abc.jsonl|--model|opus");
+    EXPECT_ARGV(2, "$|--restore|/tmp/sessions/abc.jsonl|--model|opus");
     cwd = "/tmp/work-b";
     program_resume_report();
     EXPECT(3, "cwd", "/tmp/work-b");
@@ -137,12 +146,14 @@ static void test_reports(void) {
 
 static void test_flags(void) {
     file = "/tmp/s.jsonl", cwd = "/tmp/relocated";
-    char *moved[] = {"/bin/sh", "--cwd", "subdir", "--model", "opus", NULL};
+    char *moved[] = {self, "--cwd", "subdir", "--model", "opus", NULL};
     start(TOKEN, 5, moved);
-    EXPECT(1, "argv", "/bin/sh|--restore|/tmp/s.jsonl|--model|opus|--cwd|/tmp/relocated");
-    char *prefixed[] = {"/bin/sh", "--resume-prefix", "[\"tern-kata\",\"agent\",\"--\"]", "--model", "opus", NULL};
+    char *dir = path_abs(cwd, NULL), *want = xasprintf("$|--restore|/tmp/s.jsonl|--model|opus|--cwd|%s", dir);
+    EXPECT_ARGV(1, want);
+    free(dir), free(want);
+    char *prefixed[] = {self, "--resume-prefix", "[\"tern-kata\",\"agent\",\"--\"]", "--model", "opus", NULL};
     start(TOKEN, 5, prefixed);
-    EXPECT(1, "argv", "tern-kata|agent|--|/bin/sh|--restore|/tmp/s.jsonl|--model|opus");
+    EXPECT_ARGV(1, "tern-kata|agent|--|$|--restore|/tmp/s.jsonl|--model|opus");
     strvec_t kept = launch_restart_argv(file, cwd);
     char *words = strvec_join(&kept, "|");
     CHECK(!strcmp(words, "--restore|/tmp/s.jsonl|--resume-prefix|[\"tern-kata\",\"agent\",\"--\"]|--model|opus"), "/restart: %s", words);
@@ -167,11 +178,13 @@ static void test_url(void) {
 }
 
 int main(void) {
+    self = su_self_exe();
     test_vectors();
     test_reports();
     test_flags();
     test_url();
     strvec_free(&written);
+    free(self);
     printf(failures ? "test_program_resume: %d failed\n" : "test_program_resume: ok\n", failures);
     return failures != 0;
 }
