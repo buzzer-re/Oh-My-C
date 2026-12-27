@@ -2720,8 +2720,8 @@ json_t *agents_list(void) {
 
 json_t *agents_fleet(void) {
     json_t *arr = json_arr();
-    g_fleet_asked = true;
     pthread_mutex_lock(&g_mu);
+    g_fleet_asked = true;
     for (size_t i = 0; i < g_refs.n; i++) {
         const aref_t *r = g_refs.v[i];
         if (!listed_locked(r)) continue;

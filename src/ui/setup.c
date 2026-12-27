@@ -706,9 +706,13 @@ static bool signin_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     wizard_t *w = ud;
     if (w->phase != PH_SCENE || !w->active) return false;
     signin_t *si = (signin_t *)w->active;
-    const char *picked = NULL;
-    if (si->login) ui_login_event(si->login, ev);
-    else signin_picked(si, ui_oauth_sel_event(si->sel, ev, &picked), picked);
+    if (si->login) {
+        ui_login_event(si->login, ev);
+    } else {
+        const char *picked = NULL;
+        int r = ui_oauth_sel_event(si->sel, ev, &picked);
+        signin_picked(si, r, picked);
+    }
     request_render(w);
     return true;
 }
