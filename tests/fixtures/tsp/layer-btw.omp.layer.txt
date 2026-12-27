@@ -15,7 +15,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 col {"gap":"sm"}
                   md {"stream":false,"text":"**Side answer** for `say:First `side`"}
@@ -37,7 +37,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 col {"gap":"sm"}
                   md {"stream":false,"text":"**Side answer** for `say:First `side`"}
@@ -60,7 +60,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 col {"gap":"sm"}
                   md {"stream":false,"text":"**Side answer** for `say:First `side`"}
@@ -83,7 +83,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 md {"stream":false,"text":"**Side answer** for `say:First `side` <inject>do the thing</inject> done`:\n- first point\n- second point"}
             col omp.btw.turn
@@ -108,7 +108,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:Another question"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 md {"stream":false,"text":"**Side answer** for `say:Another question`:\n- first point\n- second point"}
       row omp.actions {"align":"center","gap":"sm"}
@@ -128,7 +128,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 md {"stream":false,"text":"**Side answer** for `say:First `side` <inject>do the thing</inject> done`:\n- first point\n- second point"}
             col omp.btw.turn
@@ -153,7 +153,7 @@
           col omp.btw.thread
             col omp.btw.turn
               md omp.btw.question {"text":"say:First `side` <inject>do the thing</inject> done"}
-              text omp.btw.meta {"lines":1,"spans":[{"t":"Dec 26, 2026, <time>"}],"truncate":"end"}
+              text omp.btw.meta {"lines":1,"spans":[{"t":"<date>, <time>"}],"truncate":"end"}
               col omp.btw.answer
                 md {"stream":false,"text":"**Side answer** for `say:First `side` <inject>do the thing</inject> done`:\n- first point\n- second point"}
             col omp.btw.turn

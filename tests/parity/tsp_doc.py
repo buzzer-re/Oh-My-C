@@ -28,6 +28,7 @@ STRINGS = [
     (re.compile(r"^([\w.]+:(?:response|tool)):\w+$"), r"\1:<entry>"),
     (re.compile(r"\b(?:\d{4}-\d\d-\d\dT[\d:.]+Z?|\d{1,2}/\d{1,2}/\d{4}(?:, \d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?)?|\d{4}-\d\d-\d\d)"), "<date>"),
     (re.compile(r"(?<!(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) )\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}(?=, \d\d:)"), "<date>"),
+    (re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, \d{4}\b"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d\d(?::\d\d)?(?: [AP]M)?\b"), "<time>"),
     (re.compile(r"\bv?\d+\.\d+\.\d+\b(?!\.\d)(?: \(OMP v[\d.]+ equivalent\))?"), "<version>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{16,}\b"), "<id>"),
@@ -50,6 +51,7 @@ def chord(keys):
 
 
 def normal(v, ids, strip, key=None):
+    if isinstance(v, dict) and v.get("id") == "ssh": v = {k: x for k, x in v.items() if k != "count"}  # the machine's: /etc/ssh/ssh_config counts
     if isinstance(v, dict): return {normal(k, ids, strip) if key == "hits" else k: normal(x, ids, strip, k) for k, x in sorted(v.items())}
     if isinstance(v, list): return [normal(x, ids, strip) for x in (chord(v) if key == "keys" else v)]
     if isinstance(v, str):

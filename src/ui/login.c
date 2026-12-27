@@ -203,7 +203,19 @@ static char *device_code(const char *text) {
     return xstrndup(text + at, end - at);
 }
 
-/* LoginDialogComponent.showAuth */
+typedef struct {
+    tui_t *tui;
+    char *url;
+} link_copy_t;
+
+static void copy_link(void *ud) {
+    link_copy_t *c = ud;
+    tui_term_copy_osc52(tui_term(c->tui), c->url, strlen(c->url));
+    free(c->url);
+    free(c);
+}
+
+/* LoginDialogComponent.showAuth; on the worker's thread, which must not write to the terminal itself */
 static void show_auth(ui_login_t *l, const char *url, const char *instructions, const char *launch) {
     for (size_t i = 0; i < l->items.n; i++) free(l->items.v[i].text);
     l->items.n = 0;
@@ -232,7 +244,11 @@ static void show_auth(ui_login_t *l, const char *url, const char *instructions, 
         l->instructions = tui_strip_ansi(instructions);
         l->device = device_code(l->instructions);
     }
-    if (l->u && l->u->tui) tui_term_copy_osc52(tui_term(l->u->tui), url, strlen(url));
+    if (l->u && l->u->tui) {
+        link_copy_t *c = xmalloc(sizeof *c);
+        *c = (link_copy_t){l->u->tui, xstrdup(url)};
+        tui_post(l->u->tui, copy_link, c);
+    }
     ui_open_in_browser(url);
 }
 
