@@ -3,7 +3,7 @@
 <ESC>]7501;state=idle:app=omp<ESC>\
 <ESC>]7577;pid=<pid>:time=<n>:argv=["<program>"]:cwd=<dir>:mac=<mac><ESC>\
 <ESC>]1337;SetUserVar=omp_session_file=<dir>/agent/sessions/-work/<session>.jsonl<BEL>
-<ESC>]7;file://monad-rnd<dir><BEL>
+<ESC>]7;file://<host><dir><BEL>
 <ESC>]7501;state=working:app=omp<ESC>\
 <ESC>]9;4;3<BEL>
 <ESC>]7577;pid=<pid>:time=<n>:argv=["<program>", "--restore", "<dir>/agent/sessions/-work/<session>.jsonl"]:cwd=<dir>:mac=<mac><ESC>\
@@ -19,7 +19,7 @@
 <ESC>]7501;state=idle:app=omp<ESC>\
 <ESC>]7577;pid=<pid>:time=<n>:argv=["<program>", "--restore", "<dir>/agent/sessions/-work/<session>.jsonl"]:cwd=<dir>:mac=<mac><ESC>\
 <ESC>]1337;SetUserVar=omp_session_file=<dir>/agent/sessions/-work/<session>.jsonl<BEL>
-<ESC>]7;file://monad-rnd<dir><BEL>
+<ESC>]7;file://<host><dir><BEL>
 == restarted
 <ESC>]7577;pid=<pid>:time=<n>:clear=1:mac=<mac><ESC>\
 <ESC>]1337;SetUserVar=omp_session_file<BEL>

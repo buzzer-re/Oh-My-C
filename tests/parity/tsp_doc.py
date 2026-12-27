@@ -359,8 +359,8 @@ def tray_region(s, strip, out):
 
 
 def reports(d, strip, out):
-    """the OSC reports byte for byte, payloads decoded; the program's name and path, times, pids and signatures replaced"""
-    import base64, hashlib
+    """the OSC reports byte for byte, payloads decoded; the program's name and path, the host's name, times, pids and signatures replaced"""
+    import base64, hashlib, socket
     plain = lambda b: base64.b64decode(b, validate=True).decode()
 
     def text(s):
@@ -386,6 +386,10 @@ def reports(d, strip, out):
         elif code == "1337" and "=" in seq.split("=", 1)[1]:
             head, value = seq[:-1].rsplit("omp_session_file=", 1)
             seq = head + "omp_session_file=" + text(plain(value)) + seq[-1]
+        elif code == "7":
+            url, host = "\x1b]7;file://", socket.gethostname()
+            if not seq.startswith(url + host + "/"): raise SystemExit("a directory of another host: " + seq)
+            seq = url + "<host>" + seq[len(url + host):]
         elif code == "7501":
             if "?" in seq: continue  # omp asks whether the terminal keeps them, twice
             seq = seq.replace("app=omc", "app=omp")
