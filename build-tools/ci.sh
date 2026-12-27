@@ -22,6 +22,7 @@ cd "$(dirname "$0")/.."
 OS=$(uname -s)
 JOBS=${JOBS:-$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 2)}
 VERSION=$(make -s version 2>/dev/null)
+OMP_VERSION=$(sed -n 's/^#define OMC_OMP_VERSION "\(.*\)"/\1/p' src/core/core.h)
 STATIC=()
 
 fail() {
@@ -120,7 +121,7 @@ smoke() {
     local bin=${1:-build/omc$( [ "$WIN" = 1 ] && echo .exe)} mode=${2:-release} out
     out=$("$bin" --version)
     [ "$out" = "omc/$VERSION" ] || fail "--version printed '$out', expected 'omc/$VERSION'"
-    "$bin" --help | head -1 | grep -qF "v$VERSION (OMP equivalent)" || fail "--help does not show the version label"
+    "$bin" --help | head -1 | grep -qF "v$VERSION (OMP v$OMP_VERSION equivalent)" || fail "--help does not show the version label"
     if [ "$WIN" = 1 ]; then
         windows_imports "$bin"
     elif [ "$OS" = Darwin ]; then

@@ -336,7 +336,7 @@ static void feed(tsp_conn_t *c, const char *verb, const char *body) {
 static void test_handshake(void) {
     fake_t f;
     char *q = tsp_hello_query();
-    CHECK_STR(q, "\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"undo\",\"send\"],\"ver\":\"" OMC_VERSION "\"}\x1b\\");
+    CHECK_STR(q, "\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"undo\",\"send\"],\"ver\":\"" OMC_OMP_VERSION "\"}\x1b\\");
     free(q);
 
     /* a Tern pane: usable at once on the full vocabulary, the reply replaces what was assumed */

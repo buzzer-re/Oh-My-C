@@ -74,7 +74,7 @@ static void append_to(void *ud, const char *s, size_t n) { sb_appendn(ud, s, n);
 char *tsp_hello_query(void) {
     /* `app` is omp's: Tern keys omp behaviour on it (the follow-up submit keys, the composer's brand mark). omp also lists
      * `live-audio`, which omc has no part of. */
-    static const char body[] = "{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"undo\",\"send\"],\"ver\":\"" OMC_VERSION "\"}";
+    static const char body[] = "{\"q\":\"hello\",\"v\":[1],\"app\":\"omp\",\"features\":[\"edit\",\"undo\",\"send\"],\"ver\":\"" OMC_OMP_VERSION "\"}";
     sb_t b = SB_INIT;
     tsp_encode("q", NULL, body, sizeof body - 1, 0, append_to, &b);
     return sb_detach(&b);

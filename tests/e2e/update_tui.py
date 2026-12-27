@@ -127,7 +127,7 @@ with open(config, "w") as f:
     f.write("startup:\n  checkUpdate: false\n")
 before = latest_requests()
 launch()
-if not wait_out("OMP equivalent", 10):
+if not wait_out("equivalent)", 10):
     fail("banner (check off)", out[-800:])
 pump(2.0)
 if b"Update Available" in out or latest_requests() != before:

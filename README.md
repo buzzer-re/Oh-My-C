@@ -16,7 +16,7 @@ It also solved another problem for me: I don't have to install Bun or any other 
 
 ## Installing
 
-omc's version is the omp release it matches, so `omc v19.8.11` behaves like `omp v19.8.11`.
+omc's version is normally the omp release it matches. `omc v19.8.12` is an exception: it is a second release on omp v19.8.11, the one that adds [Tern](https://stencil.so/tern) support. The welcome screen and `omc --help` name the omp release.
 
 The quick way picks the right binary for your system, checks it against `SHA256SUMS` and installs it into `~/.local/bin`:
 

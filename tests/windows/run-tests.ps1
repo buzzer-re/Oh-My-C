@@ -308,7 +308,7 @@ function Invoke-TuiChecks {
     $env:OMC_SKIP_SETUP = "1"
     $env:PI_NO_DESKTOP_NOTIFY = "1"
     $script = @"
-expect OMP equivalent 15000
+expect equivalent) 15000
 send say:hello from the tui
 sleep 300
 key enter
@@ -333,7 +333,7 @@ screen
     if (Test-Wanted "tui ctrl+c") {
         # Ctrl+C clears the editor, a second one within the window quits (omp's double-press exit)
         $sf = Join-Path $script:Tmp "ctrlc.script"
-        [IO.File]::WriteAllText($sf, "expect OMP equivalent 15000`nkey c ctrl`nsleep 200`nkey c ctrl`nwait 10000`n")
+        [IO.File]::WriteAllText($sf, "expect equivalent) 15000`nkey c ctrl`nsleep 200`nkey c ctrl`nwait 10000`n")
         $r = Invoke-DriverScript @("-m", "console", "-c", "100", "-r", "34", "--", $Omc, "--model", "mock/mock-1", "--no-session") $sf
         if ($r.Out -match "exit \d+") { Add-Result "tui ctrl+c" "PASS" } else { Add-Result "tui ctrl+c" "FAIL" $r.Out }
     }
@@ -342,7 +342,7 @@ screen
         # once omc asks for them: press + release of a and b, c with a repeat count of 3, then a typed Z
         $sf = Join-Path $script:Tmp "w32im.script"
         $raw = 'raw \e[65;30;97;1;0;1_\e[65;30;97;0;0;1_\e[66;48;98;1;0;1_\e[66;48;98;0;0;1_\e[67;46;99;1;0;3_\e[67;46;99;0;0;1_'
-        [IO.File]::WriteAllText($sf, "expect OMP equivalent 15000`n$raw`nsleep 300`nsend Z`nexpect abcccZ 5000`n")
+        [IO.File]::WriteAllText($sf, "expect equivalent) 15000`n$raw`nsleep 300`nsend Z`nexpect abcccZ 5000`n")
         $r = Invoke-DriverScript @("-m", "console", "-c", "100", "-r", "34", "--", $Omc, "--model", "mock/mock-1", "--no-session") $sf
         if ($r.Code -eq 0 -and $r.Out -notmatch "FAIL") { Add-Result "tui win32-input records" "PASS" }
         elseif ($env:GITHUB_ACTIONS -eq "true") {
@@ -354,7 +354,7 @@ screen
     if (Test-Wanted "clipboard") { Invoke-ClipboardChecks }
     if (Test-Wanted "tui conpty") {
         $sf = Join-Path $script:Tmp "conpty.script"
-        [IO.File]::WriteAllText($sf, "expect OMP equivalent 15000`nsend say:through conpty`nsleep 300`nsend \r`nexpect through conpty 20000`n")
+        [IO.File]::WriteAllText($sf, "expect equivalent) 15000`nsend say:through conpty`nsleep 300`nsend \r`nexpect through conpty 20000`n")
         $r = Invoke-DriverScript @("-m", "conpty", "-c", "100", "-r", "34", "--", $Omc, "--model", "mock/mock-1", "--no-session") $sf
         if ($r.Code -eq 0 -and $r.Out -notmatch "FAIL") { Add-Result "tui conpty" "PASS" } else { Add-Result "tui conpty" "FAIL" $r.Out }
     }
@@ -412,7 +412,7 @@ function Invoke-ClipboardChecks {
             } else { [Windows.Forms.Clipboard]::SetImage($bmp) }
             $bmp.Dispose()
             $sf = Join-Path $script:Tmp "clip.script"
-            [IO.File]::WriteAllText($sf, "expect OMP equivalent 15000`nkey v alt`nexpect #1 8000`nsend  what is this`nkey enter`nexpect plain answer 20000`n")
+            [IO.File]::WriteAllText($sf, "expect equivalent) 15000`nkey v alt`nexpect #1 8000`nsend  what is this`nkey enter`nexpect plain answer 20000`n")
             $before = @(Get-MockLogLines).Count
             $r = Invoke-DriverScript $omcArgs $sf
             $img = Get-RequestImage $before
@@ -423,7 +423,7 @@ function Invoke-ClipboardChecks {
         if (Test-Wanted "clipboard text") {
             [Windows.Forms.Clipboard]::SetText("pasted from the clipboard ñ")
             $sf = Join-Path $script:Tmp "cliptext.script"
-            [IO.File]::WriteAllText($sf, "expect OMP equivalent 15000`nkey v alt`nexpect pasted from the clipboard ñ 8000`n")
+            [IO.File]::WriteAllText($sf, "expect equivalent) 15000`nkey v alt`nexpect pasted from the clipboard ñ 8000`n")
             $r = Invoke-DriverScript $omcArgs $sf
             if ($r.Code -eq 0 -and $r.Out -notmatch "FAIL") { Add-Result "clipboard text" "PASS" } else { Add-Result "clipboard text" "FAIL" $r.Out }
         }
@@ -431,7 +431,7 @@ function Invoke-ClipboardChecks {
             # /copy cmd copies the last bash command through OSC 52 and the native clipboard (the console ignores OSC 52)
             [Windows.Forms.Clipboard]::SetText("before the copy")
             $sf = Join-Path $script:Tmp "clipcopy.script"
-            [IO.File]::WriteAllText($sf, "expect OMP equivalent 15000`nsend bash:echo copy-me`nsleep 300`nkey enter`nexpect Tool said: copy-me 20000`nsend /copy cmd`nsleep 300`nkey enter`nexpect to clipboard 8000`n")
+            [IO.File]::WriteAllText($sf, "expect equivalent) 15000`nsend bash:echo copy-me`nsleep 300`nkey enter`nexpect Tool said: copy-me 20000`nsend /copy cmd`nsleep 300`nkey enter`nexpect to clipboard 8000`n")
             $r = Invoke-DriverScript $omcArgs $sf
             $got = [Windows.Forms.Clipboard]::GetText()
             if ($got -eq "echo copy-me") { Add-Result "clipboard copy" "PASS" } else { Add-Result "clipboard copy" "FAIL" "clipboard: '$got'`n$($r.Out)" }

@@ -23,9 +23,11 @@
 
 #include "core/compat.h"
 
-/* the omp release whose behaviour this build matches (UPDATE.md pin); release tags are v<OMC_VERSION> */
-#define OMC_VERSION "19.8.11"
-#define OMC_VERSION_LABEL "v" OMC_VERSION " (OMP equivalent)"
+/* release tags are v<OMC_VERSION>: the omp release this build matches, or a later number when omc releases twice on one */
+#define OMC_VERSION "19.8.12"
+/* the omp release whose behaviour it matches (UPDATE.md pin) */
+#define OMC_OMP_VERSION "19.8.11"
+#define OMC_VERSION_LABEL "v" OMC_VERSION " (OMP v" OMC_OMP_VERSION " equivalent)"
 #define OMC_NAME "omc"
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))

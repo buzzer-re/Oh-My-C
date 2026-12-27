@@ -2,9 +2,11 @@
 
 ## Versions
 
-omc's version is the omp release it matches: `OMC_VERSION` in `src/core/core.h`, which equals the upstream pin in
-[UPDATE.md](../UPDATE.md). `omc --version` prints `omc/<version>`; the welcome banner and `omc --help` show
-`v<version> (OMP equivalent)`. When an update pass moves the pin, it moves `OMC_VERSION` with it.
+`OMC_VERSION` in `src/core/core.h` is omc's version, `OMC_OMP_VERSION` the omp release it matches, which equals the upstream pin in
+[UPDATE.md](../UPDATE.md). They are the same unless omc releases twice on one omp release: then `OMC_VERSION` takes the next patch number
+(v19.8.12 matches omp v19.8.11). It has to be three numbers and larger than the last one: the `omc update` people have refuses `19.8.11.1`
+and reads `19.8.11-1` as older. The next update pass sets both to the new pin. `omc --version` prints `omc/<version>` and nothing else (the
+updater checks it); the welcome banner and `omc --help` show `v<version> (OMP v<omp version> equivalent)`.
 
 ## CI (`.github/workflows/ci.yml`)
 

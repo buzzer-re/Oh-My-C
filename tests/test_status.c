@@ -614,7 +614,7 @@ int main(int argc, char **argv) {
     char *dir = fs_mktempdir("omc-status");
     char *home = path_join(dir, "home"), *tmp = path_join(dir, "tmp"), *repo = path_join(tmp, "some/quite/long/way/down/to/the/repo");
     fs_mkdir_p(home, 0755), fs_mkdir_p(repo, 0755);
-    setenv("HOME", home, 1);
+    setenv("HOME", "/omc-status-home", 1); /* only a name in the rows: one below /tmp would read as a scratch folder */
     setenv("OMC_CODING_AGENT_DIR", home, 1);
     setenv("TMPDIR", tmp, 1);
     setenv("COLORTERM", "truecolor", 1);

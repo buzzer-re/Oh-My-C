@@ -145,8 +145,8 @@ Then run `build-tools/check_apple.sh`, `make windows`, and the full suite once m
 - `docs/status.md`: a `## omp vX update (date)` section above the previous one, built from the streams' `status.md
   lines`, plus what wasn't ported and why; update the header's reference version.
 - UPDATE.md pin table and AGENTS.md pin line (full hash from `git rev-parse <tag>^{commit}`, tag, upstream date, today).
-- `OMC_VERSION` in `src/core/core.h`, and both README version lines ("Current equivalent OMP release" and "omc vX
-  behaves like omp vX"). omc's version is the omp release it matches.
+- `OMC_VERSION` and `OMC_OMP_VERSION` in `src/core/core.h`, both to the new pin, and the README version lines ("Current equivalent OMP
+  release" and the sentence on omc's version). They differ only when omc releases twice on one omp release ([release.md](release.md)).
 - Module docs under `docs/` change with the behaviour they describe.
 - README stays brief: a few words, the command, a link to docs. Explanations go to `docs/`.
 
