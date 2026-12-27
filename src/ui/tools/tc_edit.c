@@ -138,9 +138,9 @@ static void edit_head(const tc_call_t *c, tc_view_t *v, const head_t *h) {
     json_set_str(v->head, "targetKind", multi ? "text" : "path");
     if (h->href && !multi) json_set_str(v->head, "href", h->href);
     if (h->added || h->removed) {
-        char plus[24], minus[24];
-        snprintf(plus, sizeof plus, h->added ? "+%d" : "", h->added);
-        snprintf(minus, sizeof minus, h->removed ? "\xe2\x88\x92%d" : "", h->removed);
+        char plus[24] = "", minus[24] = "";
+        if (h->added) snprintf(plus, sizeof plus, "+%d", h->added);
+        if (h->removed) snprintf(minus, sizeof minus, "\xe2\x88\x92%d", h->removed);
         char *t = xasprintf("%s%s%s", plus, h->added && h->removed ? " " : "", minus);
         tc_head_meta(v, t);
         free(t);
