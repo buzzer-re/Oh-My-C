@@ -1,5 +1,6 @@
 /* rpc mode: JSONL commands on stdin, responses + agent events on stdout (omp RPC protocol subset). */
 #include "modes.h"
+#include "modes/interactive.h" /* pred_ask */
 #include "coding/compaction.h"
 #include "coding/costgate.h"
 #include "coding/postmortem.h"
@@ -93,6 +94,12 @@ struct rpc {
     json_t *btw_unsaved;          /* id -> record whose terminal checkpoint failed */
     pthread_t btw_th;
     bool btw_th_live;
+    /* predict_prompt: the newest side turn predicting the user's next message, for a host's own composer */
+    pthread_mutex_t pred_mu;
+    pthread_cond_t pred_cv; /* a side turn ended */
+    struct rpc_predict *pred_job; /* NULL once it answered */
+    pthread_t pred_th;
+    bool pred_th_live;
     /* output framing (rpc-frame.ts RpcFrameEncoder) */
     pthread_mutex_t out_mu;
     int proto;                 /* 1, or 2 once negotiate_protocol succeeded */
@@ -3421,8 +3428,118 @@ static json_t *btw_history(rpc_t *r, char **err) {
     return out;
 }
 
+/* ---------- predict_prompt (omc extension) ----------
+ * The composer prediction (predictctl.c) for a host that draws its own message box: the response, sent when the side
+ * turn ends, is {prediction: string | null}. A new prompt, a steer, an abort, a compaction, another session or a newer
+ * predict_prompt cancels it. */
+
+typedef struct rpc_predict {
+    rpc_t *r;
+    char *id;
+    volatile sig_atomic_t cancel;
+    bool done;         /* the side turn ended (pred_mu) */
+    pthread_t prev;    /* the request this one replaced: ends first */
+    bool has_prev;
+} rpc_predict_t;
+
+/* composer.predictionTimeoutMs: a later answer is no longer worth paying for or showing */
+static void *predict_deadline(void *p) {
+    rpc_predict_t *j = p;
+    rpc_t *r = j->r;
+    int ms = pred_timeout_ms();
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += ms % 1000 * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec++;
+        ts.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&r->pred_mu);
+    while (!j->done && pthread_cond_timedwait(&r->pred_cv, &r->pred_mu, &ts) == 0) {}
+    if (!j->done) j->cancel = 1;
+    pthread_mutex_unlock(&r->pred_mu);
+    return NULL;
+}
+
+static void *predict_thread(void *p) {
+    rpc_predict_t *j = p;
+    rpc_t *r = j->r;
+    if (j->has_prev) pthread_join(j->prev, NULL);
+    char *err = NULL, *text = NULL;
+    if (!j->cancel) {
+        pthread_t deadline;
+        bool timed = pthread_create(&deadline, NULL, predict_deadline, j) == 0;
+        text = pred_ask(r->a, &j->cancel, &err);
+        pthread_mutex_lock(&r->pred_mu);
+        j->done = true;
+        pthread_cond_broadcast(&r->pred_cv);
+        pthread_mutex_unlock(&r->pred_mu);
+        if (timed) pthread_join(deadline, NULL);
+    }
+    pthread_mutex_lock(&r->pred_mu);
+    bool cancelled = j->cancel;
+    if (r->pred_job == j) r->pred_job = NULL;
+    pthread_mutex_unlock(&r->pred_mu);
+    if (err && !cancelled) respond(r, j->id, "predict_prompt", false, NULL, err);
+    else {
+        json_t *d = json_obj();
+        json_set(d, "prediction", text && !cancelled ? json_str(text) : json_null());
+        respond(r, j->id, "predict_prompt", true, d, NULL);
+    }
+    free(text);
+    free(err);
+    free(j->id);
+    free(j);
+    return NULL;
+}
+
+static void predict_cancel(rpc_t *r) {
+    pthread_mutex_lock(&r->pred_mu);
+    if (r->pred_job) r->pred_job->cancel = 1;
+    pthread_mutex_unlock(&r->pred_mu);
+}
+
+/* cancelled and finished: before the session is replaced or freed */
+static void predict_close(rpc_t *r) {
+    predict_cancel(r);
+    if (r->pred_th_live) pthread_join(r->pred_th, NULL);
+    r->pred_th_live = false;
+}
+
+static void predict_start(rpc_t *r, const char *id) {
+    pthread_mutex_lock(&r->mu);
+    bool run = r->running && !r->settling;
+    pthread_mutex_unlock(&r->mu);
+    const char *why = run ? "The agent is working" : !r->a->model ? "No active model" : NULL;
+    if (why) {
+        respond(r, id, "predict_prompt", false, NULL, why);
+        return;
+    }
+    predict_cancel(r);
+    rpc_predict_t *j = xcalloc(1, sizeof *j);
+    j->r = r;
+    j->id = id ? xstrdup(id) : NULL;
+    j->prev = r->pred_th;
+    j->has_prev = r->pred_th_live;
+    pthread_mutex_lock(&r->pred_mu);
+    r->pred_job = j;
+    bool ok = pthread_create(&r->pred_th, NULL, predict_thread, j) == 0;
+    if (!ok) r->pred_job = NULL;
+    pthread_mutex_unlock(&r->pred_mu);
+    if (ok) {
+        r->pred_th_live = true;
+        return;
+    }
+    r->pred_th = j->prev;
+    respond(r, id, "predict_prompt", false, NULL, "failed to start the prediction thread");
+    free(j->id);
+    free(j);
+}
+
 /* close(): before the session is replaced or the process exits */
 static int btw_close(rpc_t *r, char **err) {
+    predict_close(r);
     pthread_mutex_lock(&r->btw_mu);
     r->btw_epoch++;
     btw_cancel_locked(r, NULL);
@@ -4256,9 +4373,13 @@ static void handle(rpc_t *r, json_t *cmd) {
      * behind a pending `abort` */
     if (!str_eq(type, "extension_ui_response") && !str_eq(type, "host_tool_result") && !str_eq(type, "host_tool_update") &&
         !str_eq(type, "host_uri_result") && !str_eq(type, "bash") && !str_eq(type, "btw_cancel") &&
+        !str_eq(type, "predict_prompt_cancel") &&
         !str_eq(type, "abort_branch_summary") && !str_eq(type, "predict_word") && !str_eq(type, "live_start") &&
         !str_eq(type, "live_connect") && !str_eq(type, "irc_outgoing_result") && !str_eq(type, "irc_deliver"))
         abort_barrier(r);
+    if (str_eq(type, "prompt") || str_eq(type, "abort_and_prompt") || str_eq(type, "steer") || str_eq(type, "follow_up") ||
+        str_eq(type, "abort") || str_eq(type, "compact") || str_eq(type, "handoff"))
+        predict_cancel(r); /* the conversation moves on */
     { /* set_fast_mode / set_slow_mode / set_cache_warming (modelctl.c) */
         char *err = NULL;
         bool handled = false;
@@ -4862,6 +4983,11 @@ static void handle(rpc_t *r, json_t *cmd) {
             respond(r, id, type, true, d, NULL);
         }
         free(err);
+    } else if (!strcmp(type, "predict_prompt")) {
+        predict_start(r, id);
+    } else if (!strcmp(type, "predict_prompt_cancel")) {
+        predict_cancel(r);
+        respond(r, id, type, true, NULL, NULL);
     } else if (!strcmp(type, "btw_cancel")) {
         pthread_mutex_lock(&r->btw_mu);
         bool c = btw_cancel_locked(r, json_get_str(cmd, "recordId"));
@@ -5156,6 +5282,8 @@ rpc_t *rpc_attach(app_t *a, rpc_sink_fn sink, void *ud) {
     pthread_mutex_init(&r->host_mu, NULL);
     pthread_cond_init(&r->host_cv, NULL);
     pthread_mutex_init(&r->btw_mu, NULL);
+    pthread_mutex_init(&r->pred_mu, NULL);
+    pthread_cond_init(&r->pred_cv, NULL);
     pthread_mutex_init(&r->out_mu, NULL);
     pthread_mutex_init(&r->ui_mu, NULL);
     pthread_cond_init(&r->ui_cv, NULL);
@@ -5317,6 +5445,8 @@ void rpc_detach(rpc_t *r) {
     free(r->btw_starting_topic);
     json_free(r->btw_unsaved);
     pthread_mutex_destroy(&r->btw_mu);
+    pthread_mutex_destroy(&r->pred_mu);
+    pthread_cond_destroy(&r->pred_cv);
     agents_unobserve(rpc_sub_observe, r);
     json_free(r->subs), json_free(r->sub_files), json_free(r->sub_stale);
     pthread_mutex_destroy(&r->sub_mu);

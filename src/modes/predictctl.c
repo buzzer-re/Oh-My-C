@@ -233,14 +233,15 @@ static anchor_t anchor_of(app_t *a) {
     return an;
 }
 
-static bool is_current(ui_t *u, const anchor_t *an, app_t *view) {
-    if (u->view != view) return false;
-    anchor_t now = anchor_of(ui_view_app(u));
+static bool anchor_holds(app_t *a, const anchor_t *an) {
+    anchor_t now = anchor_of(a);
     if (!an->ptr) return !now.ptr && now.count == an->count;
     if (!now.ptr) return false;
     if (an->ts) return now.ts == an->ts && !strcmp(now.role, an->role);
     return now.ptr == an->ptr && now.count >= an->count;
 }
+
+static bool is_current(ui_t *u, const anchor_t *an, app_t *view) { return u->view == view && anchor_holds(ui_view_app(u), an); }
 
 /* ---------- the side turn ---------- */
 
@@ -251,6 +252,41 @@ static bool cap_fits(app_t *a) {
     const ai_model_t *m = a->model;
     if (!m || !app_ephemeral_max_tokens_preserves_request(a)) return false;
     return !m->reasoning || a->thinking == EFFORT_OFF;
+}
+
+int pred_timeout_ms(void) {
+    int64_t timeout = settings_int("composer.predictionTimeoutMs", PREDICTION_TIMEOUT_DEFAULT_MS);
+    return timeout < PREDICTION_TIMEOUT_MIN_MS || timeout > INT_MAX ? PREDICTION_TIMEOUT_DEFAULT_MS : (int)timeout;
+}
+
+/* RPC predict_prompt: one prediction for a host's own composer, on the caller's thread, with the TUI's prompt, parser and
+ * usage record. NULL with *err unset: the model made no guess, or the conversation moved on meanwhile. */
+char *pred_ask(app_t *a, volatile sig_atomic_t *cancel, char **err) {
+    *err = NULL;
+    anchor_t anchor = anchor_of(a);
+    json_t *ctx = json_obj();
+    json_set_str(ctx, "skip", SKIP_REPLY);
+    char *prompt = prompt_render("coding-agent/prompts/system/composer-prediction-user.md", ctx);
+    json_free(ctx);
+    json_t *pending = NULL;
+    app_usage_owner_t owner = {0};
+    app_ephemeral_t e = {.prompt_text = prompt ? prompt : "",
+                         .cancel = cancel,
+                         .usage_purpose = USAGE_PURPOSE,
+                         .pending_usage = &pending,
+                         .pending_owner = &owner,
+                         .max_tokens = cap_fits(a) ? PREDICTION_MAX_TOKENS : 0,
+                         .minimize_effort = true};
+    char *reply = NULL;
+    json_t *assistant = app_ephemeral_turn(a, &e, &reply, err);
+    free(prompt);
+    char *text = assistant && !*cancel && anchor_holds(a, &anchor) ? pred_parse_one(reply) : NULL;
+    if (pending) app_note_offered_usage(a, USAGE_PURPOSE, pending, &owner, text ? reply : NULL);
+    json_free(pending);
+    app_usage_owner_free(&owner);
+    json_free(assistant);
+    free(reply);
+    return text;
 }
 
 static void *job_main(void *p) {
@@ -366,9 +402,7 @@ void pred_request(ui_t *u) {
     }
     P.job = j;
     vec_push(&P.running, j);
-    int64_t timeout = settings_int("composer.predictionTimeoutMs", PREDICTION_TIMEOUT_DEFAULT_MS);
-    if (timeout < PREDICTION_TIMEOUT_MIN_MS || timeout > INT_MAX) timeout = PREDICTION_TIMEOUT_DEFAULT_MS;
-    j->timer = tui_add_timer(u->tui, (int)timeout, false, deadline_cb, j);
+    j->timer = tui_add_timer(u->tui, pred_timeout_ms(), false, deadline_cb, j);
 }
 
 /* restore (omp a64df6ce64, 7f59ffe5dc): on resume, an already-journaled reply on the active branch comes back as the

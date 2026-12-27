@@ -681,6 +681,7 @@ Verified against omp v18.14.2 with `tests/parity/rpc_diff.py` (scripts in `tests
 | get_messages_page | handle | ✅ | port of rpc-messages.ts (base64url cursor, byte cap, `stale_cursor`, `session_busy`) |
 | login / get_logout_accounts / logout | login_command | 🟡 | `open_url` / `notify` / `input` dialogs, omp's errors; omc stores one credential per provider (`credentialId` 1, generic labels) |
 | btw, btw_cancel, get_btw_history | rpc.c | ✅ | |
+| predict_prompt, predict_prompt_cancel (omc extension) | rpc.c, predictctl.c | ✅ | composer predictions for RPC / libomc hosts |
 | extension_ui_response | ui_answer | ✅ | |
 | live_* / dictation_* / predict_word* | — | ⛔ | realtime voice, local STT, local tiny ML models |
 | set_advisor | app_set_advisor | n/a | omc-only |

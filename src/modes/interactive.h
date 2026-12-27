@@ -95,6 +95,8 @@ void pred_restore(ui_t *u);       /* a resumed session: revive its journaled, of
 void pred_shutdown(ui_t *u);      /* teardown: cancel and join the side turns */
 void pred_job_done(void *ud);
 char *pred_parse_one(const char *reply);                     /* parseComposerPrediction (owned or NULL) */
+char *pred_ask(app_t *a, volatile sig_atomic_t *cancel, char **err); /* RPC predict_prompt: one side turn (owned or NULL) */
+int pred_timeout_ms(void); /* composer.predictionTimeoutMs, or its default when out of range */
 bool pred_parse_many(const char *reply, int max, strvec_t *out); /* parseComposerPredictions */
 /* copyctl.c (builtin-collaboration.ts copy / open, SelectorController.showCopySelector) */
 void cc_copy_command(ui_t *u, const char *arg); /* /copy [code|cmd|link]: picker or the latest target */
