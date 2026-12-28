@@ -115,6 +115,16 @@ class Run:
         walk = lambda i: [s.doc.nodes[i]] + [n for c in s.doc.nodes[i]["c"] for n in walk(c)]
         return walk(name)[1:] if s and name in s.doc.nodes else []
 
+    def asks(self, text):
+        """the approval dialog itself (not a card above it) shows `text`, and takes an approval: it does not in its first half second"""
+        def shown():
+            found = self.t.find({"role": "omp.approval"})
+            return found and text in json.dumps(found[0].doc.tree(found[1]["id"]))
+        end = time.time() + 20
+        while not shown() and time.time() < end: self.t.pump(0.02)
+        self.expect(shown(), "no approval of %r" % text)
+        self.do({"sleep": 0.7})
+
     def ops(self, frame):
         """what the frames from `frame` on changed"""
         return [o for f in self.sent("f")[frame:] for o in f["ops"]]
@@ -703,9 +713,11 @@ def approval_answers(by_keys):
     long = "\n".join("line %d" % i for i in range(12))
     r.do(*prompt(calls(["bash", {"command": "echo one"}], ["write", {"path": "a/x.txt", "content": long}], ["write", {"path": "a/y.txt", "content": "y"}],
                        ["bash", {"command": "echo two"}], ["bash", {"command": "echo three"}], ["glob", {"pattern": "*.txt", "path": "a"}])))
-    r.do({"wait": {"node": ask, "text": "echo one"}}, {"wait": {"node": FOLDED}}, {"sleep": 0.7})
+    r.do({"wait": {"node": FOLDED}})
+    r.asks("echo one")
     r.expect(r.t.live().doc.focus is None, "the focus is on %s" % r.t.live().doc.focus)
-    r.do({"key": "ctrl+enter"} if by_keys else act("approve", ask), {"wait": {"node": ask, "text": "x.txt"}, "timeout": 10}, {"sleep": 0.7})
+    r.do({"key": "ctrl+enter"} if by_keys else act("approve", ask))
+    r.asks("x.txt")
     # its details: a page down, all of them, back again; the toggle that keeps a grant
     r.do({"key": "ctrl+o"} if by_keys else act("expand", {"role": "omp.approval.bar"}), {"wait": {"text": "line 11", "node": {"role": "omp.btn", "text": "Show less"}}})
     r.do({"key": "pagedown"}, {"sleep": 0.2})
@@ -717,12 +729,13 @@ def approval_answers(by_keys):
     r.do({"key": "enter"} if by_keys else mark, {"wait": {"no_text": "Always Approve Directory"}})
     folder = next(n for n in r.inside("dock") if n["p"].get("role") == "omp.approval.choice" and n["p"]["label"][0]["t"].startswith("Approve Directory"))
     r.do(*([{"key": "down"}, {"key": "enter"}] if by_keys else [choice(folder["p"]["label"][0]["t"])]))  # y.txt is in it: not asked for
-    r.do({"wait": {"node": ask, "text": "echo two"}, "timeout": 10}, {"sleep": 0.7})
+    r.asks("echo two")
     if not by_keys:  # the composer takes the keys and gives them back
         r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED, "node": ask}}, {"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft")}})
         r.expect(r.t.live().doc.focus == r.t.find(FIELD)[1]["id"], "the field did not get the keys")
     else: r.do({"keys": "a draft"}, {"wait": {"node": dict(FIELD, text="a draft"), "text": "Enter denies and sends your message"}}, {"key": "up"}, {"wait": {"no_text": "Enter denies"}})
-    r.do({"key": "escape"} if by_keys else act("deny", ask), {"wait": {"node": ask, "text": "echo three"}, "timeout": 10}, {"sleep": 0.7})
+    r.do({"key": "escape"} if by_keys else act("deny", ask))
+    r.asks("echo three")
     r.expect(r.draft() == "a draft", "the draft is %r" % r.draft())
     r.do(*([{"key": "ctrl+u"}, {"key": "up"}, {"key": "enter"}] if by_keys else [choice("Approve bash for this session")]))
     r.do({"wait": {"text": "script done", "no_node": ask}, "timeout": 10}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 10})
@@ -749,7 +762,8 @@ def approval_steers():
     r.ready()
     ask = {"role": "omp.approval"}
     for n, click in enumerate((False, True)):
-        r.do(*prompt("bash:echo never%d" % n), {"wait": {"node": ask, "text": "never%d" % n}}, {"sleep": 0.7})
+        r.do(*prompt("bash:echo never%d" % n))
+        r.asks("never%d" % n)
         if click: r.do({"event": {"ev": "focus"}, "node": FIELD}, {"wait": {"no_node": FOLDED}}, {"sleep": 0.1})
         r.do({"paste": "say:rather %d" % n}, {"wait": {"node": dict(FIELD, text="say:rather %d" % n)}}, {"key": "enter"})
         r.do({"wait": {"no_node": ask}}, {"wait": {"node": {"role": "omp.composer.send"}}, "timeout": 15})
@@ -1183,7 +1197,7 @@ def dock_jobs():
 @case
 def dock_order():
     """what stands where: the plan beside the working row, an error over it, a shell run and an ask at the transcript's end"""
-    r = Run("dock_order")
+    r = Run("dock_order", config="setupVersion: 3\ntodo:\n  reminders: false\n")  # a reminder's turn would take the next prompt along
     r.ready()
     composer = r.region("dock")[-1]["id"]
     todo = ["todo", {"op": "init", "list": [{"phase": "Look", "items": ["Read it", "Fix it"]}, {"phase": "Then", "items": ["Test it"]}]}]
@@ -1306,8 +1320,8 @@ def tray_acts():
 
 def pictured(who, words):
     """how many pictures the newest request of agent `who` whose last message holds `words` carries; None: there is none"""
-    with open(os.environ["MOCK_LOG"]) as f: log = [json.loads(l) for l in f]
-    for q in reversed([q.get("body", q) for q in log]):
+    with open(os.environ["MOCK_LOG"]) as f: log = [json.loads(l) for l in f if l.endswith("\n")]
+    for q in reversed([q.get("body") or q for q in log]):  # another case's request may have none
         m = q.get("messages") or [{}]
         last = m[-1].get("content")
         if who in json.dumps(m[:-1]) and isinstance(last, list) and words in json.dumps(last): return sum(p.get("type") == "image_url" for p in last)
