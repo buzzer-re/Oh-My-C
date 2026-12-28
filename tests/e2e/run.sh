@@ -69,6 +69,12 @@ check "bash tool"      "Tool said: hello-e2e"            "$B" --model mock/mock-
 [ "$(uname)" = Linux ] && check "oom score" "Tool said: 1000"  "$B" --model mock/mock-1 -p "bash:cat /proc/self/oom_score_adj"
 check "write tool"     "Successfully wrote 14 bytes to a/b.txt" "$B" --model mock/mock-1 -p "write:a/b.txt:written by omc"
 check "file content"   "written by omc"                  cat a/b.txt
+# a result carries the time its own call finished, also when it waits for an earlier call of the batch to go out (omp agent-loop.ts emitToolResult)
+check "result times"   "quick first"  python3 -I -c 'import json,subprocess,sys
+o=subprocess.run([sys.argv[1],"--model","mock/mock-1","--no-session","--mode","json","-p","batch:"+json.dumps([["bash",{"command":"sleep 1"}],["bash",{"command":"echo quick"}]])],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE).stdout
+e=[json.loads(l) for l in o.splitlines()]
+t={m["toolCallId"]:m["timestamp"] for m in (x.get("message",{}) for x in e if x.get("type")=="message_end") if m.get("role")=="toolResult"}
+print("quick first" if t["call_1"]-t["call_2"]>500 else "times %s" % t)' "$B"
 check "read hashline"  "1:written by omc"                "$B" --model mock/mock-1 -p "read:a/b.txt"
 # a print run's reply is read as plain text: no LaTeX/color line, no personality in the system prompt (omp e96464cc33)
 check "print prompt"   "latex=False personality=False"  python3 -I -c 'import json,sys

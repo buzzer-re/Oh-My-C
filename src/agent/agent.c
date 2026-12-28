@@ -1625,6 +1625,7 @@ typedef struct {
     tool_effect_t effect;  /* resolveToolEffect, fixed before the batch starts */
     json_t *eff_args;      /* the arguments later calls of the batch see (owned, never changed while it runs) */
     bool settled;          /* finished (under the batch's mu) */
+    int64_t ended_at;      /* when it finished: its result's timestamp, never after what a listener of its end notes */
 } tool_job_t;
 
 /* one assistant message's tool calls: they start together and each waits only on the earlier calls it depends on
@@ -1844,6 +1845,7 @@ static void run_tool(tool_job_t *j) {
         if (a->hooks.after_tool) a->hooks.after_tool(a->hooks.ud, a, j->call, &j->res);
     }
     if (!j->res.content) j->res.content = json_arr();
+    j->ended_at = now_ms();
     agent_event_t en = {.type = AGENT_EV_TOOL_END, .tool_call_id = id, .tool_name = name, .result = &j->res,
                         .is_error = j->res.is_error};
     if (!j->quiet && !j->ctx.batch) emit(a, &en); /* a batch call's end goes out with its results (run_tool_settle) */
@@ -1857,6 +1859,7 @@ static void flush_tool_results(agent_t *a, json_t *run_msgs, json_t *results_out
         tool_job_t *j = jobs[*flushed];
         if (!j->res.content) tool_result_error(&j->res, "Tool execution was aborted");
         json_t *m = msg_tool_result(json_get_str(j->call, "id"), json_get_str(j->call, "name"), &j->res);
+        json_set_int(m, "timestamp", j->ended_at);
         json_push(results_out, json_clone(m));
         add_message(a, run_msgs, m);
     }
@@ -1971,6 +1974,7 @@ static json_t *cursor_bridge_run_as(void *ud, const char *id, const char *name, 
     j.args = json_is_obj(args) ? json_clone(args) : json_obj();
     run_tool(&j);
     json_t *m = msg_tool_result(id, name, &j.res);
+    json_set_int(m, "timestamp", j.ended_at);
     tool_result_free(&j.res);
     json_free(j.args);
     json_free(call);
@@ -2038,6 +2042,7 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
     if (a->cancel) {
         for (size_t k = 0; k < jobs.n; k++) {
             tool_result_error(&jobs.v[k]->res, "Tool execution was aborted");
+            jobs.v[k]->ended_at = now_ms();
             agent_event_t st = {.type = AGENT_EV_TOOL_START, .tool_call_id = json_get_str(jobs.v[k]->call, "id"),
                                 .tool_name = json_get_str(jobs.v[k]->call, "name"), .args = jobs.v[k]->args};
             emit(a, &st);
