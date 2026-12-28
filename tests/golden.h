@@ -45,7 +45,7 @@ static int golden_diff(const char *path, const strvec_t *got) {
     }
     strvec_t wl = str_split_lines(want, strlen(want));
     while (wl.n && !wl.v[wl.n - 1][0]) free(vec_pop(&wl));
-    tui_sgr_t ws, gs;
+    tui_sgr_t ws = {0}, gs = {0};
     tui_sgr_reset(&ws);
     int bad = 0;
     for (size_t i = 0; i < MAX(wl.n, got->n); i++) {
