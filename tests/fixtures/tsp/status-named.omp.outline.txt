@@ -1,3 +1,6 @@
 == named
 surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
   dock: composer

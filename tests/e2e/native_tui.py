@@ -631,7 +631,7 @@ def reports():
     notes = next(n for n in main if n["p"].get("role") == "omp.changelog")
     nodes = r.t.live().doc.nodes
     r.expect(main.index(notes) == 3 and "releases" in notes["p"]["meta"] and
-             [nodes[i]["p"]["head"][0]["t"] for i in notes["c"]] == ["Added", "Changed", "Fixed"] and all(nodes[i]["p"]["collapsed"] for i in notes["c"]),
+             [nodes[i]["p"]["head"][0]["t"] for i in notes["c"]] == ["Breaking Changes", "Added", "Changed", "Fixed"] and all(nodes[i]["p"]["collapsed"] for i in notes["c"]),
              "release notes %s" % notes)
     r.do({"paste": "/debug"}, {"wait": {"text": "/debug"}}, {"key": "enter"}, {"wait": {"text": "View: system info", "idle": 0.3}})
     tool = next(n for n in r.inside("dock") if n["k"] == "item" and "View: system info" in json.dumps(n["p"]["label"]))
@@ -808,7 +808,7 @@ def form_answers(by_keys):
     r.ready()
     options = {"role": "omp.ask.options"}
     pick = lambda text, role="option": {"event": {"ev": "select"}, "node": options, "item_node": {"role": "omp.ask." + role, "label": [{"t": text}]}}
-    box = lambda: next(n for n in r.inside("main") if n["k"] in ("editor", "input"))
+    box = lambda: next(n for n in r.inside("dock") if n["k"] in ("editor", "input") and "ask" in n["id"])
 
     def step(keys, *events):
         r.do(*(s for x in (keys if by_keys else events) for s in (x, {"sleep": 0.12})))
@@ -1028,7 +1028,7 @@ def deck_answers(by_keys):
     top = lambda i: {"role": "omp.swipe.card", "id": next(n["id"] for n in r.inside("main") if n["p"].get("role") == "omp.swipe.card" and n["id"].endswith("k%d" % i))}
     throw = lambda what, i: act(what, top(i))
     on = lambda i: ({"wait": {"text": "%d of 4" % (i + 1)}}, {"sleep": 0.1})
-    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD, "text": "1 of 4"}}, {"sleep": 0.3})
+    r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD}}, {"sleep": 0.3})
     r.do({"key": "right"} if by_keys else throw("yes", 0), *on(1))
     r.expect(bool(r.t.find({"role": "omp.swipe.gone"})) == by_keys, "a thrown card flies off by itself, a decided one is sent away")
     r.do({"key": "up"} if by_keys else act("note", CARD), {"wait": {"node": {"k": "editor", "placeholder": "Note on this card"}}}, {"sleep": 0.1})

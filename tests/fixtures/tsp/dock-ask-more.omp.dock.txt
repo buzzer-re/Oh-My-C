@@ -1,0 +1,103 @@
+== two-asked
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l0","spans":[{"t":"First?"}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"One"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Two"}]}
+                item omp.ask.option {"label":[{"t":"Other…"}]}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== second-waits
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.text {"motionKey":"c0.0","spans":[{"t":"Second?"}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.check"}
+                item omp.ask.check {"actions":{"menu":["note"]},"label":[{"t":"Yes please"}]}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== second-checked
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.text {"motionKey":"c0.0","spans":[{"t":"Second?"}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.check"}
+                item omp.ask.check {"actions":{"menu":["note"]},"icon":"check","label":[{"t":"Yes please"}],"tone":"accent"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== both-answered
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== dismissed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.hint.retry {"align":"center","gap":"sm"}
+        icon {"name":"loop","tone":"muted"}
+        kbd {"keys":["f5"]}
+        text {"spans":[{"s":"muted","t":"to retry"}]}
+  col {"transition":"layout"}

@@ -1,0 +1,27 @@
+== streaming
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+== cancelled
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.hint.retry {"align":"center","gap":"sm"}
+        icon {"name":"loop","tone":"muted"}
+        kbd {"keys":["f5"]}
+        text {"spans":[{"s":"muted","t":"to retry"}]}
+  col {"transition":"layout"}

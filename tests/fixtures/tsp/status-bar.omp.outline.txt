@@ -1,13 +1,22 @@
 == idle
 surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
   dock: composer
 == after a turn
 surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
   main: settled prompt
   main: settled block
   dock: composer
 == running
 surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
   main: settled prompt
   main: settled block
   main: settled prompt
@@ -16,6 +25,9 @@ surface inline title=omp role=omp.session
   dock: composer
 == after two
 surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
   main: settled prompt
   main: settled block
   main: settled prompt
@@ -25,6 +37,9 @@ surface inline title=omp role=omp.session
   dock: composer
 == plan
 surface inline title=omp role=omp.session
+  main: settled block
+  main: settled block
+  main: settled block
   main: settled prompt
   main: settled block
   main: settled prompt

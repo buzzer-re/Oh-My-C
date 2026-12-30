@@ -1,7 +1,7 @@
 == cancelled
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -11,7 +11,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}

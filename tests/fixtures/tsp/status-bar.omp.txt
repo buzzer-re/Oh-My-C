@@ -2,7 +2,7 @@ hello {"app": "omp", "features": ["edit", "undo", "send", "live-audio"], "q": "h
 
 == idle
 surface inline title=omp role=omp.session
-  focus=editor settled=... sheets=omp-btw-aside
+  focus=editor settled=xxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -26,7 +26,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10513}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -45,7 +45,7 @@ surface inline title=omp role=omp.session
 
 == after a turn
 surface inline title=omp role=omp.session
-  focus=editor settled=...xx sheets=omp-btw-aside
+  focus=editor settled=xxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -104,7 +104,7 @@ surface inline title=omp role=omp.session
 
 == running
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxx. sheets=omp-btw-aside
+  focus=editor settled=xxxxxxx. sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -141,7 +141,7 @@ surface inline title=omp role=omp.session
       col omp.assistant {"at":"<n>"}
       tool omp.tool.bash {"age":"<n>","at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 4; echo from-bash","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"running","title":"Bash"}
         col omp.run {"gap":"none"}
-          shell omp.tool.bash.command {"focus":[],"lang":"bash","liveOrigin":true,"presentation":{"executing":true,"original":[],"output":"","preferences":{"expandedNodes":[],"layers":{"color":true,"effects":true,"idioms":true,"inline":true,"unwrap":true},"playing":false,"speed":1,"split":false,"view":"pseudo"},"rows":[{"active":true,"depth":0,"detail":"sleep 4\nargv: sleep 4","effects":[],"id":"row-0:0:2-0","node":"0:0:2","range":[0,7],"role":"stmt","segments":[{"active":true,"executionNode":"0:0:2","node":"0:0:3","range":[0,5],"state":"running","style":"cmd","text":"sleep"},{"active":true,"executionNode":"0:0:2","node":"0:0:2","range":[0,7],"state":"running","text":" "},{"active":true,"executionNode":"0:0:2","node":"0:0:4","range":[6,7],"state":"running","style":"num","text":"4"}],"state":"running"},{"active":false,"depth":0,"detail":"echo from-bash","effects":[],"id":"row-4294967295:10:2-1","node":"4294967295:10:2","range":[9,23],"role":"stmt","segments":[{"node":"4294967295:10:2","range":[9,23],"style":"fn","text":"print("},{"node":"4294967295:10:4","range":[14,23],"style":"str","text":"\"from-bash\""},{"node":"4294967295:10:2","range":[9,23],"style":"op","text":")"}]}],"running":true,"timeline":{"cursor":3,"durationNs":"<n>","elapsedNs":"<n>","length":3},"watches":[]},"preview":{"lines":6},"replayEpoch":0,"steps":true}
+          code omp.tool.bash.command {"text":"<command>"}
           row omp.run.foot {"align":"center","gap":"sm"}
             text omp.run.state {"spans":[{"t":"Running"}],"tone":"pending"}
             elapsed omp.run.time {"age":"<n>","format":"short"}
@@ -189,7 +189,7 @@ surface inline title=omp role=omp.session
 
 == after two
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -226,7 +226,7 @@ surface inline title=omp role=omp.session
       col omp.assistant {"at":"<n>"}
       tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 4; echo from-bash","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash","took":"<n>"}
         col omp.run {"gap":"none"}
-          shell omp.tool.bash.command {"focus":[],"lang":"bash","liveOrigin":true,"presentation":{"executing":false,"original":[],"output":"from-bash\n\n\n[took <duration>]","preferences":{"expandedNodes":[],"layers":{"color":true,"effects":true,"idioms":true,"inline":true,"unwrap":true},"playing":false,"speed":1,"split":false,"view":"pseudo"},"rows":[{"active":false,"depth":0,"detail":"sleep 4\nexit status: 0\nargv: sleep 4","effects":[],"executedAtNs":"<n>","executionSeq":5,"id":"row-0:0:2-0","meta":"<duration>","node":"0:0:2","range":[0,7],"role":"stmt","segments":[{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:3","range":[0,5],"state":"ok","style":"cmd","text":"sleep"},{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:2","range":[0,7],"state":"ok","text":" "},{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:4","range":[6,7],"state":"ok","style":"num","text":"4"}],"state":"ok"},{"active":false,"depth":0,"detail":"echo from-bash\nexit status: 0\nargv: echo from-bash","effects":[],"executedAtNs":"<n>","executionSeq":12,"id":"row-1:0:2-1","node":"1:0:2","range":[9,23],"role":"stmt","segments":[{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:2","range":[9,23],"state":"ok","style":"fn","text":"print("},{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:4","range":[14,23],"state":"ok","style":"str","text":"\"from-bash\""},{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:2","range":[9,23],"state":"ok","style":"op","text":")"}],"state":"ok"}],"running":false,"timeline":{"cursor":11,"durationNs":"<n>","elapsedNs":"<n>","length":11},"watches":[]},"preview":{"lines":6},"replayEpoch":0,"steps":true}
+          code omp.tool.bash.command {"text":"<command>"}
           ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"from-bash"}
           row omp.run.foot {"align":"center","gap":"sm"}
             text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
@@ -271,7 +271,7 @@ surface inline title=omp role=omp.session
 
 == plan
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -308,7 +308,7 @@ surface inline title=omp role=omp.session
       col omp.assistant {"at":"<n>"}
       tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 4; echo from-bash","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash","took":"<n>"}
         col omp.run {"gap":"none"}
-          shell omp.tool.bash.command {"focus":[],"lang":"bash","liveOrigin":true,"presentation":{"executing":false,"original":[],"output":"from-bash\n\n\n[took <duration>]","preferences":{"expandedNodes":[],"layers":{"color":true,"effects":true,"idioms":true,"inline":true,"unwrap":true},"playing":false,"speed":1,"split":false,"view":"pseudo"},"rows":[{"active":false,"depth":0,"detail":"sleep 4\nexit status: 0\nargv: sleep 4","effects":[],"executedAtNs":"<n>","executionSeq":5,"id":"row-0:0:2-0","meta":"<duration>","node":"0:0:2","range":[0,7],"role":"stmt","segments":[{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:3","range":[0,5],"state":"ok","style":"cmd","text":"sleep"},{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:2","range":[0,7],"state":"ok","text":" "},{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:4","range":[6,7],"state":"ok","style":"num","text":"4"}],"state":"ok"},{"active":false,"depth":0,"detail":"echo from-bash\nexit status: 0\nargv: echo from-bash","effects":[],"executedAtNs":"<n>","executionSeq":12,"id":"row-1:0:2-1","node":"1:0:2","range":[9,23],"role":"stmt","segments":[{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:2","range":[9,23],"state":"ok","style":"fn","text":"print("},{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:4","range":[14,23],"state":"ok","style":"str","text":"\"from-bash\""},{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:2","range":[9,23],"state":"ok","style":"op","text":")"}],"state":"ok"}],"running":false,"timeline":{"cursor":11,"durationNs":"<n>","elapsedNs":"<n>","length":11},"watches":[]},"preview":{"lines":6},"replayEpoch":0,"steps":true}
+          code omp.tool.bash.command {"text":"<command>"}
           ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"from-bash"}
           row omp.run.foot {"align":"center","gap":"sm"}
             text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}
@@ -354,7 +354,7 @@ surface inline title=omp role=omp.session
 
 == exit
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -391,7 +391,7 @@ surface inline title=omp role=omp.session
       col omp.assistant {"at":"<n>"}
       tool omp.tool.bash {"at":"<n>","collapsed":true,"collapsible":true,"command":"sleep 4; echo from-bash","frame":"inline","key":"call_1","name":"bash","preview":"children","status":"done","title":"Bash","took":"<n>"}
         col omp.run {"gap":"none"}
-          shell omp.tool.bash.command {"focus":[],"lang":"bash","liveOrigin":true,"presentation":{"executing":false,"original":[],"output":"from-bash\n\n\n[took <duration>]","preferences":{"expandedNodes":[],"layers":{"color":true,"effects":true,"idioms":true,"inline":true,"unwrap":true},"playing":false,"speed":1,"split":false,"view":"pseudo"},"rows":[{"active":false,"depth":0,"detail":"sleep 4\nexit status: 0\nargv: sleep 4","effects":[],"executedAtNs":"<n>","executionSeq":5,"id":"row-0:0:2-0","meta":"<duration>","node":"0:0:2","range":[0,7],"role":"stmt","segments":[{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:3","range":[0,5],"state":"ok","style":"cmd","text":"sleep"},{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:2","range":[0,7],"state":"ok","text":" "},{"active":false,"executedAtNs":"<n>","executionNode":"0:0:2","executionSeq":5,"node":"0:0:4","range":[6,7],"state":"ok","style":"num","text":"4"}],"state":"ok"},{"active":false,"depth":0,"detail":"echo from-bash\nexit status: 0\nargv: echo from-bash","effects":[],"executedAtNs":"<n>","executionSeq":12,"id":"row-1:0:2-1","node":"1:0:2","range":[9,23],"role":"stmt","segments":[{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:2","range":[9,23],"state":"ok","style":"fn","text":"print("},{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:4","range":[14,23],"state":"ok","style":"str","text":"\"from-bash\""},{"active":false,"executedAtNs":"<n>","executionNode":"1:0:2","executionSeq":12,"node":"1:0:2","range":[9,23],"state":"ok","style":"op","text":")"}],"state":"ok"}],"running":false,"timeline":{"cursor":11,"durationNs":"<n>","elapsedNs":"<n>","length":11},"watches":[]},"preview":{"lines":6},"replayEpoch":0,"steps":true}
+          code omp.tool.bash.command {"text":"<command>"}
           ansi omp.tool.bash.output {"follow":true,"preview":{"lines":10},"text":"from-bash"}
           row omp.run.foot {"align":"center","gap":"sm"}
             text omp.run.state {"spans":[{"t":"Done"}],"tone":"success"}

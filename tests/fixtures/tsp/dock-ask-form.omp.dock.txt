@@ -1,0 +1,2057 @@
+== opened
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Beta"}],"tone":"accent"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}]}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"t":"Other…"}]}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== radio
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Beta"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}],"tone":"accent"}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"t":"Other…"}]}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== other-open
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Beta"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}]}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"t":"Other…"}]}
+                  editor {"cursor":0,"maxLines":4,"placeholder":"type your own","prompt":[{"s":"muted","t":"Other: "}],"sendable":false,"text":""}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"5 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== other-typed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Beta"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}]}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"s":"muted","t":"Other: "},{"t":"nightly é"}],"tone":"accent"}
+                  editor {"cursor":9,"maxLines":4,"placeholder":"type your own","prompt":[{"s":"muted","t":"Other: "}],"sendable":false,"text":"nightly é"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== note-open
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"label":[{"t":"Beta"}]}
+                col omp.field
+                  editor omp.ask.note.editor {"actions":{"outside":"save-note"},"cursor":0,"maxLines":4,"sendable":false,"text":"","title":"Note for Beta"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}]}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"s":"muted","t":"Other: "},{"t":"nightly é"}],"tone":"accent"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+== note-typed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"label":[{"t":"Beta"}]}
+                col omp.field
+                  editor omp.ask.note.editor {"actions":{"outside":"save-note"},"cursor":8,"maxLines":4,"sendable":false,"text":"later on","title":"Note for Beta"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}]}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"s":"muted","t":"Other: "},{"t":"nightly é"}],"tone":"accent"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+== note-saved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.open {"gap":"sm","motionKey":"g0"}
+            text omp.ask.legend {"motionKey":"l1","spans":[{"t":"Channel"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c1.0","spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q0"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"detail":[{"s":"em","t":"later on"}],"label":[{"t":"Beta"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Stable"}]}
+                item omp.ask.option {"disabled":true,"label":[{"t":"LTS"}]}
+                item omp.ask.option {"label":[{"s":"muted","t":"Other: "},{"t":"nightly é"}],"tone":"accent"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"icon":"check","on":true,"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== boxes
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.open {"gap":"sm","motionKey":"g1"}
+            text omp.ask.legend {"motionKey":"l2","spans":[{"t":"Targets"}],"wrap":"word"}
+            col omp.ask.field {"gap":"xs","motionKey":"q1"}
+              list omp.ask.options {"selected":"@omp.ask.check"}
+                item omp.ask.check {"actions":{"menu":["note"]},"label":[{"t":"Linux"}]}
+                item omp.ask.check {"actions":{"menu":["note"]},"icon":"check","label":[{"t":"macOS"}],"tone":"accent"}
+                item omp.ask.check {"actions":{"menu":["note"]},"icon":"check","label":[{"t":"Windows"}],"tone":"accent"}
+                item omp.ask.check {"actions":{"menu":["note"]},"label":[{"t":"A much longer label than a pill may be"}]}
+                item omp.ask.check {"actions":{"menu":["note"]},"label":[{"t":"Solaris"}]}
+                item omp.ask.check {"label":[{"t":"Other…"}]}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"icon":"check","on":true,"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== select-open
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.open {"gap":"sm","motionKey":"g2"}
+            col omp.ask.field {"gap":"xs","motionKey":"q2"}
+              text omp.ask.label {"spans":[{"t":"Region"}],"wrap":"word"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Europe"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"America"}],"tone":"accent"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Asia"}]}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== select-moved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.open {"gap":"sm","motionKey":"g2"}
+            col omp.ask.field {"gap":"xs","motionKey":"q2"}
+              text omp.ask.label {"spans":[{"t":"Region"}],"wrap":"word"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Europe"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"America"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Asia"}],"tone":"accent"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== select-clicked
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.open {"gap":"sm","motionKey":"g2"}
+            col omp.ask.field {"gap":"xs","motionKey":"q2"}
+              text omp.ask.label {"spans":[{"t":"Region"}],"wrap":"word"}
+              list omp.ask.options {"selected":"@omp.ask.option"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Europe"}],"tone":"accent"}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"America"}]}
+                item omp.ask.option {"actions":{"menu":["note"]},"label":[{"t":"Asia"}]}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== text-open
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.open {"gap":"sm","motionKey":"g3"}
+            col omp.ask.field {"gap":"xs","motionKey":"q3"}
+              text omp.ask.label {"spans":[{"t":"Title"},{"s":"error","t":" *"}],"wrap":"word"}
+              input {"cursor":0,"placeholder":"a name","sendable":false,"text":""}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"2"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== required-empty
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Required"}]}
+          col omp.ask.open {"gap":"sm","motionKey":"g4"}
+            col omp.ask.field {"gap":"xs","motionKey":"q4"}
+              text omp.ask.label {"spans":[{"t":"Copies"}],"wrap":"word"}
+              input {"cursor":0,"sendable":false,"text":"2"}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== number-wrong
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Required"}]}
+          col omp.ask.open {"gap":"sm","motionKey":"g4"}
+            col omp.ask.field {"gap":"xs","motionKey":"q4"}
+              text omp.ask.label {"spans":[{"t":"Copies"}],"wrap":"word"}
+              input {"cursor":2,"sendable":false,"text":"20"}
+              text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g5.summary","spans":[{"s":"dim","t":"type your answer"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"5 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== mail-typed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Required"}]}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.open {"gap":"sm","motionKey":"g6"}
+            col omp.ask.field {"gap":"xs","motionKey":"q6"}
+              text omp.ask.label {"spans":[{"t":"Mail"}],"wrap":"word"}
+              input {"cursor":13,"sendable":false,"text":"me@x.org oops"}
+              text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"•••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"5 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== password
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Required"}]}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.open {"gap":"sm","motionKey":"g7"}
+            col omp.ask.field {"gap":"xs","motionKey":"q7"}
+              text omp.ask.label {"spans":[{"t":"Token"}],"wrap":"word"}
+              input {"cursor":0,"sendable":false,"text":"•••"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"muted","t":"○"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g8.summary","spans":[{"s":"dim","t":"anything"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"5 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== textarea
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Required"}]}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"••••"}],"truncate":"end"}
+          col omp.ask.open {"gap":"sm","motionKey":"g8"}
+            col omp.ask.field {"gap":"xs","motionKey":"q8"}
+              text omp.ask.label {"spans":[{"t":"Notes"}],"wrap":"word"}
+              col omp.field
+                editor {"cursor":7,"maxLines":4,"sendable":false,"text":"one\ntwo"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== submit-row
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.fold {"actions":{"click":"open:3"},"gap":"xs","motionKey":"g3","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Title"}],"wrap":"word"}
+            text omp.ask.fold.well {"lines":1,"motionKey":"g3.summary","spans":[{"s":"dim","t":"a name"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Required"}]}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"••••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g8.summary","spans":[{"s":"muted","t":"one two"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== reopened
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"size":"sm","text":"Stable"}
+              button omp.ask.pill {"actions":{"click":"open:0"},"icon":"check","on":true,"size":"sm","text":"Other: nightly é"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.open {"gap":"sm","motionKey":"g3"}
+            col omp.ask.field {"gap":"xs","motionKey":"q3"}
+              text omp.ask.label {"spans":[{"t":"Title"},{"s":"error","t":" *"}],"wrap":"word"}
+              input {"cursor":0,"placeholder":"a name","sendable":false,"text":""}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"••••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g8.summary","spans":[{"s":"muted","t":"one two"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"6 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== pill-picked
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"icon":"check","on":true,"size":"sm","text":"Stable"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.open {"gap":"sm","motionKey":"g3"}
+            col omp.ask.field {"gap":"xs","motionKey":"q3"}
+              text omp.ask.label {"spans":[{"t":"Title"},{"s":"error","t":" *"}],"wrap":"word"}
+              input {"cursor":2,"placeholder":"a name","sendable":false,"text":"v1"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"••••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g8.summary","spans":[{"s":"muted","t":"one two"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"7 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== composer-has-keys
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"icon":"check","on":true,"size":"sm","text":"Stable"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.open {"gap":"sm","motionKey":"g3"}
+            col omp.ask.field {"gap":"xs","motionKey":"q3"}
+              text omp.ask.label {"spans":[{"t":"Title"},{"s":"error","t":" *"}],"wrap":"word"}
+              input {"cursor":2,"placeholder":"a name","sendable":false,"text":"v1"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"••••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g8.summary","spans":[{"s":"muted","t":"one two"}],"truncate":"end"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"7 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== draft-skips
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md","transition":"layout"}
+        col omp.ask.card.body {"gap":"lg","mark":"drop"}
+          col omp.ask.intro {"gap":"md","motionKey":"intro"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Release "},{"s":"code","t":"1.2"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Pick "},{"s":"strong","t":"how"},{"t":" it "},{"s":"em","t":"ships"},{"t":".\nTwo lines."}],"wrap":"word"}
+            col omp.ask.bullets {"gap":"xs","motionKey":"c0.2"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"fast"}],"wrap":"word"}
+              text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"s":"mark","t":"slow"}],"wrap":"word"}
+            code omp.ask.pre {"motionKey":"c0.3","text":"make dist\n   tar","wrap":true}
+            table omp.ask.table {"cols":[{"head":[{"t":"Name"}],"id":"c0"},{"head":[{"t":"Size"}],"id":"c1"}],"motionKey":"c0.4","rows":[{"cells":{"c0":[{"t":"omp"}],"c1":[{"t":"4 MB"}]},"id":"r0"}]}
+            md omp.ask.figure {"motionKey":"c0.5","text":"```mermaid\nflowchart LR\n  a --> b\n```"}
+            image {"alt":"A shot","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"c0.6","w":40}
+            text omp.ask.text {"motionKey":"c0.7","spans":[{"s":"muted","t":"▣ Gone — couldn't load: ENOENT: no such file or directory, open '<dir>/missing.png'"}],"truncate":"end"}
+            image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"c0.8"}
+          col omp.ask.fold {"actions":{"click":"open:0"},"gap":"xs","motionKey":"g0","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Who gets it first."}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g0.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:0:0"},"size":"sm","text":"Beta"}
+              button omp.ask.pill {"actions":{"click":"pick:0:1"},"icon":"check","on":true,"size":"sm","text":"Stable"}
+              text omp.ask.fold.note {"lines":1,"spans":[{"s":"dim","t":"✎ "},{"s":"em","t":"later on"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:1"},"gap":"xs","motionKey":"g1","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Targets"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g1.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:1:0"},"size":"sm","text":"Linux"}
+              button omp.ask.pill {"actions":{"click":"pick:1:1"},"icon":"check","on":true,"size":"sm","text":"macOS"}
+              button omp.ask.pill {"actions":{"click":"pick:1:2"},"icon":"check","on":true,"size":"sm","text":"Windows"}
+              button omp.ask.pill {"actions":{"click":"pick:1:3"},"size":"sm","text":"A much longer label…","title":"A much longer label than a pill may be"}
+              button omp.ask.pill.more {"actions":{"click":"open:1"},"size":"sm","text":"+1","title":"Show every option"}
+          col omp.ask.fold {"actions":{"click":"open:2"},"gap":"xs","motionKey":"g2","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Region"}],"wrap":"word"}
+            row omp.ask.pills {"align":"center","gap":"xs","motionKey":"g2.summary","wrap":true}
+              button omp.ask.pill {"actions":{"click":"pick:2:0"},"icon":"check","on":true,"size":"sm","text":"Europe"}
+              button omp.ask.pill {"actions":{"click":"pick:2:1"},"size":"sm","text":"America"}
+              button omp.ask.pill {"actions":{"click":"pick:2:2"},"size":"sm","text":"Asia"}
+          col omp.ask.open {"gap":"sm","motionKey":"g3"}
+            col omp.ask.field {"gap":"xs","motionKey":"q3"}
+              text omp.ask.label {"spans":[{"t":"Title"},{"s":"error","t":" *"}],"wrap":"word"}
+              input {"cursor":2,"placeholder":"a name","sendable":false,"text":"v1"}
+          col omp.ask.fold {"actions":{"click":"open:4"},"gap":"xs","motionKey":"g4","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Copies"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g4.summary","spans":[{"s":"muted","t":"20"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Must be at most 9"}]}
+          col omp.ask.fold {"actions":{"click":"open:5"},"gap":"xs","motionKey":"g5","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Day"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g5.summary","spans":[{"s":"muted","t":"<date>"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:6"},"gap":"xs","motionKey":"g6","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"error","t":"!"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Mail"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g6.summary","spans":[{"s":"muted","t":"me@x.org oops"}],"truncate":"end"}
+            text omp.ask.error {"spans":[{"s":"error","t":"Enter an email address"}]}
+          col omp.ask.fold {"actions":{"click":"open:7"},"gap":"xs","motionKey":"g7","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Token"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g7.summary","spans":[{"s":"muted","t":"••••"}],"truncate":"end"}
+          col omp.ask.fold {"actions":{"click":"open:8"},"gap":"xs","motionKey":"g8","title":"Answer this question"}
+            row omp.ask.fold.head {"align":"baseline","gap":"sm"}
+              text omp.ask.fold.mark {"spans":[{"s":"success","t":"✓"}]}
+              text omp.ask.fold.question {"spans":[{"t":"Notes"}],"wrap":"word"}
+            text omp.ask.fold.answer {"lines":1,"motionKey":"g8.summary","spans":[{"s":"muted","t":"one two"}],"truncate":"end"}
+        text omp.ask.skip {"motionKey":"skip","spans":[{"s":"warning icon","t":""},{"s":"warning","t":"Sending your message skips these questions ·"},{"s":"warning icon","t":"󰘶"},{"s":"warning icon","t":"󰌒"},{"s":"warning","t":"answers them"}],"wrap":"word"}
+        row omp.actions {"align":"center","gap":"sm","motionKey":"actions"}
+          text omp.ask.card.progress {"spans":[{"s":"muted","t":"7 of 9 answered"}]}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit","tone":"accent","variant":"primary"}
+== answered
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}

@@ -1,7 +1,7 @@
 == servers
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -11,7 +11,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
@@ -55,9 +55,9 @@ settled
     icon {"aria":"Error","name":"error","tone":"error"}
     text {"grow":1,"shrink":1,"spans":[{"t":"Server \"bad\" not found in project config."}],"wrap":"word"}
 == a sign-in
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -67,7 +67,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   row omp.notice.info {"align":"start","gap":"sm","tone":"info"}
@@ -115,9 +115,9 @@ settled
     icon {"aria":"Error","name":"error","tone":"error"}
     text {"grow":1,"shrink":1,"spans":[{"t":"Server \"signed\" is disabled. Run /mcp enable signed first."}],"wrap":"word"}
 == stopped
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -127,7 +127,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   row omp.notice.info {"align":"start","gap":"sm","tone":"info"}

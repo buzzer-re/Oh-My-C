@@ -33,7 +33,7 @@ overlay omp.autocomplete {"anchor":{"caret":"@editor"}}
       item {"detail":[{"s":"muted","t":"Fork this session, or open it in a multiplexer pane or window"}],"icon":"branch","label":[{"t":"fork"}]}
       item {"detail":[{"s":"muted","t":"Logout from OAuth provider"}],"icon":"signOut","label":[{"t":"logout"}]}
       item {"detail":[{"s":"muted","t":"Manage SSH hosts (add, list, remove)"}],"icon":"host","label":[{"t":"ssh"}]}
-      item {"detail":[{"s":"muted","t":"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once"}],"icon":"restart","label":[{"t":"reload"}],"value":[{"s":"muted","t":"nothing held to fold; picks up disk edits"}]}
+      item {"detail":[{"s":"muted","t":"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once"}],"icon":"restart","label":[{"t":"reload"}],"value":[{"s":"muted","t":"nothing held to fold; picks up disk edits"}]}
       item {"detail":[{"s":"muted","t":"Freeze all agents (main, subagents, advisor) until resumed"}],"icon":"pause","label":[{"t":"pause"}]}
       item {"detail":[{"s":"muted","t":"Forget every file and folder approval Ask and remember has recorded"}],"icon":"trash","label":[{"t":"forget-approvals"}]}
       item {"detail":[{"s":"muted","t":"Generate AGENTS.md for current codebase"}],"icon":"prompt","label":[{"t":"init"}]}
@@ -72,7 +72,7 @@ overlay omp.autocomplete {"anchor":{"caret":"@editor"}}
       item {"detail":[{"s":"muted","t":"Fork this session, or open it in a multiplexer pane or window"}],"icon":"branch","label":[{"t":"fork"}]}
       item {"detail":[{"s":"muted","t":"Logout from OAuth provider"}],"icon":"signOut","label":[{"t":"logout"}]}
       item {"detail":[{"s":"muted","t":"Manage SSH hosts (add, list, remove)"}],"icon":"host","label":[{"t":"ssh"}]}
-      item {"detail":[{"s":"muted","t":"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once"}],"icon":"restart","label":[{"t":"reload"}],"value":[{"s":"muted","t":"nothing held to fold; picks up disk edits"}]}
+      item {"detail":[{"s":"muted","t":"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once"}],"icon":"restart","label":[{"t":"reload"}],"value":[{"s":"muted","t":"nothing held to fold; picks up disk edits"}]}
       item {"detail":[{"s":"muted","t":"Freeze all agents (main, subagents, advisor) until resumed"}],"icon":"pause","label":[{"t":"pause"}]}
       item {"detail":[{"s":"muted","t":"Forget every file and folder approval Ask and remember has recorded"}],"icon":"trash","label":[{"t":"forget-approvals"}]}
       item {"detail":[{"s":"muted","t":"Generate AGENTS.md for current codebase"}],"icon":"prompt","label":[{"t":"init"}]}
