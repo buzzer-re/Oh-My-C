@@ -267,8 +267,8 @@ static const char *call_grammar(const ai_model_t *m) {
     return p && (!strcmp(p, "dsml") || !strcmp(p, "kimi") || !strcmp(p, "qwen")) ? p : NULL;
 }
 
-bool md_writes_tool_calls_as_text(const ai_model_t *m, bool text_tool_calls) {
-    if (!text_tool_calls || !m) return false;
+bool md_writes_tool_calls_as_text(const ai_model_t *m) {
+    if (!m) return false;
     const json_t *st = m->raw ? json_get(m->raw, "supportsTools") : NULL;
     return (json_is_bool(st) && !st->u.b) || call_grammar(m) != NULL;
 }

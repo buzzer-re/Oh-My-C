@@ -283,11 +283,11 @@ static void test_markup_defuse(void) {
     /* an encoder host on its official endpoint: only the encoder's tokens, ASCII ones stay */
     check_pass(&enc.m, false, "content", "<\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>",
                "<" ZW "\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>");
-    /* text written as tool calls: a call grammar, or no tool calling at all, while the setting allows it */
-    CHECK(md_writes_tool_calls_as_text(&ds.m, true) && !md_writes_tool_calls_as_text(&ds.m, false));
-    CHECK(!md_writes_tool_calls_as_text(&gateway.m, true));
+    /* text written as tool calls: a call grammar, or no tool calling at all */
+    CHECK(md_writes_tool_calls_as_text(&ds.m));
+    CHECK(!md_writes_tool_calls_as_text(&gateway.m));
     json_set_bool(gateway.raw, "supportsTools", false);
-    CHECK(md_writes_tool_calls_as_text(&gateway.m, true));
+    CHECK(md_writes_tool_calls_as_text(&gateway.m));
 
     /* the wire copy: stored history untouched, a refused call and its result shown as written, tools never defused */
     json_t *sys = J("[\"<think> is a tag\"]");

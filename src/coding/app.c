@@ -1,6 +1,7 @@
 #include "app.h"
 #include "ai/markup_defuse.h"
 #include "ai/anthropic_keepalive.h"
+#include "coding/texttools.h"
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
@@ -1158,14 +1159,24 @@ static void hook_finalize_error(void *ud, agent_t *ag, json_t *msg) {
 }
 
 /* a stray sloppy payload in plain text becomes a real edit tool call, so the normal pipeline executes it (omp sdk.ts);
- * only the sloppy edit tool recovers, and only for a model that writes its tool calls as text (tools.textToolCalls):
- * elsewhere a payload in text is a quote or a slip */
+ * only the sloppy edit tool recovers, and only for a model that writes its tool calls as text: elsewhere a payload in text
+ * is a quote or a slip. It runs when the user allows text tool calls for the model; allowed only just now, this payload is
+ * the one in question: it fails, and the model has to write the edit again, which tells one it meant from one it quoted */
 static void hook_transform_assistant(void *ud, agent_t *ag, json_t *assistant) {
     app_t *a = ud;
+    bool run = text_tools_allowed(ag->model);
+    const json_t *b;
+    if (!run) json_arr_foreach(json_get_arr(assistant, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) {
+            text_tools_note_native(ag->model); /* while text calls are refused, any call came through the provider's tool calling */
+            return;
+        }
     if (!settings_bool("edit.recoverInlineEdits", true)) return;
-    if (a->env && str_eq(a->env->edit_mode, "sloppy") && agent_find_tool(ag, "edit") &&
-        md_writes_tool_calls_as_text(ag->model, settings_bool("tools.textToolCalls", true)))
-        sloppy_recover_inline(assistant, restore_edit_payload, ag->model);
+    if (!a->env || !str_eq(a->env->edit_mode, "sloppy") || !agent_find_tool(ag, "edit") || !md_writes_tool_calls_as_text(ag->model))
+        return;
+    char *payload = sloppy_find_inline(assistant);
+    if (payload && (run || text_tools_ask_edit(a, ag->model, payload)))
+        sloppy_recover_inline(assistant, restore_edit_payload, ag->model, run);
+    free(payload);
 }
 
 /* transformProviderContext's date/cwd step (coding/dcr.c): one injector per conversation. Only the main loop journals its

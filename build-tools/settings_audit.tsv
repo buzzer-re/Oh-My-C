@@ -268,7 +268,7 @@ live.provider	oos	realtime voice audio (added in omp v19.8)
 live.idleStopMinutes	oos	realtime voice audio (added in omp v19.8)
 providers.antigravity-cli.conversationSweep	oos	antigravity-cli provider (added in omp v19.8)
 providers.deltaTunnel	oos	Stencil Cloud / omp pass delta tunnel (omp-hosted, added in omp v19.8)
-tools.textToolCalls	partial	gates inline edit recovery (src/coding/app.c); omc has no in-band dialects or Kimi/DSML/Qwen call grammars to gate
+tools.textToolCalls	partial	gates inline edit recovery (src/coding/texttools.c); omc has no in-band dialects or Kimi/DSML/Qwen call grammars to gate
 steeringTarget	inert	added in omp v19.8: no `aside` side conversation for messages sent mid-run (btw-controller aside span, aside cards, btw-inject steering); messages always steer
 task.promptCacheFanout	inert	omp v19.8 shared prompt-cache head for sibling subagents: omc sends no OpenAI prompt_cache_breakpoint head anchor (sharesPromptCacheHead), so siblings have no shared head to wait for
 live.model	oos	realtime voice audio (added in omp v19.8.11)
@@ -283,6 +283,5 @@ spotlight.experiment.find	oos	omp-hosted spotlight service
 task.agentSpotlightOverrides	oos	omp-hosted spotlight service
 btw.ternActions	inert	stream ce (added in omp v19.9.0)
 compaction.snapcompactReminder	inert	stream d (added in omp v19.9.0)
-tools.textToolCallModels	inert	stream a (added in omp v19.9.0)
 features.yieldToAsk	inert	stream d (added in omp v19.9.0)
 media.enabled	inert	stream b (added in omp v19.9.0)

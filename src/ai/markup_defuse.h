@@ -13,9 +13,9 @@
 
 #include "ai/ai.h"
 
-/* writesToolCallsAsText: text `m` writes may become a call (no tool calling at all, or a catalog call grammar) and
- * `text_tool_calls` (the tools.textToolCalls setting) allows it */
-bool md_writes_tool_calls_as_text(const ai_model_t *m, bool text_tool_calls);
+/* writesToolCallsAsText: text `m` writes may become a call (no tool calling at all, or a catalog call grammar), where the
+ * user allows it (text_tools_allowed) */
+bool md_writes_tool_calls_as_text(const ai_model_t *m);
 
 /* withDefusedToolMarkup's wire copy: when anything in `in` needs defusing, fills `out` with a defused view (system
  * prompt and messages; unchanged entries are borrowed from `in`) and returns a handle for md_wire_restore_call /

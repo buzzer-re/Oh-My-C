@@ -285,10 +285,19 @@ DeepSeek moves the space when it copies (behind the bar of a template token, beh
 spellings are restored too, never written. A call refused for arguments that never parsed (`__parseError`) and
 its result are shown as written. A request with nothing to defuse goes out unchanged.
 
-`tools.textToolCalls` (default on, omp `writesToolCallsAsText`): inline edit recovery (`edit.recoverInlineEdits`)
-runs only for a model that writes its tool calls as text (catalog `supportsTools: false`, or a call grammar) while
-the setting is on; for every other model an edit payload in a reply stays text. omc has no in-band dialects or call
-grammars for the setting to switch off besides.
+A signed Anthropic Messages turn replayed to that API keeps its text as the model wrote it (a host may bind the
+signature to it); what the model copied is recorded at restore (`restoredMarkup`: UTF-16 offsets of the spaces taken
+out) and put back.
+
+**Tool calls written as text** (`src/coding/texttools.c`, omp `text-tool-call-consent.ts`) are refused by default: a
+file, page or image can get a model to write one out. `tools.textToolCallModels` (per `provider/model-id`) decides, else
+`tools.textToolCalls` (default off); project settings have no say, and a host known to support native calls (catalog
+`nativeToolCalls`, at its own endpoint) never runs them. omc's only text calls are edit payloads in a reply (inline edit
+recovery, `edit.recoverInlineEdits`, for a model with `supportsTools: false` or a call grammar) and a magic edit applier's
+written calls. The first attempt asks (once per process and model) unless the model made a native call before
+(`native-tool-calls.json` in the agent directory) or the user configured the setting; with no one to ask it shows a
+notice. Allowed just then, the payload in question is reported as a failed call and the next one runs. `/text-tools
+[on|off|reset|status]` changes the choice for the current model.
 
 ### Leaked reasoning markup (`leaked_thinking.c`, `think_heal.c`)
 

@@ -1,6 +1,7 @@
 /* interactive mode: TUI chat (port of omp's InteractiveMode, core feature set). */
 #include "tools/toolcmd.h"
 #include "modes.h"
+#include "coding/texttools.h"
 #include "coding/ternfork.h"
 #include "modes/tray.h"
 #include "ui/title.h"
@@ -3876,6 +3877,14 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         free(m);
         free(low);
         tui_request_render(u->tui);
+    } else if (!strcmp(cmd, "text-tools")) {
+        char *low = str_trim(arg);
+        for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
+        bool failed;
+        char *m = text_tools_command(a->model, low, &failed);
+        add_notice(u, failed ? "warning" : "info", m ? m : TEXT_TOOLS_USAGE);
+        free(m);
+        free(low);
     } else if (!strcmp(cmd, "quiet")) {
         /* omc-only: startup.quietWarnings mutes startup warnings and status lines, the welcome banner stays
          * (omp's startup.quiet also drops the banner) */
@@ -4313,7 +4322,7 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
     else if (str_eq(name, "reload")) ok = slash_parse_reload_args(args, &(bool){false}, &(bool){false});
     else {
         static const char *const ANY[] = {"changelog", "context", "dirs", "extended-context", "rename", "sampling",
-                                          "share", "skillful", "slow", "stats", "tools", "trace", NULL};
+                                          "share", "skillful", "slow", "stats", "text-tools", "tools", "trace", NULL};
         ok = false;
         for (size_t i = 0; ANY[i] && !ok; i++) ok = str_eq(name, ANY[i]);
     }
