@@ -221,6 +221,8 @@ class H(BaseHTTPRequestHandler):
         while len(msgs) > 1 and msgs[-1].get("role") in ("user", "system", "developer") and \
                 (text_of(msgs[-1]).lstrip().startswith(STEER_NUDGES) or MID_RUN_NUDGE.search(raw_text(msgs[-1]))):
             msgs = msgs[:-1]
+        # so does a TTSR tool reminder, which follows the batch's results
+        if len(msgs) > 1 and msgs[-2].get("role") == "tool" and 'reason="rule_violation"' in raw_text(msgs[-1]): msgs = msgs[:-1]
         last = msgs[-1] if msgs else {}
         lu = text_of(last) if last.get("role") == "user" else ""
         if lu.startswith("<btw>") and "\nQuestion:\n" in lu:  # /btw side question: "fail:" applies to its question
@@ -382,6 +384,8 @@ class H(BaseHTTPRequestHandler):
             kind, _, rest = u.partition(":")
             if "<system-interrupt" in u:
                 kind, rest = "say", "complied with rule"
+            elif 'reason="rule_violation"' in u:  # a TTSR notice or judge warning after the message
+                kind, rest = "say", "read the rule notice"
             if "<title-request>" in u:  # fork title side request (omp/omc title.generator: fork)
                 kind, rest = "say", '<title emoji="🧪" code="PARK">Fix flaky park tests</title>'
             elif u.startswith("Custom agent request:") and "AGENTSPEC" in u:  # /agents architect (agent-creation-user.md)

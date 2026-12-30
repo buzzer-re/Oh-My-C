@@ -22,7 +22,7 @@ omc <command> [args]                subcommand (see below)
 Routing (`src/cli/args.c`, port of `cli-commands.ts resolveCliArgv`): a registered command name or alias
 runs it, even behind leading launch flags (`omc --cwd x models` → `models`, launch-only flags dropped);
 omp's plugin verbs (`list`, `remove`, `marketplace add …`) and omp commands omc does not port (`stats`,
-`plugin`, `commit`, `session`, `ttsr`, …) are refused with `error: …` (exit 1) instead of
+`plugin`, `commit`, `session`, …) are refused with `error: …` (exit 1) instead of
 reaching the model as a prompt; everything else is the launch command (`omc launch <words>` forces that).
 
 Launch flags (`src/cli/args.c`, port of `cli/args.ts` + `flag-tables.ts`; `--flag=value` everywhere,
@@ -191,7 +191,7 @@ notice stays off text mode, as in omp. Notices carry omp's source tag through `a
 `{"type":"session","id",...,"cwd","model"}`, then every agent event in omp's shape
 (`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`) and the session's own events
 (`auto_retry_start` / `auto_retry_end`, `model_changed`, `thinking_level_changed`, `cache_warming_*`, `goal_updated`,
-`queue_update`). Streamed text is discardable there (omp TextOutputSink): a transient provider error after partial text
+`queue_update`, `ttsr_triggered`). Streamed text is discardable there (omp TextOutputSink): a transient provider error after partial text
 retries the turn, so an assistant `message_end` with `stopReason: "error"` followed by `auto_retry_start`, on an
 attempt without tool calls, is discarded and replayed; a stall or socket close after text still continues from it with
 the stream-stall reminder. Text mode buffers the answer (replay-safe, no continuation). Hidden follow-ups
@@ -277,7 +277,7 @@ commands never applies.
 carry a `messageId` (`msg-N`, shared by one message's frames); `message_update.assistantMessageEvent`
 carries the accumulated `partial`. `set_event_filter {events, messageUpdates: "delta"}` restricts the
 event types and replaces the snapshots with increments (`*_start` carries the opened block, `*_end` the
-block metadata). Session events: `model_changed`, `thinking_level_changed`, `goal_updated`,
+block metadata). Session events: `model_changed`, `thinking_level_changed`, `goal_updated`, `ttsr_triggered` (`rules`: the matched rules),
 `queue_update`, `auto_compaction_start/end`, `manual_compaction_start/end`, `auto_retry_start/end`,
 `retry_fallback_applied/succeeded`, `todo_reminder`, `todo_updated` (`phases`: the list after a change made outside the
 `todo` tool result, `set_todos`), `available_commands_update`, `notice`, plus
