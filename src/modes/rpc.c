@@ -698,7 +698,9 @@ static char *ui_editor(rpc_t *r, const char *title, volatile sig_atomic_t *cance
 #define ASK_OTHER "Other (type your own)"
 #define ASK_RECOMMENDED " (Recommended)"
 
-static int64_t ask_timeout_ms(app_t *a) {
+static int64_t ask_timeout_ms(app_t *a, const json_t *q) {
+    int64_t own = json_get_int(q, "timeoutMs", 0); /* a question of omc's own brings its limit */
+    if (own > 0) return own;
     if (a->plan_mode) return 0; /* plan mode never times out a question */
     double secs = settings_num("ask.timeout", 0);
     return secs > 0 ? (int64_t)(secs * 1000) : 0;
@@ -710,7 +712,7 @@ static json_t *ask_one(rpc_t *r, const json_t *q, const char *progress, volatile
     const json_t *opts = json_get_arr(q, "options"), *o;
     bool multi = json_get_bool(q, "multi", false);
     int64_t rec = json_get(q, "recommended") ? json_get_int(q, "recommended", -1) : -1;
-    int64_t timeout = ask_timeout_ms(r->a);
+    int64_t timeout = ask_timeout_ms(r->a, q);
     char *prompt = progress ? xasprintf("%s (%s)", json_get_str(q, "question") ? json_get_str(q, "question") : "", progress)
                             : xstrdup(json_get_str(q, "question") ? json_get_str(q, "question") : "");
     strvec_t selected = {0};
@@ -962,7 +964,7 @@ static json_t *rpc_ask(void *ud, const json_t *qs) {
             json_push(arr, x);
         }
         json_set(f, "questions", arr);
-        int64_t timeout = ask_timeout_ms(r->a);
+        int64_t timeout = ask_timeout_ms(r->a, json_at(qs, 0));
         if (timeout > 0) json_set_int(f, "timeout", timeout);
         json_t *resp = NULL;
         bool timed_out = false;

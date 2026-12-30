@@ -1343,9 +1343,9 @@ void ui_ask_dialog_show(ui_t *u, const json_t *questions, ui_ask_done_fn done, v
     v->ud = ud;
     v->remaining = -1;
     load_questions(v, questions);
-    double secs = settings_num("ask.timeout", 0);
-    if (secs > 0) {
-        v->timeout_ms = (int64_t)(secs * 1000);
+    v->timeout_ms = json_get_int(json_at(questions, 0), "timeoutMs", 0); /* a question of omc's own brings its limit */
+    if (!v->timeout_ms) v->timeout_ms = (int64_t)(settings_num("ask.timeout", 0) * 1000);
+    if (v->timeout_ms > 0) {
         countdown_reset(v);
         v->timer_id = tui_add_timer(u->tui, 1000, true, countdown_tick, v);
     }

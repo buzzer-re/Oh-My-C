@@ -221,6 +221,7 @@ static bool ask_enable(tool_env_t *env, const char *question) {
     json_set_str(q, "id", "textTools");
     json_set_str(q, "question", question);
     json_set_str(q, "blockedKind", "permission");
+    json_set_int(q, "timeoutMs", 5 * 60000); /* ANSWER_TIMEOUT_MS */
     static const char *const OPTIONS[][2] = {{KEEP_OFF, "Refuse such calls; do not ask again this session."},
                                              {ENABLE, "Saved for every session; undo with /text-tools off."}};
     for (size_t i = 0; i < ARRAY_LEN(OPTIONS); i++) {
