@@ -22,6 +22,7 @@
 #include "net/http.h"
 #include "prompt/template.h"
 #include "text/regex.h"
+#include "tools/artifacts.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -3653,6 +3654,9 @@ static bool targets_x(const char *query) {
     return from || (any_site && all_x);
 }
 
+/* SNIPPET_CHARS: longest source snippet a search result shows whole */
+#define SNIPPET_CHARS 240
+
 /* formatForLLM */
 static char *format_for_llm(const json_t *r, const strvec_t *notes) {
     strvec_t parts = {0};
@@ -3678,7 +3682,7 @@ static char *format_for_llm(const json_t *r, const strvec_t *notes) {
         free(age);
         const char *sn = json_get_str(s, "snippet");
         if (sn && *sn) {
-            char *t = ws_truncate(sn, 240);
+            char *t = ws_truncate(sn, SNIPPET_CHARS);
             strvec_push_own(&parts, xasprintf("    %s", t));
             free(t);
         }
@@ -4035,6 +4039,60 @@ char *ws_execute(const json_t *args, const char *model_sel, const ai_model_t *se
     return text;
 }
 
+/* ---------- full excerpts (web/search/excerpts.ts) ---------- */
+
+/* whether `s` is longer than `limit` UTF-16 units */
+static bool longer_than(const char *s, size_t limit) {
+    size_t units = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p && units <= limit; p++)
+        if ((*p & 0xC0) != 0x80) units += *p >= 0xF0 ? 2 : 1;
+    return units > limit;
+}
+
+typedef struct {
+    size_t index, from, to; /* source number and its excerpt's lines */
+} excerpt_range_t;
+
+char *ws_link_full_excerpts(char *text, const json_t *details, struct artifact_store *store) {
+    if (!store || json_get(details, "error")) return text;
+    sb_t spill = SB_INIT;
+    VEC(excerpt_range_t) at = {0};
+    size_t line = 1;
+    const json_t *src;
+    json_arr_foreach(json_get_arr(json_get_obj(details, "response"), "sources"), i, src) {
+        const char *snippet = json_get_str(src, "snippet"), *title = json_get_str(src, "title"), *url = json_get_str(src, "url");
+        if (!snippet || !longer_than(snippet, SNIPPET_CHARS)) continue;
+        if (spill.len) sb_putc(&spill, '\n'), line++;
+        /* a one-line title and URL head the block outside the range, so the range reads back the excerpt alone */
+        char *head = xasprintf("[%zu] %s %s", i + 1, title ? title : "", url ? url : ""), *flat = ws_collapse_spaces(head);
+        sb_appendf(&spill, "%s\n", flat);
+        free(flat);
+        free(head);
+        size_t from = ++line;
+        sb_append(&spill, snippet);
+        if (spill.s[spill.len - 1] != '\n') sb_putc(&spill, '\n');
+        for (const char *p = snippet; (p = strchr(p, '\n')) && p[1]; p++) line++;
+        vec_push(&at, ((excerpt_range_t){i + 1, from, line}));
+        line++;
+    }
+    char *id = at.n ? artifacts_save(store, "web_search", spill.s, spill.len) : NULL;
+    if (id) { /* a pointer is only given to a file that holds the excerpt */
+        char *url = artifacts_spill_url(id);
+        sb_t ranges = SB_INIT;
+        sb_append(&ranges, text);
+        sb_append(&ranges, "\n\nFull excerpts, no fetch needed:");
+        for (size_t k = 0; k < at.n; k++)
+            sb_appendf(&ranges, "\n[%zu] %s:%zu-%zu:raw", at.v[k].index, url, at.v[k].from, at.v[k].to);
+        free(url);
+        free(text);
+        text = sb_detach(&ranges);
+    }
+    free(id);
+    vec_free(&at);
+    sb_free(&spill);
+    return text;
+}
+
 /* ---------- the tool ---------- */
 
 static int web_search_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
@@ -4044,6 +4102,7 @@ static int web_search_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t 
     json_t *details = NULL;
     bool is_error = false;
     char *text = ws_execute(args, NULL, sm, sid, ctx->cancel, &details, &is_error);
+    if (!is_error && env && env->local_dir) text = ws_link_full_excerpts(text, details, env->artifacts);
     tool_result_text(out, text);
     out->details = details;
     out->is_error = is_error;
