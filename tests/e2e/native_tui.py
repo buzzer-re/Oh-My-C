@@ -175,7 +175,7 @@ def session():
     r.say("seq:" + json.dumps([["bash", {"command": "echo from-$((40+2))"}], ["read", {"path": "shot.png"}]]), "from-42", node={"k": "image"})
     s = r.t.live()
     blocks = [n["id"] in s.doc.settled for n in r.region("main") if not n["p"].get("hidden")]
-    r.expect(blocks[3:] and all(blocks[3:]) and not any(blocks[:3]), "unsettled blocks: %s of %s" % (s.doc.settled, s.doc.nodes["main"]["c"]))
+    r.expect(blocks[3:] and all(blocks), "unsettled blocks: %s of %s" % (s.doc.settled, s.doc.nodes["main"]["c"]))
     image = next(n for n in s.doc.nodes.values() if n["k"] == "image" and "blob" in n["p"])  # not the welcome's logo
     r.expect(image["p"].get("w") and image["p"]["w"] == 2 * image["p"]["h"] and r.t.blobs[image["p"]["blob"]]["mime"].startswith("image/"), "image %s" % image)
     r.expect(all(n["p"].get("cols") <= (120 if place == "dock" else 100) for place in ("main", "dock") for n in r.inside(place) if n["k"] == "rows" and n["p"].get("lines")),
@@ -844,7 +844,7 @@ def form_answers(by_keys):
     else: typed("one\ntwo")
     r.expect(box()["p"]["text"] == "one\ntwo", "the textarea holds %s" % box())
     # the composer keeps its draft under all of it, takes the keys on a click and gives them back
-    composer = lambda: next(n for n in r.inside("dock") if n["k"] == "editor")
+    composer = lambda: next(n for n in r.inside("dock") if n["k"] == "editor" and "ask" not in n["id"])
     r.do({"key": "escape"} if by_keys else {"event": {"ev": "focus"}, "node": {"id": composer()["id"]}}, {"wait": {"no_node": FOLDED}}, {"keys": "/draft"}, {"sleep": 0.2})
     r.expect(composer()["p"]["text"] == "/draft" and r.t.live().doc.focus == composer()["id"], "the composer has %s" % composer())
     r.do({"key": "escape"}, {"sleep": 0.1}) if r.t.find({"k": "overlay"}) else None
@@ -1025,9 +1025,9 @@ def deck_answers(by_keys):
     r = Run("deck_keys" if by_keys else "deck_clicks")
     r.ready()
     html = "<form><p>Sort them</p><booldeck yes='Fix' no='Ignore'>" + "".join("<card name='c%d'><p>Card %d</p><p>more</p></card>" % (i, i) for i in range(4)) + "</booldeck></form>"
-    top = lambda i: {"role": "omp.swipe.card", "id": next(n["id"] for n in r.inside("main") if n["p"].get("role") == "omp.swipe.card" and n["id"].endswith("k%d" % i))}
+    top = lambda i: {"role": "omp.swipe.card", "id": next(n["id"] for n in r.inside("dock") if n["p"].get("role") == "omp.swipe.card" and n["id"].endswith("k%d" % i))}
     throw = lambda what, i: act(what, top(i))
-    on = lambda i: ({"wait": {"text": "%d of 4" % (i + 1)}}, {"sleep": 0.1})
+    on = lambda i: ({"wait": {"node": {"role": "omp.swipe.card", "id": "dock/composer/ask/0/body/deck/k%d" % i}}}, {"sleep": 0.1})
     r.do(*prompt(calls(["ask", {"html": html}])), {"wait": {"node": CARD}}, {"sleep": 0.3})
     r.do({"key": "right"} if by_keys else throw("yes", 0), *on(1))
     r.expect(bool(r.t.find({"role": "omp.swipe.gone"})) == by_keys, "a thrown card flies off by itself, a decided one is sent away")
