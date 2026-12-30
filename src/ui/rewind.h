@@ -41,7 +41,10 @@ typedef struct {
     int timer;
     bool filtering;
     ui_input_t filter;
-    ui_tx_rows_t main_rows; /* main rows of the last frame (filter haystack) */
+    bool typing;       /* `typed_from` holds: the item outlined when typing began, until a step or click moves on */
+    size_t typed_from; /* each edit rests from it, so a half-typed word that matches an old turn does not drag the outline there */
+    char **texts;      /* per target: what the filter searches; NULL: not made */
+    ui_tx_rows_t main_rows; /* main rows of the last frame */
     ui_tx_view_t view;
     hmap_t leaves_under; /* entry id -> branch ends under it (sessionLeafCounts), built on first use */
     bool leaves_counted;
@@ -55,8 +58,13 @@ typedef struct {
 char *rewind_counted(rewind_t *r, const char *label, const char *root_id);
 char *rewind_turn_label(const json_t *entry); /* userTurnLabel: the prompt on one line (owned) */
 bool rewind_is_user_turn(const json_t *entry);
-/* every occurrence rule of the filter: `word` in `hay`, both lowercase; a Latin word only as a whole */
-bool rewind_word_in(const char *hay, const char *word);
+
+/* the word filter `/rewind` and `/copy` open with `f` (omp ui/overlays/pickers/turn-filter.ts) */
+strvec_t turn_filter_words(const char *query); /* lowercase (owned) */
+/* every word in `hay` (lowercase), a Latin word only as a whole */
+bool turn_filter_match(const char *hay, const strvec_t *words);
+/* restOnMatch: `from` while it matches, else the newest match above it, else the newest, else `from` */
+size_t turn_filter_rest(const bool *hit, size_t n, size_t from);
 /* the selector is done: `part` >= 0 keeps a reply only up to that content part */
 void rewind_finish(rewind_t *r, const char *entry_id, int part);
 void rewind_cancel(rewind_t *r);

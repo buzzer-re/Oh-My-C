@@ -14,6 +14,7 @@
  * without moving the selection. A Tern terminal shows it as a page of the session's own blocks (overlays/rewind_selector.c). */
 #include "ui/rewind.h"
 
+#include "ui/copysel.h"
 #include "tui/native/backend.h"
 
 #include <ctype.h>
@@ -30,7 +31,6 @@ typedef ui_tx_target_t target_t;
 typedef ui_tx_targets_t targets_t;
 typedef ui_tx_rows_t rows_t;
 typedef ui_tx_composed_t composed_t;
-typedef VEC(size_t) idxv_t;
 
 typedef rw_column_t column_t;
 typedef rw_strip_t strip_t;
@@ -170,14 +170,23 @@ json_t *ui_tx_recent_entries(const json_t *entries) {
     return out;
 }
 
-static void load_main(rewind_t *r, const json_t *entries) {
+static void texts_free(rewind_t *r) {
+    for (size_t i = 0; r->texts && i < r->targets.n; i++) free(r->texts[i]);
+    free(r->texts);
+}
+
+/* `r->tail` keeps the entries drawn, NULL: all of them */
+static void load_main(rewind_t *r, json_t *entries) {
     if (r->main) tui_component_destroy(&r->main->base);
-    json_free(r->tail);
-    r->tail = NULL;
+    json_t *old = r->tail;
+    r->tail = entries == r->entries ? NULL : json_ref(entries);
+    json_free(old);
+    texts_free(r);
     targets_free(&r->targets);
     memset(&r->targets, 0, sizeof r->targets);
     r->main = tui_container_new();
     ui_tx_replay(r->u, r->main, entries, &r->targets);
+    r->texts = xcalloc(MAX(1, r->targets.n), sizeof *r->texts);
     free(r->visible);
     r->visible = NULL;
 }
@@ -188,6 +197,7 @@ static void load_full(rewind_t *r) {
     char *sel = r->targets.n ? xstrdup(r->targets.v[r->selected].turn_id) : NULL;
     load_main(r, r->entries);
     r->truncated = false;
+    r->typing = false; /* the indices shift */
     rows_free(&r->main_rows);
     memset(&r->main_rows, 0, sizeof r->main_rows);
     ssize_t found = -1;
@@ -488,8 +498,8 @@ static void column_header(rewind_t *r, size_t index, size_t count, const char *l
 
 static bool word_char(unsigned char c) { return isalnum(c) || c == '_' || c >= 0x80; }
 
-/* every query word in `hay` (lowercase): Latin/digit words as whole words, others as substrings */
-bool rewind_word_in(const char *hay, const char *word) {
+/* Latin/digit words as whole words, others as substrings */
+static bool word_in(const char *hay, const char *word) {
     bool latin = true;
     for (const unsigned char *p = (const unsigned char *)word; *p; p++)
         if (!(isalnum(*p) || *p == '_')) latin = false;
@@ -503,37 +513,47 @@ bool rewind_word_in(const char *hay, const char *word) {
     return false;
 }
 
+strvec_t turn_filter_words(const char *query) {
+    strvec_t words = {0};
+    char *q = str_lower(query);
+    for (char *w = strtok(q, " \t\r\n"); w; w = strtok(NULL, " \t\r\n")) strvec_push(&words, w);
+    free(q);
+    return words;
+}
+
+bool turn_filter_match(const char *hay, const strvec_t *words) {
+    for (size_t i = 0; i < words->n; i++)
+        if (!word_in(hay, words->v[i])) return false;
+    return true;
+}
+
+size_t turn_filter_rest(const bool *hit, size_t n, size_t from) {
+    if (from < n && hit[from]) return from;
+    for (size_t i = MIN(from, n); i-- > 0;)
+        if (hit[i]) return i;
+    for (size_t i = n; i-- > 0;)
+        if (hit[i]) return i;
+    return from;
+}
+
 static bool main_selectable(const rewind_t *r, size_t i) { return !r->visible || r->visible[i]; }
 
-static void filter_matches(rewind_t *r, idxv_t *out) {
-    out->n = 0;
-    char *q = xstrdup(ui_input_value(&r->filter));
-    for (char *p = q; *p; p++) *p = (char)tolower((unsigned char)*p);
-    strvec_t words = {0};
-    for (char *w = strtok(q, " \t\n"); w; w = strtok(NULL, " \t\n")) strvec_push(&words, w);
+/* whether each target matches the query; the count, `out` per target (owned) */
+static size_t filter_matches(rewind_t *r, bool **out) {
+    strvec_t words = turn_filter_words(ui_input_value(&r->filter));
+    const json_t *entries = r->tail ? r->tail : r->entries;
+    bool *hit = xcalloc(MAX(1, r->targets.n), sizeof *hit);
+    size_t n = 0;
     for (size_t i = 0; i < r->targets.n; i++) {
+        const target_t *t = &r->targets.v[i];
         if (!main_selectable(r, i)) continue;
-        bool all = true;
-        for (size_t k = 0; k < words.n && all; k++) {
-            bool any = false;
-            for (size_t c = r->targets.v[i].start; c < r->targets.v[i].end && !any && c < r->main_rows.n; c++) {
-                sb_t t = SB_INIT;
-                for (size_t x = 0; x < r->main_rows.v[c].n; x++) {
-                    if (x) sb_putc(&t, '\n');
-                    char *p = tui_strip_ansi(r->main_rows.v[c].v[x]);
-                    sb_append(&t, p);
-                    free(p);
-                }
-                for (size_t x = 0; x < t.len; x++) t.s[x] = (char)tolower((unsigned char)t.s[x]);
-                any = rewind_word_in(sb_cstr(&t), words.v[k]);
-                sb_free(&t);
-            }
-            all = any;
-        }
-        if (all) vec_push(out, i);
+        if (words.n && !r->texts[i]) r->texts[i] = copy_search_text(entries, t->ents.v, t->ents.n);
+        hit[i] = !words.n || turn_filter_match(r->texts[i], &words);
+        n += hit[i];
     }
     strvec_free(&words);
-    free(q);
+    *out = hit;
+    return n;
 }
 
 /* ---------- movement ---------- */
@@ -574,33 +594,28 @@ static void move_vertical(rewind_t *r, int delta) {
 }
 
 static void step_filtered(rewind_t *r, int delta, bool users_only) {
-    idxv_t m = {0};
-    filter_matches(r, &m);
-    ssize_t next = -1;
-    if (delta < 0) {
-        for (size_t i = 0; i < m.n; i++)
-            if (m.v[i] < r->selected && (!users_only || r->targets.v[m.v[i]].user)) next = (ssize_t)m.v[i];
-    } else {
-        for (size_t i = 0; i < m.n && next < 0; i++)
-            if (m.v[i] > r->selected && (!users_only || r->targets.v[m.v[i]].user)) next = (ssize_t)m.v[i];
+    bool *hit;
+    filter_matches(r, &hit);
+    r->typing = false;
+    ssize_t n = (ssize_t)r->targets.n, i = (ssize_t)r->selected + delta;
+    while (i >= 0 && i < n && !(hit[i] && (!users_only || r->targets.v[i].user))) i += delta;
+    free(hit);
+    if (i >= 0 && i < n) r->selected = (size_t)i;
+    else if (delta < 0 && r->truncated) { /* an open filter without a query still steps above the tail */
+        load_full(r);
+        step_filtered(r, delta, users_only);
     }
-    if (next >= 0) r->selected = (size_t)next;
-    vec_free(&m);
 }
 
 static void filter_changed(rewind_t *r) {
-    if (*ui_input_value(&r->filter)) load_full(r); /* a query searches the whole branch, not just the tail (omp fcbaeb90e2) */
-    idxv_t m = {0};
-    filter_matches(r, &m);
-    bool has = false;
-    for (size_t i = 0; i < m.n; i++) has |= m.v[i] == r->selected;
-    if (!has && m.n) {
-        ssize_t best = -1;
-        for (size_t i = 0; i < m.n; i++)
-            if (m.v[i] < r->selected) best = (ssize_t)m.v[i];
-        r->selected = best >= 0 ? (size_t)best : m.v[m.n - 1];
-    }
-    vec_free(&m);
+    const char *q = ui_input_value(&r->filter);
+    if (q[strspn(q, " \t")]) load_full(r); /* a query searches the whole branch, not just the tail (omp fcbaeb90e2) */
+    if (!r->typing) r->typed_from = r->selected;
+    r->typing = true;
+    bool *hit;
+    filter_matches(r, &hit);
+    r->selected = turn_filter_rest(hit, r->targets.n, r->typed_from);
+    free(hit);
 }
 
 /* ---------- frame ---------- */
@@ -756,13 +771,14 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
     }
     char *kenter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
     if (r->filtering) {
-        idxv_t m = {0};
-        filter_matches(r, &m);
+        bool *hit;
+        size_t matched = filter_matches(r, &hit);
         targets_t ft = {0};
         rows_t frows = {0};
         ssize_t fsel = -1;
-        for (size_t i = 0; i < m.n; i++) {
-            const target_t *t = &r->targets.v[m.v[i]];
+        for (size_t i = 0; i < r->targets.n; i++) {
+            if (!hit[i]) continue;
+            const target_t *t = &r->targets.v[i];
             size_t start = frows.n;
             for (size_t k = t->start; k < t->end && k < r->main_rows.n; k++) {
                 strvec_t copy = {0};
@@ -770,27 +786,28 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
                 vec_push(&frows, copy);
             }
             target_t nt = {NULL, NULL, t->user, start, frows.n, {0}};
+            if (i == r->selected) fsel = (ssize_t)ft.n;
             vec_push(&ft, nt);
-            if (m.v[i] == r->selected) fsel = (ssize_t)i;
         }
+        free(hit);
         composed_t comp;
         compose(&frows, 0, 0, frows.n, ft.v, fsel, content_w, NULL, &comp);
         const char *q = ui_input_value(&r->filter);
-        if (m.n) {
+        if (matched) {
             body = comp.lines;
             memset(&comp.lines, 0, sizeof comp.lines);
         } else {
-            char *t = xasprintf("  No items match \"%s\"", q);
+            char *typed = str_trim(q), *t = xasprintf("  No items match \"%s\"", typed);
             strvec_push_own(&body, S(TUI_TC_MUTED, t));
-            free(t);
+            free(t), free(typed);
         }
         strvec_free(&comp.lines);
         sel_start = comp.sel_start, sel_end = comp.sel_end;
         if (sel_start >= 0) anchor = xasprintf("rewind:filter:%s:%s", q, r->targets.n ? r->targets.v[r->selected].turn_id : "");
         char *count;
-        if (!m.n) count = S(TUI_TC_ERROR, "no matches");
+        if (!matched) count = S(TUI_TC_ERROR, "no matches");
         else {
-            char *t = fsel >= 0 ? xasprintf("%zd/%zu", fsel + 1, m.n) : xasprintf("-/%zu", m.n);
+            char *t = fsel >= 0 ? xasprintf("%zd/%zu", fsel + 1, matched) : xasprintf("-/%zu", matched);
             count = S(TUI_TC_DIM, t);
             free(t);
         }
@@ -804,7 +821,6 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
         for (size_t i = 0; i < ft.n; i++) free(ft.v[i].entry_id), free(ft.v[i].turn_id);
         vec_free(&ft);
         rows_free(&frows);
-        vec_free(&m);
     } else {
         strip_t *st = strip_columns(r);
         size_t ncols = st ? st->cols.n : 0;
@@ -955,11 +971,10 @@ static void mouse(rewind_t *r, const tui_key_t *k) { ui_tx_mouse(&r->view, k, NU
 static void filter_key(rewind_t *r, const tui_key_t *k) {
     if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "escape")) r->filtering = false;
     else if (tui_key_matches(k, "enter") || tui_key_matches(k, "ctrl+j")) {
-        idxv_t m = {0};
-        filter_matches(r, &m);
-        bool has = false;
-        for (size_t i = 0; i < m.n; i++) has |= m.v[i] == r->selected;
-        vec_free(&m);
+        bool *hit;
+        filter_matches(r, &hit);
+        bool has = r->selected < r->targets.n && hit[r->selected];
+        free(hit);
         if (has) rewind_finish(r, r->targets.v[r->selected].entry_id, -1);
     } else if (tui_kb(k, "app.tools.expand")) r->expanded = !r->expanded;
     else if (tui_kb(k, "tui.select.up")) step_filtered(r, -1, false);
@@ -986,8 +1001,9 @@ static bool rewind_key(tui_component_t *c, const tui_key_t *k) {
         rewind_cancel(r);
         return true;
     } else if (str_eq(tui_key_text(k), "f")) {
-        ui_input_free(&r->filter);
+        ui_input_set(&r->filter, "");
         r->filtering = true;
+        r->typing = false;
         r->active = 0;
         r->sib_sel = 0;
         stop_slide(r);
@@ -1022,6 +1038,7 @@ static void rewind_destroy(tui_component_t *c) {
     rewind_t *r = (rewind_t *)c;
     stop_slide(r);
     if (r->main) tui_component_destroy(&r->main->base);
+    texts_free(r);
     targets_free(&r->targets);
     for (size_t i = 0; i < r->strips.n; i++) strip_free(&r->strips.v[i]);
     vec_free(&r->strips);

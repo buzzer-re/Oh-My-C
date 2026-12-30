@@ -2658,8 +2658,18 @@ def copy():
     r.do(click("00001003", "select"), {"wait": {"node": dict(PICKER, selected="00001003")}}, act("pick", {"role": "omp.picker.block", "head": "link"}), GONE, {"wait": {"text": "Copied link to clipboard"}})
     r.expect(copied() == "https://example.com/spec", "copied %r" % copied())
     command(r, "/copy")
-    r.do(click("00001003", "select"), {"key": "right"}, {"wait": {"node": dict(PICKER, noun="blocks")}}, click("copy-block:00001003:1", "select"),
+    r.do(click("00001003", "select"), {"key": "tab"}, {"wait": {"node": dict(PICKER, noun="blocks")}}, click("copy-block:00001003:1", "select"),
          {"wait": {"node": dict(PICKER, selected="copy-block:00001003:1")}}, act("back", PICKER), {"wait": {"node": dict(PICKER, noun="turns")}}, act("close", PICKER), GONE)
+    # the filter: a half-typed word does not drag the outline to an old turn, Tern's "Clear search" empties it, Escape closes it
+    command(r, "/copy")
+    shown = lambda: r.t.find(PICKER)[1]["p"]
+    last = shown()["selected"]
+    r.do({"keys": "f"}, {"wait": {"node": dict(PICKER, query="")}}, {"keys": "parser"}, {"wait": {"node": dict(PICKER, query="parser"), "idle": 0.3}})
+    r.expect(0 < len(shown()["items"]) < shown()["total"] and shown()["selected"] != last, "filtered %s" % shown())
+    r.expect([a["id"] for a in shown()["actions"]] == ["pick", "blocks", "close"], "actions %s" % shown()["actions"])
+    r.do({"keys": "zz"}, {"wait": {"node": dict(PICKER, empty='No turns match "parserzz"'), "idle": 0.3}})
+    r.expect(not shown()["items"] and not shown().get("selected"), "nothing matches: %s" % shown())
+    r.do(act("clear", PICKER), {"wait": {"node": dict(PICKER, query="", selected=last)}}, {"key": "escape"}, {"wait": {"node": dict(PICKER, empty="Nothing to copy")}}, {"key": "escape"}, GONE)
     typed(r)
     r.quit()
 

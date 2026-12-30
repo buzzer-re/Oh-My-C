@@ -232,18 +232,7 @@ static lane_t *lane_new(const rewind_t *r, json_t *entries) {
 static const char *turn_text(lane_t *l, size_t turn) {
     if (l->texts[turn]) return l->texts[turn];
     const ui_tx_target_t *t = &l->turns.v[turn];
-    copy_blocks_t blocks = {0};
-    char *content, *label;
-    copy_blocks(l->entries, t->ents.v, t->ents.n, &blocks);
-    copy_turn(l->entries, t->ents.v, t->ents.n, &blocks, &content, &label);
-    sb_t b = SB_INIT;
-    sb_append(&b, content);
-    for (size_t i = 0; i < blocks.n; i++) sb_appendf(&b, "\n%s", blocks.v[i].content);
-    l->texts[turn] = str_lower(sb_cstr(&b));
-    sb_free(&b);
-    copy_blocks_free(&blocks);
-    free(content), free(label);
-    return l->texts[turn];
+    return l->texts[turn] = copy_search_text(l->entries, t->ents.v, t->ents.n);
 }
 
 /* ---------- where branches part ---------- */
@@ -348,6 +337,7 @@ static void to_main(rewind_t *r, size_t item) {
     page_t *p = r->page;
     p->selected = item;
     p->variant = p->sibling = 0;
+    r->typing = false;
 }
 
 /* an outline on an item that shows nothing (the empty turn an interrupt leaves last) moves to the nearest that does, above first */
@@ -381,6 +371,7 @@ static void load_full(rewind_t *r) {
     char *turn = p->selected < old->items.n ? xstrdup(old->items.v[p->selected].turn_id) : NULL;
     p->main = lane_new(r, json_clone(r->entries));
     p->truncated = false;
+    r->typing = false; /* the indices shift */
     p->selected = p->main->items.n ? p->main->items.n - 1 : 0;
     for (size_t i = 0; turn && i < p->main->items.n; i++)
         if (str_eq(p->main->items.v[i].turn_id, turn)) {
@@ -442,39 +433,31 @@ void rewind_page_free(rewind_t *r) {
 /* whether each item of the current path shows and its turn holds every word; the count, `out` per item */
 static size_t matches(rewind_t *r, bool **out) {
     lane_t *l = r->page->main;
-    char *query = str_lower(ui_input_value(&r->filter));
-    strvec_t words = {0};
-    for (char *w = strtok(query, " \t\r\n"); w; w = strtok(NULL, " \t\r\n")) strvec_push(&words, w);
+    strvec_t words = turn_filter_words(ui_input_value(&r->filter));
     bool *hit = xcalloc(l->items.n ? l->items.n : 1, sizeof *hit), last = false;
     size_t n = 0, turn = NONE;
     for (size_t i = 0; i < l->items.n; i++) {
         if (l->items.v[i].turn != turn) { /* the items of a turn share its text */
             turn = l->items.v[i].turn;
-            last = true;
-            for (size_t w = 0; w < words.n && last; w++) last = rewind_word_in(turn_text(l, turn), words.v[w]);
+            last = !words.n || turn_filter_match(turn_text(l, turn), &words);
         }
         hit[i] = last && l->items.v[i].shows;
         n += hit[i];
     }
     strvec_free(&words);
-    free(query);
     *out = hit;
     return n;
 }
 
-/* a query that no longer matches the outlined item leaves the newest match above it, else the last */
+/* the outline rests where typing began, or on the newest match above it */
 static void filter_changed(rewind_t *r) {
     if (!blank(ui_input_value(&r->filter))) load_full(r); /* a query searches the whole branch */
     page_t *p = r->page;
+    if (!r->typing) r->typed_from = p->selected;
+    r->typing = true;
     bool *hit;
-    size_t n = matches(r, &hit), next = NONE;
-    if (n && !(p->selected < p->main->items.n && hit[p->selected])) {
-        for (size_t i = MIN(p->selected, p->main->items.n); i-- > 0 && next == NONE;)
-            if (hit[i]) next = i;
-        for (size_t i = p->main->items.n; i-- > 0 && next == NONE;)
-            if (hit[i]) next = i;
-        p->selected = next;
-    }
+    matches(r, &hit);
+    p->selected = turn_filter_rest(hit, p->main->items.n, r->typed_from);
     free(hit);
 }
 
@@ -482,6 +465,7 @@ static void step_filtered(rewind_t *r, int delta, bool users) {
     page_t *p = r->page;
     bool *hit;
     matches(r, &hit);
+    r->typing = false;
     size_t next = NONE;
     for (long i = (long)p->selected + delta; i >= 0 && i < (long)p->main->items.n && next == NONE; i += delta)
         if (hit[i] && (!users || p->main->items.v[i].user)) next = (size_t)i;
@@ -583,6 +567,7 @@ static void filter_open(rewind_t *r, bool on) {
     r->filtering = on;
     if (!on) return;
     ui_input_set(&r->filter, "");
+    r->typing = false;
     r->page->variant = r->page->sibling = 0;
 }
 
@@ -633,6 +618,7 @@ static void pick(rewind_t *r, const lane_t *l, size_t item) {
     page_t *p = r->page;
     if (item >= l->items.n) return;
     if (l == p->main) {
+        r->typing = false;
         if (p->variant || p->selected != item) to_main(r, item);
         return;
     }
