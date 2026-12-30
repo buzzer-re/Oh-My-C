@@ -881,7 +881,8 @@ static const char *const CHAT_DECLARED[] = {
     "trustExplicitThinkingOnly", "kimiApiFormat", "thinkingKeep", "mistralReasoningContentParts",
     "syntheticReasoningContentFallback", "cacheControlFormat", "promptCacheBreakpointTtl", "openRouterRouting",
     "vercelGatewayRouting", "extraBody", "toolSchemaFlavor", "streamFirstEventTimeoutMs", "streamIdleTimeoutMs",
-    "stripThinkingHistory", "officialEndpoint", "streamMarkupHealingPattern", "promptCacheSessionHeader", "sessionHeader", "thinkingLoopGuard"};
+    "stripThinkingHistory", "officialEndpoint", "streamMarkupHealingPattern", "promptCacheSessionHeader", "sessionHeader", "thinkingLoopGuard",
+    "supportsArgumentGrammars"};
 
 static json_t *chat_compat(const char *provider, const char *backend, const char *url, const model_identity_t *idn,
                            bool spec_reasoning, const json_t *user, const axes_t *ax) {
@@ -973,14 +974,17 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_bool(c, "filterReasoningHistory", false);
     if (preserved_kimi) json_set_str(c, "thinkingKeep", "all");
     json_set_str(c, "reasoningContentField", "reasoning_content");
+    /* only Moonshot's own API 400s on Kimi tool turns without reasoning or content; other hosts render the "." filler into
+     * the prompt and K3 echoes it instead of thinking, so they get real reasoning only (replayReasoningContent; OpenCode
+     * rejects the field outside its own `when-thinking` rule) */
     json_set_bool(c, "requiresReasoningContentForToolCalls",
-                  (kimi && !opencode_provider) || ds_reasoning || xiaomi_mimo || (openrouter && reasoning));
+                  moonshot_kimi || ds_reasoning || xiaomi_mimo || (openrouter && reasoning && !kimi));
     json_set_bool(c, "requiresReasoningContentForAllAssistantTurns", (ds_reasoning || xiaomi_mimo) && !openrouter);
     json_set_bool(c, "allowsSyntheticReasoningContentForToolCalls", (!ds_family || !reasoning) && !xiaomi_mimo);
-    json_set_bool(c, "replayReasoningContent", local_compat);
+    json_set_bool(c, "replayReasoningContent", local_compat || (kimi && !opencode_provider));
     json_set_bool(c, "qwenPreserveThinking", (str_eq(fmt, "qwen") || str_eq(fmt, "qwen-chat-template")) && local_compat);
     json_set_bool(c, "qwenTemplateReasoningEffort", false);
-    json_set_bool(c, "requiresAssistantContentForToolCalls", kimi || ds_direct_reasoning);
+    json_set_bool(c, "requiresAssistantContentForToolCalls", moonshot_kimi || ds_direct_reasoning);
     if (openrouter && anthropic_model) json_set_str(c, "cacheControlFormat", "anthropic");
     json_set_bool(c, "supportsPromptCacheBreakpoints", cache_bp);
     if (cache_bp) json_set_str(c, "promptCacheBreakpointTtl", "30m");
@@ -1070,7 +1074,7 @@ static const char *const RESPONSES_DECLARED[] = {
     "trustExplicitThinkingOnly", "promptCacheBreakpointTtl", "statefulResponses", "thinkingLoopGuard",
     "syntheticReasoningContentFallback", "openRouterRouting", "vercelGatewayRouting", "toolSchemaFlavor", "officialEndpoint",
     "cacheControlFormat", "streamMarkupHealingPattern", "promptCacheSessionHeader", "sessionHeader", "streamFirstEventTimeoutMs",
-    "streamIdleTimeoutMs"};
+    "streamIdleTimeoutMs", "toolRedefinition"};
 
 static bool official_codex(const char *url) {
     if (!url || !*url) return true;
@@ -1130,10 +1134,10 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "supportsForcedToolChoice", true);
     json_set_bool(c, "supportsNamedToolChoice", true);
     json_set_str(c, "reasoningContentField", "reasoning_content");
-    json_set_bool(c, "requiresReasoningContentForToolCalls", (kimi || (ds_family && reasoning) || (openrouter && reasoning)) && reasoning);
+    json_set_bool(c, "requiresReasoningContentForToolCalls", reasoning && (kimi ? ON("moonshotNative") : ds_family || openrouter));
     json_set_bool(c, "requiresReasoningContentForAllAssistantTurns", ds_family && reasoning && !openrouter);
     json_set_bool(c, "allowsSyntheticReasoningContentForToolCalls", !ds_family || !reasoning);
-    json_set_bool(c, "replayReasoningContent", false);
+    json_set_bool(c, "replayReasoningContent", kimi);
     json_set_bool(c, "qwenPreserveThinking", false);
     json_set_bool(c, "qwenTemplateReasoningEffort", false);
     json_set_bool(c, "requiresThinkingAsText", false);
@@ -1143,7 +1147,7 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "foldUserAfterToolResult", false);
     json_set_bool(c, "wrapToolResultJson", false);
     json_set_bool(c, "splitToolCalls", false);
-    json_set_bool(c, "requiresAssistantContentForToolCalls", kimi);
+    json_set_bool(c, "requiresAssistantContentForToolCalls", kimi && ON("moonshotNative"));
     json_set_bool(c, "isOpenRouterHost", openrouter);
     json_set_bool(c, "isVercelGatewayHost", vercel);
     json_set_str(c, "wireModelIdMode", openrouter ? "openrouter" : "raw");

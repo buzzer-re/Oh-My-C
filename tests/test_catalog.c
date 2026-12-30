@@ -140,12 +140,16 @@ static void test_custom_policy(void) {
     c = json_get(m, "compat");
     CHECK(str_eq(json_get_str(c, "toolSchemaFlavor"), "moonshot-mfjs") && str_eq(json_get_str(c, "streamMarkupHealingPattern"), "kimi"));
     CHECK(json_get_bool(c, "alwaysSendMaxTokens", false) && str_eq(json_get_str(c, "streamRevision"), "possible"));
+    /* omp a9edf44553: the "." reasoning filler goes to Moonshot's own hosts only; others replay real reasoning */
+    CHECK(json_get_bool(c, "replayReasoningContent", false) && !json_get_bool(c, "requiresReasoningContentForToolCalls", true) &&
+          !json_get_bool(c, "requiresAssistantContentForToolCalls", true));
     /* the Kimi Code providers take the kimi healer from their provider rules; the global deployment is a Moonshot host */
     json_free(m);
     m = resolved("kimi-code", "https://api.kimi.com/coding/v1", "{\"id\":\"k3.1-pro\",\"reasoning\":true}");
     CHECK(str_eq(json_get_str(json_get_obj(m, "compat"), "streamMarkupHealingPattern"), "kimi"));
     json_free(m);
     m = resolved("my-kimi", "https://api.kimi.ai/coding/v1", "{\"id\":\"kimi-k2.6\",\"reasoning\":true}");
+    CHECK(json_get_bool(json_get_obj(m, "compat"), "requiresReasoningContentForToolCalls", false));
     CHECK(str_eq(json_get_str(json_get_obj(m, "compat"), "toolSchemaFlavor"), "moonshot-mfjs"));
     CHECK(json_get(json_get_obj(m, "compat"), "neutralizeDeepseekSpecialTokens"));
     json_free(m);

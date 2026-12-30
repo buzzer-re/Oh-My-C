@@ -12,6 +12,7 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
 
 #define OPENAI_MAX_OUTPUT_TOKENS 64000
 #define OPENAI_TOOL_CALL_ID_MAX 40
@@ -935,10 +936,12 @@ static json_t *convert_tools_cc(const ai_model_t *m, const json_t *over, const j
     for (size_t i = 0; i < n; i++) {
         json_t *t = json_at(tools, i);
         json_t *st = json_get(t, "strict");
-        bool strict = !no_strict && supports && !(json_is_bool(st) && !st->u.b);
-        /* adaptSchemaForStrict on the tool's wire schema; a schema strict mode cannot represent goes non-strict */
+        /* adaptSchemaForStrict on the tool's wire schema; a schema strict mode cannot represent goes non-strict. A root union
+         * typed as object has no strict form: strict mode closes every object over its listed properties, admitting only `{}` */
         bool eff = false;
         json_t *base = tool_params(t);
+        bool types_root = str_eq(flavor, "typed-root") && !json_get(base, "type");
+        bool strict = !no_strict && supports && !(json_is_bool(st) && !st->u.b) && !types_root;
         json_t *ad = strict ? ts_adapt_for_strict(base, true, &eff) : NULL;
         json_free(base);
         if (!eff) {
@@ -975,6 +978,14 @@ static json_t *convert_tools_cc(const ai_model_t *m, const json_t *over, const j
                            : str_eq(flavor, "google")      ? google_normalize_schema(fp)
                            : str_eq(flavor, "grammar")     ? compat_schema_for_grammar(fp)
                                                            : NULL;
+        /* tool arguments are always an object: the added `type` admits the same calls, the root union stays */
+        if (str_eq(flavor, "typed-root") && !json_get(fp, "type")) {
+            flavored = json_obj();
+            json_set_str(flavored, "type", "object");
+            const char *k;
+            json_t *v;
+            json_obj_foreach(fp, ki, k, v) json_set(flavored, k, json_clone(v));
+        }
         if (flavored && json_is_obj(flavored)) json_set(fn, "parameters", flavored);
         else json_free(flavored);
         json_t *w = json_obj();
@@ -1299,7 +1310,23 @@ struct oaic_stream {
     /* compat.encryptedReasoningTrace (SubQ): each reasoning field's run held while it can still be an `rt1.` trace */
     bool enc_trace;
     trace_run_t runs[3]; /* reasoning_content, reasoning, reasoning_text */
+    bool router;            /* compat.modelRouter: the first chunk naming another model gives `upstreamModel` */
+    const char *sent_model; /* the request's `model` (borrowed), NULL = the model id */
 };
+
+/* toFireworksPublicModelId: the namespace dropped, a version's `p` spelled as a dot */
+static char *fireworks_public_id(const char *id) {
+    static const char *const prefixes[] = {"accounts/fireworks/routers/", "accounts/fireworks/models/"};
+    for (size_t i = 0; i < ARRAY_LEN(prefixes); i++)
+        if (str_starts(id, prefixes[i])) {
+            id += strlen(prefixes[i]);
+            break;
+        }
+    char *out = xstrdup(id);
+    for (char *c = out; *c; c++)
+        if (*c == 'p' && c > out && isdigit((unsigned char)c[-1]) && isdigit((unsigned char)c[1])) *c = '.';
+    return out;
+}
 
 /* a finished reply of a reports-aiu row waits for its billing frame; a failed one never does */
 static bool awaiting_copilot_usage(const oaic_stream_t *s) {
@@ -1314,6 +1341,7 @@ oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     s->b.defer_toolcall_end = true;
     s->opaque_replay = oai_cbool(m, NULL, "reasoningOpaqueReplay", false);
     s->reports_aiu = ai_reports_aiu(m);
+    s->router = oai_cbool(m, NULL, "modelRouter", false);
     s->enc_trace = oai_cbool(m, NULL, "encryptedReasoningTrace", false);
     for (size_t i = 0; i < ARRAY_LEN(s->runs); i++) s->runs[i].body = -1;
     if (json_is_str(model_compat_get(m, "streamMarkupHealingPattern"))) {
@@ -1666,6 +1694,14 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         s->has_response_id = true;
     }
     if (json_is_obj(json_get(j, "usage"))) apply_usage_cc(s, json_get(j, "usage"));
+    /* a router answers with the id of the model it picked; Nexus answers with the wire spelling (`kimi-k3p1-pro`), and
+     * identity lookups need the public one */
+    const char *served = s->router ? json_get_str(j, "model") : NULL;
+    if (served && *served && !str_eq(served, s->sent_model ? s->sent_model : s->m->id)) {
+        s->router = false;
+        aib_set(&s->b, "upstreamModel",
+                str_eq(s->m->provider, "fireworks-nexus") ? json_str_own(fireworks_public_id(served)) : json_str(served));
+    }
     json_t *choice = json_at(json_get_arr(j, "choices"), 0);
     /* Copilot's per-request AI-credit charge rides the chunk that finishes the reply or the trailing usage-only one;
      * Gemini repeats an all-zero placeholder on earlier chunks, so it is read only once the reply is complete */
@@ -1929,6 +1965,98 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
 /* entry point                                                             */
 /* ====================================================================== */
 
+/* ---------- thinking bound to a conversation prefix, behind a gateway (omp e459aa5092, af60ace449) ---------- */
+
+/* Signed thinking a prefix-binding rejection made us strip, per session: later requests omit it up front. Side requests
+ * replay the main transcript after another prefix, so what they strip can still be valid on the main session. Keys are
+ * "<session>\x01<hash>". */
+static pthread_mutex_t g_dropped_mu = PTHREAD_MUTEX_INITIALIZER;
+static hmap_t g_dropped;
+static bool g_dropped_ready;
+
+/* identity of a signed or encrypted entry across requests; NULL for an unsigned one (owned) */
+static char *thinking_replay_key(const char *session, const json_t *entry) {
+    const char *sig = json_get_str(entry, "signature"), *data = json_get_str(entry, "data");
+    const char *v = !str_empty(sig) ? sig : !str_empty(data) ? data : NULL;
+    if (!v) return NULL;
+    uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)v; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+    return xasprintf("%s\x01%c%016llx%zx", session, v == sig ? 't' : 'r', (unsigned long long)h, strlen(v));
+}
+
+/* removes the entries this session dropped from the request's own messages */
+static void strip_dropped_thinking(json_t *messages, const char *session) {
+    pthread_mutex_lock(&g_dropped_mu);
+    if (g_dropped_ready) {
+        json_t *msg;
+        json_arr_foreach(messages, i, msg) {
+            json_t *details = json_get_arr(msg, "reasoning_details");
+            if (!details || !str_eq(json_get_str(msg, "role"), "assistant")) continue;
+            for (size_t k = json_len(details); k-- > 0;) {
+                char *key = thinking_replay_key(session, json_at(details, k));
+                if (key && hmap_has(&g_dropped, key)) json_free(json_arr_remove(details, k));
+                free(key);
+            }
+            if (!json_len(details)) json_del(msg, "reasoning_details");
+        }
+    }
+    pthread_mutex_unlock(&g_dropped_mu);
+}
+
+static bool has_signed_thinking(const json_t *msg) {
+    json_t *d;
+    json_arr_foreach(json_get_arr(msg, "reasoning_details"), k, d) {
+        if (!str_empty(json_get_str(d, "signature")) || !str_empty(json_get_str(d, "data"))) return true;
+    }
+    return false;
+}
+
+size_t oaic_refused_message_index(const json_t *messages, const char *error) {
+    long named = -1;
+    for (const char *p = strstr(error, "messages."); p && named < 0; p = strstr(p + 1, "messages.")) {
+        char *end;
+        long n = isdigit((unsigned char)p[9]) ? strtol(p + 9, &end, 10) : -1;
+        if (n >= 0 && str_starts(end, ".content")) named = n;
+    }
+    long count = -1;
+    int from_assistant = -1;
+    json_t *msg;
+    json_arr_foreach(messages, i, msg) {
+        const char *role = json_get_str(msg, "role");
+        if (str_eq(role, "system") || str_eq(role, "developer")) continue;
+        int assistant = str_eq(role, "assistant");
+        if (assistant != from_assistant) count++;
+        from_assistant = assistant;
+        if (count == named) return assistant && has_signed_thinking(msg) ? i : 0;
+    }
+    return 0;
+}
+
+/* Removing a block invalidates every later one, but earlier ones stay valid and cached: strip from the refused message on.
+ * A second refusal means the gateway numbers messages another way. False when nothing signed was sent. */
+static bool drop_refused_thinking(const json_t *messages, const char *session, const char *error, int rejections) {
+    size_t from = rejections == 0 ? oaic_refused_message_index(messages, error) : 0;
+    bool any = false;
+    pthread_mutex_lock(&g_dropped_mu);
+    if (!g_dropped_ready) {
+        hmap_init(&g_dropped);
+        g_dropped_ready = true;
+    }
+    for (size_t i = from; i < json_len(messages); i++) {
+        json_t *msg = json_at(messages, i), *d;
+        if (!str_eq(json_get_str(msg, "role"), "assistant")) continue;
+        json_arr_foreach(json_get_arr(msg, "reasoning_details"), k, d) {
+            char *key = thinking_replay_key(session, d);
+            if (!key) continue;
+            any = true;
+            hmap_put(&g_dropped, key, &g_dropped);
+            free(key);
+        }
+    }
+    pthread_mutex_unlock(&g_dropped_mu);
+    return any;
+}
+
 typedef struct {
     const ai_model_t *m;
     const ai_context_t *ctx;
@@ -1969,11 +2097,26 @@ static json_t *oaic_stream_once(void *self, ai_event_cb cb, void *ud) {
         http_headers_set(&h, "Authorization", a);
         free(a);
     }
-    char *payload = json_dump(body, 0);
-    oaic_stream_t *st = oaic_stream_new(m, cb, ud);
-    int status = 0;
-    char *err = NULL;
-    int rc = ai_sse_post(url, &h, payload, o, oaic_stream_on_sse, st, &status, &err);
+    const char *session = o->session_id ? o->session_id : "";
+    int status, rc;
+    char *err, *payload;
+    oaic_stream_t *st;
+    for (int rejections = 0;; rejections++) {
+        strip_dropped_thinking(json_get(body, "messages"), session);
+        payload = json_dump(body, 0);
+        st = oaic_stream_new(m, cb, ud);
+        st->sent_model = json_get_str(body, "model");
+        status = 0;
+        err = NULL;
+        rc = ai_sse_post(url, &h, payload, o, oaic_stream_on_sse, st, &status, &err);
+        if (status != 400 || !ai_thinking_prefix_binding_error(err) ||
+            !drop_refused_thinking(json_get(body, "messages"), session, err, rejections))
+            break;
+        LOGW("openai-completions: thinking prefix changed, stripping bound thinking and retrying (%s/%s)", m->provider, m->id);
+        free_stream(st);
+        free(payload);
+        free(err);
+    }
     if (rc != 0 && (status == 408 || status == 429 || status >= 500)) ai_mark_transport_exhausted();
     json_t *msg = oaic_stream_finish(st, rc, err);
     free(err);
