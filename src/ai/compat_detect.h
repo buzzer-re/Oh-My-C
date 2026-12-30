@@ -44,6 +44,8 @@ void compat_resolve_model(json_t *model);
 /* resolveCatalogPolicy(model)[key] for a model: bundled rows carry their wire compat, the catalog axes resolve at
  * runtime. Borrowed (cached for the process), NULL when the rules set none. */
 const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key);
+/* the curated `max-context-window` of a model (resolveMaxContextWindow's rule half), 0 when the rules set none */
+int64_t compat_max_context_window(const char *provider, const char *api, const char *id);
 
 /* finalizeCustomModel in place, for a models.yml model: `reference` (or NULL) fills what the entry leaves out (cost,
  * input, supportsTools, reasoning, same-provider thinking, context window, max tokens, omitMaxOutputTokens, compat), else

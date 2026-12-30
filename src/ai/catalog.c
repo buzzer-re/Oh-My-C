@@ -69,15 +69,18 @@ static bool g_extended; /* extendedContext */
 
 /* #resolveContextWindowPolicies for extended off/on (model-registry.ts): the standard window caps a premium
  * long-context price tier at its input threshold (unless longContextWindowUncapped); the extended one widens to
- * the advertised maximum. Authoritative windows and pinned overrides keep the catalog window. */
+ * the larger of the advertised and the curated maximum (compat/context-window.ts resolveMaxContextWindow).
+ * Authoritative windows and pinned overrides keep the catalog window. */
 static void context_tiers(ai_model_t *m) {
     json_t *r = m->raw;
     int64_t cw = m->context_window;
     m->context_window_std = m->context_window_ext = cw;
     if (m->context_window_pinned || json_get_bool(r, "contextWindowAuthoritative", false) || !json_get(r, "contextWindow"))
         return;
+    const char *backend = json_get_str(r, "providerType");
     int64_t mx = json_get_int(r, "maxContextWindow", 0);
-    if (mx > 0) m->context_window_ext = MAX(cw, mx);
+    int64_t curated = compat_max_context_window(backend ? backend : m->provider, m->api, m->id);
+    m->context_window_ext = MAX(cw, MAX(mx, curated));
     json_t *lc = json_get_obj(json_get_obj(r, "cost"), "longContext");
     int64_t th = json_get_int(lc, "inputThreshold", 0);
     if (th > 0 && !json_get_bool(r, "longContextWindowUncapped", false) && cw > th) m->context_window_std = th;

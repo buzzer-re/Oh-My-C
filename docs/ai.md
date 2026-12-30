@@ -88,7 +88,8 @@ followed by its result, text and thinking on the first call and without the turn
 - `catalog_resolve(pattern)` accepts `provider/id`, a bare id or a fuzzy substring.
 - Context-window tiers (omp `model-registry.ts #applyContextWindowPolicies`): every row has a standard
   window (a premium long-context price tier, `cost.longContext.inputThreshold`, caps it unless
-  `longContextWindowUncapped`) and an extended one (the advertised `maxContextWindow`).
+  `longContextWindowUncapped`) and an extended one (the larger of the row's advertised `maxContextWindow` and
+  the compat rules' curated one, `compat_max_context_window()`).
   `catalog_apply_context_policy()` sets `context_window` to the extended window when `extendedContext`
   is on, or for one model whose `compaction.modelThresholds` entry reaches past its standard window
   (`cp_reaches`); `modelctl.c` re-applies it on every settings change. Authoritative windows and

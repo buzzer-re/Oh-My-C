@@ -1905,6 +1905,39 @@ const json_t *compat_catalog_policy(const char *provider, const char *api, const
     return json_get(policy, key);
 }
 
+/* providers named by the rules that set `maxContextWindow` (borrowed); the catalog asks for every row, so rows outside
+ * that scope must not pay for a cascade walk */
+static VEC(const char *) g_max_window_providers;
+static bool g_max_window_any; /* a rule sets it without a provider scope */
+static pthread_once_t g_max_window_once = PTHREAD_ONCE_INIT;
+
+static void max_window_scope_load(void) {
+    json_t *r;
+    json_arr_foreach(json_get_arr(rules(), "cascade"), i, r) {
+        if (!json_get(json_get_obj(r, "catalog"), "maxContextWindow")) continue;
+        const json_t *providers = json_get_arr(r, "providers");
+        if (!providers) g_max_window_any = true;
+        json_t *p;
+        json_arr_foreach(providers, j, p) {
+            const char *name = json_sv(p);
+            bool seen = !name;
+            for (size_t n = 0; n < g_max_window_providers.n && !seen; n++) seen = !strcmp(g_max_window_providers.v[n], name);
+            if (!seen) vec_push(&g_max_window_providers, name);
+        }
+    }
+}
+
+int64_t compat_max_context_window(const char *provider, const char *api, const char *id) {
+    if (!provider || !id) return 0;
+    pthread_once(&g_max_window_once, max_window_scope_load);
+    bool scoped = g_max_window_any;
+    for (size_t n = 0; n < g_max_window_providers.n && !scoped; n++) scoped = !strcmp(g_max_window_providers.v[n], provider);
+    if (!scoped) return 0;
+    const json_t *v = compat_catalog_policy(provider, api, id, "maxContextWindow");
+    if (!json_is_num(v)) return 0;
+    return v->is_int ? v->u.num.i : json_d2i(v->u.num.d);
+}
+
 void compat_resolve_model(json_t *model) {
     if (json_is_obj(model)) build_model(model);
 }
