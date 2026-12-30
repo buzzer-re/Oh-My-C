@@ -10,14 +10,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == moved
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Alpha","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 4 req · 480 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -28,19 +28,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -48,9 +38,19 @@
         text {"grow":1,"text":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
 == filtering
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"cursor":3,"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","query":"bta","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 1 req · 120 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -61,14 +61,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == filtered
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"cursor":3,"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","query":"bta","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 1 req · 120 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -79,14 +79,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == cleared
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 4 req · 480 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -97,14 +97,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == no-match
   picker {"actions":[{"disabled":true,"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"disabled":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"cursor":3,"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","query":"zzz","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"size":"lg","state":"ready","subtitle":"No usage reported yet","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
 == by-parent
@@ -117,14 +117,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == running
   picker {"actions":[{"disabled":true,"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"disabled":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"running","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"size":"lg","state":"ready","subtitle":"No usage reported yet","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
 == done
@@ -137,14 +137,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == notice
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 4 req · 480 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -156,14 +156,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == killed
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"error","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 4 req · 480 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -174,14 +174,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == revived
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":false},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"detail":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":3,"time":"<duration>","tok":360,"tools":2},"id":"Alpha","label":"Alpha","mono":true,"title":"Context 120 / 100K"}],"layout":"rows","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":2,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 4 req · 480 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":2}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -192,14 +192,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == activity
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"id":"follow","keys":["space"],"label":"Follow","on":true},{"id":"agents","keys":["s"],"label":"All agents"},{"id":"filter","keys":["/"],"label":"Search"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"text","head":"Agent","id":"agent","priority":2},{"format":"dim","head":"Time","id":"at","priority":1}],"empty":"No agent activity recorded yet","focus":"list","icon":"users","items":[{"detail":"notes.txt","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"wrench","id":"live:Alpha:tool:<n>:1","label":"read","mono":true,"title":"<date> <time> +<time>"},{"detail":"exit 3","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"wrench","id":"live:Alpha:tool:<n>:0","label":"bash","mono":true,"title":"<date> <time> +<time>"},{"detail":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"seq:[[\"read\",{\"path\":\"notes.txt\"}],[\"bash\",{\"command\":\"exit 3\"}]]","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"activity","id":"live:Alpha:lifecycle","label":"completed","title":"<date> <time> +<time>"},{"detail":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","dot":"pending","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"live:Alpha:response","label":"Response","title":"<date> <time> +<time>"},{"detail":"say:beta done","facts":{"agent":[{"s":"mono","t":"Beta"}],"at":"<time>"},"icon":"activity","id":"live:Beta:lifecycle","label":"completed","title":"<date> <time> +<time>"},{"detail":"beta done","dot":"pending","facts":{"agent":[{"s":"mono","t":"Beta"}],"at":"<time>"},"icon":"message","id":"live:Beta:response","label":"Response","title":"<date> <time> +<time>"}],"layout":"rows","noun":"events","placeholder":"Search activity…","preview":"none","scope":"all","scopes":[{"group":"Show","icon":"list","id":"all","label":"All"},{"group":"Show","icon":"x-circle","id":"errors","label":"Errors"},{"group":"Show","icon":"message","id":"responses","label":"Responses"},{"group":"Show","icon":"wrench","id":"tools","label":"Tools"}],"selected":"live:Beta:response","size":"lg","subtitle":"$0.0000 · <duration> · 4 req · 480 tok","tab":"activity","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents"}
 == activity-moved

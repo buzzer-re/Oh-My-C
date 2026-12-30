@@ -162,6 +162,12 @@ def lines(n, ids, strip, depth, out):
     if (n.get("p") or {}).get("role") == "omp.btn" and n["p"].get("text") == "Branch to chat": return  # omp notes the date in the session meanwhile, then cannot
     if (n.get("p") or {}).get("role") == "omp.hub.transcript": n = copies_only(n)
     if (n.get("p") or {}).get("role") == "omp.context": estimates(n)
+    if (n.get("p") or {}).get("role") == "omp.hub.activity":  # rows of one millisecond stand in either order, in omp too
+        def row(c):
+            found = []
+            lines(c, ids, strip, 0, found)
+            return found
+        n = dict(n, c=sorted(n.get("c") or [], key=row))
     p = dict(n.get("p") or {})
     if n["k"] == "text" and isinstance(p.get("spans"), list): p["spans"] = joined(p["spans"])
     role = p.pop("role", None)

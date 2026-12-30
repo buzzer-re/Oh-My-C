@@ -8,19 +8,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -28,9 +18,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -90,19 +90,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -110,9 +100,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -172,19 +172,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -192,9 +182,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -254,19 +254,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -274,9 +264,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -336,19 +336,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -356,9 +346,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -433,19 +433,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -453,9 +443,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -550,19 +550,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -570,9 +560,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -677,19 +677,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"read"}]}
-        text {"grow":1,"text":"notes.txt","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"bash"}]}
-        text {"grow":1,"text":"exit 3","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"muted","t":"○"}]}
@@ -697,9 +687,19 @@
         text {"grow":1,"text":"seq:[[\"read\", {\"path\": \"notes.txt\"}], [\"bash\", {\"command\": \"exit 3\"}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"bash"}]}
+        text {"grow":1,"text":"exit 3","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"read"}]}
+        text {"grow":1,"text":"notes.txt","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"[exit code 3] [ended by exit/errexit] Tool said: (no output)","truncate":"end"}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
   page title=omp role=omp.session
   main
     card omp.hub.transcript {"head":[{"s":"accent","t":"Agent Hub"},{"s":"dim","t":"  ·  "},{"s":"accent","t":"Alpha"}]}
@@ -826,24 +826,19 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"and then this","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"error icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"bash"}]}
         text {"grow":1,"text":"exit 3","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
-        text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
-        text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"steered here","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
-        text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: a b","truncate":"end"}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:and then this","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"success icon","t":""}]}
@@ -853,17 +848,22 @@
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Tool said: a b","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"Tool said: late [took <duration>]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:and then this","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"and then this","truncate":"end"}
+        text {"grow":1,"text":"steered here","truncate":"end"}
 == from-activity
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"id":"follow","keys":["space"],"label":"Follow","on":true},{"id":"agents","keys":["s"],"label":"All agents"},{"id":"filter","keys":["/"],"label":"Search"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"text","head":"Agent","id":"agent","priority":2},{"format":"dim","head":"Time","id":"at","priority":1}],"empty":"No agent activity recorded yet","focus":"list","icon":"users","items":[{"detail":"exit 3","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"wrench","id":"Alpha:tool:<entry>","label":"bash","mono":true,"title":"<date> <time> +<time>","tone":"error"},{"detail":"Tool said: (no output) [ended by exit/errexit] [exit code 3]","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"steered here","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"Tool said: a b","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"sleep 6; echo late","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"wrench","id":"Alpha:tool:<entry>","label":"bash","mono":true,"title":"<date> <time> +<time>"},{"detail":"Tool said: late [took <duration>]","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"Alpha:response:<entry>","label":"Response","title":"<date> <time> +<time>"},{"detail":"say:and then this","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"activity","id":"live:Alpha:lifecycle","label":"completed","title":"<date> <time> +<time>"},{"detail":"and then this","dot":"pending","facts":{"agent":[{"s":"mono","t":"Alpha"}],"at":"<time>"},"icon":"message","id":"live:Alpha:response","label":"Response","title":"<date> <time> +<time>"}],"layout":"rows","noun":"events","placeholder":"Search activity…","preview":"none","scope":"all","scopes":[{"group":"Show","icon":"list","id":"all","label":"All"},{"group":"Show","icon":"x-circle","id":"errors","label":"Errors"},{"group":"Show","icon":"message","id":"responses","label":"Responses"},{"group":"Show","icon":"wrench","id":"tools","label":"Tools"}],"selected":"live:Alpha:response","size":"lg","subtitle":"$0.0000 · <duration> · 1 req · 120 tok","tab":"activity","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents"}
   page title=omp role=omp.session

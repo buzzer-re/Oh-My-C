@@ -8,19 +8,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"task","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`). read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent.","truncate":"end"}
+        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
@@ -28,9 +18,19 @@
         text {"grow":1,"text":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"task"}]}
+        text {"grow":1,"text":"task","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"task"}]}
+        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
+        text {"grow":1,"text":"Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`). read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent.","truncate":"end"}
 == by-parent
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":true},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":0,"detail":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","dot":"pending","facts":{"cost":"$0.0000","ctx":0.0012,"req":2,"time":"<n>","tok":240,"tools":1},"id":"Gamma","label":"Gamma","mono":true,"open":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":1,"detail":"slow:90:delta done","dot":"pending","facts":{"cost":"$0.0000","req":0,"time":"<n>","tok":0,"tools":0},"id":"Gamma.Delta","label":"Gamma.Delta","mono":true},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":0,"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"}],"layout":"tree","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":3,"icon":"list","id":"all","label":"All"},{"count":2,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Gamma","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":3}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -41,19 +41,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"task","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`). read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent.","truncate":"end"}
+        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
@@ -61,9 +51,19 @@
         text {"grow":1,"text":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"task"}]}
+        text {"grow":1,"text":"task","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"task"}]}
+        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
+        text {"grow":1,"text":"Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`). read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent.","truncate":"end"}
 == last
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":true},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":0,"detail":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","dot":"pending","facts":{"cost":"$0.0000","ctx":0.0012,"req":2,"time":"<n>","tok":240,"tools":1},"id":"Gamma","label":"Gamma","mono":true,"open":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":1,"detail":"slow:90:delta done","dot":"pending","facts":{"cost":"$0.0000","req":0,"time":"<n>","tok":0,"tools":0},"id":"Gamma.Delta","label":"Gamma.Delta","mono":true},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":0,"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"}],"layout":"tree","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":3,"icon":"list","id":"all","label":"All"},{"count":2,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Beta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":3}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -74,14 +74,14 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"muted","t":"○"}]}
-        text {"spans":[{"s":"mono muted","t":"completed"}]}
-        text {"grow":1,"text":"say:beta done","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
         text {"grow":1,"text":"beta done","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"muted","t":"○"}]}
+        text {"spans":[{"s":"mono muted","t":"completed"}]}
+        text {"grow":1,"text":"say:beta done","truncate":"end"}
 == child
   picker {"actions":[{"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":true},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":0,"detail":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","dot":"pending","facts":{"cost":"$0.0000","ctx":0.0012,"req":2,"time":"<n>","tok":240,"tools":1},"id":"Gamma","label":"Gamma","mono":true,"open":true,"title":"Context 120 / 100K"},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":1,"detail":"slow:90:delta done","dot":"pending","facts":{"cost":"$0.0000","req":0,"time":"<n>","tok":0,"tools":0},"id":"Gamma.Delta","label":"Gamma.Delta","mono":true},{"chips":[{"dot":"thinkingMedium","text":"mock-1"}],"depth":0,"detail":"say:beta done","dot":"success","facts":{"cost":"$0.0000","ctx":0.0012,"req":1,"time":"<duration>","tok":120,"tools":0},"id":"Beta","label":"Beta","mono":true,"title":"Context 120 / 100K"}],"layout":"tree","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"all","scopes":[{"count":3,"icon":"list","id":"all","label":"All"},{"count":2,"icon":"play","id":"running","label":"Running"},{"count":1,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"selected":"Gamma.Delta","size":"lg","state":"ready","subtitle":"$0.0000 · <duration> · 3 req · 360 tok","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":3}
     row omp.hub.title {"align":"center","gap":"sm"}
@@ -116,19 +116,9 @@
     section omp.hub.activity {"head":"Recent activity"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"task","truncate":"end"}
-      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
-        text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"success","t":"◆"}]}
+        text {"spans":[{"s":"accent icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`). read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent.","truncate":"end"}
+        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"accent icon","t":""}]}
@@ -136,9 +126,19 @@
         text {"grow":1,"text":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
-        text {"spans":[{"s":"accent icon","t":""}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"task"}]}
+        text {"grow":1,"text":"task","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success icon","t":""}]}
+        text {"spans":[{"s":"mono muted","t":"task"}]}
+        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
+      row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
+        text {"spans":[{"s":"mono dim","t":"<time>"}]}
+        text {"spans":[{"s":"success","t":"◆"}]}
         text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
+        text {"grow":1,"text":"Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`). read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent.","truncate":"end"}
 == killed-running
   picker {"actions":[{"disabled":true,"id":"open","keys":["enter"],"label":"Open transcript","primary":true},{"disabled":"Only parked or killed agents can be revived","id":"revive","keys":["r"],"label":"Revive"},{"danger":true,"disabled":true,"id":"kill","keys":["x"],"label":"Kill"},{"id":"view","keys":["t"],"label":"By parent","on":true},{"id":"filter","keys":["/"],"label":"Filter"},{"end":true,"id":"close","keys":["esc"],"label":"Close"}],"columns":[{"format":"price","head":"Cost","id":"cost","priority":6},{"format":"elapsed","head":"Time","id":"time","priority":5},{"format":"num","head":"Req","id":"req","priority":2},{"format":"num","head":"Tools","id":"tools","priority":1},{"format":"num","head":"Tok","id":"tok","priority":3},{"format":"bar","head":"Ctx","id":"ctx","priority":4}],"empty":"No agents in this session. Finished, parked and killed subagents stay with the session that created them.","focus":"list","icon":"users","items":[],"layout":"tree","noun":"agents","placeholder":"Filter agents…","preview":"side","scope":"running","scopes":[{"count":3,"icon":"list","id":"all","label":"All"},{"count":0,"icon":"play","id":"running","label":"Running"},{"count":2,"icon":"check","id":"done","label":"Done"},{"count":0,"icon":"pause","id":"parked","label":"Parked"}],"size":"lg","state":"ready","subtitle":"No usage reported yet","tab":"agents","tabs":[{"id":"agents","label":"Agents"},{"id":"activity","label":"Activity"}],"title":"Agents","total":3}
 == all
@@ -153,12 +153,12 @@
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"success icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
+        text {"grow":1,"text":"task","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"success icon","t":""}]}
         text {"spans":[{"s":"mono muted","t":"task"}]}
-        text {"grow":1,"text":"task","truncate":"end"}
+        text {"grow":1,"text":"{\"context\":\"c\",\"tasks\":[{\"name\":\"Delta\",\"task\":\"slow:90:delta done\"}]}","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"success","t":"◆"}]}
@@ -167,11 +167,11 @@
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"warning icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"aborted"}]}
-        text {"grow":1,"text":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","truncate":"end"}
+        text {"spans":[{"s":"mono muted","t":"Response"}]}
+        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
       row omp.hub.activity.row {"actions":{"click":"transcript"},"align":"baseline","gap":"sm","title":"Open in transcript"}
         text {"spans":[{"s":"mono dim","t":"<time>"}]}
         text {"spans":[{"s":"warning icon","t":""}]}
-        text {"spans":[{"s":"mono muted","t":"Response"}]}
-        text {"grow":1,"text":"Job IDs are process-local; delivered results expire shortly (~<duration>), unconsumed results within ~5min. Agent output/transcripts remain readable at agent://<id> / history://<id>. write agent://<id> messages a live agent. read proc:// lists jobs/services; read proc://<id> inspects status/output without consuming delivery; write proc://<id>/kill with empty `content` cancels/stops. Tool said: Spawned agent `Gamma.Delta` (job `Gamma.Delta`).","truncate":"end"}
+        text {"spans":[{"s":"mono muted","t":"aborted"}]}
+        text {"grow":1,"text":"seq:[[\"task\", {\"context\": \"c\", \"tasks\": [{\"name\": \"Delta\", \"task\": \"slow:90:delta done\"}]}]]","truncate":"end"}
 == closed
