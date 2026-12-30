@@ -39,6 +39,9 @@ const char *edit_store_record(edit_store_t *s, const char *abs_path, const char 
 const char *edit_store_record_spans(edit_store_t *s, const char *abs_path, const char *content, const line_span_t *spans,
                                     size_t n);
 snapshot_t *edit_store_find(edit_store_t *s, const char *abs_path, const char *tag); /* borrowed */
+/* a result was shortened after its tool recorded its rows as seen: take back the numbered rows of `full` (under their
+ * `[path#TAG]` headers) between its first `head` and last `tail` lines, so that no edit anchors on what the model never got */
+void edit_store_forget_cut_rows(edit_store_t *s, const char *full, size_t head, size_t tail);
 
 /* ---------- todo state ---------- */
 typedef struct {

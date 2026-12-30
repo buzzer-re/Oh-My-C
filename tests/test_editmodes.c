@@ -976,6 +976,38 @@ static char *hlws_edit(hlws_t *w, const char *input, bool *is_error) {
 }
 
 static void test_hashline_resend(void) {
+    /* rows a shortened result left out are not editable, whatever the tool recorded (omp 5b0768e45c) */
+    {
+        sb_t text = SB_INIT, shown = SB_INIT;
+        for (int i = 1; i <= 60; i++) sb_appendf(&text, "line %d\n", i);
+        hlws_t w;
+        hlws_init(&w, sb_cstr(&text));
+        const char *tag = edit_store_record(&w.store, w.abs, sb_cstr(&text), 0, 0);
+        sb_appendf(&shown, "[a.txt#%s]", tag);
+        for (int i = 1; i <= 60; i++) sb_appendf(&shown, "\n%d:line %d", i, i);
+        edit_store_forget_cut_rows(&w.store, sb_cstr(&shown), 6, 5); /* rows 6 to 55 were elided */
+        static const struct {
+            int line;
+            bool ok;
+        } rows[] = {{30, false}, {6, false}, {5, true}, {56, true}};
+        for (size_t i = 0; i < ARRAY_LEN(rows); i++) {
+            hlws_t f;
+            hlws_init(&f, sb_cstr(&text));
+            edit_store_record(&f.store, f.abs, sb_cstr(&text), 0, 0);
+            edit_store_forget_cut_rows(&f.store, sb_cstr(&shown), 6, 5);
+            char *in = xasprintf("[a.txt#%s]\nPUT %d.=%d:\n+X\n", tag, rows[i].line, rows[i].line);
+            bool err;
+            char *t = hlws_edit(&f, in, &err);
+            CHECK(err != rows[i].ok, "elided row %d: %s", rows[i].line, t);
+            free(t);
+            free(in);
+            hlws_free(&f);
+        }
+        hlws_free(&w);
+        sb_free(&text);
+        sb_free(&shown);
+        passed++;
+    }
     /* unseen_reply_shows_the_rows_around_the_anchor_and_counts_them_as_read */
     {
         sb_t text = SB_INIT;

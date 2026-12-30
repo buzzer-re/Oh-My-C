@@ -484,6 +484,27 @@ static void collect_window(const strvec_t *lines, int64_t start, int64_t max_lin
     }
 }
 
+/* lines one range of a comma list shows: read.defaultLimit when open, never more than the hard line cap */
+static int64_t range_max_lines(const lrange_t *r) {
+    int64_t want = r->req_end ? r->req_end - r->start + 1 : DEFAULT_LIMIT;
+    return MIN(want, (int64_t)OUT_DEFAULT_MAX_LINES);
+}
+
+/* the notice of a range of a comma list that range_max_lines cut; `unscanned`: the size of a file not read to its end, whose
+ * line total is unknown (0: known) */
+static void line_limit_notice(sb_t *notes, const lrange_t *r, int64_t total, size_t unscanned, bool raw, const char *base) {
+    int64_t max = range_max_lines(r), next = r->end + 1;
+    if (next - r->start != max || next > total || (r->req_end && r->req_end - r->start + 1 <= max)) return;
+    char *mb = unscanned ? fmt_bytes(unscanned) : NULL;
+    char *left = mb ? xasprintf("%s total; not scanned to EOF", mb) : xasprintf("%lld lines total", (long long)total);
+    char *end = r->req_end ? xasprintf("%lld", (long long)r->req_end) : xstrdup("");
+    sb_appendf(notes, "[Range %lld-%s stopped before line %lld at the %lld-line limit (%s). Use %s:%s%lld-%s to continue]\n",
+               (long long)r->start, end, (long long)next, (long long)max, left, base, raw ? "raw:" : "", (long long)next, end);
+    free(mb);
+    free(left);
+    free(end);
+}
+
 /* formatOmittedRequestedLineNotice */
 static void omitted_line_notice(sb_t *b, const line_window_t *w, int64_t budget, const char *base) {
     char *lb = fmt_bytes(w->limit_bytes), *mb = fmt_bytes(budget);
@@ -865,7 +886,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
             r.req_end = r.end;
             if (r.start < 0) {
                 r.start = MAX(1, total + r.start + 1);
-                r.end = total;
+                r.end = r.req_end = total;
             } else if (r.end == 0) {
                 r.end = MIN(total, r.start + DEFAULT_LIMIT - 1);
             }
@@ -879,7 +900,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                                    (long long)r.start, ent, (long long)total, base, base, (long long)total);
                 } else {
                     if (r.req_end) sb_appendf(&beyond, "[Range %lld-%lld is beyond end of %s (%lld lines total); skipped]\n", (long long)r.start, (long long)r.req_end, ent, (long long)total);
-                    else sb_appendf(&beyond, "[Range %lld is beyond end of %s (%lld lines total); skipped]\n", (long long)r.start, ent, (long long)total);
+                    else sb_appendf(&beyond, "[Range %lld- is beyond end of %s (%lld lines total); skipped]\n", (long long)r.start, ent, (long long)total);
                 }
                 continue;
             }
@@ -960,6 +981,14 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
             rs.v[0].start = st + 1;
             rs.v[0].end = MIN(total, st + got);
         }
+        /* an open range of a list stops at read.defaultLimit, a long bounded one at the hard line cap: both say so (omp
+         * 40404315a4). A file past the snapshot cap is not scanned to its end, so its size stands for the line total */
+        bool multi = sel->ranges.n > 1 && !sel->resource && !sel->unlimited;
+        for (size_t i = 0; multi && !range_budget && i < rs.n; i++) {
+            lrange_t *q = &rs.v[i];
+            q->end = MIN(q->req_end ? MIN(q->req_end, total) : total, q->start + range_max_lines(q) - 1);
+            line_limit_notice(&notes, q, total, 0, false, base);
+        }
         if (range_budget) {
             /* a spill read skips the outer inline cap, so its ranges share the budget one range of the same length gets */
             int64_t spill_budget = 0, spill_bytes = 0;
@@ -970,14 +999,16 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
             }
             for (size_t i = 0; i < rs.n; i++) {
                 lrange_t *r = &rs.v[i];
-                int64_t want = r->req_end ? r->req_end - r->start + 1 : DEFAULT_LIMIT;
-                int64_t max_lines = MIN(want, OUT_DEFAULT_MAX_LINES), budget = spill ? spill_budget : MAX((int64_t)READ_MAX_BYTES, max_lines * 512);
+                int64_t max_lines = range_max_lines(r), budget = spill ? spill_budget : MAX((int64_t)READ_MAX_BYTES, max_lines * 512);
                 line_window_t w;
                 collect_window(&t.lines, r->start - 1, max_lines, budget - spill_bytes, max_lines, sel->raw ? 0 : display_columns, &w);
                 if (spill) spill_bytes += w.collected;
                 r->end = w.n > 0 ? r->start + w.n - 1 : r->start - 1;
                 /* the read budget can end a range early (a line too large for it, or one whose cut display overflows it) */
-                if (!w.stopped || r->start - 1 + w.n >= MIN(r->start - 1 + max_lines, total)) continue;
+                if (!w.stopped || r->start - 1 + w.n >= MIN(r->start - 1 + max_lines, total)) {
+                    if (multi) line_limit_notice(&notes, r, total, len > READ_SNAPSHOT_MAX_BYTES ? len : 0, sel->raw, base);
+                    continue;
+                }
                 char *mb = fmt_bytes(budget);
                 if (spill && !sel->raw && w.n == 0 && w.limit_bytes > budget) {
                     /* a line larger than the whole budget cannot be continued by line range */
@@ -989,15 +1020,15 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                     continue;
                 }
                 int64_t next = r->start + w.n;
-                char *bound = r->req_end ? xasprintf("%lld-%lld", (long long)r->start, (long long)r->req_end) : xasprintf("%lld", (long long)r->start);
+                char *bound = r->req_end ? xasprintf("%lld-%lld", (long long)r->start, (long long)r->req_end) : xasprintf("%lld-", (long long)r->start);
                 sb_t rest = SB_INIT;
                 if (r->req_end) sb_appendf(&rest, "%lld-%lld", (long long)next, (long long)r->req_end);
-                else sb_appendf(&rest, "%lld", (long long)next);
+                else sb_appendf(&rest, "%lld-", (long long)next);
                 /* a spill read's ranges share the budget: the continuation carries every later range, which this read skips */
                 for (size_t k = i + 1; spill && k < rs.n; k++) {
                     lrange_t *q = &rs.v[k];
                     if (q->req_end) sb_appendf(&rest, ",%lld-%lld", (long long)q->start, (long long)q->req_end);
-                    else sb_appendf(&rest, ",%lld", (long long)q->start);
+                    else sb_appendf(&rest, ",%lld-", (long long)q->start);
                     q->end = q->start - 1;
                 }
                 sb_appendf(&notes, "[Range %s stopped before line %lld at the %s read budget. Use %s:%s%s to continue]\n", bound,
@@ -2431,7 +2462,7 @@ static int read_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t 
             tool_result_error(out, "URL reads are disabled by settings.");
             return 0;
         }
-        return web_read_url(env, path, ctx->cancel, out);
+        return web_read_url(env, path, ctx->programmatic, ctx->cancel, out);
     }
     if (!strncasecmp(path, "help://", 7)) return read_help(ctx ? ctx->agent : NULL, env, path, out);
     if (str_starts(path, "pr://") || str_starts(path, "issue://")) return read_github(env, path, out);
@@ -3167,6 +3198,35 @@ static char *translate_range_args(tool_env_t *env, const json_t *args, const cha
     return r;
 }
 
+/* ReadToolDetails.readTarget {path, sel?} (omp 1cddcaded4): the file a read opened, for compaction's file lists: a literal name
+ * like `notes:-60` is not lines of `notes`. A path list or a glob has no single target */
+static void note_read_target(tool_env_t *env, const char *path, json_t *details) {
+    char *base = NULL, *sel = NULL, *abs = tool_resolve_path(env, path);
+    if (fs_exists(abs)) base = xstrdup(path);
+    else read_split_path_sel(path, &base, &sel);
+    free(abs);
+    const json_t *fix = json_get_obj(details, "suffixResolution");
+    const char *from = json_get_str(fix, "from"), *to = json_get_str(fix, "to");
+    size_t fl = from ? strlen(from) : 0;
+    if (from && to && !strncmp(base, from, fl) && (!base[fl] || base[fl] == ':')) {
+        char *moved = xasprintf("%s%s", to, base + fl);
+        free(base);
+        base = moved;
+    }
+    char *file = tool_resolve_path(env, base);
+    bool single = fs_exists(file);
+    free(file);
+    if (!single) {
+        free(base);
+        free(sel);
+        return;
+    }
+    json_t *t = json_obj();
+    json_set(t, "path", json_str_own(base));
+    if (sel) json_set(t, "sel", json_str_own(sel));
+    json_set(details, "readTarget", t);
+}
+
 static int read_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     const char *path = json_get_str(args, "path");
     /* range arguments other harnesses' read tools take become inline selectors */
@@ -3189,6 +3249,7 @@ static int read_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     if (web || tools_wait_touched(ctx, self, TOOL_EFFECT_READ, args)) {
         rc = read_execute_inner(self, ctx, args, out);
         if (path) append_repeat_read_hint(self->ud, path, out);
+        if (path && out->details && !strstr(path, "://")) note_read_target(self->ud, path, out->details);
     }
     json_free(translated);
     return rc;

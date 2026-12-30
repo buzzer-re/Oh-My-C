@@ -87,7 +87,7 @@ static char *str_option(const json_t *v, const char *label, char **err) {
 
 /* numberOption */
 static bool num_option(const json_t *v, const char *label, bool scale_suffix, strvec_t *notes, double *out) {
-    if (!v || (json_is_str(v) && !*json_sv(v))) return false;
+    if (!v || json_is_null(v) || (json_is_str(v) && !*json_sv(v))) return false;
     if (json_is_num(v)) return *out = v->u.num.d, true;
     if (json_is_str(v)) {
         char *t = str_trim(json_sv(v)), *end;
@@ -385,9 +385,10 @@ static json_t *read_request(bool edit, const json_t *raw, strvec_t *notes, char 
     if (expand && !json_is_obj(expand) && !*err) *err = xstrdup("expand must be an object with top, right, bottom, and left values.");
     static const char *const sides[] = {"top", "right", "bottom", "left"};
     for (size_t i = 0; i < ARRAY_LEN(sides); i++) {
-        const json_t *v = PICK(expand, sides[i]);
+        const json_t *v = json_get(expand, sides[i]);
+        if (!v || json_is_null(v)) v = json_get(raw, sides[i]);
         char *label = xasprintf("expand.%s", sides[i]);
-        if (num_option(v ? v : PICK(raw, sides[i]), label, false, notes, &num)) json_set_bool(given, "expand", true);
+        if (num_option(v, label, false, notes, &num)) json_set_bool(given, "expand", true);
         free(label);
     }
     set_own(p, "model", trimmed_option(PICK(raw, "model"), "model", err));

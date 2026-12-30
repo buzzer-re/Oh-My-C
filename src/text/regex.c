@@ -1363,6 +1363,7 @@ static void compile_node(comp_t *c, const node_t *n, int depth) {
  * rx_t
  * ====================================================================== */
 struct rx {
+    char *literal_reason; /* why the pattern is no valid regex, when it is matched as literal text */
     struct rxbt *bt; /* backtracking fallback for look-around / backreferences */
     int flags;
     int ngroups;
@@ -1986,6 +1987,7 @@ void rx_free(rx_t *rx) {
     free(rx->lit);
     free(rx->req);
     rxbt_free(rx->bt);
+    free(rx->literal_reason);
     free(rx);
 }
 
@@ -2139,7 +2141,13 @@ rx_t *rx_compile_grep(const char *pattern, int flags, char **err) {
         if (rx) { free(e); if (err) *err = NULL; return rx; }
     }
     rx = compile_impl(pattern, flags | RX_LITERAL, NULL, NULL);
-    if (rx) { free(e); if (err) *err = NULL; return rx; }
+    if (rx) {
+        const char *why = e && str_starts(e, "regex parse error") ? strstr(e, ": ") : NULL;
+        rx->literal_reason = xstrdup(why ? why + 2 : e ? e : "invalid pattern");
+        free(e);
+        if (err) *err = NULL;
+        return rx;
+    }
     if (err) *err = e;
     else free(e);
     return NULL;
@@ -2289,6 +2297,7 @@ bool rx_search(const rx_t *rx, const char *s, size_t len, size_t start, rx_match
 }
 
 int rx_ngroups(const rx_t *rx) { return rx ? rx->ngroups : 0; }
+const char *rx_literal_reason(const rx_t *rx) { return rx->literal_reason; }
 int rx_flags(const rx_t *rx) { return rx ? rx->flags : 0; }
 
 int rx_group_index(const rx_t *rx, const char *name) {

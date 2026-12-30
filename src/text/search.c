@@ -605,6 +605,7 @@ int search_run(const search_opts_t *o, search_result_t *out) {
         return -1;
     }
     const char *path = o->path && *o->path ? o->path : ".";
+    if (rx_literal_reason(rx)) out->literal_reason = xstrdup(rx_literal_reason(rx));
     struct stat st;
     if (stat(path, &st) != 0) {
         out->error = xasprintf("%s: %s", path, strerror(errno));
@@ -711,7 +712,8 @@ void search_result_free(search_result_t *r) {
     vec_free(&r->hits);
     strvec_free(&r->binary_matches);
     free(r->error);
-    r->error = NULL;
+    free(r->literal_reason);
+    r->error = r->literal_reason = NULL;
 }
 
 json_t *search_result_to_json(const search_result_t *r) {

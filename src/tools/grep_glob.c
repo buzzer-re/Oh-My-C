@@ -695,7 +695,7 @@ static void gmatch_free(gmatch_t *m) {
 /* run one native-equivalent search and append its matches (context grouped per match) */
 static int grep_run(tool_env_t *env, const char *pattern, const char *root, const char *glob, bool bare, bool icase,
                     bool multiline, bool gitignore, int before, int after, int max_count, int per_file,
-                    const strvec_t *exclusions, gmatches_t *out, bool *limit_reached, strvec_t *binary_abs, char **err) {
+                    const strvec_t *exclusions, gmatches_t *out, bool *limit_reached, strvec_t *binary_abs, char **literal, char **err) {
     search_opts_t so = {0};
     so.pattern = pattern;
     so.path = root;
@@ -723,6 +723,7 @@ static int grep_run(tool_env_t *env, const char *pattern, const char *root, cons
         return -1;
     }
     if (sr.limit_reached) *limit_reached = true;
+    if (sr.literal_reason && !*literal) *literal = xstrdup(sr.literal_reason);
     struct stat st;
     bool root_is_dir = stat(root, &st) == 0 && S_ISDIR(st.st_mode);
     /* binary files whose skipped content matches (named files are searched as text) */
@@ -1060,7 +1061,7 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     int after = json_is_num(ca) ? (int)MAX(0, ca->u.num.d) : 0;
     bool multiline = strchr(pattern, '\n') || strstr(pattern, "\\n");
     bool limit_reached = false, total_cap = false;
-    char *serr = NULL;
+    char *serr = NULL, *literal = NULL; /* the regex error of a pattern searched as literal text */
     if (exact.n || multi_targets) {
         size_t nt = exact.n ? exact.n : targets.n;
         for (size_t t = 0; t < nt; t++) {
@@ -1069,7 +1070,7 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             bool bare = exact.n ? false : targets.v[t].bare;
             gmatches_t tm = {0};
             if (grep_run(env, pattern, root, g, bare, !case_sensitive, multiline, gitignore, before, after, (int)native_max,
-                         (int)native_per_file, &exclusions, &tm, &limit_reached, &binary_abs, &serr) != 0) {
+                         (int)native_per_file, &exclusions, &tm, &limit_reached, &binary_abs, &literal, &serr) != 0) {
                 vec_free(&tm);
                 goto search_err;
             }
@@ -1085,12 +1086,13 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
     } else {
         if (grep_run(env, pattern, search_path, glob_filter, bare_glob, !case_sensitive, multiline, gitignore, before, after,
-                     (int)native_max, (int)native_per_file, &exclusions, &matches, &limit_reached, &binary_abs, &serr) != 0)
+                     (int)native_max, (int)native_per_file, &exclusions, &matches, &limit_reached, &binary_abs, &literal, &serr) != 0)
             goto search_err;
         total_cap = (int64_t)matches.n >= native_max;
     }
     goto searched;
 search_err:
+    free(literal);
     if (!strncasecmp(serr, "regex parse error", 17) || !strncasecmp(serr, "regex error", 11)) {
         const char *rest = serr + (!strncasecmp(serr, "regex parse error", 17) ? 17 : 11);
         if (*rest == ':') rest++;
@@ -1178,9 +1180,11 @@ searched:
     for (size_t k = 0; k < binary_abs.n; k++) strvec_push_own(&binary_disp, rel_cwd(binary_abs.v[k], env->cwd, false));
     {
         sb_t w = SB_INIT;
+        if (literal) sb_appendf(&w, "[Invalid regex (%s); searched as literal text]", literal);
+        free(literal);
         if (missing.n) {
             char *j = strvec_join(&missing, ", ");
-            sb_appendf(&w, "Skipped missing paths: %s", j);
+            sb_appendf(&w, "%sSkipped missing paths: %s", w.len ? "\n" : "", j);
             free(j);
         }
         if (binary_disp.n) {
@@ -1221,14 +1225,15 @@ searched:
             gmatches_t im = {0};
             strvec_t ib = {0};
             bool ilim = false;
-            char *ierr = NULL;
+            char *ierr = NULL, *ilit = NULL;
             if (grep_run(env, pattern, search_path, glob_filter, bare_glob, !case_sensitive, multiline, false, 0, 0, 1, 1, &exclusions,
-                         &im, &ilim, &ib, &ierr) == 0 && im.n) {
+                         &im, &ilim, &ib, &ilit, &ierr) == 0 && im.n) {
                 char *ex = rel_cwd(im.v[0].abs, env->cwd, false);
                 sb_appendf(&t, "\nGitignored files match (e.g. %s); pass `gitignore: false` to search them.", ex);
                 free(ex);
             }
             free(ierr);
+            free(ilit);
             for (size_t k = 0; k < im.n; k++) gmatch_free(&im.v[k]);
             vec_free(&im);
             strvec_free(&ib);
