@@ -152,7 +152,8 @@ static bool parse_url(const gh_iurl_t *u, bool pr, parsed_t *p, char **err) {
                          scheme, scheme);
         goto out;
     }
-    bool prefixed = dotted ? parts.n >= 2 : parts.n >= 3 && gh_parse_pos_int(parts.v[2]) > 0;
+    /* a host without a dot is one only when it is no number: `pr://123/diff/2/3` is a bad diff of #123 (omp 165a819661) */
+    bool prefixed = dotted ? parts.n >= 2 : gh_parse_pos_int(host) <= 0 && parts.n >= 3 && gh_parse_pos_int(parts.v[2]) > 0;
     if (prefixed) {
         repo_host = xstrdup(host);
         host = parts.v[0];
