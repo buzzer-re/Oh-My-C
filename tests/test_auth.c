@@ -7,6 +7,7 @@
 #include "ai/ai.h"
 #include "ai/dpop.h"
 #include "config/auth.h"
+#include "coding/loginexpiry.h"
 #include "config/auth_engine.h"
 #include "config/settings.h"
 #include "core/fs.h"
@@ -248,6 +249,39 @@ static void test_dpop_proof(void) {
     json_free(key);
 }
 
+/* omp 72e2ad2d61: one warning per login in each of its last three days, naming the /login that renews its scopes */
+static void test_login_expiry(void) {
+    const int64_t DAY = 86400000, now = now_ms();
+    json_t *c = json_parse_str("{\"access\":\"a\"}");
+    CHECK(login_deadline(c, 30 * DAY) == 0, "login expiry");
+    json_set_int(c, "authorizedAt", now - 28 * DAY);
+    CHECK(login_deadline(c, 30 * DAY) == now + 2 * DAY && login_deadline(c, 0) == 0, "login expiry");
+    json_set_int(c, "refreshExpires", now + DAY);
+    CHECK(login_deadline(c, 30 * DAY) == now + DAY, "login expiry");
+    json_set_int(c, "expires", now + 300 * DAY); /* a long-lived token outlasts its grant */
+    CHECK(login_deadline(c, 30 * DAY) == now + 300 * DAY, "login expiry");
+    json_free(c);
+    char *path = omc_agent_path("auth.json"), *dir = path_dirname(path);
+    fs_mkdir_p(dir, 0700);
+    char *saved = fs_read(path, NULL);
+    char *store = xasprintf("{\"anthropic\":{\"type\":\"oauth\",\"access\":\"a\",\"refresh\":\"r\",\"expires\":%lld,\"email\":\"me@x.io\","
+                            "\"scope\":\"user:profile user:inference\",\"authorizedAt\":%lld}}",
+                            (long long)(now + 1000), (long long)(now - 28 * DAY - 3600000));
+    fs_write_atomic(path, store, strlen(store), 0600);
+    strvec_t n = login_expiry_notices(now);
+    CHECK(n.n == 1 && str_eq(n.v[0], "Anthropic login for me@x.io expires in 1d23h. Run /login anthropic-long-lived to renew it."), "login expiry");
+    strvec_free(&n);
+    n = login_expiry_notices(now + 1000); /* claimed for the day */
+    CHECK(n.n == 0, "login expiry");
+    strvec_free(&n);
+    n = login_expiry_notices(now + DAY);
+    CHECK(n.n == 1, "login expiry");
+    strvec_free(&n);
+    if (saved) fs_write_atomic(path, saved, strlen(saved), 0600);
+    else unlink(path);
+    free(saved), free(store), free(dir), free(path);
+}
+
 int main(void) {
     char tmpl[] = "/tmp/omc-auth-test.XXXXXX";
     char *dir = mkdtemp(tmpl);
@@ -255,6 +289,7 @@ int main(void) {
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
     setenv("OMC_NO_BROWSER", "1", 1);
     setenv("OMC_AUTH_POLL_SCALE_MS", "20", 1);
+    test_login_expiry();
     srand((unsigned)getpid());
     /* random port; retry on another one when the mock can't bind (other test suites may hold it) */
     int port = 0;

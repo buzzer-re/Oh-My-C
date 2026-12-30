@@ -1,6 +1,7 @@
 /* interactive mode: TUI chat (port of omp's InteractiveMode, core feature set). */
 #include "tools/toolcmd.h"
 #include "modes.h"
+#include "coding/loginexpiry.h"
 #include "coding/texttools.h"
 #include "coding/ternfork.h"
 #include "modes/tray.h"
@@ -5222,6 +5223,13 @@ static void restore_cb(void *ud) {
     json_free(branch);
 }
 
+/* watchLoginExpiry: warns daily about logins about to end, at startup and hourly while the session stays open */
+static void login_expiry_cb(void *ud) {
+    strvec_t notices = login_expiry_notices(now_ms());
+    for (size_t i = 0; i < notices.n; i++) add_notice(ud, "warning", notices.v[i]);
+    strvec_free(&notices);
+}
+
 static void whats_new_cb(void *ud) {
     ui_t *u = ud;
     if (!tui_has_rendered(u->tui)) {
@@ -5350,6 +5358,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     u.chat = ui_transcript_new(false); /* the welcome banner brings its own trailing spacer */
     ui_transcript_mount(u.tui, u.chat);
+    tui_add_timer(u.tui, 1, false, login_expiry_cb, &u);
+    tui_add_timer(u.tui, 3600000, true, login_expiry_cb, &u);
     tui_set_dock_hold(u.tui, dock_held, &u);
     u.editor = tui_editor_new();
     u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */
