@@ -23,14 +23,38 @@ struct ttsr_cond {
     rxbt_t *bt;   /* look-around and backreferences */
 };
 
-/* a JS pattern in the engines' syntax: `[` is literal inside a class, `\uXXXX`, and a `{` that opens no count */
+/* a JS pattern in the engines' syntax: JS's own \w, \d and \s, `[` literal inside a class, `\uXXXX`, and a `{` that opens
+ * no count */
 static char *js_pattern(const char *p) {
+    static const struct {
+        char esc;
+        const char *set;
+    } SETS[] = {{'w', "0-9A-Za-z_"},
+                {'d', "0-9"},
+                {'s', "\\t-\\r \xc2\xa0\xe1\x9a\x80\xe2\x80\x80-\xe2\x80\x8a\xe2\x80\xa8\xe2\x80\xa9\xe2\x80\xaf\xe2\x81\x9f\xe3\x80\x80\xef\xbb\xbf"}};
     sb_t b = SB_INIT;
     bool cls = false;
     for (; *p; p++) {
         if (*p == '\\' && p[1]) {
+            const char *set = NULL;
+            for (size_t i = 0; i < ARRAY_LEN(SETS); i++)
+                if (tolower((unsigned char)p[1]) == SETS[i].esc) set = SETS[i].set;
+            bool negated = isupper((unsigned char)p[1]);
+            if (set && !(cls && negated)) {
+                sb_append(&b, cls ? "" : negated ? "[^" : "[");
+                sb_append(&b, set);
+                if (!cls) sb_putc(&b, ']');
+                p++;
+                continue;
+            }
             if (p[1] == 'u' && isxdigit((unsigned char)p[2]) && isxdigit((unsigned char)p[3]) && isxdigit((unsigned char)p[4]) && isxdigit((unsigned char)p[5])) {
-                sb_appendf(&b, "\\u{%.4s}", p + 2);
+                char hex[5] = {p[2], p[3], p[4], p[5], 0}, ch[8];
+                uint32_t cp = (uint32_t)strtoul(hex, NULL, 16);
+                unsigned hi = 0;
+                /* a class range over the surrogates takes the halves of any character past U+FFFF */
+                if (cls && cp <= 0xD800 && sscanf(p + 6, "-\\u%4x", &hi) == 1 && hi >= 0xDFFF) sb_append(&b, "\xf0\x90\x80\x80-\xf4\x8f\xbf\xbf");
+                if (cp < 0x80) sb_appendf(&b, "\\x%02X", cp);
+                else sb_appendn(&b, ch, (size_t)utf8_encode(cp, ch));
                 p += 5;
                 continue;
             }

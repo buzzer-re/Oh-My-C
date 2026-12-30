@@ -34,6 +34,8 @@ char *cli_yellow(const char *s) { return wrap(s, "\x1b[33m", "\x1b[39m"); }
 char *cli_green(const char *s) { return wrap(s, "\x1b[32m", "\x1b[39m"); }
 char *cli_cyan(const char *s) { return wrap(s, "\x1b[36m", "\x1b[39m"); }
 char *cli_blue(const char *s) { return wrap(s, "\x1b[34m", "\x1b[39m"); }
+char *cli_magenta(const char *s) { return wrap(s, "\x1b[35m", "\x1b[39m"); }
+char *cli_underline(const char *s) { return wrap(s, "\x1b[4m", "\x1b[24m"); }
 char *cli_dim(const char *s) { return wrap(s, "\x1b[2m", "\x1b[22m"); }
 char *cli_bold(const char *s) { return wrap(s, "\x1b[1m", "\x1b[22m"); }
 

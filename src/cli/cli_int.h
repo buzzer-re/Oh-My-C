@@ -32,7 +32,7 @@ int cmd_session(cparse_t *p);
 int cmd_setup(cparse_t *p);
 int cmd_ssh(cparse_t *p);
 int cmd_token(cparse_t *p);
-int cmd_ttsr(cparse_t *p);
+int cmd_ttsr(cparse_t *p); /* sub_ttsr.c */
 int cmd_update(cparse_t *p); /* sub_update.c */
 int cmd_usage(cparse_t *p);
 int cmd_worktree(cparse_t *p);

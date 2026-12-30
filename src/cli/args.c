@@ -507,9 +507,6 @@ static const char *const OMP_ONLY_COMMANDS[] = {
 #ifndef OMC_CLI_SESSION
     "session",
 #endif
-#ifndef OMC_CLI_TTSR
-    "ttsr",
-#endif
 #ifndef OMC_CLI_WORKTREE
     "worktree", "wt",
 #endif
