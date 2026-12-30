@@ -3,6 +3,9 @@
  * JS. */
 #include "magic.h"
 
+#include "ai/anthropic_threads.h"
+#include "ai/responses_ws.h"
+
 #include "ai/ai.h"
 #include "config/auth.h"
 #include "config/model_resolver.h"
@@ -2317,8 +2320,8 @@ bool magic_apply_described(const char *path, const char *change, const char *con
                     text = reply_text(response);
                     bool attempted = false;
                     json_t *written = magic_parse_written_calls(text, &attempted);
-                    if (!json_len(written)) {
-                        call_format = attempted;
+                    if (!json_len(written) || !io->text_tool_calls) {
+                        call_format = attempted || json_len(written);
                     } else {
                         /* withWrittenToolCalls: replayed as native calls instead of the text or its Responses items */
                         json_t *w;
@@ -2485,6 +2488,7 @@ bool magic_apply_described(const char *path, const char *change, const char *con
             if (syntax) json_set_str(fb, "syntax", syntax);
             if (failed) json_set_bool(fb, "failed", true);
             if (call_format) json_set_bool(fb, "callFormat", true);
+            json_set_bool(fb, "textToolCalls", io->text_tool_calls);
             free(syntax);
             char *rendered = prompt_render("coding-agent/edit/magic-apply-feedback.md", fb);
             json_free(fb);
@@ -2533,7 +2537,7 @@ typedef struct {
     const pe_opts_t *base;
     const ai_model_t *model;
     char *name;
-    char *api_key, *session_id;
+    char *api_key;
     char *system;
     ai_effort_t effort;
     bool has_effort;
@@ -2551,6 +2555,8 @@ typedef struct {
     bool ok;
     pe_result_t res;
     char *err;
+    /* the section's own provider session: sections run at once, and a stateful provider keys its conversation on the id */
+    char *session_id;
 } magic_job_t;
 
 static void *magic_watch(void *arg) {
@@ -2583,7 +2589,7 @@ static json_t *mc_complete(magic_io_t *io, const json_t *messages, const json_t 
         ai_stream_opts_t o;
         ai_stream_opts_init(&o);
         o.api_key = mc->api_key;
-        o.session_id = mc->session_id;
+        o.session_id = job->session_id;
         o.max_tokens = ceiling;
         o.reasoning = mc->has_effort ? model_clamp_effort(m, mc->effort) : EFFORT_OFF;
         o.disable_reasoning = !mc->has_effort;
@@ -2683,7 +2689,12 @@ static void *magic_section_run(void *arg) {
     double limit = window > 0 ? (double)window * MAX_CONTEXT_SHARE * CHARS_PER_TOKEN : -1;
     magic_views_t views;
     magic_file_views(content, job->section->change, limit, &views);
-    magic_io_t io = {mc_complete, mc_apply, job};
+    json_t *allow = settings_operator_get("tools.textToolCalls"); /* a project cannot switch it on */
+    magic_io_t io = {mc_complete, mc_apply, job, json_truthy(allow)};
+    json_free(allow);
+    char *uuid = uuid_v4();
+    job->session_id = xasprintf("magic-edit:%s", uuid);
+    free(uuid);
     job->ok = magic_apply_described(target, job->section->change, content, &views, &io, &job->res, &job->err);
     magic_views_free(&views);
     free(content);
@@ -2696,7 +2707,7 @@ static bool magic_resolve(magic_call_t *mc, char **err) {
     tool_env_t *env = mc->env;
     char *sid = NULL;
     const ai_model_t *active = env->active_model ? env->active_model(env, &sid) : NULL;
-    mc->session_id = sid;
+    free(sid);
     mr_pool_t avail = {0}, pool = {0};
     mr_pool_available(&avail, "chat");
     bool offline = settings_bool("models.offline", false);
@@ -2743,7 +2754,6 @@ static bool magic_resolve(magic_call_t *mc, char **err) {
 static void magic_call_free(magic_call_t *mc) {
     free(mc->name);
     free(mc->api_key);
-    free(mc->session_id);
     free(mc->system);
 }
 
@@ -2813,6 +2823,7 @@ void magic_edit_run(tool_env_t *env, volatile sig_atomic_t *cancel, const char *
         sb_t diff = SB_INIT;
         int64_t first_changed = 0;
         size_t applied = 0;
+        json_t *edited = json_arr();
         for (size_t i = 0; i < n; i++) {
             magic_job_t *j = &jobs[i];
             json_t *f = json_obj();
@@ -2827,6 +2838,8 @@ void magic_edit_run(tool_env_t *env, volatile sig_atomic_t *cancel, const char *
                 if (json_get(d, "diagnostics")) json_set(f, "diagnostics", json_clone(json_get(d, "diagnostics")));
                 if (json_get(d, "op")) json_set(f, "op", json_clone(json_get(d, "op")));
                 if (json_get(d, "meta")) json_set(f, "meta", json_clone(json_get(d, "meta")));
+                json_t *ep;
+                json_arr_foreach(json_get_arr(d, "editedPaths"), k, ep) json_push(edited, json_clone(ep));
                 if (applied++) sb_putc(&diff, '\n');
                 sb_append(&diff, dd ? dd : "");
                 if (applied == 1) first_changed = json_get_int(d, "firstChangedLine", 0);
@@ -2845,6 +2858,7 @@ void magic_edit_run(tool_env_t *env, volatile sig_atomic_t *cancel, const char *
         json_set_str(d, "diff", sb_cstr(&diff));
         if (first_changed) json_set_int(d, "firstChangedLine", first_changed);
         json_set(d, "perFileResults", files);
+        json_set(d, "editedPaths", edited);
         out->details = d;
         out->is_error = applied == 0;
         sb_free(&diff);
@@ -2852,6 +2866,11 @@ void magic_edit_run(tool_env_t *env, volatile sig_atomic_t *cancel, const char *
     for (size_t i = 0; i < n; i++) {
         free(jobs[i].raw);
         free(jobs[i].err);
+        if (jobs[i].session_id) { /* closeSectionSession */
+            rws_release_session(jobs[i].session_id);
+            anth_threads_release_session(jobs[i].session_id);
+            free(jobs[i].session_id);
+        }
         pe_result_free(&jobs[i].res);
     }
     free(jobs);

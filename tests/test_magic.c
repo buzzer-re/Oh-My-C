@@ -505,6 +505,8 @@ typedef struct {
     json_t *transcripts;
 } outcome_t;
 
+static bool g_text_calls = true; /* tools.textToolCalls of the next runs */
+
 /* the turns (a NULL-terminated list, consumed) against `name` holding content */
 static outcome_t run_file(const char *dir, const char *name, json_t **turns, const char *content, const char *change) {
     char *file = xasprintf("%s/%s", dir, name);
@@ -514,7 +516,7 @@ static outcome_t run_file(const char *dir, const char *name, json_t **turns, con
     script_t s = {list, 0, json_arr(), dir, name, xstrdup(content)};
     magic_views_t views;
     magic_file_views(content, change, -1, &views);
-    magic_io_t io = {s_complete, s_apply, &s};
+    magic_io_t io = {s_complete, s_apply, &s, g_text_calls};
     pe_result_t res;
     outcome_t o = {0};
     o.ok = magic_apply_described(name, change, content, &views, &io, &res, &o.err);
@@ -748,7 +750,7 @@ static void test_apply(const char *dir) {
         fs_write(file, changed, strlen(changed));
         magic_views_t views;
         magic_file_views(SOURCE, "x", -1, &views);
-        magic_io_t io = {s_complete, s_apply, &s};
+        magic_io_t io = {s_complete, s_apply, &s, g_text_calls};
         pe_result_t res;
         char *err = NULL;
         CHECK(!magic_apply_described("stale.ts", "x", SOURCE, &views, &io, &res, &err));
@@ -787,6 +789,20 @@ static void test_intake(const char *dir) {
         CHECK(o.ok);
         char *r = results(&o, json_len(o.transcripts) - 1);
         CHECK_STR(r, shapes[k].want);
+        free(r);
+        CHECK_STR(o.after, revised);
+        outcome_free(&o);
+    }
+    {
+        /* tools.textToolCalls off: a call written as text never runs, and the model is told so (omp 7d1befff38) */
+        json_t *turns[] = {text_msg("replace(old_string='return sum;', new_string='return sum + 1;')"),
+                           tool_msg("[[\"replace\",{\"old_string\":\"return sum;\",\"new_string\":\"return sum + 1;\"}]]"), text_msg("DONE"), NULL};
+        g_text_calls = false;
+        outcome_t o = run(dir, turns);
+        g_text_calls = true;
+        CHECK(o.ok && json_len(o.transcripts) == 3);
+        char *r = last_text(&o, 1);
+        CHECK_STR(r, "Calls written as text do not run. Use native tool calls.");
         free(r);
         CHECK_STR(o.after, revised);
         outcome_free(&o);

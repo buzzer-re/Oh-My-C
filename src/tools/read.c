@@ -3234,7 +3234,7 @@ agent_tool_t *tool_read_new(tool_env_t *env) {
     json_set_bool(ctx, "HAS_LINE_NUMBERS", hl || settings_bool("readLineNumbers", false));
     char *desc = tool_prompt("read", ctx);
     json_free(ctx);
-    char *fixed = str_replace(desc, ", executable metadata, video", ", video");
+    char *fixed = str_replace(desc, ", executable metadata, audio, video (whole or a :start-end clip)", ", video");
     free(desc);
     desc = fixed;
     json_t *s = schema_lit("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Local path, "

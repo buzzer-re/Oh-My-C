@@ -514,7 +514,7 @@ check "todo append ''" $'  - a [in_progress] (A)\n  - x [pending] (A)\n  - b [pe
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","tasks":["a"]}' >/dev/null 2>&1 </dev/null
 check "todo unknown field" 'Invalid todo arguments: unknown field "tasks"; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","items":["{\"phase\":\"A\",\"items\":[\"x\"]}"]}' >/dev/null 2>&1 </dev/null
-check "todo object entry" 'Errors: Task entries must be plain strings, got {"phase":"A","items":["x"]}; group tasks into phases with list: [{phase, items: [...]}]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "todo object entry" 'Errors: Task entries must be plain strings, got {"phase":"A","items":["x"]}; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # launch.persist (omp 5bc2903877): a print-mode run starts its services persistent, so they outlive the process
 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 3","name":"e2e-persist"}' </dev/null >/dev/null 2>&1
 check "service persists" '"persist": true'  bash -c "cat \$(find '$T/agent' -name '*.json' -path '*e2e-persist*' | head -1)"
@@ -1744,6 +1744,7 @@ if command -v clangd >/dev/null; then
 fi
 # credential shapes from logins -> provider request URL/headers (mock_providers.py)
 source "$ROOT/tests/e2e/providers_transport.sh"
+source "$ROOT/tests/e2e/tools_1990.sh"
 source "$ROOT/tests/e2e/providers_devin.sh"
 source "$ROOT/tests/e2e/providers_gitlab.sh"
 source "$ROOT/tests/e2e/providers_kiro.sh"

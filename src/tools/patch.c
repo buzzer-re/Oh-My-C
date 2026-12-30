@@ -933,11 +933,18 @@ static void stageds_free(stageds_t *v) {
  * unified-diff hunk parsing (diff_string.rs)
  * ====================================================================================== */
 
+/* an unchanged row's index in the hunk's old and in its new lines */
+typedef struct {
+    size_t old, new;
+} crow_t;
+typedef VEC(crow_t) crows_t;
+
 typedef struct {
     char *change_context;      /* NULL = none */
     int64_t old_start, new_start; /* -1 = none */
     bool has_context_lines;
     strvec_t old_lines, new_lines;
+    crows_t context_rows;
     bool eof;
 } hunk_t;
 typedef VEC(hunk_t) hunks_t;
@@ -947,8 +954,17 @@ static void hunks_free(hunks_t *h) {
         free(h->v[i].change_context);
         strvec_free(&h->v[i].old_lines);
         strvec_free(&h->v[i].new_lines);
+        vec_free(&h->v[i].context_rows);
     }
     vec_free(h);
+}
+
+static void push_context(hunk_t *h, const char *line) {
+    crow_t r = {h->old_lines.n, h->new_lines.n};
+    vec_push(&h->context_rows, r);
+    h->has_context_lines = true;
+    strvec_push(&h->old_lines, line);
+    strvec_push(&h->new_lines, line);
 }
 
 static const char *const MULTI_FILE_MARKERS[] = {"*** Update File:", "*** Add File:", "*** Delete File:", "diff --git "};
@@ -974,7 +990,54 @@ static bool is_wrapper_line(const char *t) {
     return !strcmp(t, "***") || str_starts(t, "*** Begin Patch") || str_starts(t, "*** End Patch");
 }
 
-static char *normalize_diff(const char *diff) {
+static bool parse_unified_header(const char *line, uint64_t *old_start, uint64_t *new_start, char **ctx);
+
+/* whether a git header's repository-relative `name` and a patch `path`, which may start elsewhere, name one file */
+static bool is_same_file(const char *name, const char *path) {
+    char *p = str_replace(path, "\\", "/");
+    const char *lng = strlen(name) > strlen(p) ? name : p, *sht = lng == name ? p : name;
+    size_t rest = strlen(lng) - strlen(sht);
+    bool same = *sht && !strcmp(lng + rest, sht) && (!rest || lng[rest - 1] == '/');
+    free(p);
+    return same;
+}
+
+/* leading_file_header: the unified-diff file header (`--- a`, `+++ b`, either or both) opening an apply_patch body after any
+ * unsigned metadata or blank rows, as [*from, *to). Codex hunk headers never read `@@ -l,s +l,s @@`, so rows right before one
+ * are a header; before a bare or context `@@` they are a header-less first hunk's content unless each names `path` with
+ * git's `a/` or `b/` */
+static bool leading_file_header(const strvec_t *lines, const char *path, size_t *from, size_t *to) {
+    size_t i = 0;
+    for (; i < lines->n; i++) {
+        const char *l = lines->v[i];
+        char *t = fz_trim(l);
+        bool skip = l[0] != '+' && l[0] != '-' && (!*t || starts_any(t, METADATA_PREFIXES, ARRAY_LEN(METADATA_PREFIXES)));
+        free(t);
+        if (!skip) break;
+    }
+    static const char *const marker[] = {"--- ", "+++ "}, *const side[] = {"a/", "b/"};
+    bool names_path = true;
+    size_t end = i;
+    for (int k = 0; k < 2; k++) {
+        if (end >= lines->n || !str_starts(lines->v[end], marker[k])) continue;
+        char *name = fz_trim_end(lines->v[end] + 4);
+        names_path = names_path && str_starts(name, side[k]) && is_same_file(name + 2, path);
+        free(name);
+        end++;
+    }
+    if (end == i || end >= lines->n) return false;
+    uint64_t o, n;
+    char *ctx = NULL, *next = fz_trim_end(lines->v[end]);
+    bool header = parse_unified_header(next, &o, &n, &ctx) || (names_path && str_starts(next, "@@"));
+    free(ctx);
+    free(next);
+    *from = i, *to = end;
+    return header;
+}
+
+/* `path`: the apply_patch dialect's file, where every row starting with `-` or `+` is hunk content even when it reads `--- x`
+ * or `+++ x`, but for a leading file header; NULL for a JSON patch diff, where metadata anywhere is skipped */
+static char *normalize_diff(const char *diff, const char *path) {
     strvec_t lines = fz_split(diff);
     while (lines.n) {
         const char *l = lines.v[lines.n - 1];
@@ -996,9 +1059,13 @@ static char *normalize_diff(const char *diff) {
         free(t);
     }
     strvec_t kept = {0};
+    size_t from = 0, to = 0;
+    bool header = path && leading_file_header(&lines, path, &from, &to);
     for (size_t i = 0; i < lines.n; i++) {
+        if (header && i >= from && i < to) continue;
         char *t = fz_trim(lines.v[i]);
-        if (is_diff_content_line(lines.v[i]) || !starts_any(t, METADATA_PREFIXES, ARRAY_LEN(METADATA_PREFIXES)))
+        if (is_diff_content_line(lines.v[i]) || (path && (lines.v[i][0] == '+' || lines.v[i][0] == '-')) ||
+            !starts_any(t, METADATA_PREFIXES, ARRAY_LEN(METADATA_PREFIXES)))
             strvec_push(&kept, lines.v[i]);
         free(t);
     }
@@ -1207,6 +1274,7 @@ static void strip_line_number_prefixes(hunk_t *h) {
     strvec_free(&all);
 }
 
+/* `recover`: numbered `read` output loses its line numbers (JSON patch; apply_patch keeps numeric prefixes) */
 static bool parse_one_hunk(char *const *lines, size_t n, uint32_t line_number, bool recover, hunk_t *h,
                            size_t *consumed, perr_t *e) {
     memset(h, 0, sizeof(*h));
@@ -1318,21 +1386,15 @@ static bool parse_one_hunk(char *const *lines, size_t n, uint32_t line_number, b
             continue;
         }
         if (!*line) {
-            h->has_context_lines = true;
-            strvec_push(&h->old_lines, "");
-            strvec_push(&h->new_lines, "");
+            push_context(h, "");
         } else if (line[0] == ' ') {
-            h->has_context_lines = true;
-            strvec_push(&h->old_lines, line + 1);
-            strvec_push(&h->new_lines, line + 1);
+            push_context(h, line + 1);
         } else if (line[0] == '+') {
             strvec_push(&h->new_lines, line + 1);
         } else if (line[0] == '-') {
             strvec_push(&h->old_lines, line + 1);
         } else if (!str_starts(line, "@@")) {
-            h->has_context_lines = true;
-            strvec_push(&h->old_lines, line);
-            strvec_push(&h->new_lines, line);
+            push_context(h, line);
         } else if (!parsed) {
             ok = FAIL(e, K_PARSE,
                       "Line %u: Unexpected line in hunk: '%s'. Lines must start with ' ' (context), '+' (add), or '-' "
@@ -1358,6 +1420,7 @@ out:
         h->change_context = NULL;
         strvec_free(&h->old_lines);
         strvec_free(&h->new_lines);
+        vec_free(&h->context_rows);
     }
     return ok;
 }
@@ -1417,7 +1480,8 @@ static size_t count_multi_file_markers(const char *diff) {
     return r;
 }
 
-static bool parse_hunks(const char *raw_diff, bool recover, hunks_t *out, perr_t *e) {
+/* `path`: the file of an apply_patch body, NULL for a JSON patch diff */
+static bool parse_hunks(const char *raw_diff, const char *path, hunks_t *out, perr_t *e) {
     memset(out, 0, sizeof(*out));
     /* a `\r\n` diff would keep a `\r` on every row: an old line never matches and the `\r` lands in the file */
     char *diff = fz_normalize_to_lf(raw_diff);
@@ -1427,7 +1491,7 @@ static bool parse_hunks(const char *raw_diff, bool recover, hunks_t *out, perr_t
         return FAIL(e, K_APPLY, "Diff contains %zu file markers. Single-file patches cannot contain multi-file markers.",
                     mf);
     }
-    char *norm = normalize_diff(diff);
+    char *norm = normalize_diff(diff, path);
     free(diff);
     strvec_t lines = fz_split(norm);
     free(norm);
@@ -1461,7 +1525,7 @@ static bool parse_hunks(const char *raw_diff, bool recover, hunks_t *out, perr_t
         free(t);
         hunk_t h;
         size_t consumed = 0;
-        if (!parse_one_hunk(lines.v + i, lines.n - i, (uint32_t)(i + 1), recover, &h, &consumed, e)) {
+        if (!parse_one_hunk(lines.v + i, lines.n - i, (uint32_t)(i + 1), !path, &h, &consumed, e)) {
             ok = false;
             break;
         }
@@ -1507,8 +1571,7 @@ static char *apply_delta_line(const char *line, long delta, char ch) {
     return xstrdup(line + rm);
 }
 
-static strvec_t adjust_lines_indentation(const strvec_t *pat, const strvec_t *act, const strvec_t *nl) {
-    if (!pat->n || !act->n || !nl->n || vec_eq(pat, act)) return vec_copy(nl->v, nl->n);
+static strvec_t adapt_indentation(const strvec_t *pat, const strvec_t *act, const strvec_t *nl) {
     if (pat->n == nl->n) {
         bool eq = true;
         for (size_t i = 0; i < pat->n && eq; i++) eq = fz_trim_eq(pat->v[i], nl->v[i]);
@@ -1727,12 +1790,27 @@ static strvec_t adjust_lines_indentation(const strvec_t *pat, const strvec_t *ac
     return r;
 }
 
+/* `nl` in the matched file lines' indentation; the rows the patch leaves unchanged keep the file's own text, however loosely
+ * they matched */
+static strvec_t adjust_lines_indentation(const strvec_t *pat, const strvec_t *act, const strvec_t *nl, const crows_t *context) {
+    if (!pat->n || !act->n || !nl->n || vec_eq(pat, act)) return vec_copy(nl->v, nl->n);
+    strvec_t r = adapt_indentation(pat, act, nl);
+    for (size_t i = 0; i < context->n; i++) {
+        crow_t c = context->v[i];
+        if (c.old >= act->n || c.new >= r.n) continue; /* the JSON matcher can leave the end of the hunk unmatched */
+        free(r.v[c.new]);
+        r.v[c.new] = xstrdup(act->v[c.old]);
+    }
+    return r;
+}
+
 /* ---- fallback variants ---- */
 
 enum { V_TRIM_COMMON, V_DEDUPE_SHARED, V_COLLAPSE_REPEATED, V_SINGLE_LINE };
 
 typedef struct {
     strvec_t old_lines, new_lines;
+    crows_t context_rows; /* none once repeated rows were collapsed: the one left may stand for a changed row */
     int kind;
 } variant_t;
 typedef VEC(variant_t) variants_t;
@@ -1741,11 +1819,13 @@ static void variants_free(variants_t *v) {
     for (size_t i = 0; i < v->n; i++) {
         strvec_free(&v->v[i].old_lines);
         strvec_free(&v->v[i].new_lines);
+        vec_free(&v->v[i].context_rows);
     }
     vec_free(v);
 }
 
-static bool trim_common(const strvec_t *o, const strvec_t *n, variant_t *out) {
+static bool trim_common(const hunk_t *h, variant_t *out) {
+    const strvec_t *o = &h->old_lines, *n = &h->new_lines;
     size_t s = 0, oe = o->n, ne = n->n;
     while (s < oe && s < ne && !strcmp(o->v[s], n->v[s])) s++;
     while (oe > s && ne > s && !strcmp(o->v[oe - 1], n->v[ne - 1])) {
@@ -1756,6 +1836,12 @@ static bool trim_common(const strvec_t *o, const strvec_t *n, variant_t *out) {
     if (oe == s && ne == s) return false;
     out->old_lines = vec_copy(o->v + s, oe - s);
     out->new_lines = vec_copy(n->v + s, ne - s);
+    for (size_t i = 0; i < h->context_rows.n; i++) {
+        crow_t c = h->context_rows.v[i];
+        if (c.old < s || c.old >= oe || c.new < s || c.new >= ne) continue;
+        crow_t r = {c.old - s, c.new - s};
+        vec_push(&out->context_rows, r);
+    }
     out->kind = V_TRIM_COMMON;
     return true;
 }
@@ -1849,8 +1935,8 @@ static bool single_line(const strvec_t *o, const strvec_t *n, variant_t *out) {
 
 static variants_t fallback_variants(const hunk_t *h, bool aggressive) {
     variants_t all = {0};
-    variant_t t, d, c, s;
-    bool ht = trim_common(&h->old_lines, &h->new_lines, &t);
+    variant_t t = {0}, d = {0}, c = {0}, s = {0};
+    bool ht = trim_common(h, &t);
     if (ht) vec_push(&all, t);
     const strvec_t *bo = ht ? &all.v[0].old_lines : &h->old_lines, *bn = ht ? &all.v[0].new_lines : &h->new_lines;
     strvec_t bo_c = vec_copy(bo->v, bo->n), bn_c = vec_copy(bn->v, bn->n);
@@ -1879,6 +1965,7 @@ static variants_t fallback_variants(const hunk_t *h, bool aggressive) {
         } else {
             strvec_free(&v->old_lines);
             strvec_free(&v->new_lines);
+            vec_free(&v->context_rows);
         }
         free(key);
     }
@@ -2322,6 +2409,7 @@ static bool compute_replacements(const strvec_t *lines_v, const char *path, cons
             continue;
         }
         strvec_t pattern = vec_copy(h->old_lines.v, h->old_lines.n), new_lines = vec_copy(h->new_lines.v, h->new_lines.n);
+        const crows_t *context_rows = &h->context_rows;
         int64_t match_hint = h->old_start >= 0 && (size_t)(h->old_start - 1) >= line_index ? h->old_start - 1 : -1;
         fz_seq_t res = seq_hint(L, n, pattern.v, pattern.n, line_index, match_hint, h->eof, fz);
         if (res.index < 0 && pattern.n && !*pattern.v[pattern.n - 1]) {
@@ -2340,6 +2428,7 @@ static bool compute_replacements(const strvec_t *lines_v, const char *path, cons
                     strvec_free(&new_lines);
                     pattern = vec_copy(v->old_lines.v, v->old_lines.n);
                     new_lines = vec_copy(v->new_lines.v, v->new_lines.n);
+                    context_rows = &v->context_rows;
                     res = c;
                     break;
                 }
@@ -2358,6 +2447,7 @@ static bool compute_replacements(const strvec_t *lines_v, const char *path, cons
                     strvec_free(&new_lines);
                     pattern = vec_copy(v->old_lines.v, 1);
                     new_lines = vec_copy(v->new_lines.v, 1);
+                    context_rows = &v->context_rows;
                     res.index = f;
                     res.confidence = 0.95;
                     break;
@@ -2466,7 +2556,7 @@ static bool compute_replacements(const strvec_t *lines_v, const char *path, cons
                 if (!(ok = assert_partial_match(path, &pattern, L + MIN(found, n), nm, &new_lines, found, e))) goto next;
             }
             strvec_t matched = vec_copy(L + MIN(found, n), nm);
-            repl_t rp = {found, pattern.n, adjust_lines_indentation(&pattern, &matched, &new_lines)};
+            repl_t rp = {found, pattern.n, adjust_lines_indentation(&pattern, &matched, &new_lines, context_rows)};
             strvec_free(&matched);
             vec_push(out, rp);
             line_index = found + pattern.n;
@@ -2531,6 +2621,69 @@ static int64_t seek_apply_patch_sequence(char *const *L, size_t n, char *const *
     return -1;
 }
 
+/* mismatch_window: `line`, or the 80 characters around character `column` when it is longer */
+static void mismatch_window(sb_t *b, const char *line, size_t column) {
+    size_t start = fz_char_count(line) > 80 && column > 40 ? column - 40 : 0;
+    const char *p = line;
+    for (size_t i = 0; i < start && *p; i++)
+        for (p++; ((unsigned char)*p & 0xc0) == 0x80; p++) {}
+    if (start) sb_append(b, "\u2026");
+    const char *from = p;
+    for (size_t i = 0; i < 80 && *p; i++)
+        for (p++; ((unsigned char)*p & 0xc0) == 0x80; p++) {}
+    sb_appendn(b, from, (size_t)(p - from));
+    if (*p) sb_append(b, "\u2026");
+}
+
+/* apply_patch_mismatch: why exact placement missed hunks->v[index] (owned). The closest block only feeds this message; it
+ * never decides placement */
+static char *apply_patch_mismatch(char *const *L, size_t n, const char *path, const hunks_t *hunks, size_t index, size_t cursor) {
+    enum { MAX_ROWS = 3 };
+    const size_t max_comparisons = (size_t)1 << 28; /* the scorer compares characters pairwise */
+    const hunk_t *h = &hunks->v[index];
+    size_t m = h->old_lines.n;
+    sb_t b = SB_INIT;
+    sb_appendf(&b, "Failed to find expected lines in %s", path);
+    if (hunks->n > 1) sb_appendf(&b, " (hunk %zu of %zu)", index + 1, hunks->n);
+    sb_putc(&b, ':');
+    int64_t elsewhere = seek_apply_patch_sequence(L, n, h->old_lines.v, m, 0, false);
+    if (elsewhere >= 0) {
+        sb_appendf(&b, "\nThey match at line %lld, before this hunk's search starts (line %zu). Hunks must follow file order "
+                       "without overlapping, each below its @@ line.",
+                   (long long)elsewhere + 1, cursor + 1);
+        return sb_detach(&b);
+    }
+    size_t want = 0, have = 0;
+    for (size_t i = 0; i < m; i++) want += strlen(h->old_lines.v[i]) + 1;
+    for (size_t i = cursor; i < n; i++) have += strlen(L[i]) + 1;
+    int64_t closest = -1;
+    double score = 0;
+    if (!have || want <= max_comparisons / have) fz_closest_sequence(L, n, h->old_lines.v, m, cursor, h->eof, &closest, &score);
+    if (closest < 0 || score < FZ_FALLBACK_THRESHOLD) {
+        for (size_t i = 0; i < m; i++) sb_appendf(&b, "\n%s", h->old_lines.v[i]);
+        return sb_detach(&b);
+    }
+    size_t differing = 0, at = (size_t)closest;
+    for (size_t i = 0; i < m && at + i < n; i++) differing += !fz_trim_eq(h->old_lines.v[i], L[at + i]);
+    sb_appendf(&b, "\nClosest match near line %zu, %zu of %zu lines differ:", at + 1, differing, m);
+    size_t shown = 0;
+    for (size_t i = 0; i < m && at + i < n && shown < MAX_ROWS; i++) {
+        const char *w = h->old_lines.v[i], *g = L[at + i];
+        if (fz_trim_eq(w, g)) continue;
+        size_t same = 0, column = 0;
+        while (w[same] && w[same] == g[same]) same++;
+        while (same && ((unsigned char)w[same] & 0xc0) == 0x80) same--; /* both differ inside one character */
+        for (size_t k = 0; k < same; k++) column += ((unsigned char)w[k] & 0xc0) != 0x80;
+        sb_appendf(&b, "\n  line %zu:\n    expected: ", at + i + 1);
+        mismatch_window(&b, w, column);
+        sb_append(&b, "\n    actual:   ");
+        mismatch_window(&b, g, column);
+        shown++;
+    }
+    if (differing > MAX_ROWS) sb_appendf(&b, "\n  \u2026 %zu more; re-read lines %zu-%zu", differing - MAX_ROWS, at + 1, at + m);
+    return sb_detach(&b);
+}
+
 static bool compute_apply_patch_replacements(const strvec_t *lines, const char *path, const hunks_t *hunks,
                                              repls_t *out, perr_t *e) {
     char *const *L = lines->v;
@@ -2562,16 +2715,16 @@ static bool compute_apply_patch_replacements(const strvec_t *lines, const char *
         } else {
             int64_t f = seek_apply_patch_sequence(L, n, h->old_lines.v, h->old_lines.n, cursor, h->eof);
             if (f < 0) {
-                char *old = join(h->old_lines.v, h->old_lines.n, "\n");
-                FAIL(e, K_APPLY, "Failed to find expected lines in %s:\n%s", path, old);
-                free(old);
+                char *why = apply_patch_mismatch(L, n, path, hunks, hi, cursor);
+                FAIL(e, K_APPLY, "%s", why);
+                free(why);
                 return false;
             }
             found = (size_t)f;
         }
         if (found > n) found = n;
         strvec_t matched = vec_copy(L + found, MIN(h->old_lines.n, n - found));
-        repl_t rp = {found, h->old_lines.n, adjust_lines_indentation(&h->old_lines, &matched, &h->new_lines)};
+        repl_t rp = {found, h->old_lines.n, adjust_lines_indentation(&h->old_lines, &matched, &h->new_lines, &h->context_rows)};
         strvec_free(&matched);
         vec_push(out, rp);
         cursor = found + h->old_lines.n;
@@ -2668,6 +2821,27 @@ static bool parse_op(const char *v, int *op, perr_t *e) {
 }
 
 
+/* require_diff: create and update entries carry a diff; checked before the rename, so a rename-only entry names the missing
+ * diff. `entry` is the 1-based index in a multi-entry batch, 0 for a lone entry */
+static bool require_diff(int op, const char *path, const char *rename, const char *diff, size_t entry, perr_t *e) {
+    if (op == POP_DELETE || diff) return true;
+    char *label = entry ? xasprintf("entry %zu for %s", entry, path) : xstrdup(path);
+    if (op == POP_CREATE)
+        FAIL(e, K_APPLY, "Create operation requires diff (file content): %s has no diff. Set diff to the full file content. No "
+                         "file was changed.", label);
+    else if (rename) {
+        char *q = pe_dbg_str(rename);
+        FAIL(e, K_APPLY, "Update operation requires diff (hunks): %s carries rename=%s but no diff. rename moves the file only "
+                         "together with diff hunks in the same entry; omit rename entirely for a plain in-place update. Put "
+                         "`diff` first in the entry, before `op`. No file was changed.", label, q);
+        free(q);
+    } else
+        FAIL(e, K_APPLY, "Update operation requires diff (hunks): %s has no diff. Add @@ hunks to the entry's diff, or use "
+                         "op=delete to remove the file. Put `diff` first in the entry, before `op`. No file was changed.", label);
+    free(label);
+    return false;
+}
+
 static char *create_content(const char *diff) {
     char *n = normalize_create_content(diff);
     if (str_ends(n, "\n")) return n;
@@ -2730,13 +2904,9 @@ static bool stage_patch(fsrc_t *fs, const pinput_t *in, bool fz, double threshol
                         perr_t *e) {
     char *abs = NULL, *display = NULL, *mabs = NULL, *mdisp = NULL;
     if (!fs_resolve(fs, in->path, &abs, &display, e)) return false;
-    bool ok = validate_rename(fs, in, abs, &mabs, &mdisp, e);
+    bool ok = require_diff(in->op, in->path, in->rename, in->diff, 0, e) && validate_rename(fs, in, abs, &mabs, &mdisp, e);
     if (!ok) goto out;
     if (in->op == POP_CREATE) {
-        if (!in->diff) {
-            ok = FAIL(e, K_APPLY, "Create operation requires diff (file content)");
-            goto out;
-        }
         fread_t *r = NULL;
         perr_t te = {0};
         bool rok = fs_try_read(fs, abs, display, &r, &te);
@@ -2771,10 +2941,6 @@ static bool stage_patch(fsrc_t *fs, const pinput_t *in, bool fz, double threshol
         mabs = mdisp = NULL;
         if (!rok) out->existed = true;
     } else {
-        if (!in->diff) {
-            ok = FAIL(e, K_APPLY, "Update operation requires diff (hunks)");
-            goto out;
-        }
         fread_t *r = fs_read_path(fs, in->path, e);
         if (!r) {
             ok = false;
@@ -2786,7 +2952,7 @@ static bool stage_patch(fsrc_t *fs, const pinput_t *in, bool fz, double threshol
             after = xstrdup(r->text);
         } else {
             hunks_t hunks;
-            if (!parse_hunks(in->diff, !in->first_match, &hunks, e)) {
+            if (!parse_hunks(in->diff, in->first_match ? in->path : NULL, &hunks, e)) {
                 ok = false;
                 goto out;
             }
@@ -2848,7 +3014,7 @@ static bool stage_patch_multi(fsrc_t *fs, const char *path, const pentry_t *entr
     strvec_t warnings = {0};
     for (size_t i = 0; i < n && ok; i++) {
         int op;
-        if (!(ok = parse_op(entries[i].op, &op, e))) break;
+        if (!(ok = parse_op(entries[i].op, &op, e) && require_diff(op, path, entries[i].rename, entries[i].diff, i + 1, e))) break;
         if (entries[i].rename) {
             char *da, *dd;
             if (!(ok = fs_resolve(fs, entries[i].rename, &da, &dd, e))) break;
@@ -2867,10 +3033,6 @@ static bool stage_patch_multi(fsrc_t *fs, const char *path, const pentry_t *entr
             if (!ok) break;
         }
         if (op == POP_CREATE) {
-            if (!entries[i].diff) {
-                ok = FAIL(e, K_APPLY, "Create operation requires diff (file content)");
-                break;
-            }
             free(current);
             current = create_content(entries[i].diff);
             exists = true;
@@ -2888,12 +3050,8 @@ static bool stage_patch_multi(fsrc_t *fs, const char *path, const pentry_t *entr
                 ok = FAIL(e, K_NOTFOUND, "File not found: %s", path);
                 break;
             }
-            if (!entries[i].diff) {
-                ok = FAIL(e, K_APPLY, "Update operation requires diff (hunks)");
-                break;
-            }
             hunks_t hunks;
-            if (!(ok = parse_hunks(entries[i].diff, !first_match, &hunks, e))) break;
+            if (!(ok = parse_hunks(entries[i].diff, first_match ? path : NULL, &hunks, e))) break;
             if (!hunks.n) {
                 hunks_free(&hunks);
                 ok = FAIL(e, K_APPLY, "Diff contains no hunks");
@@ -3926,6 +4084,24 @@ static json_t *per_file_json(const staged_t *s, pe_mode_t mode, bool single, boo
     return o;
 }
 
+/* EditToolDetails.editedPaths (omp b053ca5da3): the changed files as compaction's file lists name them, both ends of a move;
+ * not the ones behind internal URLs or in the session's sandbox */
+static json_t *edited_paths(const stageds_t *st, const pe_opts_t *o) {
+    json_t *r = json_arr();
+    size_t rl = o->sandbox_root ? strlen(o->sandbox_root) : 0;
+    for (size_t i = 0; i < st->n; i++) {
+        const staged_t *s = &st->v[i];
+        if (s->op == OP_NOOP || (s->op == OP_UPDATE && !*s->diff && !s->move_abs)) continue;
+        const char *const ends[2][2] = {{s->abs, s->display}, {s->move_abs, s->move_display}};
+        for (int k = 0; k < 2; k++) {
+            const char *abs = ends[k][0], *name = ends[k][1];
+            if (!abs || strstr(name, "://") || (rl && !strncmp(abs, o->sandbox_root, rl) && (!abs[rl] || abs[rl] == '/'))) continue;
+            json_push_str(r, name);
+        }
+    }
+    return r;
+}
+
 static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t *clip, pe_result_t *out) {
     strvec_t texts = {0};
     char **notices = xcalloc(st->n + 1, sizeof(char *)); /* per staged file: the cross-worktree notice of its write */
@@ -4002,6 +4178,7 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
         bool pr;
         size_t sz;
         out->details = per_file_json(&st->v[0], mode, true, &pr, &sz);
+        json_set(out->details, "editedPaths", edited_paths(st, o));
         if (notices[0]) {
             json_set_str(out->details, "checkoutNotice", notices[0]);
             out->notes = notices[0];
@@ -4052,6 +4229,7 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
     sb_free(&diff);
     if (first_changed) json_set_int(d, "firstChangedLine", first_changed);
     json_set(d, "perFileResults", files);
+    json_set(d, "editedPaths", edited_paths(st, o));
     out->details = d;
     free(notices);
     out->notes = notes.len ? sb_detach(&notes) : (sb_free(&notes), NULL);
@@ -4089,4 +4267,100 @@ void pe_run(pe_mode_t mode, const json_t *args, const pe_opts_t *o, pe_result_t 
     hl_clip_free(clip);
     stageds_free(&st);
     fsrc_free(&fs);
+}
+
+/* ---------- one payload, one repository (edit/payload-scope.ts, omp 912419108b) ---------- */
+
+/* whether a path segment names a git directory. Windows APIs disagree on which other spellings reach it (trailing dots and
+ * spaces, streams, short names), so there each counts */
+static bool names_git_dir(const char *s, size_t n) {
+#ifdef _WIN32
+    size_t i;
+    if (n >= 4 && !strncasecmp(s, ".git", 4)) i = 4;
+    else if (n >= 5 && !strncasecmp(s, "git~", 4) && isdigit((unsigned char)s[4]))
+        for (i = 5; i < n && isdigit((unsigned char)s[i]); i++) {}
+    else return false;
+    while (i < n && (s[i] == '.' || s[i] == ' ')) i++;
+    return i == n || s[i] == ':';
+#else
+    return n == 4 && !strncasecmp(s, ".git", 4);
+#endif
+}
+
+/* the git directory `file` is in or names (owned), or NULL */
+static char *git_dir_of(const char *file) {
+    for (const char *p = file; *p;) {
+        size_t n = strcspn(p, "/\\");
+        if (names_git_dir(p, n)) return xstrndup(file, (size_t)(p + n - file));
+        p += n;
+        if (*p) p++;
+    }
+    return NULL;
+}
+
+/* where `target` lives (owned): its repository (one place with its linked worktrees), else the working directory or its own
+ * directory. A git directory is a place of its own, as its hooks run. A URL's place is its host, or its scheme when it names
+ * a file alone (`local://a.md`) */
+static char *place_of(const pe_opts_t *o, const char *target) {
+    const char *sep = strstr(target, "://");
+    if (sep && sep > target && isalpha((unsigned char)*target)) {
+        bool scheme = true;
+        for (const char *p = target; p < sep; p++) scheme = scheme && (isalnum((unsigned char)*p) || strchr("+.-", *p));
+        if (scheme) {
+            const char *slash = strchr(sep + 3, '/');
+            return xstrndup(target, (size_t)((slash ? slash : sep + 3) - target));
+        }
+    }
+    char *err = NULL, *abs = o->resolve ? o->resolve(o->ud, target, &err) : path_abs(target, o->cwd);
+    free(err);
+    if (!abs) return xstrdup(target);
+    char *written = path_normalize(abs), *file = real_through_missing(written);
+    free(abs);
+    char *place = git_dir_of(file);
+    if (!place) place = git_dir_of(written);
+    char *dir = path_dirname(file);
+    while (!place && !fs_exists(dir)) {
+        char *up = path_dirname(dir);
+        bool top = !strcmp(up, dir);
+        free(dir);
+        dir = up;
+        if (top) break;
+    }
+    gitinfo_t gi;
+    if (!place && checkout_git_info(dir, &gi)) {
+        /* its main checkout: the git directory itself is another place */
+        const char *base = path_basename(gi.common_dir);
+        place = names_git_dir(base, strlen(base)) ? path_dirname(gi.common_dir) : xstrdup(gi.common_dir);
+        gitinfo_free(&gi);
+    }
+    if (!place) {
+        char *base = real_through_missing(o->cwd);
+        size_t bl = strlen(base);
+        bool within = !strncmp(file, base, bl) && (file[bl] == '/' || file[bl] == '\\' || (bl && base[bl - 1] == '/'));
+        place = within ? xstrdup(base) : path_dirname(file);
+        free(base);
+    }
+    free(dir);
+    free(file);
+    free(written);
+    return place;
+}
+
+char *pe_outside_first(const pe_opts_t *o, const strvec_t *targets, const char *header, const char *escape) {
+    if (targets->n < 2) return NULL;
+    char *place = place_of(o, targets->v[0]);
+    sb_t names = SB_INIT;
+    size_t n = 0;
+    for (size_t i = 1; i < targets->n; i++) {
+        char *p = place_of(o, targets->v[i]);
+        if (strcmp(p, place)) sb_appendf(&names, "%s`%s`", n++ ? ", " : "", targets->v[i]);
+        free(p);
+    }
+    free(place);
+    char *r = n ? xasprintf("Nothing was edited: %s %s outside the repository of `%s`, the first file of this call. If you meant "
+                            "to edit %s, use a separate edit call. If a %s is file text you are writing, not a file to edit, %s.",
+                            sb_cstr(&names), n == 1 ? "is" : "are", targets->v[0], n == 1 ? "it" : "them", header, escape)
+                : NULL;
+    sb_free(&names);
+    return r;
 }

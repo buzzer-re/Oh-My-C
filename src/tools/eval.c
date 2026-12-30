@@ -1186,7 +1186,7 @@ static json_t *eval_schema(void) {
     json_t *s = schema_lit("{\"type\":\"object\",\"properties\":{\"language\":{\"const\":\"py\",\"description\":"
                            "\"\\\"py\\\": Python\"},\"code\":{\"type\":\"string\","
                            "\"description\":\"Code or standalone % command.\"},\"title\":{\"type\":"
-                           "\"string\",\"description\":\"Short transcript label.\"},\"timeout\":{\"type\":\"number\"},"
+                           "\"string\"},\"timeout\":{\"type\":\"number\"},"
                            "\"reset\":{\"type\":\"boolean\",\"description\":\"Wipe only this kernel.\"}},\"required\":["
                            "\"language\",\"code\"],\"additionalProperties\":false}");
     json_set(json_get_obj(json_get_obj(s, "properties"), "timeout"), "description", json_str_own(eval_timeout_description()));
@@ -1203,8 +1203,6 @@ agent_tool_t *tool_eval_new(tool_env_t *env) {
     t->strict = TOOL_STRICT;
     free(desc);
     t->intent_mode = INTENT_OMIT; /* eval.ts derives the intent from the cell (function intent) */
-    t->examples = schema_lit("[{\"caption\":\"Load a script with spaces without echoing its source\",\"call\":{"
-                             "\"language\":\"py\",\"code\":\"%load \\\"scripts/my setup.py\\\"\"}}]");
     eval_state_t *st = xcalloc(1, sizeof(*st));
     st->env = env;
     st->self = t;

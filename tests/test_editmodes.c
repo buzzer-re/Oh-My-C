@@ -1239,6 +1239,86 @@ static void test_fuzzy_replace_all_blank(void) {
     }
 }
 
+/* a missed multi-line find: the correction keeps every line and can be sent back as it is (sloppy.rs, omp a68762c1a9) */
+static void test_sloppy_multiline_correction(void) {
+    static const char *const cases[][3] = {
+        {"\tlet a = one(1);\n\tlet b = two(2);\nend();\n",
+         "@@:open a.txt\n@@:find\nlet a = one(9);\nlet b = two(9);\n@@:rep\n\tlet a = 1;\n\tlet b = 2;\n",
+         "\tlet a = 1;\n\tlet b = 2;\nend();\n"},
+        {"let a = one(1);\nmid();\nend();\n",
+         "@@:open a.txt\n@@:find\nlet a = one(9);\n…\nend();\n@@:rep\nlet a = 1;\n…\nend();\n",
+         "let a = 1;\nmid();\nend();\n"},
+        {"let a = one(1);\nlet b = two(2); // keep\n",
+         "@@:open a.txt\n@@:find\nlet a = one(9);\nlet b = two(2);\n@@:rep\nlet a = 1;\nlet b = 2;\n",
+         "let a = 1;\nlet b = 2; // keep\n"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+        srun_t r = sl_run("a.txt", cases[i][0], NULL, NULL, cases[i][1]);
+        const char *payload = strstr(r.text, "@@:open a.txt");
+        CHECK(r.is_error && payload, "drifted find %zu: %s", i, r.text);
+        if (payload) sl_case(cases[i][0], payload, cases[i][2], NULL);
+        srun_free(&r);
+    }
+    static const char *const none[] = {"let a = one(1);\nunrelated text\n",
+                                       "let a = one(1);\nlet b = two(2);\n\nlet a = one(1);\nlet b = two(2);\n"};
+    for (size_t i = 0; i < ARRAY_LEN(none); i++) {
+        srun_t r = sl_run("a.txt", none[i], NULL, NULL, "@@:open a.txt\n@@:find\nlet a = one(9);\nlet b = two(9);\n@@:rep\nx\n");
+        CHECK(r.is_error && !strstr(r.text, "@@:open a.txt") && strstr(r.text, "1: let a = one(1);"), "no single match %zu: %s", i, r.text);
+        srun_free(&r);
+        passed++;
+    }
+}
+
+/* a rejected operation that overlapped an applied one says so once (sloppy.rs, omp 41fc6d9bdb) */
+static void test_sloppy_overlap_note(void) {
+    const char *note = "Note: operation 2 overlaps operation 1, so it was located in the file as operation 1 left it.";
+    srun_t r = sl_run("a.txt", "const value = oldValue;\n", NULL, NULL,
+                      "@@:open a.txt\n@@:find\nconst value = oldValue;\n@@:rep\nconst value = newValue;\n@@:find\noldValue\n"
+                      "@@:rep\nnewerValue\n");
+    char *want = xasprintf("%s\nOperation 2 did not match a.txt", note);
+    CHECK(r.rejected && str_count(r.text, note) == 1 && strstr(r.text, want), "overlap note: %s", r.text);
+    free(want);
+    srun_free(&r);
+    passed++;
+}
+
+/* every file of one payload is in the repository of the first (payload-scope.ts, omp 912419108b) */
+static void test_payload_scope(void) {
+    char *dir = fs_mktempdir("omc-scope"), *root = path_real(dir);
+    write_file(root, "one/.git/HEAD", "ref: refs/heads/main\n");
+    write_file(root, "two/.git/HEAD", "ref: refs/heads/main\n");
+    write_file(root, "tree/.git", "gitdir: ../one/.git/worktrees/tree\n");
+    write_file(root, "one/.git/worktrees/tree/commondir", "../..\n");
+    write_file(root, "loose/x", "");
+    char *cwd = path_join(root, "one");
+    pe_opts_t o = opts_for(cwd, NULL);
+    static const struct {
+        const char *a, *b;
+        bool ok;
+    } cases[] = {{"a.c", "src/new/b.c", true},   {"a.c", "../tree/b.c", true}, {"a.c", "../two/b.c", false},
+                 {"a.c", "../loose/x", false},   {"a.c", ".git/hooks/pre-commit", false}, {"../loose/a", "../loose/x", true},
+                 {"local://a.md", "local://b.md", true}, {"a.c", "local://b.md", false}, {"ssh://h/a", "ssh://i/a", false}};
+    for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+        strvec_t t = {0};
+        strvec_push(&t, cases[i].a);
+        strvec_push(&t, cases[i].b);
+        char *why = pe_outside_first(&o, &t, "`# path` line", "put it in a code fence");
+        CHECK(!why == cases[i].ok, "scope %s + %s: %s", cases[i].a, cases[i].b, why ? why : "allowed");
+        if (i == 2)
+            CHECK(str_eq(why, "Nothing was edited: `../two/b.c` is outside the repository of `a.c`, the first file of this call. If "
+                              "you meant to edit it, use a separate edit call. If a `# path` line is file text you are writing, not "
+                              "a file to edit, put it in a code fence."),
+                  "scope text: %s", why ? why : "");
+        free(why);
+        strvec_free(&t);
+        passed++;
+    }
+    free(cwd);
+    fs_rm_rf(root);
+    free(root);
+    free(dir);
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     test_post_write_verification();
@@ -1248,6 +1328,9 @@ int main(int argc, char **argv) {
     test_sloppy_parse_units();
     test_sloppy_upstream();
     test_sloppy_update_patch();
+    test_sloppy_multiline_correction();
+    test_sloppy_overlap_note();
+    test_payload_scope();
     test_hashline_resend();
     test_auto_generated();
     test_inline_regions();

@@ -631,6 +631,8 @@ typedef struct {
     pthread_mutex_t mu;    /* output (reader thread) and dispatch changes (command threads) both emit frames */
 } bash_stream_t;
 
+#define CARD_TOOL_COMMANDS 10 /* tool command calls a live frame carries */
+
 /* one live frame of the card: the output preview, details.toolCommands while the run dispatched any (bash.ts
  * withReplies). Called with s->mu held. */
 static void bash_emit_frame(bash_stream_t *s) {
@@ -640,7 +642,16 @@ static void bash_emit_frame(bash_stream_t *s) {
     json_t *recs = s->tc_run ? toolcmd_run_records(s->tc_run) : NULL;
     if (json_len(recs)) {
         partial.details = json_obj();
+        /* a loop can make thousands of calls: a frame carries the latest and counts the rest, the result has them all */
+        size_t n = json_len(recs), omitted = n > CARD_TOOL_COMMANDS ? n - CARD_TOOL_COMMANDS : 0;
+        if (omitted) {
+            json_t *latest = json_arr();
+            for (size_t i = omitted; i < n; i++) json_push(latest, json_clone(json_at(recs, i)));
+            json_free(recs);
+            recs = latest;
+        }
         json_set(partial.details, "toolCommands", recs);
+        if (omitted) json_set_int(partial.details, "toolCommandsOmitted", (int64_t)omitted);
         recs = NULL;
     }
     json_free(recs);
@@ -972,7 +983,7 @@ static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, con
     json_set_bool(sv, "timedOut", timed_out);
     if (json_get(snap, "pid")) json_set_int(sv, "pid", json_get_int(snap, "pid", 0));
     json_set(out->details, "service", sv);
-    out->is_error = str_eq(st, "failed");
+    out->is_error = has_ready && str_eq(st, "failed") && !json_get(snap, "readyAt");
     json_free(snap);
 }
 
@@ -1355,6 +1366,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     strvec_t senv = {0}; /* BashTool #sessionEnv */
     if (!ps) tool_session_env(env, ctx ? ctx->tool_call_id : NULL, &senv);
     toolcmd_run_t *tc_run = NULL;
+    bool in_copy = false; /* the session shell was busy: the run had a copy of it */
     shjobs_launch_t *launch_jobs = NULL; /* the run's shell children become jobs (ShellJobLaunch) */
     json_t *published = NULL;
     bool auto_bg_run = false;
@@ -1608,6 +1620,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             goto done;
         }
         bash_reset_notice(&r, env->cwd, &notices);
+        in_copy = notice != NULL;
         if (notice) strvec_push_own(&notices, notice);
         free(fid);
     } else {
@@ -1653,9 +1666,11 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(pre);
         free(envv);
         bash_reset_notice(&r, env->cwd, &notices);
+        in_copy = forked;
         if (forked) strvec_push(&notices, "[shell busy; state not kept]");
     }
     if (json_len(published)) strvec_push_own(&notices, shjobs_notice(published, tools_interactive_lifecycle()));
+    if (in_copy && json_len(published)) strvec_push(&notices, "[jobs invisible to later bash calls' wait, jobs and %N]");
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
         toolcmd_run_on_change(tc_run, NULL, NULL); /* bs goes away with this call */
@@ -1816,11 +1831,9 @@ json_t *bash_tool_schema(bool pty_ok) {
                       "\"description\":\"starts a long-lived supervised service under this name; omit for finite commands. "
                       "1-48 of [A-Za-z0-9._-]\"},"
                       "\"ready\":{\"type\":\"object\",\"properties\":{"
-                      "\"log\":{\"type\":\"string\",\"description\":\"regex an output line matches once the service is ready\"},"
-                      "\"port\":{\"type\":\"number\",\"description\":\"TCP port the service accepts connections on once ready\"},"
+                      "\"log\":{\"type\":\"string\"},\"port\":{\"type\":\"number\"},"
                       "\"host\":{\"type\":\"string\",\"description\":\"host for the port probe; default localhost (127.0.0.1 and ::1)\"},"
-                      "\"timeout\":{\"type\":\"number\",\"description\":\"seconds to wait for readiness; default 30\"}},"
-                      "\"description\":\"service readiness; needs log or port\",\"additionalProperties\":false}");
+                      "\"timeout\":{\"type\":\"number\"}},\"additionalProperties\":false}");
     sb_append(&b, "},\"required\":[\"command\"],\"additionalProperties\":false}");
     json_t *s = json_parse_str(sb_cstr(&b));
     sb_free(&b);
@@ -1896,7 +1909,7 @@ char *jobs_render_results(const json_t *jobs) {
 #define WAIT_SHORT_MS 5000
 #define WAIT_TOP_MS 240000
 #define WAIT_AGENT_CACHE_MARGIN_MS 60000    /* how long before its cache entry expires a reply wait's top window returns */
-#define WAIT_AGENT_TOP_MAX_MS (30 * 60000) /* longest top window of a reply wait, whatever the cache lifetime */
+#define WAIT_AGENT_TOP_MAX_MS (10 * 60000) /* longest top window, whatever the cache lifetime: how long a stuck job can go unnoticed */
 #define WAIT_LADDER_RESET_MS 60000 /* a gap this long since the last idle wait means the agent worked in between */
 #define WAIT_SETTLE_WINDOW_MS 1500 /* after one watched job settles, near-simultaneous completions share the result */
 #define WAIT_PROGRESS_INTERVAL_MS 500

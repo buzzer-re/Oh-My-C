@@ -162,6 +162,7 @@ static void normalize(json_t *phases) {
 }
 
 #define INIT_SHAPE_HINT "init wants list: [{\"phase\": \"Name\", \"items\": [\"task\", ...]}] or flat items: [\"task\", ...] (JSON arrays, not strings)"
+#define APPEND_SHAPE_HINT "append wants items: [\"task\", ...] and optional phase: \"Name\" (one phase per call)"
 
 /* isEncodedContainer: a task entry that is a JSON object/array rather than text (argument repair stringifies a phase
  * object passed in `items`): stored as a label it would be unaddressable */
@@ -175,7 +176,7 @@ static bool encoded_container(const char *c) {
 }
 
 /* rejectNonTextTasks (omp 1c479ebe85): whether any entry of `items` is one */
-static bool reject_non_text(const json_t *items, strvec_t *errs) {
+static bool reject_non_text(const json_t *items, const char *shape_hint, strvec_t *errs) {
     bool rejected = false;
     const json_t *it;
     json_arr_foreach(items, i, it) {
@@ -188,9 +189,7 @@ static bool reject_non_text(const json_t *items, strvec_t *errs) {
             cps++;
         }
         char *preview = c[cut] ? xasprintf("%.*s\xe2\x80\xa6", (int)cut, c) : xstrdup(c);
-        strvec_push_own(errs, xasprintf("Task entries must be plain strings, got %s; group tasks into phases with list: [{phase, "
-                                        "items: [...]}]",
-                                        preview));
+        strvec_push_own(errs, xasprintf("Task entries must be plain strings, got %s; %s", preview, shape_hint));
         free(preview);
         rejected = true;
     }
@@ -217,7 +216,7 @@ static json_t *init_phases(const json_t *args, strvec_t *errs) {
     strvec_t seen_ph = {0}, seen_t = {0};
     json_t *e, *it;
     json_arr_foreach(use, i, e) {
-        if (reject_non_text(json_get_arr(e, "items"), errs)) continue;
+        if (reject_non_text(json_get_arr(e, "items"), INIT_SHAPE_HINT, errs)) continue;
         /* an empty phase name cannot be explicitly targeted, so it gets the default */
         const char *nm = json_get_str(e, "phase");
         if (!nm || !*nm) nm = "Tasks";
@@ -254,7 +253,7 @@ static void append_items(json_t *phases, const json_t *args, strvec_t *errs) {
         strvec_push(errs, "Missing items for append operation");
         return;
     }
-    if (reject_non_text(items, errs)) return;
+    if (reject_non_text(items, APPEND_SHAPE_HINT, errs)) return;
     strvec_t seen = {0};
     bool dup = false;
     json_arr_foreach(items, i, it) {
@@ -693,10 +692,12 @@ static int todo_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
         if (names.len)
             bad = xasprintf("unknown field %s; %s", names.s,
-                            str_eq(json_get_str(params, "op"), "init") ? INIT_SHAPE_HINT
-                                                                       : "append wants items: [\"task\", ...] and optional phase");
+                            str_eq(json_get_str(params, "op"), "init") ? INIT_SHAPE_HINT : APPEND_SHAPE_HINT);
         sb_free(&names);
     }
+    /* `list` is init-only: ignoring it would drop its tasks (an empty one is a filled-in unused parameter) */
+    if (!bad && json_is_obj(params) && str_eq(json_get_str(params, "op"), "append") && json_len(json_get_arr(params, "list")))
+        bad = xstrdup("list is only for init; " APPEND_SHAPE_HINT);
     if (!bad) bad = schema_summary(self->parameters, params);
     if (bad && json_is_obj(params) && !json_get(params, "op")) {
         const char *op = infer_op(params, json_len(prev) > 0);
@@ -764,11 +765,10 @@ agent_tool_t *tool_todo_new(tool_env_t *env) {
         "{\"type\":\"object\",\"properties\":{\"op\":{\"enum\":[\"init\",\"start\",\"done\",\"rm\",\"drop\","
         "\"append\",\"view\"],\"type\":\"string\"},\"list\":{\"type\":\"array\",\"items\":{\"type\":"
         "\"object\",\"properties\":{\"phase\":{\"type\":\"string\"},\"items\":{\"type\":\"array\",\"items\":{\"type\":"
-        "\"string\"},\"minItems\":1}},\"required\":[\"phase\",\"items\"],\"additionalProperties\":false},"
-        "\"description\":\"phases for init\"},\"task\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"array\",\"items\":"
-        "{\"type\":\"string\"}}],\"description\":\"exact task text, never an index or ID; array targets several (not start)\"},"
-        "\"phase\":{\"type\":\"string\"},\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},"
-        "\"description\":\"tasks for flat init or append\"}},\"required\":[\"op\"],\"additionalProperties\":false}");
+        "\"string\"},\"minItems\":1}},\"required\":[\"phase\",\"items\"],\"additionalProperties\":false}},"
+        "\"task\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"array\",\"items\":"
+        "{\"type\":\"string\"}}]},\"phase\":{\"type\":\"string\"},\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},"
+        "\"required\":[\"op\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("todo", "Todo", desc, s, todo_execute);
     t->strict = TOOL_STRICT;
     t->touched_files = tools_touches_nothing; /* later edits and reads need not wait for it */
