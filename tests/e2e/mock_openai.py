@@ -24,6 +24,7 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - model "mock-flaky"        every request fails with HTTP 429 (retry fallback chains)
   - model "mock-prefill"      every request fails with a 400 worded as a context overflow (text-only overflow)
   - a compaction summary (tool-less) or handoff-document request whose messages mention SLOWSUMMARY answers after 4 s
+  - a tool-less request (a summary) over a transcript that mentions BLANKSUMMARY answers a single space
   - a handoff-document request answers "## Goal\nplain answer" (plain "plain answer" when the transcript mentions BADHANDOFF)
   - a step caption request (system "You caption one step of a coding agent's work", display.stepSummaries) answers
     "- **Listed** the files in `src/`.\nExtra" (shown as "Listed the files in src/")
@@ -56,6 +57,8 @@ Magic edit apply requests (system "Apply every requested change to the draft of 
   reply cut at the output limit; `TURNS_WHOLE:` (before TURNS) replaces the list once the file is shown whole (no `⋮`
   in the first request). Without TURNS the apply model answers `CANNOT: nothing named`.
 /agents architect requests ("Custom agent request:…" containing AGENTSPEC) answer a docs-writer agent spec as JSON.
+  - "cut:<n>:<cmd>"           the next <n> requests answer a bash call cut at the output limit, then "cut done"
+  - "thinkcut:<n>"            the same with reasoning only (each retry is told by its reminder)
 Mid-stream connection drops (turn recovery), driven by the latest user message:
   - "drop:<mode>:<n>:<text>"   the first <n> requests stream <text> (may be empty) and then drop the connection;
     later requests answer "resumed after drop" (or "Tool said: ..." after a tool result)
@@ -314,10 +317,18 @@ class H(BaseHTTPRequestHandler):
             done = sum(1 for m in msgs[ui + 1:] if m.get("role") == "tool")
             side = (("call", script[done][0], script[done][1], f"call_{done + 1}") + tuple(script[done][2:3])
                     if done < len(script) else ("say", "script done"))
+        ui = max((i for i, m in enumerate(msgs) if m.get("role") == "user" and text_of(m).startswith(("cut:", "thinkcut:"))), default=-1)
+        if not side and tnames and ui >= 0:  # cut at the output limit <n> times, then a reply
+            kind, n, cmd = (text_of(msgs[ui]) + ":").split(":", 2)
+            done = sum((m.get("role") == "tool") if kind == "cut" else "while still reasoning" in text_of(m) for m in msgs[ui + 1:])
+            side = (("magic", {"length": [["bash", {"command": cmd.rstrip(":")}]]}) if kind == "cut" else ("thinkcut",)) if done < int(n) else ("say", "cut done")
         if not side and last.get("role") == "user" and text_of(last).startswith("batch:"):
             for k, (tname, targs) in enumerate(json.loads(text_of(last)[6:])):
                 chunks.append({**base, "choices": [{"index": 0, "delta": {"tool_calls": [{"index": k, "id": f"call_{k + 1}", "type": "function", "function": {"name": tname, "arguments": json.dumps(targs)}}]}}]})
             chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+        elif side and side[0] == "thinkcut":
+            chunks.append({**base, "choices": [{"index": 0, "delta": {"reasoning_content": "planning everything"}}]})
+            chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]})
         elif side and side[0] == "magic":
             turn, finish = side[1], None
             if isinstance(turn, dict): turn, finish = turn["length"], "length"
@@ -448,7 +459,8 @@ class H(BaseHTTPRequestHandler):
                 # a handoff document must open with its Goal heading (omp 421281302f); "BADHANDOFF" in the transcript
                 # makes it a malformed one
                 handoff = "Write a handoff document" in lu and "BADHANDOFF" not in json.dumps(msgs[1:])
-                chunks.append({**base, "choices": [{"index": 0, "delta": {"content": "## Goal\nplain answer" if handoff else "plain answer"}}]})
+                blank = not tnames and "BLANKSUMMARY" in json.dumps(msgs[1:])
+                chunks.append({**base, "choices": [{"index": 0, "delta": {"content": " " if blank else "## Goal\nplain answer" if handoff else "plain answer"}}]})
                 chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
                 name = None
             if name:

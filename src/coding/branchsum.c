@@ -3,6 +3,7 @@
 
 #include "ai/dialect.h"
 #include "prompt/template.h"
+#include "tools/readsel.h"
 
 #include <ctype.h>
 
@@ -10,58 +11,6 @@
 #define FILE_LIST_LIMIT 20
 
 /* ---------- paths (compaction/utils.ts) ---------- */
-
-/* `L?\d+(?:(?:[-+]|\.\.)L?\d+|-|\.\.)?` at *p; advances past it */
-static bool sel_range(const char **p) {
-    const char *s = *p;
-    if (*s == 'L' || *s == 'l') s++;
-    if (!isdigit((unsigned char)*s)) return false;
-    while (isdigit((unsigned char)*s)) s++;
-    const char *save = s;
-    if (*s == '-' || *s == '+' || (s[0] == '.' && s[1] == '.')) {
-        const char *t = s + (*s == '.' ? 2 : 1);
-        const char *u = t;
-        if (*u == 'L' || *u == 'l') u++;
-        if (isdigit((unsigned char)*u)) {
-            while (isdigit((unsigned char)*u)) u++;
-            s = u;
-        } else if (*save == '-' || *save == '.') s = t; /* trailing `-` / `..` */
-        else s = save;
-    }
-    *p = s;
-    return true;
-}
-
-/* `^range(,range)*$` */
-static bool sel_ranges(const char *s) {
-    if (!*s) return false;
-    for (;;) {
-        if (!sel_range(&s)) return false;
-        if (!*s) return true;
-        if (*s != ',') return false;
-        s++;
-    }
-}
-
-static bool is_raw(const char *s) { return !strcasecmp(s, "raw"); }
-
-/* stripReadSelector: `path:<lines|raw|conflicts>` -> path */
-static char *strip_read_selector(const char *path) {
-    const char *colon = strrchr(path, ':');
-    if (!colon || colon == path) return xstrdup(path);
-    const char *sel = colon + 1;
-    if (!sel_ranges(sel) && !is_raw(sel) && strcasecmp(sel, "conflicts")) return xstrdup(path);
-    size_t base = (size_t)(colon - path);
-    /* a second selector level: `raw` with line ranges either way round */
-    char *head = xstrndup(path, base);
-    const char *c2 = strrchr(head, ':');
-    if (c2 && c2 != head) {
-        const char *inner = c2 + 1;
-        if ((is_raw(inner) && sel_ranges(sel)) || (sel_ranges(inner) && is_raw(sel))) base = (size_t)(c2 - head);
-    }
-    free(head);
-    return xstrndup(path, base);
-}
 
 /* `[a-z][a-z0-9+.-]*://` anywhere (internal URLs are not files) */
 static bool has_url_scheme(const char *s) {
@@ -86,19 +35,44 @@ static bool set_has(const json_t *arr, const char *v) {
     return false;
 }
 
-/* extractFileOpsFromMessage: read / write / edit tool calls of an assistant message */
-static void extract_file_ops(const json_t *msg, json_t *ops) {
+json_t *branchsum_file_targets(const json_t *items) {
+    json_t *out = json_obj();
+    const json_t *x;
+    json_arr_foreach(items, i, x) {
+        const json_t *m = json_get_str(x, "role") ? x : json_get_obj(x, "message");
+        const char *id = json_get_str(m, "toolCallId");
+        if (!id || !str_eq(json_get_str(m, "role"), "toolResult")) continue;
+        const json_t *d = json_get_obj(m, "details"), *rt = json_get_obj(d, "readTarget"), *ep = json_get_arr(d, "editedPaths");
+        if (!rt && !ep) continue;
+        json_t *t = json_obj();
+        if (rt) json_set(t, "readTarget", json_clone(rt));
+        if (ep) json_set(t, "editedPaths", json_clone(ep));
+        json_set(out, id, t);
+    }
+    return out;
+}
+
+void branchsum_extract_ops(const json_t *msg, const json_t *targets, json_t *ops) {
     if (!str_eq(json_get_str(msg, "role"), "assistant")) return;
-    const json_t *b;
+    const json_t *b, *x;
     json_arr_foreach(json_get_arr(msg, "content"), i, b) {
         if (!str_eq(json_get_str(b, "type"), "toolCall")) continue;
+        const char *name = json_get_str(b, "name"), *id = json_get_str(b, "id");
+        const json_t *t = id ? json_get_obj(targets, id) : NULL;
+        const json_t *edited = str_eq(name, "edit") ? json_get_arr(t, "editedPaths") : NULL;
+        if (edited) {
+            json_arr_foreach(edited, k, x) if (json_is_str(x)) set_add(json_get(ops, "edited"), json_sv(x));
+            continue;
+        }
         const char *path = json_get_str(json_get(b, "arguments"), "path");
         if (!path || !*path || has_url_scheme(path)) continue;
-        const char *name = json_get_str(b, "name");
         if (str_eq(name, "read")) {
-            char *p = strip_read_selector(path);
-            set_add(json_get(ops, "read"), p);
+            const char *opened = json_get_str(json_get_obj(t, "readTarget"), "path");
+            char *p = NULL, *sel = NULL;
+            if (!opened) read_split_path_sel(path, &p, &sel);
+            set_add(json_get(ops, "read"), opened ? opened : p);
             free(p);
+            free(sel);
         } else if (str_eq(name, "write")) set_add(json_get(ops, "written"), path);
         else if (str_eq(name, "edit")) set_add(json_get(ops, "edited"), path);
     }
@@ -399,22 +373,18 @@ char *branchsum_prompt(const json_t *entries, int64_t budget, const char *custom
     json_arr_foreach(entries, i, e) {
         if (!str_eq(json_get_str(e, "type"), "branch_summary") || json_get_bool(e, "fromExtension", false)) continue;
         const json_t *d = json_get(e, "details"), *x;
-        json_arr_foreach(json_get_arr(d, "readFiles"), k, x) if (json_is_str(x)) {
-            char *p = strip_read_selector(json_sv(x));
-            set_add(json_get(ops, "read"), p);
-            free(p);
-        }
+        json_arr_foreach(json_get_arr(d, "readFiles"), k, x) if (json_is_str(x)) set_add(json_get(ops, "read"), json_sv(x));
         json_arr_foreach(json_get_arr(d, "modifiedFiles"), k, x) if (json_is_str(x)) set_add(json_get(ops, "edited"), json_sv(x));
     }
     /* newest to oldest until the token budget */
-    json_t *rev = json_arr();
+    json_t *rev = json_arr(), *targets = branchsum_file_targets(entries);
     int64_t total = 0;
     for (size_t i = json_len(entries); i-- > 0;) {
         e = json_at(entries, i);
         bool is_summary;
         json_t *m = entry_message(e, &is_summary);
         if (!m) continue;
-        extract_file_ops(m, ops);
+        branchsum_extract_ops(m, targets, ops);
         int64_t tok = estimate_tokens(m);
         if (budget > 0 && total + tok > budget) {
             if (is_summary && (double)total < (double)budget * 0.9) {
@@ -426,6 +396,7 @@ char *branchsum_prompt(const json_t *entries, int64_t budget, const char *custom
         json_push(rev, m);
         total += tok;
     }
+    json_free(targets);
     if (!json_len(rev)) {
         json_free(rev);
         return NULL;
@@ -455,10 +426,6 @@ char *branchsum_finish(const char *model_text, const json_t *fileops, json_t **r
     }
     return out;
 }
-
-void branchsum_extract_ops(const json_t *msg, json_t *ops) { extract_file_ops(msg, ops); }
-
-char *branchsum_strip_read_selector(const char *path) { return strip_read_selector(path); }
 
 char *branchsum_upsert_files(const char *summary, const json_t *fileops, json_t **read_files, json_t **modified_files) {
     file_lists(fileops, read_files, modified_files);

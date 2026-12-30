@@ -195,7 +195,7 @@ static int compaction_count(app_t *a) {
 /* resolveSpeculationMethod: the first available method of compaction.methodOrder; local methods (snapcompact
  * on a model that takes images, shake, smolscan) are instant, so nothing is speculated; spotlight is never available */
 static bool speculates(const ai_model_t *m) {
-    static const char *const def[] = {"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"};
+    static const char *const def[] = {"remote", "handoff", "snapcompact", "spotlight", "shake", "smolscan", "soft"};
     json_t *order = settings_get("compaction.methodOrder");
     size_t n = json_is_arr(order) ? json_len(order) : ARRAY_LEN(def);
     for (size_t i = 0; i < n; i++) {
@@ -224,7 +224,7 @@ static void compaction_bounds(const ai_model_t *m, int64_t window, double *thr, 
     int64_t t = app_compaction_threshold(m, window);
     if (t <= 0 || t > window) return;
     *thr = (double)t / window * 100;
-    if (!speculates(m)) return;
+    if (!settings_bool("compaction.asyncEnabled", true) || !speculates(m)) return;
     int64_t lead = MIN(32000, MAX(8192, (int64_t)floor(t * 0.125)));
     *spec = (double)MAX(0, t - lead) / window * 100;
 }

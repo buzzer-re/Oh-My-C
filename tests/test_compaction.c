@@ -2,6 +2,7 @@
  * dialect + serializeConversationForSummary), shake block-region scanning and the read supersede key
  * (coding/compaction.c). Expected strings follow omp's dialect renderers. */
 #include "ai/dialect.h"
+#include "coding/branchsum.h"
 #include "coding/compaction.h"
 #include "session/shakedelta.h"
 
@@ -124,18 +125,44 @@ static void test_block_ranges(void) {
 
 static void test_supersede_key(void) {
     json_t *a = json_parse_str("{\"path\":\"src/a.c\"}");
-    CHECK_STR(cmp_read_supersede_key("read", a), "src/a.c");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "src/a.c");
     json_free(a);
     a = json_parse_str("{\"path\":\"src/a.c:10-20\"}");
-    CHECK_STR(cmp_read_supersede_key("read", a), "src/a.c\x01" "10-20");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "src/a.c\x01" "10-20");
+    json_free(a);
+    /* a tail is a selector, unless the read opened a file really named so */
+    a = json_parse_str("{\"path\":\"notes:-60\"}");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "notes\x01" "-60");
+    json_t *res = json_parse_str("{\"details\":{\"readTarget\":{\"path\":\"notes:-60\"}}}");
+    CHECK_STR(cmp_read_supersede_key("read", a, res), "notes:-60");
+    json_free(res);
     json_free(a);
     a = json_parse_str("{\"path\":\"nb.ipynb:raw\"}");
-    CHECK_STR(cmp_read_supersede_key("read", a), "nb.ipynb\x02raw");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "nb.ipynb\x02raw");
     json_free(a);
     a = json_parse_str("{\"path\":\"skill://x\"}");
-    CHECK(cmp_read_supersede_key("read", a) == NULL);
-    CHECK(cmp_read_supersede_key("write", a) == NULL);
+    CHECK(cmp_read_supersede_key("read", a, NULL) == NULL);
+    CHECK(cmp_read_supersede_key("write", a, NULL) == NULL);
     json_free(a);
+}
+
+/* the files a call touched, as its result recorded them (omp 05834a8f09, b053ca5da3) */
+static void test_file_targets(void) {
+    json_t *msgs = json_parse_str(
+        "[{\"role\":\"assistant\",\"content\":["
+        "{\"type\":\"toolCall\",\"id\":\"e1\",\"name\":\"edit\",\"arguments\":{\"input\":\"*** Begin Patch\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"r1\",\"name\":\"read\",\"arguments\":{\"path\":\"notes:-60\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"r2\",\"name\":\"read\",\"arguments\":{\"path\":\"log.txt:-20\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"e2\",\"name\":\"edit\",\"arguments\":{\"path\":\"old.c\"}}]},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"e1\",\"details\":{\"editedPaths\":[\"a.c\",\"b.c\"]}},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"r1\",\"details\":{\"readTarget\":{\"path\":\"notes:-60\"}}}]");
+    json_t *ops = json_parse_str("{\"read\":[],\"written\":[],\"edited\":[]}"), *targets = branchsum_file_targets(msgs);
+    branchsum_extract_ops(json_at(msgs, 0), targets, ops);
+    char *s = json_dump(ops, 0);
+    CHECK_STR(s, "{\"read\":[\"notes:-60\",\"log.txt\"],\"written\":[],\"edited\":[\"a.c\",\"b.c\",\"old.c\"]}");
+    json_free(targets);
+    json_free(ops);
+    json_free(msgs);
 }
 
 /* SessionHandoff: a document needs a `## Goal` heading line, text before it allowed (omp 421281302f, ad5bcde746) */
@@ -219,6 +246,7 @@ static void test_excluded_tokens(void) {
 }
 
 int main(void) {
+    test_file_targets();
     test_shake_delta();
     test_handoff_goal();
     test_dialects();

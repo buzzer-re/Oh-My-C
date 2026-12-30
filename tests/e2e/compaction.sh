@@ -219,4 +219,28 @@ second = [i for i, r in enumerate(rs) if r["path"].endswith("/responses") and "C
 ev = [json.loads(l) for l in open(sys.argv[2]) if l.startswith("{")]
 soft = any(e.get("type") == "auto_compaction_end" and e.get("action") == "context-full" and e.get("result") for e in ev)
 print("compact requests=%d speculated=%s soft=%s" % (len(compact), bool(compact and second and compact[0] < second[0]), soft))' "$T/cprov.jsonl" "$T/cg8.out"
+# blank summaries never replace the conversation, and a threshold pass that leaves it over the ceiling is announced once and
+# not repeated for the next prompt, only at the end of its turn (omp 4e3f111e10, 29deb9c7a9)
+cagent "$T/cg9" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  methodOrder: [soft]'
+sed -i.bak '/^  mockr:/,$d' "$T/cg9/models.yml" # no other candidate answers the summary
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/cg9" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1 BLANKSUMMARY\"}" "{\"type\":\"prompt\",\"message\":\"$BIG2\"}" \
+    '{"type":"prompt","message":"say:third"}' '{"type":"get_state"}' > "$T/cg9.out"
+check "blank summary refused"  "passes=3 blank=3 warned=1 committed=0"  python3 -I -c '
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+ends = [e for e in ev if e.get("type") == "auto_compaction_end"]
+blank = sum(e.get("errorMessage", "").endswith("ummarization failed: empty summary") for e in ends)
+warned = sum("over the 75K-token ceiling. omp tries again at the end of each turn" in e.get("message", "") for e in ev if e.get("type") == "notice")
+print("passes=%d blank=%d warned=%d committed=%d" % (len(ends), blank, warned, sum(bool(e.get("result")) for e in ends)))' "$T/cg9.out"
+# reaching the grace cap waits for the background summary already being written instead of starting it again (omp 4ce222e573)
+cagent "$T/cg10" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  methodOrder: [handoff, soft]'
+: > "$T/req.jsonl"
+RPC_COMPACT_QUIET=0.4 OMC_CODING_AGENT_DIR="$T/cg10" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1 SLOWSUMMARY\"}" \
+    "{\"_quiet\":5,\"type\":\"prompt\",\"message\":\"$BIG2\"}" > "$T/cg10.out"
+check "in-flight summary awaited" "handoffs=2 requests=2"  python3 -I -c '
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+print("handoffs=%d requests=%d" % (sum(e.get("type") == "auto_compaction_end" and e.get("action") == "handoff" and bool(e.get("result")) for e in ev),
+    sum("Write a handoff document" in json.dumps(json.loads(l).get("messages", [])[-1:]) for l in open(sys.argv[2]))))' "$T/cg10.out" "$T/req.jsonl"
 kill $CMPID 2>/dev/null

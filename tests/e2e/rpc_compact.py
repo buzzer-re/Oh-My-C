@@ -3,7 +3,7 @@
 and for the session to go idle, then print the compaction-related events (auto_compaction_*, notices, responses) one
 JSON object per line. Used by tests/e2e/compaction.sh.
   rpc_compact.py <binary> <cmd-json>...
-RPC_COMPACT_QUIET: seconds without output that count as idle (default 0.8)."""
+RPC_COMPACT_QUIET: seconds without output that count as idle (default 0.8); a command's own "_quiet" replaces it."""
 import json, os, subprocess, sys, threading, time
 
 binary = sys.argv[1]
@@ -37,13 +37,14 @@ def reader():
 threading.Thread(target=reader, daemon=True).start()
 for i, c in enumerate(cmds):
     c.setdefault("id", str(i))
+    wait = float(c.pop("_quiet", quiet))
     p.stdin.write(json.dumps(c) + "\n")
     p.stdin.flush()
     deadline = time.time() + 90
     while time.time() < deadline:
         time.sleep(0.05)
         with lock:
-            if c["id"] in st["resp"] and not st["running"] and time.time() - st["last"] > quiet:
+            if c["id"] in st["resp"] and not st["running"] and time.time() - st["last"] > wait:
                 break
 for e in events:
     print(json.dumps(e))

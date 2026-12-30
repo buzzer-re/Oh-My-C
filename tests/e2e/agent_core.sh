@@ -3,6 +3,7 @@ AC="$T/acagent"; ACW="$T/acwork"
 mkdir -p "$AC" "$ACW/.omc/skills"
 cp "$T/agent/models.yml" "$AC/models.yml"
 printf 'modelRoles:\n  default: mock/mock-1\nmemory:\n  backend: local\nautolearn:\n  enabled: true\n  autoContinue: false\n' > "$AC/config.yml"
+export ACW
 ACENV=(env OMC_CODING_AGENT_DIR="$AC")
 # ac_req.py <log> <mark> <code>: python over the main (tool-carrying) requests logged since line <mark>
 cat > "$T/ac_req.py" <<'PY'
@@ -241,3 +242,19 @@ ops=[o["kind"] for e in ents if e.get("customType")=="shake-delta-v1" for o in e
 print("sent:", [c(m)[:41] for m in tools][:1], "kept:", orig, "ops:", ops)'
 check "prune delta" "sent: ['[Superseded by a newer read of this file]'] kept: 2 ops: ['prune']"  python3 -I -c "$PRUNEQ" "$T/req.jsonl" "$T/agent/sessions"
 cd "$T/work"
+# a call cut at the output limit never runs, and is asked again at most three times in a row (omp bf774d23a3, 0e5062e22f)
+M=$(ac_mark)
+(cd "$ACW" && rm -f cut-ran && timeout 60 "$B" --model mock/mock-1 -p 'cut:9:touch cut-ran' </dev/null >/dev/null 2>&1)
+check "cut calls" "requests=4 ran=False told=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+import os
+r=[r for r in main if any("cut:9" in text(m) for m in r["messages"])]
+print("requests=%d ran=%s told=%s" % (len(r), os.path.exists(os.environ["ACW"]+"/cut-ran"), "hit its output token limit (stop_reason: length)" in text(r[-1]["messages"][-1])))'
+# a reply that spent the output cap on reasoning is dropped and asked again with a hint, three times (omp d75e849c4d)
+M=$(ac_mark)
+(cd "$ACW" && timeout 60 "$B" --model mock/mock-1 -p 'thinkcut:2' </dev/null > "$T/thinkcut.out" 2>&1)
+check "length stop retried" "cut done" cat "$T/thinkcut.out"
+M=$(ac_mark)
+(cd "$ACW" && timeout 60 "$B" --model mock/mock-1 -p 'thinkcut:9' </dev/null >/dev/null 2>&1)
+check "length stop capped" "requests=4 hint=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+r=[r for r in main if any("thinkcut:9" in text(m) for m in r["messages"])]
+print("requests=%d hint=%s" % (len(r), "hit the 20-token output limit" in text(r[-1]["messages"][-1]) and "Attempt #3/3" in text(r[-1]["messages"][-1])))'

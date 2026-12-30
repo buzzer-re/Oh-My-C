@@ -28,11 +28,13 @@ char *branchsum_serialize(const json_t *messages, const char *dialect);
 /* preferredDialect for a catalog identity class, else the id's class (ai/dialect.h) */
 const char *branchsum_dialect(const char *model_class, const char *model_id);
 
-/* compaction/utils.ts helpers shared with compaction.c: extractFileOpsFromMessage into {read, written, edited},
- * stripReadSelector (owned), and computeFileLists + upsertFileOperations (owned; *read_files / *modified_files
- * owned sorted arrays) */
-void branchsum_extract_ops(const json_t *msg, json_t *ops);
-char *branchsum_strip_read_selector(const char *path);
+/* compaction/utils.ts helpers shared with compaction.c. branchsum_file_targets: what the read and edit tools recorded on
+ * the results among `items` (messages or session entries), by tool call id: {<id>: {readTarget?, editedPaths?}} (owned).
+ * branchsum_extract_ops: extractFileOpsFromMessage into {read, written, edited}; the targets win over the arguments (an
+ * edit that names its files only inside a patch has no others). branchsum_upsert_files: computeFileLists +
+ * upsertFileOperations (owned; *read_files / *modified_files owned sorted arrays) */
+json_t *branchsum_file_targets(const json_t *items);
+void branchsum_extract_ops(const json_t *msg, const json_t *targets, json_t *ops);
 char *branchsum_upsert_files(const char *summary, const json_t *fileops, json_t **read_files, json_t **modified_files);
 
 #endif

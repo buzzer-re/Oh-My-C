@@ -2018,7 +2018,8 @@ static bool resolved_call(const json_t *resolved, const char *id) {
     return false;
 }
 
-static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant, json_t *results_out,
+/* true when some tool of the batch began executing */
+static bool execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant, json_t *results_out,
                           const json_t *resolved, json_t *unresolved_out) {
     json_t *content = json_get(assistant, "content");
     VEC(tool_job_t *) jobs = {0};
@@ -2091,8 +2092,10 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
         pthread_mutex_destroy(&b.emit_mu);
         pthread_mutex_destroy(&b.mu);
     }
+    bool started = false;
     for (size_t k = 0; k < jobs.n; k++) {
         tool_job_t *j = jobs.v[k];
+        started |= j->ctx.agent != NULL; /* its context is filled right before `execute` */
         tool_result_free(&j->res);
         json_free(j->args);
         json_free(j->eff_args);
@@ -2102,32 +2105,38 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
     vec_free(&jobs);
     a->in_batch = 0;
     batch_interrupt_reset(a);
+    return started;
 }
 
 /* ---------- loop ---------- */
 
-/* agent-loop.ts createAbortedToolResult: each tool call of a turn that ended in error/aborted gets a synthetic
- * result (the call never ran), emitted like a tool execution; the caller adds them to the history */
+/* agent-loop.ts createAbortedToolResult: each tool call of a turn that ended in error or aborted, or was cut at the output
+ * limit, gets a synthetic result (the call never ran), emitted like a tool execution; the caller adds them to the history */
 static json_t *failed_turn_results(agent_t *a, const json_t *assistant, const json_t *cursor_results) {
     const char *stop = json_get_str(assistant, "stopReason");
     const char *err = json_get_str(assistant, "errorMessage");
-    bool aborted = str_eq(stop, "aborted");
+    bool aborted = str_eq(stop, "aborted"), cut = str_eq(stop, "length");
     json_t *out = NULL;
     json_t *blk;
     json_arr_foreach(json_get(assistant, "content"), i, blk) {
         const char *id = json_get_str(blk, "id");
         if (!str_eq(json_get_str(blk, "type"), "toolCall") || resolved_call(cursor_results, id)) continue;
         const char *base = aborted ? "Tool execution was aborted"
+                           : cut   ? "Tool call was not executed because the assistant hit its output token limit (stop_reason: "
+                                     "length) before the arguments could complete; the recorded arguments are truncated and "
+                                     "unsafe to run. Do NOT retry by re-emitting the same large payload \xe2\x80\x94 split the work into "
+                                     "several smaller tool calls (e.g. for `write`/`edit`, write the first chunk then append the "
+                                     "rest with subsequent `edit` insert ops, or break the file into multiple `write` targets)"
                                    : "Tool call was not executed because the provider stream ended with an error before the "
                                      "tool could run";
         tool_result_t r = {.content = json_arr(), .details = json_obj(), .is_error = true};
-        char *txt = err ? xasprintf("%s: %s", base, err) : xasprintf("%s.", base);
+        char *txt = err && !cut ? xasprintf("%s: %s", base, err) : xasprintf("%s.", base);
         json_push(r.content, text_block(txt));
         free(txt);
         json_set_bool(r.details, "__synthetic", true);
-        json_set_str(r.details, "source", aborted ? "assistant_stop_aborted" : "assistant_stop_error");
+        json_set_str(r.details, "source", aborted ? "assistant_stop_aborted" : cut ? "assistant_stop_length" : "assistant_stop_error");
         json_set_bool(r.details, "executed", false);
-        if (!aborted && err) json_set_str(r.details, "upstreamError", err);
+        if (!aborted && !cut && err) json_set_str(r.details, "upstreamError", err);
         const char *name = json_get_str(blk, "name");
         agent_event_t st = {.type = AGENT_EV_TOOL_START, .tool_call_id = id, .tool_name = name,
                             .args = json_get(blk, "arguments")};
@@ -2220,6 +2229,10 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
     int turns = 0;
     int retry_attempt = 0;
     int paused_continuations = 0; /* MAX_PAUSED_TURN_CONTINUATIONS (agent-loop.ts) */
+    /* consecutive re-samples after a `length` turn whose calls were cut, at most MAX_CUT_TOOL_CALL_CONTINUATIONS: a model that
+     * keeps overrunning its output bound would spin the loop. A tool that began executing, new input, or visible output in a
+     * reply without a call resets it */
+    int cut_continuations = 0;
     bool stop_run = false;
     if (resume) {
         /* runLoop: run the resumed batch before the first model call; the loop then goes on with its fresh results */
@@ -2250,7 +2263,7 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         md_restore_reply_text(assistant, a->model, a->req_edit_payload);
         const char *stop = json_get_str(assistant, "stopReason");
         bool failed = stop && (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0);
-        json_t *synth = NULL; /* synthetic results of a failed turn's calls: emitted, not yet in the history */
+        json_t *synth = NULL; /* synthetic results of a failed or cut turn's calls: emitted, not yet in the history */
         int outcome = AGENT_RETRY_NONE;
         json_t *append = NULL;
         if (ttsr && a->hooks.should_retry) {
@@ -2282,7 +2295,8 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             if (outcome == AGENT_RETRY_PRESERVE) retry_attempt++;
         } else {
             emit_message(a, AGENT_EV_MESSAGE_END, assistant);
-            if (failed) synth = failed_turn_results(a, assistant, cursor_results);
+            /* only a turn that ended on its own runs its calls: those cut at the output limit have truncated arguments */
+            if (failed || str_eq(stop, "length")) synth = failed_turn_results(a, assistant, cursor_results);
         }
         bool preserved = outcome == AGENT_RETRY_PRESERVE || outcome == AGENT_RETRY_CONTINUE;
         /* the session stamps completedAt on the message_end snapshot it persists; the live history keeps the
@@ -2324,16 +2338,19 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             continue;
         }
         json_free(append);
-        bool has_tools = false;
+        bool has_tools = false, visible = false;
         json_t *blk;
         json_arr_foreach(json_get(assistant, "content"), i, blk) {
-            if (str_eq(json_get_str(blk, "type"), "toolCall") && !resolved_call(cursor_results, json_get_str(blk, "id")))
-                has_tools = true;
+            const char *bt = json_get_str(blk, "type"), *tx = str_eq(bt, "text") ? json_get_str(blk, "text") : NULL;
+            if (str_eq(bt, "toolCall") && !resolved_call(cursor_results, json_get_str(blk, "id"))) has_tools = true;
+            if (str_eq(bt, "image") || (tx && tx[strspn(tx, " \t\n\r\f\v")])) visible = true;
         }
+        if (!has_tools && visible) cut_continuations = 0;
+        bool cut = has_tools && str_eq(stop, "length");
         json_t *unresolved = NULL;
-        if (!failed && has_tools) {
+        if (!failed && has_tools && !cut) {
             unresolved = json_arr();
-            execute_tools(a, run_msgs, assistant, results, cursor_results, unresolved);
+            if (execute_tools(a, run_msgs, assistant, results, cursor_results, unresolved)) cut_continuations = 0;
         }
         json_free(cursor_results);
         agent_event_t te = {.type = AGENT_EV_TURN_END, .message = assistant, .tool_results = results, .unresolved_ids = unresolved};
@@ -2349,13 +2366,15 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             /* runLoop: the next turn opens before its queued input messages are emitted */
             emit_simple(a, AGENT_EV_TURN_START);
             turn_open = true;
+            cut_continuations = 0;
             if (steer) json_arr_foreach(steer, i, m) add_message(a, run_msgs, json_clone(m));
             if (asides) json_arr_foreach(asides, i, m) add_message(a, run_msgs, json_clone(m));
             json_free(steer);
             json_free(asides);
             continue;
         }
-        if (has_tools) {
+        if (has_tools && !(cut && cut_continuations >= 3)) {
+            if (cut) cut_continuations++;
             paused_continuations = 0;
             if (a->hooks.turn_boundary && !a->cancel) a->hooks.turn_boundary(a->hooks.ud, a, assistant);
             continue;
@@ -2370,6 +2389,7 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         if (fu) {
             emit_simple(a, AGENT_EV_TURN_START);
             turn_open = true;
+            cut_continuations = 0;
             json_arr_foreach(fu, i, m) add_message(a, run_msgs, json_clone(m));
             json_free(fu);
             continue;

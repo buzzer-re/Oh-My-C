@@ -3,6 +3,7 @@
 #include "coding/guards.h"
 
 #include "coding/app.h"
+#include "coding/compaction.h"
 #include "coding/evalhost.h"
 #include "coding/goal.h"
 #include "config/settings.h"
@@ -43,6 +44,7 @@ struct guards {
     /* TurnRecovery */
     int empty_retries;
     int unexpected_retries;
+    int length_retries; /* #incompleteRecoveryAttempts: consecutive `length` stops that delivered nothing */
 };
 
 guards_t *guards_new(void) {
@@ -70,6 +72,7 @@ void guards_reset_cycle(app_t *a) {
     g->todo_nudges = 0;
     g->empty_retries = 0;
     g->unexpected_retries = 0;
+    g->length_retries = 0;
     pthread_mutex_unlock(&g->mu);
 }
 
@@ -554,6 +557,25 @@ void guards_mid_run_nudge(app_t *a, const agent_event_t *ev) {
     free(content);
 }
 
+static bool non_ws(const char *s) {
+    for (; s && *s; s++)
+        if (!isspace((unsigned char)*s)) return true;
+    return false;
+}
+
+/* assistantTurnDelivered: text, a tool call or an image; signed reasoning alone delivers nothing */
+static bool turn_delivered(const json_t *msg, bool *calls) {
+    bool out = false;
+    const json_t *blk;
+    *calls = false;
+    json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
+        const char *t = json_get_str(blk, "type");
+        if (str_eq(t, "toolCall")) out = *calls = true;
+        else if (str_eq(t, "image") || (str_eq(t, "text") && non_ws(json_get_str(blk, "text")))) out = true;
+    }
+    return out;
+}
+
 void guards_on_event(app_t *a, const agent_event_t *ev) {
     guards_t *g = a->guards;
     if (!g) return;
@@ -568,6 +590,11 @@ void guards_on_event(app_t *a, const agent_event_t *ev) {
         }
         g->todo_awaiting = false;
     } else if (ev->type == AGENT_EV_TURN_END && ev->message && str_eq(json_get_str(ev->message, "role"), "assistant")) {
+        /* noteAssistantTurn: any turn that delivers ends the length-stop streak, also one with tool calls mid-run; a failed
+         * turn (the retry drops it) or cut calls (never run) do not */
+        const char *stop = json_get_str(ev->message, "stopReason");
+        bool calls, delivered = turn_delivered(ev->message, &calls);
+        if (delivered && !str_eq(stop, "error") && !str_eq(stop, "aborted") && !(calls && str_eq(stop, "length"))) g->length_retries = 0;
         loop_guard_turn(a, ev->message, ev->tool_results, ev->unresolved_ids);
     }
 }
@@ -963,12 +990,6 @@ static bool todo_check_completion(app_t *a, const json_t *msg) {
 
 /* ---------- stop recovery ---------- */
 
-static bool non_ws(const char *s) {
-    for (; s && *s; s++)
-        if (!isspace((unsigned char)*s)) return true;
-    return false;
-}
-
 /* isEmptyAssistantStop */
 static bool empty_stop(const json_t *msg) {
     const char *stop = json_get_str(msg, "stopReason");
@@ -1019,8 +1040,9 @@ static void drop_assistant_turn(app_t *a, const json_t *msg) {
     else session_reset_leaf(s);
 }
 
-static void append_dev(app_t *a, const char *tpl, int count, int max) {
-    json_t *ctx = json_obj();
+/* `ctx` (may be NULL): the template's own values (taken) */
+static void append_dev(app_t *a, const char *tpl, json_t *ctx, int count, int max) {
+    if (!ctx) ctx = json_obj();
     json_set_int(ctx, "retryCount", count);
     json_set_int(ctx, "maxRetries", max);
     char *txt = prompt_render(tpl, ctx);
@@ -1068,7 +1090,7 @@ static int handle_empty_stop(app_t *a, const json_t *msg) {
         return 2;
     }
     drop_assistant_turn(a, msg);
-    append_dev(a, "coding-agent/prompts/system/empty-stop-retry.md", g->empty_retries, EMPTY_STOP_MAX_RETRIES);
+    append_dev(a, "coding-agent/prompts/system/empty-stop-retry.md", NULL, g->empty_retries, EMPTY_STOP_MAX_RETRIES);
     /* one line per scheduled recovery, with the reply's model and stop metadata (omp 238cb78b25, 4745bf5c2b) */
     const json_t *v;
     char dur[24] = "undefined", ttft[24] = "undefined", status[24] = "undefined";
@@ -1194,7 +1216,7 @@ static bool handle_unexpected_stop(app_t *a, const json_t *msg) {
         g->unexpected_retries = 0;
         return false;
     }
-    append_dev(a, "coding-agent/prompts/system/unexpected-stop-retry.md", g->unexpected_retries, UNEXPECTED_STOP_MAX_RETRIES);
+    append_dev(a, "coding-agent/prompts/system/unexpected-stop-retry.md", NULL, g->unexpected_retries, UNEXPECTED_STOP_MAX_RETRIES);
     return true;
 }
 
@@ -1212,11 +1234,54 @@ static json_t *last_assistant_clone(app_t *a) {
     return last;
 }
 
+#define LENGTH_STOP_MAX_RETRIES 3 /* INCOMPLETE_RECOVERY_MAX_RETRIES */
+
+/* checkCompaction's output-side incomplete case: a reply cut at the output limit. A truncated deliverable with room left in
+ * the window stays, with a warning: neither compaction nor a retry buys output room. One that delivered nothing is dropped
+ * and asked again (with a hint to act in smaller steps when reasoning ate the budget), after a compaction when the window
+ * is what ran out; a streak ends the run. As guards_stop_recovery. */
+static int handle_length_stop(app_t *a, const json_t *msg) {
+    guards_t *g = a->guards;
+    if (!str_eq(json_get_str(msg, "stopReason"), "length")) return 0;
+    const char *provider = or_undef(json_get_str(msg, "provider")), *model = or_undef(json_get_str(msg, "model"));
+    int64_t out = json_get_int(json_get_obj(msg, "usage"), "output", 0), ctx = 0;
+    bool calls, delivered = turn_delivered(msg, &calls), exhausted = cmp_window_exhausted(a, msg, &ctx);
+    if (!exhausted && delivered) {
+        LOGW("response.incomplete: output cap reached below compaction threshold; keeping truncated turn model=%s/%s outputTokens=%lld",
+             provider, model, (long long)out);
+        app_notice(a, "warning", "Response hit the %s/%s output limit (%lld tokens) and was truncated.", provider, model, (long long)out);
+        return 0;
+    }
+    strvec_t methods = cmp_method_order(a);
+    bool recover = settings_bool("compaction.enabled", true) && methods.n;
+    strvec_free(&methods);
+    if (!recover) return 0;
+    if (g->length_retries >= LENGTH_STOP_MAX_RETRIES) {
+        int attempts = g->length_retries;
+        g->length_retries = 0;
+        drop_assistant_turn(a, msg);
+        app_notice(a, "error",
+                   "Length-stop recovery gave up after %d consecutive `length` responses from %s/%s with no text or tool call. Try "
+                   "switching models or raising the model's max output tokens.",
+                   attempts, provider, model);
+        return 2;
+    }
+    g->length_retries++;
+    if (exhausted) return cmp_auto(a, CMP_INCOMPLETE, true, ctx) & CMP_COMMITTED ? 1 : 2;
+    drop_assistant_turn(a, msg);
+    if (out > 0) {
+        json_t *c = json_obj();
+        json_set_int(c, "outputTokens", out);
+        append_dev(a, "coding-agent/prompts/system/length-stop-retry.md", c, g->length_retries, LENGTH_STOP_MAX_RETRIES);
+    }
+    return 1;
+}
+
 int guards_stop_recovery(app_t *a) {
     json_t *last = last_assistant_clone(a);
     if (!last) return 0;
-    int empty = handle_empty_stop(a, last);
-    int r = empty == 1 ? 1 : empty == 2 ? 2 : handle_unexpected_stop(a, last) ? 1 : 0;
+    int r = handle_empty_stop(a, last);
+    if (!r) r = handle_unexpected_stop(a, last) ? 1 : handle_length_stop(a, last);
     json_free(last);
     return r;
 }

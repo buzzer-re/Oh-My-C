@@ -76,6 +76,9 @@ bool cmp_context_fits_model(app_t *a, const ai_model_t *m, const json_t *exclude
 /* overrunsNativeCompaction: `reader` cannot replay the OpenAI-native compaction the active model reads, nor hold the
  * history behind it; a manual pass for `a->compact_reader` then starts with a handoff */
 bool cmp_overruns_native(app_t *a, const ai_model_t *reader);
+/* the window, not the output cap, is what cut this `length` reply: its prompt was over the compaction trigger, or prompt and
+ * output over the window's own prompt budget (also for an unknown window). *occupied: prompt + output */
+bool cmp_window_exhausted(app_t *a, const json_t *assistant, int64_t *occupied);
 /* rough per-message token estimate (omp uses its tokenizer) */
 int64_t cmp_message_tokens(const json_t *msg);
 
@@ -84,7 +87,8 @@ int64_t cmp_message_tokens(const json_t *msg);
 size_t cmp_block_ranges(const char *text, size_t **out);
 /* SessionHandoff's document check `/^## Goal[ \t]*\r?$/m`: a `## Goal` heading line anywhere in the text */
 bool cmp_handoff_has_goal(const char *text);
-/* readToolSupersedeKey (owned; NULL when exempt). "\x01" / "\x02" stand for omp's U+0000 / U+0001 separators. */
-char *cmp_read_supersede_key(const char *tool, const json_t *args);
+/* readToolSupersedeKey (owned; NULL when exempt); `result` (may be NULL): the toolResult, whose details.readTarget names the
+ * file really opened. "\x01" / "\x02" stand for omp's U+0000 / U+0001 separators. */
+char *cmp_read_supersede_key(const char *tool, const json_t *args, const json_t *result);
 
 #endif

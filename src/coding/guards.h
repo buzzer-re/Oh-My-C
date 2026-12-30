@@ -26,8 +26,8 @@ void guards_on_event(struct app *a, const agent_event_t *ev);
 /* turn end after background-job delivery: the hidden mid-run todo nudge (steered in) */
 void guards_mid_run_nudge(struct app *a, const agent_event_t *ev);
 /* after a run settles (omp agent_end order: these first, then the plan-mode decision reminder, then the todo
- * reminder): the empty-stop / unexpected-stop retries. 1 = a hidden retry message was appended, agent_continue();
- * 2 = capped empty stop (terminal, no reminders); 0 = nothing */
+ * reminder): the empty-stop / unexpected-stop / length-stop retries. 1 = a hidden retry message was appended (or the
+ * context compacted), agent_continue(); 2 = a capped empty or length stop (terminal, no reminders); 0 = nothing */
 int guards_stop_recovery(struct app *a);
 /* the stop-time todo completion reminder; true when it was appended and the caller must agent_continue() */
 bool guards_todo_reminder(struct app *a);

@@ -17,6 +17,7 @@
 #include "core/fs.h"
 #include "prompt/template.h"
 #include "tools/artifacts.h"
+#include "tools/readsel.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -209,6 +210,15 @@ static int64_t usage_prompt_tokens(const json_t *u) {
     if (json_get(u, "contextTokens")) return MAX(0, json_get_int(u, "contextTokens", 0));
     int64_t p = json_get_int(u, "input", 0) + json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0);
     return p > 0 ? p : usage_context_tokens(u);
+}
+
+bool cmp_window_exhausted(app_t *a, const json_t *assistant, int64_t *occupied) {
+    const json_t *u = json_get_obj(assistant, "usage");
+    int64_t w = a->model ? a->model->context_window : 0;
+    *occupied = usage_context_tokens(u);
+    if (w <= 0) return true;
+    return MAX(0, *occupied - json_get_int(u, "output", 0)) > threshold_for(a->model) ||
+           *occupied > MAX(0, MIN(w - 1, w - budget_reserve(w)));
 }
 
 /* ---------- entries -> messages ---------- */
@@ -553,16 +563,14 @@ static int prepare(app_t *a, const ai_model_t *model, prep_t *p) {
     p->ops = new_ops();
     if (p->prev && !json_get_bool(p->prev, "fromExtension", false)) {
         const json_t *d = json_get(p->prev, "details"), *x;
-        json_arr_foreach(json_get_arr(d, "readFiles"), i, x) if (json_is_str(x)) {
-            char *s = branchsum_strip_read_selector(json_sv(x));
-            ops_add(p->ops, "read", s);
-            free(s);
-        }
+        json_arr_foreach(json_get_arr(d, "readFiles"), i, x) if (json_is_str(x)) ops_add(p->ops, "read", json_sv(x));
         json_arr_foreach(json_get_arr(d, "modifiedFiles"), i, x) if (json_is_str(x)) ops_add(p->ops, "edited", json_sv(x));
     }
     const json_t *m;
-    json_arr_foreach(p->summarize, i, m) branchsum_extract_ops(m, p->ops);
-    json_arr_foreach(p->prefix, i, m) branchsum_extract_ops(m, p->ops);
+    json_t *targets = branchsum_file_targets(p->path);
+    json_arr_foreach(p->summarize, i, m) branchsum_extract_ops(m, targets, p->ops);
+    json_arr_foreach(p->prefix, i, m) branchsum_extract_ops(m, targets, p->ops);
+    json_free(targets);
 out:
     vec_free(&cps);
     free(tok);
@@ -940,7 +948,11 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
                          : "";
         if (!*first_kept) cut = json_len(all);
     }
-    for (size_t i = orig; i < cut; i++) branchsum_extract_ops(json_at(all, i), p->ops);
+    if (cut > orig) {
+        json_t *targets = branchsum_file_targets(p->path);
+        for (size_t i = orig; i < cut; i++) branchsum_extract_ops(json_at(all, i), targets, p->ops);
+        json_free(targets);
+    }
     json_t *msgs = json_arr();
     const char *prev = p->prev ? json_get_str(p->prev, "summary") : NULL;
     if (prev) {
@@ -1492,9 +1504,11 @@ static const char *read_path(const json_t *result, const json_t *call) {
     return json_get_str(json_get(call, "arguments"), "path");
 }
 
-/* isProtectedToolResult with skill / skill:// read (and local://N.log spill recovery read) matchers */
+/* isProtectedToolResult with BASE_PROTECTED_TOOLS (loaded skills, and `ask` answers, the user's own words: a model that
+ * loses one asks for the same decision again) and local://N.log spill recovery reads */
 static bool protected_result(const json_t *result, const json_t *call, bool artifact_reads) {
-    if (str_eq(json_get_str(result, "toolName"), "skill")) return true;
+    const char *tool = json_get_str(result, "toolName");
+    if (str_eq(tool, "skill") || str_eq(tool, "ask")) return true;
     const char *p = read_path(result, call);
     if (p && str_starts(p, "skill://")) return true;
     if (!artifact_reads) return false;
@@ -1662,7 +1676,8 @@ static json_t *strip_thinking(const json_t *content) {
 
 /* pushThinkingRegion: an older turn's reasoning, elided whole (signed reasoning cannot be rewritten in place) and saved
  * to the artifact; the tokens are what the next request stops sending (#thinkingSavings: omc replays no provider-native
- * history, so every dropped block counts) */
+ * history, so every dropped block counts). 0 tokens (signed empty thinking): it only goes along with another rewrite of
+ * the same turn, whose original text its signature may cover */
 static void push_thinking(json_t *e, json_t *m, regions_t *out) {
     sb_t texts = SB_INIT;
     int blocks = 0;
@@ -1684,10 +1699,6 @@ static void push_thinking(json_t *e, json_t *m, regions_t *out) {
     json_set(stripped, "content", strip_thinking(json_get(m, "content")));
     int64_t saved = MAX(0, cmp_message_tokens(m) - cmp_message_tokens(stripped));
     json_free(stripped);
-    if (saved <= 0) {
-        sb_free(&texts);
-        return;
-    }
     region_t r = {.thinking = true, .blocks = blocks, .entry = e, .tokens = saved, .label = "thinking"};
     r.text = sb_detach(&texts);
     vec_push(out, r);
@@ -1764,6 +1775,14 @@ static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, reg
         regions_free(out);
         memset(out, 0, sizeof *out);
     }
+    /* a turn's thinking region precedes its text regions: one that frees nothing stays only ahead of those */
+    size_t k = 0;
+    for (size_t i = 0; i < out->n; i++) {
+        region_t *r = &out->v[i];
+        if (r->thinking && !r->tokens && !(i + 1 < out->n && out->v[i + 1].entry == r->entry)) free(r->text);
+        else out->v[k++] = *r;
+    }
+    out->n = k;
 }
 
 static char *placeholder(const region_t *r, size_t index, const char *artifact) {
@@ -3551,22 +3570,26 @@ static void threshold_pass(app_t *a, int64_t trigger, int64_t pending, bool shak
 
 /* ---------- pruning (compaction/pruning.ts) ---------- */
 
-/* splitReadSelector's selector part: everything after the stripped path, or NULL */
-char *cmp_read_supersede_key(const char *tool, const json_t *args) {
+char *cmp_read_supersede_key(const char *tool, const json_t *args, const json_t *result) {
     if (!str_eq(tool, "read")) return NULL;
     const char *path = json_get_str(args, "path");
     if (!path || !*path || strstr(path, "://")) return NULL;
-    char *base = branchsum_strip_read_selector(path);
-    size_t bl = strlen(base);
-    if (bl == strlen(path)) return base;
-    const char *sel = path + bl + 1;
+    const json_t *target = json_get_obj(json_get_obj(result, "details"), "readTarget");
+    char *base = NULL, *sel = NULL;
+    if (json_get_str(target, "path")) {
+        base = xstrdup(json_get_str(target, "path"));
+        if (json_get_str(target, "sel")) sel = xstrdup(json_get_str(target, "sel"));
+    } else read_split_path_sel(path, &base, &sel);
+    if (!sel) return base;
+    /* isAlternateFormReadSelector */
     bool alt = false;
-    char *selc = xstrdup(sel);
-    for (char *tok = strtok(selc, ":"); tok; tok = strtok(NULL, ":"))
-        if (!strcasecmp(tok, "raw") || !strcasecmp(tok, "conflicts")) alt = true;
-    free(selc);
+    strvec_t parts = str_split(sel, ":");
+    for (size_t i = 0; i < parts.n; i++)
+        alt |= !strcasecmp(parts.v[i], "raw") || !strcasecmp(parts.v[i], "conflicts") || !strcasecmp(parts.v[i], "img");
+    strvec_free(&parts);
     char *k = xasprintf("%s%c%s", base, alt ? '\x02' : '\x01', sel);
     free(base);
+    free(sel);
     return k;
 }
 
@@ -3617,7 +3640,7 @@ static void collect_superseded(json_t **ents, size_t n, size_t start, cands_t *o
         if (!m || json_get(m, "prunedAt")) continue;
         const json_t *call = find_call(ents, n, json_get_str(m, "toolCallId"));
         if (!call || protected_result(m, call, false)) continue;
-        char *key = cmp_read_supersede_key(json_get_str(call, "name"), json_get(call, "arguments"));
+        char *key = cmp_read_supersede_key(json_get_str(call, "name"), json_get(call, "arguments"), m);
         if (!key) continue;
         char *sep = strchr(key, '\x01');
         char *parent_key = sep ? xstrndup(key, (size_t)(sep - key)) : NULL;
@@ -3943,7 +3966,7 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
             start = i + 1;
             break;
         }
-    json_t *requests = json_arr(), *activity = json_obj(), *ops = json_obj();
+    json_t *requests = json_arr(), *activity = json_obj(), *ops = json_obj(), *targets = branchsum_file_targets(entries);
     json_set(ops, "read", json_arr());
     json_set(ops, "written", json_arr());
     json_set(ops, "edited", json_arr());
@@ -3967,7 +3990,7 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
                 json_arr_foreach(json_get_arr(m, "content"), k, blk) if (str_eq(json_get_str(blk, "type"), "image")) images++;
             }
         } else if (str_eq(role, "assistant")) {
-            branchsum_extract_ops(m, ops);
+            branchsum_extract_ops(m, targets, ops);
             const json_t *blk;
             json_arr_foreach(json_get_arr(m, "content"), k, blk) {
                 if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
@@ -4020,6 +4043,7 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
     }
     json_free(requests);
     json_free(activity);
+    json_free(targets);
     json_free(ops);
     return out;
 }
