@@ -2297,6 +2297,15 @@ static bool app_intercept(app_t *a, agent_t *ag, const char *name, const json_t 
 
 /* the extension wrapper's approval gate (extensibility/extensions/wrapper.ts execute): resolve against the
  * validated input, deny, or prompt through the UI (requestApproval) and remember what the answer covers */
+/* checkApprovalContext: a verdict holds only for the session and working directory it was asked in */
+static bool approval_context_moved(app_t *a, const char *sid, const char *cwd, char **reason) {
+    const char *now = a->session ? session_id(a->session) : NULL;
+    if ((sid ? str_eq(now, sid) : !now) && str_eq(a->cwd, cwd)) return false;
+    free(*reason);
+    *reason = xstrdup("Session or working directory changed before the tool could run");
+    return true;
+}
+
 static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, volatile sig_atomic_t *cancel,
                                      char **reason) {
     if (!cancel) cancel = &ag->cancel;
@@ -2304,9 +2313,10 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     const char *name = json_get_str(call, "name");
     if (!name) return TOOL_ALLOW;
     bool client_approved = false;
-    const char *sid = a->session ? session_id(a->session) : NULL;
+    /* copies: the session or the directory can change while a client or the user is asked */
+    char *sid = a->session && session_id(a->session) ? xstrdup(session_id(a->session)) : NULL, *cwd = xstrdup(a->cwd);
     approval_ctx_t ctx;
-    approval_ctx_from_settings(&ctx, a->opts.auto_approve, sid, a->cwd);
+    approval_ctx_from_settings(&ctx, a->opts.auto_approve, sid, cwd);
     approval_call_t c = {a->env, ag, name, args};
     approval_resolved_t r;
     approval_resolve(&c, &ctx, &r);
@@ -2323,6 +2333,10 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
         }
     }
     if (a->permission_gate && a->permission_gate(a->permission_gate_ud, a, call, args, &client_approved, reason) == TOOL_BLOCK) {
+        gate = TOOL_BLOCK;
+        goto done;
+    }
+    if (client_approved && approval_context_moved(a, sid, cwd, reason)) {
         gate = TOOL_BLOCK;
         goto done;
     }
@@ -2371,18 +2385,25 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
                                     status, &p, &grant, &always, cancel);
     agents_user_wait(a->env, false);
     free(status);
-    if (answer == APPROVE_SESSION && scoped) approval_session_grant(sid, scope_key);
+    bool answered = answer == APPROVE_ONCE || answer == APPROVE_SESSION || answer == APPROVE_GRANT;
+    if (answered && approval_context_moved(a, sid, cwd, reason)) gate = TOOL_BLOCK;
+    else if (answer == APPROVE_SESSION && scoped) approval_session_grant(sid, scope_key);
     else if (answer == APPROVE_GRANT && grant >= 0 && (size_t)grant < p.ngrants)
         approval_record_grant(&c, sid, r.tier, p.grants[grant].folder, always);
     else if (answer != APPROVE_ONCE) {
         *reason = xasprintf("Tool call denied by user: %s", name);
         gate = TOOL_BLOCK;
     }
-    /* an abort (Esc, a session switch) closes the prompt as a refusal too */
-    approval_record_resolved(a, call_id, name, gate == TOOL_ALLOW,
-                             gate == TOOL_ALLOW ? NULL : *cancel ? "approval aborted" : "denied by user");
+    /* an abort (Esc, a session switch) closes the prompt as a refusal too; the record goes to the session that holds the
+     * request, never to one opened since */
+    const char *now = a->session ? session_id(a->session) : NULL;
+    if (sid ? str_eq(now, sid) : !now)
+        approval_record_resolved(a, call_id, name, gate == TOOL_ALLOW,
+                                 gate == TOOL_ALLOW ? NULL : answered ? *reason : *cancel ? "approval aborted" : "denied by user");
     approval_prompt_free(&p);
 done:
+    free(sid);
+    free(cwd);
     strvec_free(&targets);
     free(scope_subject);
     free(scope_key);
