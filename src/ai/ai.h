@@ -488,6 +488,7 @@ typedef struct {
     const ai_model_t *model;
     int cur_index;        /* index of the open block or -1 */
     int cur_kind;         /* 0 none, 1 text, 2 thinking, 3 toolcall */
+    size_t args_parsed; /* length of `buf` when a streamed call's arguments were last parsed */
     sb_t buf;             /* accumulates current text/thinking/toolcall-args */
     int64_t t_start;
     int64_t t_first_token;

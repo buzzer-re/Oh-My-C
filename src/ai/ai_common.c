@@ -246,24 +246,13 @@ void aib_end_block(ai_builder_t *b) {
         emit(b, AI_EV_THINKING_END, idx, NULL, 0, blk, NULL);
     } else if (kind == 3) {
         json_t *args = json_get(blk, "arguments");
-        bool have_args = json_is_obj(args) && json_len(args) > 0;
         json_t *full = b->buf.len ? json_parse(b->buf.s, b->buf.len, NULL) : NULL;
+        if (!full && b->buf.len) full = json_parse_partial(b->buf.s, b->buf.len);
         if (json_is_obj(full)) {
             json_set(blk, "arguments", full);
-        } else if (b->buf.len && !have_args) {
-            json_free(full);
-            json_t *parsed = json_parse(b->buf.s, b->buf.len, NULL);
-            if (!parsed) parsed = json_parse_partial(b->buf.s, b->buf.len);
-            if (!json_is_obj(parsed)) {
-                json_free(parsed);
-                parsed = json_obj();
-            }
-            json_set(blk, "arguments", parsed);
-        } else if (!json_is_obj(args)) {
-            json_free(full);
-            json_set(blk, "arguments", json_obj());
         } else {
             json_free(full);
+            if (!json_is_obj(args)) json_set(blk, "arguments", json_obj());
         }
         sb_clear(&b->buf);
         if (b->defer_toolcall_end) vec_push(&b->deferred_tc, idx);
@@ -382,6 +371,7 @@ void aib_toolcall_start(ai_builder_t *b, const char *id, const char *name) {
     json_push(content(b), blk);
     b->cur_index = (int)json_len(content(b)) - 1;
     b->cur_kind = 3;
+    b->args_parsed = 0;
     sb_clear(&b->buf);
     emit(b, AI_EV_TOOLCALL_START, b->cur_index, NULL, 0, NULL, NULL);
 }
@@ -390,9 +380,14 @@ void aib_toolcall_delta(ai_builder_t *b, const char *s, size_t n) {
     if (b->cur_kind != 3 || !n) return;
     sb_appendn(&b->buf, s, n);
     json_t *blk = json_at(content(b), (size_t)b->cur_index);
-    json_t *partial = json_parse_partial(b->buf.s, b->buf.len);
-    if (json_is_obj(partial)) json_set(blk, "arguments", partial);
-    else json_free(partial);
+    /* appendStreamingArguments (omp 65ae39b2d5): a large buffer is parsed again only once it grew by 1/32, so a long `write`
+     * is not re-parsed whole at every delta; the end of the call parses it in full */
+    if (!b->args_parsed || b->buf.len - b->args_parsed >= b->buf.len / 32) {
+        json_t *partial = json_parse_partial(b->buf.s, b->buf.len);
+        if (json_is_obj(partial)) json_set(blk, "arguments", partial);
+        else json_free(partial);
+        b->args_parsed = b->buf.len;
+    }
     emit(b, AI_EV_TOOLCALL_DELTA, b->cur_index, s, n, NULL, NULL);
 }
 
@@ -407,6 +402,7 @@ void aib_toolcall_set_args(ai_builder_t *b, json_t *args) {
         args = json_obj();
     }
     json_set(blk, "arguments", args);
+    b->args_parsed = 0;
     sb_clear(&b->buf);
 }
 

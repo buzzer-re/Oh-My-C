@@ -3110,7 +3110,28 @@ static void test_in_flight_slots(void) {
     json_free(t.raw);
 }
 
+/* omp 65ae39b2d5: the preview of a long call may lag, its end holds every argument, cut or whole */
+static void test_long_arguments(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"p\",\"compat\":{}}");
+    for (int whole = 0; whole < 2; whole++) {
+        ai_builder_t b;
+        aib_init(&b, &t.m, NULL, NULL);
+        aib_toolcall_start(&b, "c", "write");
+        aib_toolcall_delta(&b, "{\"content\":\"", 12);
+        for (int i = 0; i < 20001; i++) aib_toolcall_delta(&b, "x", 1);
+        if (whole) aib_toolcall_delta(&b, "\"}", 2);
+        json_t *msg = aib_finish(&b, "stop", NULL);
+        const char *c = json_get_str(json_get(json_at(json_get(msg, "content"), 0), "arguments"), "content");
+        CHECK(c && strlen(c) == 20001);
+        json_free(msg);
+        aib_free(&b);
+    }
+    json_free(t.raw);
+}
+
 int main(void) {
+    test_long_arguments();
     test_refused_message_index();
     test_router_upstream_model();
     test_markup_defuse();
