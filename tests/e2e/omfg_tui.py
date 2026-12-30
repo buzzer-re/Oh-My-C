@@ -174,6 +174,16 @@ launch()
 command("say:Once more we cut corners now")
 expect("fires after a restart", "complied with rule")
 
+# a rule file added by hand works after /reload, and the saved one is still there
+with open(os.path.join(work, ".omc", "rules", "by-hand.md"), "w") as f:
+    f.write(FILE.replace("no-corners", "by-hand") % "lazy words")
+command("say:Some lazy words first")
+expect("not yet a rule", "Some lazy words first")
+command("/reload")
+pump(1.5)
+command("say:Some lazy words again")
+expect("fires after /reload", "by-hand")
+
 # amended, then kept for every project. The rule fires once: what it interrupted is gone, this stays.
 command("say:Twice we cut corners here.")
 expect("not again", "Twice we cut corners here.")
