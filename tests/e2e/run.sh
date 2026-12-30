@@ -76,6 +76,16 @@ e=[json.loads(l) for l in o.splitlines()]
 t={m["toolCallId"]:m["timestamp"] for m in (x.get("message",{}) for x in e if x.get("type")=="message_end") if m.get("role")=="toolResult"}
 print("quick first" if t["call_1"]-t["call_2"]>500 else "times %s" % t)' "$B"
 check "read hashline"  "1:written by omc"                "$B" --model mock/mock-1 -p "read:a/b.txt"
+# omc's own closing paragraph: last in the main agent's system prompt, never in a subagent's; GPT answers are verbose unless configured
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["task",{"context":"c","tasks":[{"task":"say:goal-sub"}]}],["wait",{}]]' </dev/null >/dev/null 2>&1
+check "goal paragraph"  "main=last sub=absent"  python3 -I -c 'import json,sys
+r=[json.loads(l) for l in open(sys.argv[1])]; r=[x.get("body",x) for x in r]; r=[q for q in r if q.get("messages")]
+t=lambda c: c if isinstance(c,str) else "".join(p.get("text","") for p in c)
+sy=lambda q: "\n".join(t(m["content"]) for m in q["messages"] if m["role"] in ("system","developer"))
+users=lambda q: " ".join(t(m["content"]) for m in q["messages"] if m["role"]=="user")
+end="This does not override approval rules for installs or destructive actions."
+r=[q for q in r if "goal-sub" in users(q)]; main=[q for q in r if "calls:" in users(q)][-1]; sub=[q for q in r if "calls:" not in users(q)][-1]
+print("main="+("last" if sy(main).rstrip().endswith(end) and "Treat my request as a goal, not a literal spec." in sy(main) else "missing"),"sub="+("present" if "Treat my request as a goal" in sy(sub) else "absent"))' "$T/req.jsonl"
 # a print run's reply is read as plain text: no LaTeX/color line, no personality in the system prompt (omp e96464cc33)
 check "print prompt"   "latex=False personality=False"  python3 -I -c 'import json,sys
 r=[json.loads(l) for l in open(sys.argv[1])]; s=json.dumps(r[-1]["messages"][0])

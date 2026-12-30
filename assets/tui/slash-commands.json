@@ -262,9 +262,42 @@
   "handleTui": true
  },
  {
+  "name": "text-tools",
+  "icon": "compass",
+  "description": "Dangerously allow the current model to call tools by writing them as text (saved per model)",
+  "inline": true,
+  "acpDescription": "Allow tool calls written as text (dangerous)",
+  "acpInputHint": "[on|off|reset|status]",
+  "allowArgs": true,
+  "subcommands": [
+   {
+    "name": "on",
+    "description": "Dangerous: run calls this model writes as text, injected ones included",
+    "inline": true
+   },
+   {
+    "name": "off",
+    "description": "Refuse them without notices",
+    "inline": true
+   },
+   {
+    "name": "reset",
+    "description": "Forget what is saved for this model",
+    "inline": true
+   },
+   {
+    "name": "status",
+    "description": "Show whether they run",
+    "inline": true
+   }
+  ],
+  "handle": true,
+  "handleTui": true
+ },
+ {
   "name": "extended-context",
   "icon": "expand",
-  "description": "Toggle extended context windows",
+  "description": "Toggle extended context windows for this session",
   "inline": true,
   "acpDescription": "Toggle extended context",
   "acpInputHint": "[on|off|status]",
@@ -389,6 +422,14 @@
     "usage": "[value|default]"
    }
   ],
+  "handle": true
+ },
+ {
+  "name": "dose",
+  "icon": "gauge",
+  "description": "Dose the model's neurons for this session, by preset or like L43N1087+0.2",
+  "inlineHint": "[preset[*scale] | L<layer>N<neuron>±<dose> ... | off]",
+  "allowArgs": true,
   "handle": true
  },
  {
@@ -1088,7 +1129,6 @@
   "icon": "compress",
   "description": "Manually compact the session context",
   "acpDescription": "Compact the conversation",
-  "acpInputHint": "[remote|snapcompact|handoff|spotlight|shake|smolscan|soft] [focus]",
   "allowArgs": true,
   "subcommands": [
    {
@@ -1134,8 +1174,8 @@
    "refresh"
   ],
   "icon": "restart",
-  "description": "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once",
-  "acpDescription": "Reload context sources and apply them now (`keep` keeps the prompt cache)",
+  "description": "Reload extensions and everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once",
+  "acpDescription": "Reload extensions and context sources and apply them now (`keep` keeps the prompt cache)",
   "acpInputHint": "[tree] [keep]",
   "allowArgs": true,
   "subcommands": [
@@ -1145,7 +1185,7 @@
    },
    {
     "name": "keep",
-    "description": "Reload without breaking the prompt cache; changes apply at the next prompt refresh"
+    "description": "Reload without breaking the prompt cache; tools update now where possible, the rest at the next prompt refresh"
    }
   ],
   "handle": true

@@ -700,7 +700,7 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     if (!isnan(temp)) o->temperature = temp;
     if (!isnan(top_p)) o->top_p = top_p;
     if (!isnan(top_k) && top_k >= 1) o->top_k = (int64_t)top_k;
-    o->text_verbosity = settings_str("textVerbosity", "low");
+    o->text_verbosity = settings_str("textVerbosity", "high");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
     o->thinking_titles = settings_bool("thinkingTitles", false);

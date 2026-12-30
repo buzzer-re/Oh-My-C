@@ -53,7 +53,6 @@ dev.autoqaPush.*	oos	omp-hosted Auto QA collector (qa.omp.sh)
 spelling.typoDetection	oos	macOS dictionaries
 spelling.autocorrect	oos	macOS dictionaries
 tui.textSizing	inert	no Kitty OSC 66 heading sizing
-speechgen.enabled	inert	no tts tool (Kokoro is ⛔; remote xAI voice awaits the WP-27 decision)
 
 # ---------- inert: Appearance / TUI ----------
 tui.maxInlineImages	inert	no inline-image budget (older images are never demoted to text)
@@ -275,3 +274,15 @@ task.promptCacheFanout	inert	omp v19.8 shared prompt-cache head for sibling suba
 live.model	oos	realtime voice audio (added in omp v19.8.11)
 tools.agentCursorStyle	oos	computer use / Chrome relay agent cursor (added in omp v19.8.11)
 modelRoleStorage	partial	src/ui/modelhub.c, src/coding/modelpreset.c read global/project; `session` (omp v19.8.11) needs per-session presets, which omc lacks: /settings does not offer it and a configured `session` stores roles like `global`
+auth.broker.extensions	oos	auth broker (added in omp v19.9.0)
+auth.gateway.extensions	oos	auth gateway (added in omp v19.9.0)
+plugins.doctor.loadExtensions	oos	JS extensions (added in omp v19.9.0)
+dev.perfPush.endpoint	oos	JS CPU sampling (added in omp v19.9.0)
+dev.perfPush.token	oos	JS CPU sampling (added in omp v19.9.0)
+spotlight.experiment.find	oos	omp-hosted spotlight service
+task.agentSpotlightOverrides	oos	omp-hosted spotlight service
+btw.ternActions	inert	stream ce (added in omp v19.9.0)
+compaction.snapcompactReminder	inert	stream d (added in omp v19.9.0)
+tools.textToolCallModels	inert	stream a (added in omp v19.9.0)
+features.yieldToAsk	inert	stream d (added in omp v19.9.0)
+media.enabled	inert	stream b (added in omp v19.9.0)

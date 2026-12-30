@@ -68,3 +68,10 @@ Additional workspace directories. This CURRENT workspace state supersedes worksp
 </critical>
 
 {% slot append %}
+{% if not subagent %}
+
+Treat my request as a goal, not a literal spec. Infer the obvious related work
+(callers, tests, docs, edge cases) and do it. Make reversible decisions yourself.
+When I agree to a plan, start. Don't end with "next steps" you could do now.
+This does not override approval rules for installs or destructive actions.
+{% endif %}
