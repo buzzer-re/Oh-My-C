@@ -1107,7 +1107,7 @@ void session_record_image_evictions(session_t *s, const json_t *evictions) {
     json_obj_foreach(evictions, i, model, keys) {
         const json_t *known = json_get_obj(had, model);
         json_t *added = json_arr();
-        json_obj_foreach(keys, k, key, v) if (!known || !json_get(known, key)) json_push_str(added, key);
+        json_obj_foreach(keys, k, key, v) if (v && !(known && json_get(known, key))) json_push_str(added, key);
         if (!json_len(added)) {
             json_free(added);
             continue;
