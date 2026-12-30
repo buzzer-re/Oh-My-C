@@ -379,14 +379,14 @@ bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold) {
     /* disk edits no event reported: context files and rules are read again (omp re-renders them on every rebuild) */
     discovery_t fresh = {0};
     discover_all(a->cwd, &fresh, a->opts.no_context_files, true, a->opts.no_rules);
+    discovery_scope_rules(&fresh, a->rule_agent);
     pthread_mutex_lock(&a->mu);
     SWAP_VEC(a->disc.files, fresh.files);
     bool swap_rules = !a->agent->running; /* a running stream reads the rules TTSR holds */
     if (swap_rules) SWAP_VEC(a->disc.rules, fresh.rules);
     pthread_mutex_unlock(&a->mu);
     if (swap_rules) {
-        ttsr_free(a->ttsr);
-        a->ttsr = ttsr_new(&a->disc);
+        ttsr_set_rules(a->ttsr, &a->disc);
     }
     discovery_free(&fresh);
     if (!fold) { /* `/reload keep`: the new head is proposed, held while the cache is warm */

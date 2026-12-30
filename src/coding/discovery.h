@@ -29,14 +29,18 @@ typedef struct {
     char *content;
     strvec_t globs;
     bool always;
-    char *ttsr;   /* stream-trigger regex `condition` (time-traveling rules), optional */
-    char *scope;  /* TTSR scope: "text", "thinking", "tool", "tool:edit(*.rs)", comma-separated */
+    /* stream triggers (capability/rule.ts parseRuleConditionAndScope), any of them makes it a TTSR rule (ttsr.h) */
+    strvec_t condition;     /* regexes; file globs (`*.rs`) became edit/write scope tokens plus `.*` */
+    strvec_t ast_condition; /* structural patterns against edit/write source */
+    char *question;         /* yes/no question for the judge about completed output (NULL: none) */
+    strvec_t scope;         /* stream scope tokens: text, thinking, tool, tool:edit(*.rs), edit(*.rs) */
+    strvec_t agents;        /* lowercased agent-name globs the rule applies to; empty: every agent */
     char *interrupt_mode; /* always | prose-only | tool-only | never (NULL = setting) */
     char *repeat_mode;    /* once | after-gap | always (NULL = ttsr.repeatMode) */
     bool builtin; /* bundled builtin-defaults rule */
-    bool has_condition;     /* any non-empty `condition` (string or list; omc's TTSR runs string regexes only) */
-    bool has_ast_condition; /* `astCondition` (AST TTSR trigger; omc does not evaluate these) */
-    bool has_question;      /* `question` (judged TTSR trigger) */
+    const char *provider; /* native | agents | builtin-defaults (static) */
+    bool user_level;      /* from a user directory (or bundled), not the project's */
+    bool ttsr_rejected; /* its triggers or scope are unusable: listed like a rule without triggers */
 } rule_t;
 
 typedef struct {
@@ -64,6 +68,18 @@ void discovery_add_explicit_skills(discovery_t *d, const strvec_t *paths);
 bool discovery_add_skill(discovery_t *d, const char *name, const char *description, const char *path, const char *dir,
                          bool hide);
 const rule_t *discovery_find_rule(const discovery_t *d, const char *name);
+
+/* buildRuleFromMarkdown: a rule from its Markdown file text (frontmatter parsed, `name` as given). false, with *out
+ * zeroed, when the frontmatter has `enabled: false`. */
+bool rule_from_markdown(const char *name, const char *text, const char *path, rule_t *out);
+void rule_clear(rule_t *r);
+void rule_copy(rule_t *dst, const rule_t *src); /* deep copy */
+bool rule_has_trigger(const rule_t *r);         /* a condition, astCondition or question */
+/* ruleAppliesToAgent: `agent` is "main" for the top-level session, else the agent definition's name; NULL admits all */
+bool rule_applies_to_agent(const rule_t *r, const char *agent);
+/* drop the rules another agent's `agents` scope keeps from this one */
+void discovery_scope_rules(discovery_t *d, const char *agent);
+bool rule_disabled(const rule_t *r); /* named by ttsr.disabledRules, or a builtin with ttsr.builtinRules off */
 
 /* parse "---\nkey: value\n---\nbody" frontmatter; returns owned object (empty if none), *body points into text */
 json_t *frontmatter_parse(const char *text, const char **body);
@@ -114,8 +130,8 @@ typedef struct {
 } sysprompt_opts_t;
 
 /* Whether a rule renders in the system prompt (<domain-rules> / <generic-rules>). Rules with a TTSR
- * trigger (regex `condition`, `astCondition`, `question`) are stream rules while `ttsr.enabled`;
- * `ttsr.disabledRules` drops a rule entirely (omp capability/rule-buckets.ts bucketRules). */
+ * trigger (regex `condition`, `astCondition`, `question`) are stream rules while `ttsr.enabled`, unless TTSR rejected
+ * them; `ttsr.disabledRules` drops a rule entirely (omp capability/rule-buckets.ts bucketRules). */
 bool discovery_rule_listed(const rule_t *r);
 
 /* Session facts the internal-URL listing depends on (omp SchemeHost + handler availability). */

@@ -377,46 +377,50 @@ static char *trim_dup_n(const char *s, size_t n) {
     return xstrndup(s, n);
 }
 
-/* hashline: `[PATH]` / `[PATH#TAG]` header rows (path noise stripped); REM/MV from the parsed sections */
+/* the path of a `[PATH]` / `[PATH#TAG]` header row, without an apply_patch label (owned), or NULL */
+static char *hashline_header(const char *l) {
+    while (isspace((unsigned char)*l)) l++;
+    if (*l != '[') return NULL;
+    const char *close = strchr(l, ']');
+    if (!close || close == l + 1) return NULL;
+    const char *after = close + 1;
+    while (isspace((unsigned char)*after)) after++;
+    if (*after) return NULL;
+    size_t in = (size_t)(close - l - 1);
+    const char *inner = l + 1;
+    if (in >= 5 && inner[in - 5] == '#' && isxdigit((unsigned char)inner[in - 4]) && isxdigit((unsigned char)inner[in - 3]) &&
+        isxdigit((unsigned char)inner[in - 2]) && isxdigit((unsigned char)inner[in - 1]))
+        in -= 5;
+    char *path = trim_dup_n(inner, in);
+    /* PATH_NOISE: `*** Add/Update/Delete File:` / `*** Move to:` */
+    if (str_starts(path, "***")) {
+        const char *q = path + 3;
+        while (isspace((unsigned char)*q)) q++;
+        const char *kw[] = {"Add File", "Update File", "Delete File", "Move to"};
+        for (size_t k = 0; k < ARRAY_LEN(kw); k++) {
+            size_t kl = strlen(kw[k]);
+            if (strncasecmp(q, kw[k], kl)) continue;
+            const char *r = q + kl;
+            while (isspace((unsigned char)*r)) r++;
+            if (*r == ':') {
+                char *t = str_trim(r + 1);
+                free(path);
+                path = t;
+            }
+            break;
+        }
+    }
+    if (*path) return path;
+    free(path);
+    return NULL;
+}
+
+/* hashline: its header rows; REM/MV from the parsed sections */
 static void inspect_hashline(const char *input, edit_inspection_t *x) {
     strvec_t lines = str_split_lines(input, strlen(input));
     for (size_t i = 0; i < lines.n; i++) {
-        const char *l = lines.v[i];
-        while (isspace((unsigned char)*l)) l++;
-        if (*l != '[') continue;
-        const char *close = strchr(l, ']');
-        if (!close || close == l + 1) continue;
-        const char *after = close + 1;
-        while (isspace((unsigned char)*after)) after++;
-        if (*after) continue;
-        size_t in = (size_t)(close - l - 1);
-        const char *inner = l + 1;
-        if (in >= 5 && inner[in - 5] == '#' && isxdigit((unsigned char)inner[in - 4]) && isxdigit((unsigned char)inner[in - 3]) &&
-            isxdigit((unsigned char)inner[in - 2]) && isxdigit((unsigned char)inner[in - 1]))
-            in -= 5;
-        char *path = trim_dup_n(inner, in);
-        /* PATH_NOISE: `*** Add/Update/Delete File:` / `*** Move to:` */
-        const char *p = path;
-        if (str_starts(p, "***")) {
-            const char *q = p + 3;
-            while (isspace((unsigned char)*q)) q++;
-            const char *kw[] = {"Add File", "Update File", "Delete File", "Move to"};
-            for (size_t k = 0; k < ARRAY_LEN(kw); k++) {
-                size_t kl = strlen(kw[k]);
-                if (!strncasecmp(q, kw[k], kl)) {
-                    const char *r = q + kl;
-                    while (isspace((unsigned char)*r)) r++;
-                    if (*r == ':') {
-                        char *t = str_trim(r + 1);
-                        free(path);
-                        path = t;
-                    }
-                    break;
-                }
-            }
-        }
-        if (*path) strvec_push_own(&x->paths, path);
-        else free(path);
+        char *path = hashline_header(lines.v[i]);
+        if (path) strvec_push_own(&x->paths, path);
     }
     strvec_free(&lines);
     char *err = NULL;
@@ -531,6 +535,114 @@ void edit_input_paths(const char *mode, const json_t *args, strvec_t *out) {
             if (str_eq(x.move_from.v[k], x.paths.v[i]) && !strvec_contains(out, x.move_to.v[k])) strvec_push(out, x.move_to.v[k]);
     }
     edit_inspection_free(&x);
+}
+
+/* ---------- the text an edit call writes (Inspection.entries) ---------- */
+
+void edit_entries_free(edit_entries_t *v) {
+    for (size_t i = 0; i < v->n; i++) {
+        free(v->v[i].path);
+        free(v->v[i].text);
+    }
+    vec_free(v);
+}
+
+/* one more piece written to `path`; the pieces of a file are joined by newlines */
+static void entry_add(void *ud, const char *path, const char *text) {
+    edit_entries_t *out = ud;
+    for (size_t i = 0; i < out->n; i++) {
+        if (strcmp(out->v[i].path, path)) continue;
+        char *joined = xasprintf("%s\n%s", out->v[i].text, text);
+        free(out->v[i].text);
+        out->v[i].text = joined;
+        return;
+    }
+    edit_entry_t e = {xstrdup(path), xstrdup(text)};
+    vec_push(out, e);
+}
+
+/* added_lines: the `+` rows' text of rows[from..to), joined by newlines; NULL when there is none (owned) */
+static char *added_rows(const strvec_t *rows, size_t from, size_t to) {
+    sb_t b = SB_INIT;
+    bool any = false;
+    for (size_t i = from; i < to; i++) {
+        if (rows->v[i][0] != '+' || str_starts(rows->v[i], "+++ ")) continue;
+        if (any) sb_putc(&b, '\n');
+        sb_append(&b, rows->v[i] + 1);
+        any = true;
+    }
+    if (any) return sb_detach(&b);
+    sb_free(&b);
+    return NULL;
+}
+
+static void entry_add_rows(edit_entries_t *out, const char *path, const strvec_t *rows, size_t from, size_t to) {
+    char *text = added_rows(rows, from, to);
+    if (text && *text) entry_add(out, path, text);
+    free(text);
+}
+
+void edit_written_text(const char *mode, const json_t *args, edit_entries_t *out) {
+    const char *path = json_get_str(args, "path"), *input = json_get_str(args, "input");
+    const json_t *edits = json_get_arr(args, "edits"), *e;
+    if (!mode) mode = "sloppy";
+    if (!strcmp(mode, "replace")) {
+        if (!path || !*path) return;
+        if (json_get_str(args, "new_string")) entry_add(out, path, json_get_str(args, "new_string"));
+        json_arr_foreach(edits, i, e) if (json_get_str(e, "new_string")) entry_add(out, path, json_get_str(e, "new_string"));
+        return;
+    }
+    if (!strcmp(mode, "patch")) {
+        if (!path || !*path) return;
+        json_arr_foreach(edits, i, e) {
+            const char *diff = json_get_str(e, "diff");
+            if (!diff) continue;
+            strvec_t rows = str_split_lines(diff, strlen(diff));
+            char *text = added_rows(&rows, 0, rows.n);
+            /* a create body may leave the `+` prefixes out: its text is then all of it */
+            if (!text && str_eq(json_get_str(e, "op"), "create")) text = strvec_join(&rows, "\n");
+            if (text) entry_add(out, path, text);
+            free(text);
+            strvec_free(&rows);
+        }
+        return;
+    }
+    if (!input || !strcmp(mode, "magic")) return; /* a magic payload describes its changes; it holds no source */
+    if (!strcmp(mode, "sloppy")) {
+        sloppy_written_text(input, entry_add, out);
+        return;
+    }
+    strvec_t rows = str_split_lines(input, strlen(input));
+    char *file = NULL;
+    size_t from = 0;
+    bool patch = !strcmp(mode, "apply_patch"), update = false;
+    for (size_t i = 0; i < rows.n; i++) {
+        char *next = NULL;
+        bool head = false;
+        if (patch) {
+            /* an update body ends only at a header in column zero */
+            char *t = update ? xstrdup(rows.v[i]) : str_trim(rows.v[i]);
+            static const char *const HEADERS[] = {"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** End Patch"};
+            for (size_t k = 0; k < ARRAY_LEN(HEADERS) && !head; k++) {
+                if (!str_starts(t, HEADERS[k])) continue;
+                head = true;
+                update = k == 1;
+                next = k < 2 ? str_trim(t + strlen(HEADERS[k])) : NULL;
+            }
+            free(t);
+        } else {
+            next = hashline_header(rows.v[i]);
+            head = next != NULL;
+        }
+        if (!head) continue;
+        if (file) entry_add_rows(out, file, &rows, from, i);
+        free(file);
+        file = next;
+        from = i + 1;
+    }
+    if (file) entry_add_rows(out, file, &rows, from, rows.n);
+    free(file);
+    strvec_free(&rows);
 }
 
 /* ---------- search roots (search-approval-targets.ts) ---------- */

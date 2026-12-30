@@ -865,6 +865,38 @@ void sloppy_inspect_paths(const char *input, strvec_t *paths) {
     }
 }
 
+void sloppy_written_text(const char *input, void (*add)(void *ud, const char *path, const char *text), void *ud) {
+    sloppy_updates_t ups;
+    char *err = NULL;
+    int rc = sloppy_update_parse(input, &ups, &err);
+    free(err);
+    if (rc == 0) {
+        for (size_t i = 0; i < ups.n; i++)
+            for (size_t k = 0; k < ups.v[i].rows.n; k++)
+                if (ups.v[i].rows.v[k][0] == '+') add(ud, ups.v[i].path, ups.v[i].rows.v[k] + 1);
+        sloppy_updates_free(&ups);
+    }
+    if (rc >= 0) return;
+    cursor_t c = preamble(input);
+    span_t line;
+    char *path = NULL;
+    while (cur_pop(&c, &line)) {
+        header_t h = header_of(line);
+        if (h.kind == H_FILE) {
+            serr_t e = {0};
+            free(path);
+            path = file_path(h.path, &e);
+            sl_err_free(&e);
+        } else if (path && (h.kind == H_REPLACE || h.kind == H_INSERT)) {
+            span_t rows = take_rows(&c, PASS_FINAL);
+            char *text = raw_text(rows);
+            if (rows.n) add(ud, path, text);
+            free(text);
+        }
+    }
+    free(path);
+}
+
 /* ======================================================================================
  * payloads written as text (extract_inline_sloppy_regions, recoverInlineSloppyEdit)
  * ====================================================================================== */

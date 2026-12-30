@@ -604,107 +604,215 @@ static void add_rule(discovery_t *d, const char *path, const char *default_name)
     if (text) add_rule_text(d, text, path, default_name);
 }
 
-/* takes ownership of text; returns the added rule or NULL (duplicate) */
-static rule_t *add_rule_text(discovery_t *d, char *text, const char *path, const char *default_name) {
+/* ---------- rule frontmatter (capability/rule.ts, discovery/helpers.ts buildRule) ---------- */
+
+static void push_unique_own(strvec_t *v, char *s) {
+    if (*s && !strvec_contains(v, s)) strvec_push_own(v, s);
+    else free(s);
+}
+
+/* normalizeRuleField: a string or a list of strings, trimmed, without blanks or repeats */
+static void rule_field(const json_t *v, strvec_t *out) {
+    if (json_is_str(v)) push_unique_own(out, str_trim(json_sv(v)));
+    const json_t *x;
+    if (json_is_arr(v)) json_arr_foreach(v, i, x) if (json_is_str(x)) push_unique_own(out, str_trim(json_sv(x)));
+}
+
+/* normalizeScopeField: each value split at its top-level commas (splitScopeTokens), leftover quotes stripped */
+static void rule_scope_field(const json_t *v, strvec_t *out) {
+    strvec_t vals = {0};
+    rule_field(v, &vals);
+    for (size_t i = 0; i < vals.n; i++) {
+        int paren = 0, bracket = 0, brace = 0;
+        char quote = 0;
+        const char *start = vals.v[i];
+        for (const char *p = start;; p++) {
+            if (*p && quote) {
+                if (*p == quote && p[-1] != '\\') quote = 0;
+                continue;
+            }
+            if (!*p || (*p == ',' && !paren && !bracket && !brace)) {
+                char *raw = xstrndup(start, (size_t)(p - start)), *t = str_trim(raw);
+                free(raw);
+                size_t n = strlen(t);
+                if (n >= 2 && (t[0] == '"' || t[0] == '\'') && t[n - 1] == t[0]) {
+                    t[n - 1] = 0;
+                    char *u = str_trim(t + 1);
+                    free(t);
+                    t = u;
+                }
+                push_unique_own(out, t);
+                if (!*p) break;
+                start = p + 1;
+            } else if (*p == '"' || *p == '\'') quote = *p;
+            else if (*p == '(') paren++;
+            else if (*p == ')') paren = MAX(0, paren - 1);
+            else if (*p == '[') bracket++;
+            else if (*p == ']') bracket = MAX(0, bracket - 1);
+            else if (*p == '{') brace++;
+            else if (*p == '}') brace = MAX(0, brace - 1);
+        }
+    }
+    strvec_free(&vals);
+}
+
+/* isLikelyFileGlob: a condition that is a file glob (`*.rs`, `src/[ab].ts`), not a regex */
+static bool likely_file_glob(const char *s) {
+    if (!*s || strpbrk(s, "\\^$+|()") || !strpbrk(s, "?*[]{}")) return false;
+    if (strchr(s, '/')) return true;
+    if (s[0] != '*' || s[1] != '.' || !s[2]) return false;
+    for (const char *p = s + 2; *p; p++)
+        if (isspace((unsigned char)*p)) return false;
+    return true;
+}
+
+bool rule_from_markdown(const char *name, const char *text, const char *path, rule_t *out) {
+    memset(out, 0, sizeof *out);
     const char *body;
     json_t *fm = frontmatter_parse(text, &body);
-    rule_t r = {0};
     json_t *en = json_get(fm, "enabled");
-    if (json_is_bool(en) && !en->u.b) { /* frontmatter-disabled rule */
+    if (json_is_bool(en) && !en->u.b) {
         json_free(fm);
-        free(text);
-        return NULL;
+        return false;
     }
-    r.name = xstrdup(default_name); /* omp names rules after their file, never frontmatter `name` */
-    for (size_t k = 0; k < d->rules.n; k++)
-        if (!strcmp(d->rules.v[k].name, r.name)) {
-            free(r.name);
-            json_free(fm);
-            free(text);
-            return NULL;
-        }
-    r.description = xstrdup(json_get_str(fm, "description") ? json_get_str(fm, "description") : "");
-    r.path = xstrdup(path);
+    out->name = xstrdup(name); /* omp names rules after their file, never frontmatter `name` */
+    out->path = xstrdup(path);
+    out->provider = "native";
+    out->description = xstrdup(json_get_str(fm, "description") ? json_get_str(fm, "description") : "");
     /* omp parseFrontmatter: the body after frontmatter is trimmed; a file without frontmatter is kept
      * verbatim (CRLF normalized) */
-    if (body != text) r.content = str_trim(body);
-    else r.content = str_replace(text, "\r\n", "\n");
-    r.always = json_get_bool(fm, "alwaysApply", false);
-    json_t *g = json_get(fm, "globs");
-    if (!g) g = json_get(fm, "applyTo");
-    if (json_is_arr(g)) {
-        json_t *x;
-        json_arr_foreach(g, i, x) if (json_is_str(x)) strvec_push(&r.globs, json_sv(x));
-    } else if (json_is_str(g) && *json_sv(g) && !str_ends(path, ".instructions.md")) {
-        strvec_push(&r.globs, json_sv(g)); /* a string glob is one pattern (omp buildRule) */
-    } else if (json_is_str(g) && *json_sv(g)) {
-        strvec_t parts = str_split(json_sv(g), ",");
-        for (size_t i = 0; i < parts.n; i++) {
-            char *t = str_trim(parts.v[i]);
-            if (*t) strvec_push_own(&r.globs, t);
-            else free(t);
+    out->content = body != text ? str_trim(body) : str_replace(text, "\r\n", "\n");
+    out->always = json_get_bool(fm, "alwaysApply", false);
+    const json_t *g = json_get(fm, "globs"), *x;
+    if (json_is_str(g)) strvec_push(&out->globs, json_sv(g)); /* a string glob is one pattern */
+    else if (json_is_arr(g)) json_arr_foreach(g, i, x) if (json_is_str(x)) strvec_push(&out->globs, json_sv(x));
+
+    const json_t *cond = json_get(fm, "condition");
+    if (!cond || cond->type == JSON_NULL) cond = json_get(fm, "ttsr_trigger");
+    if (!cond || cond->type == JSON_NULL) cond = json_get(fm, "ttsrTrigger");
+    strvec_t conds = {0}, inferred = {0};
+    rule_field(cond, &conds);
+    for (size_t i = 0; i < conds.n; i++) {
+        if (!likely_file_glob(conds.v[i])) {
+            strvec_push(&out->condition, conds.v[i]);
+            continue;
         }
-        strvec_free(&parts);
+        strvec_push_own(&inferred, xasprintf("tool:edit(%s)", conds.v[i]));
+        strvec_push_own(&inferred, xasprintf("tool:write(%s)", conds.v[i]));
     }
-    for (size_t i = 0; str_ends(path, ".instructions.md") && i < r.globs.n; i++)
-        if (!strcmp(r.globs.v[i], "*") || !strcmp(r.globs.v[i], "**") || !strcmp(r.globs.v[i], "**/*")) r.always = true;
-    const char *tt = json_get_str(fm, "condition");
-    if (!tt) tt = json_get_str(fm, "ttsr");
-    if (!tt) tt = json_get_str(fm, "ttsrTrigger");
-    if (tt) r.ttsr = xstrdup(tt);
-    else if (json_is_arr(json_get(fm, "condition"))) {
-        /* a condition list triggers on any of its patterns (omp compiles each): one alternation */
-        sb_t alt = SB_INIT;
-        json_t *x;
-        json_arr_foreach(json_get(fm, "condition"), i, x) if (json_is_str(x) && *json_sv(x))
-            sb_appendf(&alt, "%s(?:%s)", alt.len ? "|" : "", json_sv(x));
-        if (alt.len) r.ttsr = sb_detach(&alt);
-        else sb_free(&alt);
+    if (!out->condition.n && inferred.n) strvec_push(&out->condition, ".*");
+    rule_scope_field(json_get(fm, "scope"), &out->scope);
+    for (size_t i = 0; i < inferred.n; i++)
+        if (!strvec_contains(&out->scope, inferred.v[i])) strvec_push(&out->scope, inferred.v[i]);
+    strvec_free(&conds);
+    strvec_free(&inferred);
+    rule_field(json_get(fm, "astCondition"), &out->ast_condition);
+    if (json_get_str(fm, "question")) {
+        out->question = str_trim(json_get_str(fm, "question"));
+        if (!*out->question) {
+            free(out->question);
+            out->question = NULL;
+        }
     }
-    const char *ckeys[] = {"condition", "ttsr_trigger", "ttsrTrigger"};
-    for (size_t k = 0; k < ARRAY_LEN(ckeys); k++) {
-        json_t *c = json_get(fm, ckeys[k]), *x;
-        if (json_is_str(c) && *json_sv(c)) r.has_condition = true;
-        json_arr_foreach(c, i, x) if (json_is_str(x) && *json_sv(x)) r.has_condition = true;
-        if (c) break;
+    /* parseRuleAgents: scope tokens, lowercased, without spaces around the commas of a `{a, b}` group */
+    strvec_t agents = {0};
+    rule_scope_field(json_get(fm, "agents"), &agents);
+    for (size_t i = 0; i < agents.n; i++) {
+        sb_t b = SB_INIT;
+        for (const char *p = agents.v[i]; *p; p++) {
+            const char *q = p;
+            while (isspace((unsigned char)*q)) q++;
+            if (*q == ',') {
+                for (q++; isspace((unsigned char)*q);) q++;
+                sb_putc(&b, ',');
+                p = q - 1;
+            } else {
+                sb_putc(&b, (char)tolower((unsigned char)*p));
+            }
+        }
+        push_unique_own(&out->agents, sb_detach(&b));
     }
-    if (json_get_str(fm, "scope")) r.scope = xstrdup(json_get_str(fm, "scope"));
-    else if (json_is_arr(json_get(fm, "scope"))) { /* a scope list is the comma-separated form */
-        strvec_t parts = {0};
-        json_t *x;
-        json_arr_foreach(json_get(fm, "scope"), i, x) if (json_is_str(x) && *json_sv(x)) strvec_push(&parts, json_sv(x));
-        if (parts.n) r.scope = strvec_join(&parts, ",");
-        strvec_free(&parts);
-    }
-    if (json_get_str(fm, "interruptMode")) r.interrupt_mode = xstrdup(json_get_str(fm, "interruptMode"));
-    /* omp 8c71a84a79: per-rule `repeatMode` frontmatter overrides ttsr.repeatMode; other values are ignored */
-    const char *rm = json_get_str(fm, "repeatMode");
-    if (str_eq(rm, "once") || str_eq(rm, "after-gap") || str_eq(rm, "always")) r.repeat_mode = xstrdup(rm);
-    json_t *ast = json_get(fm, "astCondition");
-    if (json_is_str(ast)) {
-        char *t = str_trim(json_sv(ast));
-        r.has_ast_condition = *t != 0;
-        free(t);
-    } else if (json_is_arr(ast)) {
-        json_t *x;
-        json_arr_foreach(ast, i, x) if (json_is_str(x) && *json_sv(x)) r.has_ast_condition = true;
-    }
-    const char *q = json_get_str(fm, "question");
-    if (q) {
-        char *t = str_trim(q);
-        r.has_question = *t != 0;
-        free(t);
-    }
-    vec_push(&d->rules, r);
+    strvec_free(&agents);
+
+    const char *im = json_get_str(fm, "interruptMode"), *rm = json_get_str(fm, "repeatMode");
+    if (str_eq(im, "never") || str_eq(im, "prose-only") || str_eq(im, "tool-only") || str_eq(im, "always")) out->interrupt_mode = xstrdup(im);
+    if (str_eq(rm, "once") || str_eq(rm, "after-gap") || str_eq(rm, "always")) out->repeat_mode = xstrdup(rm);
     json_free(fm);
+    return true;
+}
+
+void rule_clear(rule_t *r) {
+    free(r->name);
+    free(r->description);
+    free(r->path);
+    free(r->content);
+    free(r->question);
+    free(r->interrupt_mode);
+    free(r->repeat_mode);
+    strvec_free(&r->globs);
+    strvec_free(&r->condition);
+    strvec_free(&r->ast_condition);
+    strvec_free(&r->scope);
+    strvec_free(&r->agents);
+    memset(r, 0, sizeof *r);
+}
+
+static char *dup_or_null(const char *s) { return s ? xstrdup(s) : NULL; }
+
+static strvec_t strvec_copy(const strvec_t *v) {
+    strvec_t r = {0};
+    for (size_t i = 0; i < v->n; i++) strvec_push(&r, v->v[i]);
+    return r;
+}
+
+void rule_copy(rule_t *dst, const rule_t *src) {
+    *dst = (rule_t){.name = dup_or_null(src->name), .description = dup_or_null(src->description), .path = dup_or_null(src->path),
+                    .content = dup_or_null(src->content), .globs = strvec_copy(&src->globs), .always = src->always,
+                    .condition = strvec_copy(&src->condition), .ast_condition = strvec_copy(&src->ast_condition),
+                    .question = dup_or_null(src->question), .scope = strvec_copy(&src->scope), .agents = strvec_copy(&src->agents),
+                    .interrupt_mode = dup_or_null(src->interrupt_mode), .repeat_mode = dup_or_null(src->repeat_mode),
+                    .builtin = src->builtin, .provider = src->provider, .user_level = src->user_level, .ttsr_rejected = src->ttsr_rejected};
+}
+
+bool rule_has_trigger(const rule_t *r) { return r->condition.n || r->ast_condition.n || r->question; }
+
+bool rule_applies_to_agent(const rule_t *r, const char *agent) {
+    if (!r->agents.n || !agent) return true;
+    char *name = str_trim(agent);
+    for (char *p = name; *p; p++) *p = (char)tolower((unsigned char)*p);
+    bool hit = false;
+    for (size_t i = 0; i < r->agents.n && !hit; i++)
+        hit = !strcmp(r->agents.v[i], name) || glob_match(r->agents.v[i], name, GLOB_PATHNAME);
+    free(name);
+    return hit;
+}
+
+void discovery_scope_rules(discovery_t *d, const char *agent) {
+    size_t n = 0;
+    for (size_t i = 0; i < d->rules.n; i++) {
+        if (rule_applies_to_agent(&d->rules.v[i], agent)) d->rules.v[n++] = d->rules.v[i];
+        else rule_clear(&d->rules.v[i]);
+    }
+    d->rules.n = n;
+}
+
+/* takes ownership of text; returns the added rule or NULL (duplicate or disabled; the first rule of a name wins) */
+static rule_t *add_rule_text(discovery_t *d, char *text, const char *path, const char *name) {
+    rule_t r;
+    bool ok = !discovery_find_rule(d, name) && rule_from_markdown(name, text, path, &r);
     free(text);
+    if (!ok) return NULL;
+    vec_push(&d->rules, r);
     return &d->rules.v[d->rules.n - 1];
 }
 
-static void scan_rules_dir(discovery_t *d, const char *dir, const char *ext) {
+/* a provider's rules directory: *.md and *.mdc */
+static void scan_rules_dir(discovery_t *d, const char *dir, const char *provider, bool user) {
     dirlist_t dl;
     if (fs_list_dir(dir, &dl) != 0) return;
+    size_t first = d->rules.n;
     for (size_t i = 0; i < dl.n; i++) {
+        const char *ext = str_ends(dl.v[i].name, ".md") ? ".md" : ".mdc";
         if (dl.v[i].is_dir || !str_ends(dl.v[i].name, ext)) continue;
         char *p = path_join(dir, dl.v[i].name);
         char *nm = xstrndup(dl.v[i].name, strlen(dl.v[i].name) - strlen(ext));
@@ -713,6 +821,7 @@ static void scan_rules_dir(discovery_t *d, const char *dir, const char *ext) {
         free(p);
     }
     dirlist_free(&dl);
+    for (size_t i = first; i < d->rules.n; i++) d->rules.v[i].provider = provider, d->rules.v[i].user_level = user;
 }
 
 /* findNearestProjectConfigDir: the closest non-empty .omc (preferred) or .omp along the native walk (owned) */
@@ -813,7 +922,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
                 char *cd = path_join(cwd, pd[k]);
                 if (fs_is_dir(cd) && dir_nonempty(cd)) {
                     char *rd = path_join(cd, "rules");
-                    scan_rules_dir(d, rd, ".md");
+                    scan_rules_dir(d, rd, "native", false);
                     free(rd);
                     free(cd);
                     break;
@@ -822,18 +931,31 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
             }
         }
         char *ur = path_join(agent, "rules");
-        scan_rules_dir(d, ur, ".md");
+        scan_rules_dir(d, ur, "native", true);
         free(ur);
         char *u = path_join(agent, "RULES.md");
         size_t before = d->rules.n;
         add_rule(d, u, "RULES");
-        if (d->rules.n > before) d->rules.v[d->rules.n - 1].always = true;
+        if (d->rules.n > before) d->rules.v[d->rules.n - 1].always = d->rules.v[d->rules.n - 1].user_level = true;
         free(u);
         if (native) {
             char *p = path_join(native, "RULES.md");
             before = d->rules.n;
             add_rule(d, p, "RULES@project");
             if (d->rules.n > before) d->rules.v[d->rules.n - 1].always = true;
+            free(p);
+        }
+        /* agents provider (priority 70): .agent/rules and .agents/rules up the project walk, then in home */
+        static const char *const AGENT_RULES[] = {".agent/rules", ".agents/rules"};
+        for (size_t i = 0; trusted && i < project_walk.n; i++)
+            for (size_t k = 0; k < ARRAY_LEN(AGENT_RULES); k++) {
+                char *p = path_join(project_walk.v[i], AGENT_RULES[k]);
+                scan_rules_dir(d, p, "agents", false);
+                free(p);
+            }
+        for (size_t k = 0; k < ARRAY_LEN(AGENT_RULES); k++) {
+            char *p = path_join(home, AGENT_RULES[k]);
+            scan_rules_dir(d, p, "agents", true);
             free(p);
         }
         /* omp 55237d7e69 removed the Cursor, Windsurf, Cline and GitHub rule providers */
@@ -845,9 +967,9 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
                 if (!str_starts(nm, pre) || !str_ends(nm, ".md")) continue;
                 char *base = xstrndup(nm + strlen(pre), strlen(nm) - strlen(pre) - 3);
                 char *text = xstrndup((const char *)omc_embedded[i].data, omc_embedded[i].len);
-                char *label = xasprintf("builtin://%s", base);
+                char *label = xasprintf("builtin-defaults:%s.md", base);
                 rule_t *r = add_rule_text(d, text, label, base);
-                if (r) r->builtin = true;
+                if (r) r->builtin = r->user_level = true, r->provider = "builtin-defaults";
                 free(label);
                 free(base);
             }
@@ -975,18 +1097,7 @@ void discovery_free(discovery_t *d) {
     }
     vec_free(&d->files);
     discovery_free_skills(d);
-    for (size_t i = 0; i < d->rules.n; i++) {
-        rule_t *r = &d->rules.v[i];
-        free(r->name);
-        free(r->description);
-        free(r->path);
-        free(r->content);
-        free(r->ttsr);
-        free(r->scope);
-        free(r->interrupt_mode);
-        free(r->repeat_mode);
-        strvec_free(&r->globs);
-    }
+    for (size_t i = 0; i < d->rules.n; i++) rule_clear(&d->rules.v[i]);
     vec_free(&d->rules);
 }
 
@@ -1004,18 +1115,21 @@ const rule_t *discovery_find_rule(const discovery_t *d, const char *name) {
 
 /* ---------- system prompt ---------- */
 
-bool discovery_rule_listed(const rule_t *r) {
+bool rule_disabled(const rule_t *r) {
     json_t *disabled = settings_get("ttsr.disabledRules"), *x;
     json_arr_foreach(disabled, i, x) {
         if (!json_is_str(x)) continue;
         char *t = str_trim(json_sv(x));
         bool hit = *t && !strcmp(t, r->name);
         free(t);
-        if (hit) return false;
+        if (hit) return true;
     }
-    if (r->builtin && !settings_bool("ttsr.builtinRules", true)) return false;
-    bool ttsr = (r->ttsr && *r->ttsr) || r->has_condition || r->has_ast_condition || r->has_question;
-    if (ttsr && settings_bool("ttsr.enabled", true)) return false;
+    return r->builtin && !settings_bool("ttsr.builtinRules", true);
+}
+
+bool discovery_rule_listed(const rule_t *r) {
+    if (rule_disabled(r)) return false;
+    if (rule_has_trigger(r) && !r->ttsr_rejected && settings_bool("ttsr.enabled", true)) return false;
     return r->always || (r->description && *r->description);
 }
 

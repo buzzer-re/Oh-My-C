@@ -2619,7 +2619,6 @@ static void end_of_turn_updates(asess_t *s) {
     push_session_info(s, NULL);
 }
 
-static bool silent_abort(const json_t *m) { return str_eq(json_get_str(m, "errorMessage"), "__omp.silent_abort__"); }
 
 /* `word` standing as a whole word (\b…\b) in lowercased `s` */
 static bool has_word(const char *s, const char *word) {
@@ -2801,7 +2800,7 @@ static void *turn_main(void *ud) {
         } else if (!settled) {
             /* #flushUnreportedTurnError: a turn-fatal provider error the stream never surfaced */
             const char *em = json_get_str(last, "errorMessage");
-            if (!error_text && str_eq(json_get_str(last, "stopReason"), "error") && em && *em && !silent_abort(last)) {
+            if (!error_text && str_eq(json_get_str(last, "stopReason"), "error") && em && *em && !agent_silent_abort(last)) {
                 char *mid = live ? xstrdup(live) : uuid_v4();
                 notify_update(s->id, chunk("agent_message_chunk", em, mid));
                 free(mid);
@@ -2934,7 +2933,7 @@ static void replay_assistant(asess_t *s, const json_t *m, json_t *replayed) {
         }
     }
     const char *em = json_get_str(m, "errorMessage");
-    if (!n && em && *em && !silent_abort(m)) notify_update(s->id, chunk("agent_message_chunk", em, mid));
+    if (!n && em && *em && !agent_silent_abort(m)) notify_update(s->id, chunk("agent_message_chunk", em, mid));
     free(mid);
 }
 

@@ -110,6 +110,8 @@ char *sloppy_update_apply(const sloppy_update_t *u, const char *text, char **err
 void sloppy_updates_free(sloppy_updates_t *u);
 /* the files a sloppy payload names, for approval inspection (an update patch's targets, else its sections') */
 void sloppy_inspect_paths(const char *input, strvec_t *paths);
+/* each replacement and insertion body of a payload, complete or still streaming, and an update patch's added rows */
+void sloppy_written_text(const char *input, void (*add)(void *ud, const char *path, const char *text), void *ud);
 /* apply one section body to LF text, rejecting failing operations alone (omp modes/sloppy/apply.rs apply_sloppy):
  * SLOPPY_CHANGED: *out_text (owned) is the new text, *err (owned, may be NULL) the rejected operations' failures;
  * SLOPPY_UNCHANGED: nothing changed, *err (owned) says why (every operation rejected, or a no-op);
