@@ -241,7 +241,7 @@ static char *args_join(const strvec_t *args) {
     return strvec_join(args, " ");
 }
 
-static int run_once(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char **err) {
+static int gh_attempt(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char **err) {
     memset(r, 0, sizeof *r);
     char *bin = which("gh");
     if (!bin) {
@@ -302,22 +302,23 @@ static int run_once(const char *cwd, const strvec_t *args, bool trim, gh_res_t *
     return 0;
 }
 
-/* DROPPED_CONNECTION: ends the stderr of a `gh` command whose connection dropped or never opened */
-static bool dropped_connection(const char *er) {
-    static const char *const ends[] = {"unexpected EOF", ": EOF", "TLS handshake timeout", "connection reset by peer",
+bool gh_dropped_connection(const char *t) {
+    static const char *const ENDS[] = {"unexpected EOF", ": EOF", "TLS handshake timeout", "connection reset by peer",
                                        "forcibly closed by the remote host.", "i/o timeout"};
-    char *t = gh_js_trim(er ? er : "");
-    bool hit = false;
-    for (size_t i = 0; i < ARRAY_LEN(ends) && !hit; i++) hit = str_ends(t, ends[i]);
-    free(t);
-    return hit;
+    size_t n = strlen(t);
+    while (n && isspace((unsigned char)t[n - 1])) n--;
+    for (size_t i = 0; i < ARRAY_LEN(ENDS); i++) {
+        size_t k = strlen(ENDS[i]);
+        if (n >= k && !strncmp(t + n - k, ENDS[i], k)) return true;
+    }
+    return false;
 }
 
 int gh_run(const char *cwd, const strvec_t *args, bool trim, bool read_only, gh_res_t *r, char **err) {
-    int rc = run_once(cwd, args, trim, r, err);
-    if (rc != 0 || !read_only || r->exit_code == 0 || !dropped_connection(r->err)) return rc;
+    int rc = gh_attempt(cwd, args, trim, r, err);
+    if (rc != 0 || !read_only || r->exit_code == 0 || !gh_dropped_connection(r->err)) return rc;
     gh_res_free(r);
-    return run_once(cwd, args, trim, r, err);
+    return gh_attempt(cwd, args, trim, r, err);
 }
 
 static char *format_failure(const strvec_t *args, const char *out, const char *er, bool repo_provided) {
