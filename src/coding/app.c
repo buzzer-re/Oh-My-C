@@ -422,6 +422,8 @@ static void log_turn_error(const json_t *msg) {
     sb_free(&b);
 }
 
+static void record_image_evictions(app_t *a, const json_t *reply);
+
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
     if (ev->type == AGENT_EV_AGENT_START) {
@@ -534,8 +536,11 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         json_free(ctx);
         json_t *m = msg_user_text(txt);
         json_set_bool(m, "synthetic", true);
+        json_t *evictions = a->session ? session_image_evictions(a->session) : NULL; /* holdEvictions: the cut takes their record */
         if (a->session && a->checkpoint_entry) session_branch(a->session, a->checkpoint_entry);
         if (a->session) session_append_message(a->session, m);
+        if (evictions) session_record_image_evictions(a->session, evictions);
+        json_free(evictions);
         agent_append_message(a->agent, m);
         free(txt);
         free(a->pending_rewind);
@@ -611,6 +616,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             } else session_append_custom_message(a->session, ctype, txt, false);
             free(txt);
         } else if (role && a->session) {
+            if (str_eq(role, "assistant")) record_image_evictions(a, ev->message);
             session_append_message(a->session, ev->message);
         }
         report_persist_error(a);
@@ -1035,25 +1041,48 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
 }
 
-void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+/* the images `m`'s requests left out before stay left out, so fewer images never bring one back and rewrite the cached prompt.
+ * `take`: this is the conversation's own request, whose evictions are saved with its reply; any other works on a copy */
+static void prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools, bool take) {
     if (!m) return;
-    int epoch = head_sent_form_epoch(a, m);
     char *id = xasprintf("%s/%s", m->provider, m->id);
-    pthread_mutex_lock(&a->images_mu);
-    json_t *scope = json_get_obj(a->image_evictions, id);
-    if (!scope || json_get_int(scope, "epoch", -1) != epoch) { /* a moved epoch forgets the previous evictions */
-        scope = json_obj();
-        json_set_int(scope, "epoch", epoch);
-        json_set(scope, "evicted", json_obj());
-        json_set(a->image_evictions, id, scope);
+    json_t *all = a->session ? session_image_evictions(a->session) : json_obj(), *evicted = json_take(all, id);
+    if (!evicted) evicted = json_obj();
+    ai_prepare_context_images(messages, m, system, tools, evicted);
+    if (take) {
+        pthread_mutex_lock(&a->images_mu);
+        json_free(a->image_evictions);
+        a->image_evictions = NULL;
+        if (json_len(evicted)) {
+            a->image_evictions = json_obj();
+            json_set(a->image_evictions, id, evicted);
+            evicted = NULL;
+        }
+        pthread_mutex_unlock(&a->images_mu);
     }
-    ai_prepare_context_images(messages, m, system, tools, json_get_obj(scope, "evicted"));
-    pthread_mutex_unlock(&a->images_mu);
+    json_free(evicted);
+    json_free(all);
     free(id);
 }
 
+/* takePending, just before the reply is saved: a move onto it keeps what its request left out. A reply without content records
+ * nothing: its request may never have gone out, and a retry evicts the same images again */
+static void record_image_evictions(app_t *a, const json_t *reply) {
+    pthread_mutex_lock(&a->images_mu);
+    json_t *pending = a->image_evictions;
+    a->image_evictions = NULL;
+    pthread_mutex_unlock(&a->images_mu);
+    if (pending && json_len(json_get_arr(reply, "content"))) session_record_image_evictions(a->session, pending);
+    json_free(pending);
+}
+
+void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+    prepare_images(a, messages, m, system, tools, false);
+}
+
 static void hook_prepare_images(void *ud, agent_t *ag, json_t *messages, const json_t *system, const json_t *tools) {
-    app_prepare_images(ud, messages, ag->model, system, tools);
+    app_t *a = ud;
+    prepare_images(a, messages, ag->model, system, tools, ag == a->agent);
 }
 
 /* prepareConversationRequest: the main loop's turns carry the Persistent controls; another agent on this transform (the
@@ -2913,7 +2942,6 @@ app_t *app_create(const app_opts_t *o, char **err) {
     pthread_mutex_init(&a->mu, NULL);
     pthread_mutex_init(&a->tier_mu, NULL);
     pthread_mutex_init(&a->images_mu, NULL);
-    a->image_evictions = json_obj();
     app_slow_hooks_init(a);
     a->opts = *o;
     a->text_sink = o->subagent ? TEXT_SINK_BUFFERED : TEXT_SINK_COMMITTED; /* a subagent's text reaches no sink until
@@ -4086,6 +4114,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     }
     json_t *base = tx ? tx : msgs; /* the side context the tool rounds extend */
     if (tx) json_free(msgs);
+    app_prepare_images(a, base, model, sys, tools);
     json_t *wire = ai_transform_messages(base, model);
     ai_context_t ctx = {.system_prompt = sys, .messages = wire, .tools = json_len(tools) ? tools : NULL};
     ai_stream_opts_t o = a->agent->base_opts;
@@ -4139,6 +4168,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         json_t *all = json_clone(base), *m;
         json_arr_foreach(rounds, i, m) json_push(all, json_clone(m));
         json_free(wire);
+        app_prepare_images(a, all, model, sys, tools);
         wire = ai_transform_messages(all, model);
         json_free(all);
         ctx.messages = wire;

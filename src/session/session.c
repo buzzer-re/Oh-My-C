@@ -1080,6 +1080,46 @@ json_t *session_path_to(const session_t *s, const char *leaf) {
     return out;
 }
 
+json_t *session_image_evictions(const session_t *s) {
+    json_t *out = json_obj();
+    session_lock(s);
+    const char *cur = s->leaf_id;
+    for (size_t left = json_len(s->entries); cur && left; left--) {
+        const json_t *e = session_get(s, cur);
+        const char *t = json_get_str(e, "type");
+        if (!e || str_eq(t, "compaction") || str_eq(t, "reset_boundary")) break;
+        const json_t *data = json_get_obj(e, "data");
+        const char *model = json_get_str(data, "model");
+        if (str_eq(t, "custom") && str_eq(json_get_str(e, "customType"), IMAGE_EVICTIONS_CUSTOM_TYPE) && model) {
+            json_t *keys = json_get_obj(out, model), *k;
+            if (!keys) json_set(out, model, keys = json_obj());
+            json_arr_foreach(json_get_arr(data, "evicted"), i, k) if (json_is_str(k)) json_set_bool(keys, json_sv(k), true);
+        }
+        cur = json_get_str(e, "parentId");
+    }
+    session_unlock(s);
+    return out;
+}
+
+void session_record_image_evictions(session_t *s, const json_t *evictions) {
+    json_t *had = json_len(evictions) ? session_image_evictions(s) : NULL, *keys, *v;
+    const char *model, *key;
+    json_obj_foreach(evictions, i, model, keys) {
+        const json_t *known = json_get_obj(had, model);
+        json_t *added = json_arr();
+        json_obj_foreach(keys, k, key, v) if (!known || !json_get(known, key)) json_push_str(added, key);
+        if (!json_len(added)) {
+            json_free(added);
+            continue;
+        }
+        json_t *data = json_obj();
+        json_set_str(data, "model", model);
+        json_set(data, "evicted", added);
+        session_append_custom(s, IMAGE_EVICTIONS_CUSTOM_TYPE, data);
+    }
+    json_free(had);
+}
+
 json_t *session_children(const session_t *s, const char *id) {
     json_t *out = json_arr();
     json_t *e;

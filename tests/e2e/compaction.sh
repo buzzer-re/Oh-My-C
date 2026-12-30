@@ -243,4 +243,28 @@ import json, sys
 ev = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
 print("handoffs=%d requests=%d" % (sum(e.get("type") == "auto_compaction_end" and e.get("action") == "handoff" and bool(e.get("result")) for e in ev),
     sum("Write a handoff document" in json.dumps(json.loads(l).get("messages", [])[-1:]) for l in open(sys.argv[2]))))' "$T/cg10.out" "$T/req.jsonl"
+# images a request left out for the count budget are saved on the branch before its reply and stay out after a restart, even
+# once the budget would allow them again; a /btw request leaves them out too (omp 8faa516da1)
+cagent "$T/cg11" $'modelRoles:\n  default: mock/mock-1'
+sed -i.bak 's/^      - id: mock-1$/&\n        input: [text, image]/' "$T/cg11/models.yml"
+cp "$T/cg11/models.yml" "$T/cg11/models.big"
+echo 'fallbackImageCountBudget: 2' >> "$T/cg11/models.yml"
+: > "$T/req.jsonl"
+CIMG=$(python3 -I -c '
+import base64, json, struct, zlib
+def c(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+for i in range(3):
+    d = b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(bytes([0, i, 9, 9]))) + c(b"IEND", b"")
+    print(json.dumps({"type": "prompt", "message": "say:img%d" % i, "images": [{"type": "image", "data": base64.b64encode(d).decode(), "mimeType": "image/png"}]}))')
+mapfile -t CIMGS <<< "$CIMG"
+OMC_CODING_AGENT_DIR="$T/cg11" "${CR[@]}" "${CIMGS[@]}" '{"type":"btw","question":"say:side"}' > "$T/cg11.out"
+mv "$T/cg11/models.big" "$T/cg11/models.yml"
+OMC_CODING_AGENT_DIR="$T/cg11" timeout 60 "$B" -c -p "say:again" </dev/null >/dev/null 2>&1
+check "image evictions kept" "images=1,2,2,2,2 order=True"  python3 -I -c '
+import glob, json, sys
+n = [json.dumps(json.loads(l)["messages"]).count("image_url\": {") for l in open(sys.argv[1])]
+es = [json.loads(l) for f in glob.glob(sys.argv[2] + "/sessions/*/*.jsonl") for l in open(f)]
+at = [i for i, e in enumerate(es) if e.get("customType") == "image-evictions"]
+nxt = es[at[0] + 1] if len(at) == 1 else {}
+print("images=%s order=%s" % (",".join(str(x) for x in n if x), nxt.get("message", {}).get("role") == "assistant"))' "$T/req.jsonl" "$T/cg11"
 kill $CMPID 2>/dev/null
