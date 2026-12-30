@@ -889,6 +889,8 @@ static void note_side_usage(app_t *a, const char *purpose, const char *role, con
     if (json_get_str(msg, "errorMessage")) json_set_str(e, "errorMessage", json_get_str(msg, "errorMessage"));
     if (json_is_num(json_get(msg, "duration"))) json_set(e, "duration", json_clone(json_get(msg, "duration")));
     if (json_is_num(json_get(msg, "ttft"))) json_set(e, "ttft", json_clone(json_get(msg, "ttft")));
+    if (owner && owner->reads_conversation && json_is_num(json_get(msg, "timestamp")))
+        json_set(e, "conversationReadAt", json_clone(json_get(msg, "timestamp")));
     if (completion) json_set(e, "completion", completion);
     double cost = json_get_num(json_get(json_get(msg, "usage"), "cost"), "total", 0);
     /* appendModelUsage on the branch the request ran from (the leaf when it started), right as it settles */
@@ -3869,9 +3871,10 @@ static json_t *side_tool_result(const json_t *call, const char *text) {
     return m;
 }
 
-/* #runSideTool: one side-turn call from the turn's own slate; a tool outside it is refused. Errors come back as the
- * call's result, like the main loop's. Images reach only a model that reads them. */
-static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *slate, size_t n,
+/* #runSideTool: one side-turn call from the turn's own slate; a tool outside it, or a call that does more than read
+ * (ssh://, an lsp action that writes), is refused. The user's approval rules apply as to the agent's own calls. Errors come
+ * back as the call's result, like the main loop's. Images reach only a model that reads them. */
+static json_t *run_side_tool(app_t *a, tool_env_t *env, const json_t *call, agent_tool_t *const *slate, size_t n,
                              const ai_model_t *model, volatile sig_atomic_t *cancel) {
     const char *name = json_get_str(call, "name");
     agent_tool_t *t = NULL;
@@ -3898,6 +3901,22 @@ static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *
         free(msg);
     } else {
         static volatile sig_atomic_t never;
+        approval_call_t c = {env, a->agent, name, args};
+        approval_decision_t d;
+        approval_tool_decision(&c, &d);
+        char *refused = NULL;
+        if (d.tier != TIER_READ) refused = xasprintf("This %s call does more than read; a side turn cannot run it.", name);
+        else if (hook_approve_tool(a, a->agent, call, args, cancel ? cancel : &never, &refused) == TOOL_BLOCK && !refused)
+            refused = xstrdup("Tool execution was blocked");
+        approval_decision_free(&d);
+        if (refused) {
+            m = side_tool_result(call, refused);
+            free(refused);
+            free(recv);
+            free(verr);
+            json_free(args);
+            return m;
+        }
         tool_ctx_t ctx = {.tool_call_id = json_get_str(call, "id"), .tool_name = name, .cancel = cancel ? cancel : &never,
                           .app = a};
         tool_result_t r = {0};
@@ -3942,6 +3961,25 @@ bool app_ephemeral_max_tokens_preserves_request(app_t *a) {
     return !budget_thinking(m) || a->thinking == EFFORT_OFF;
 }
 
+/* BTW_READ_TOOLS: what a side turn may read with, as far as the session has them */
+static const char *const SIDE_READ_TOOLS[] = {"read", "grep", "glob", "find", "ast_grep", "lsp", "web_search"};
+
+static agent_tool_t *side_tool_new(app_t *a, tool_env_t *env, const char *name) {
+    static agent_tool_t *(*const make[])(tool_env_t *) = {tool_read_new, tool_grep_new, tool_glob_new, tool_find_new,
+                                                          tool_ast_grep_new, NULL, tool_web_search_new};
+    if (str_eq(name, "lsp")) return a->lsp ? tool_lsp_new(env, a->lsp) : NULL;
+    for (size_t i = 0; i < ARRAY_LEN(make); i++)
+        if (str_eq(SIDE_READ_TOOLS[i], name)) return make[i](env);
+    return NULL;
+}
+
+/* the request declares `name`: a tool the schema does not carry is never offered */
+static bool side_tool_declared(const json_t *tools, const char *name) {
+    const json_t *t;
+    json_arr_foreach(tools, i, t) if (str_eq(json_get_str(t, "name"), name)) return true;
+    return false;
+}
+
 json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, char **err) {
     *reply = NULL;
     *err = NULL;
@@ -3953,6 +3991,8 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     /* created with the snapshot, so the usage entry sits on the leaf the turn read */
     app_usage_owner_t owner;
     app_usage_owner(a, &owner);
+    /* under an output cap or after an earlier side turn it can read an entry of its own */
+    owner.reads_conversation = e->reads_conversation || (e->max_tokens <= 0 && !json_len(e->history));
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = json_clone(a->agent->messages);
     json_t *sys = json_clone(a->agent->system_prompt);
@@ -3993,7 +4033,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     }
     /* a fresh slate per turn: its tool session, not main's, keeps what the calls record */
     tool_env_t *senv = NULL;
-    agent_tool_t *slate[3];
+    agent_tool_t *slate[ARRAY_LEN(SIDE_READ_TOOLS)];
     size_t nslate = 0;
     char *reminder;
     if (e->read_tools) {
@@ -4002,16 +4042,27 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         free(senv->edit_mode);
         senv->edit_mode = xstrdup(a->env->edit_mode);
         senv->disc = a->env->disc;
-        slate[nslate++] = tool_read_new(senv);
-        slate[nslate++] = tool_grep_new(senv);
-        slate[nslate++] = tool_glob_new(senv);
+        senv->session = a;
+        senv->judge = a->env->judge;
+        senv->active_model = a->env->active_model;
+        senv->side_usage = a->env->side_usage;
+        senv->mcp_servers = a->env->mcp_servers;
+        sb_t names = SB_INIT;
+        for (size_t i = 0; i < ARRAY_LEN(SIDE_READ_TOOLS); i++) {
+            agent_tool_t *t = side_tool_declared(tools, SIDE_READ_TOOLS[i]) ? side_tool_new(a, senv, SIDE_READ_TOOLS[i]) : NULL;
+            if (!t) continue;
+            sb_appendf(&names, "%s%s", nslate ? ", " : "", t->name);
+            slate[nslate++] = t;
+        }
         json_t *c = json_obj();
-        json_set_str(c, "tools", "read, grep, glob");
-        reminder = prompt_render("coding-agent/prompts/system/side-channel-read-tools.md", c);
+        json_set_str(c, "tools", sb_cstr(&names));
+        reminder = nslate ? prompt_render("coding-agent/prompts/system/side-channel-read-tools.md", c) : NULL;
         json_free(c);
+        sb_free(&names);
     } else {
-        reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
+        reminder = NULL;
     }
+    if (!nslate) reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
     json_t *dev = msg_developer_text(reminder ? reminder : "");
     json_set_str(dev, "attribution", "agent");
     json_set_bool(dev, PERSIST_SIDE_START_KEY, true);
@@ -4083,7 +4134,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         }
         if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL);
         json_push(rounds, r);
-        json_arr_foreach(calls, i, blk) json_push(rounds, run_side_tool(a, blk, slate, nslate, model, e->cancel));
+        json_arr_foreach(calls, i, blk) json_push(rounds, run_side_tool(a, senv, blk, slate, nslate, model, e->cancel));
         json_free(calls);
         json_t *all = json_clone(base), *m;
         json_arr_foreach(rounds, i, m) json_push(all, json_clone(m));

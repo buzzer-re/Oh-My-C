@@ -566,6 +566,7 @@ typedef struct {
      * journaled, for app_note_offered_usage once the caller knows whether it offered it (composer predictions) */
     json_t **pending_usage;
     struct app_usage_owner *pending_owner;
+    bool reads_conversation; /* recorded as a read of the conversation's cache entry although capped (composer predictions) */
     /* output cap (0 = none); a capped budget-thinking model turns reasoning off (a hard resource boundary) */
     int64_t max_tokens;
     /* minimizeEffort: the lowest effort where a per-message control carries it. omc has no mid-conversation effort
@@ -670,6 +671,9 @@ void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg);
 typedef struct app_usage_owner {
     char *session, *parent;
     bool set;
+    /* the request replays the live conversation, so a cache read of it is a read of the conversation's entry: its send time is
+     * recorded as conversationReadAt */
+    bool reads_conversation;
 } app_usage_owner_t;
 void app_usage_owner(app_t *a, app_usage_owner_t *o);
 void app_usage_owner_free(app_usage_owner_t *o);

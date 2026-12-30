@@ -2,7 +2,10 @@
  * dialect + serializeConversationForSummary), shake block-region scanning and the read supersede key
  * (coding/compaction.c). Expected strings follow omp's dialect renderers. */
 #include "ai/dialect.h"
+#include "agent/agent.h"
+#include "coding/app.h"
 #include "coding/branchsum.h"
+#include "coding/cachewarm.h"
 #include "coding/compaction.h"
 #include "session/shakedelta.h"
 
@@ -267,7 +270,45 @@ static void test_rewrite_marker(void) {
     }
 }
 
+/* a side turn that read the whole cached conversation restarts its lifetime; a smaller read, or one after a switch, does not
+ * (omp 5d62adde3f, 3491d3a37a) */
+static void test_side_turn_reads(void) {
+    static const struct {
+        const char *between;
+        int read;
+        bool cold;
+    } CASES[] = {{"", 1000, false}, {"", 100, true}, {"{\"type\":\"thinking_level_change\",\"thinkingLevel\":\"high\"}", 1000, true}};
+    app_t a = {0};
+    a.agent = agent_new();
+    a.model = catalog_find("anthropic", "claude-opus-4-6");
+    CHECK(a.model != NULL);
+    if (!a.model) return;
+    a.warmer = cachewarm_new(&a, "idle");
+    int64_t now = now_ms();
+    for (size_t i = 0; i < ARRAY_LEN(CASES); i++) {
+        a.session = session_in_memory("/tmp");
+        char *t = xasprintf("{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[],\"provider\":\"anthropic\",\"model\":"
+                            "\"claude-opus-4-6\",\"stopReason\":\"stop\",\"timestamp\":%lld,\"usage\":{\"input\":0,\"output\":1,"
+                            "\"cacheRead\":600,\"cacheWrite\":400}}}", (long long)(now - 600000));
+        session_append_entry(a.session, json_parse_str(t));
+        free(t);
+        if (*CASES[i].between) session_append_entry(a.session, json_parse_str(CASES[i].between));
+        t = xasprintf("{\"type\":\"model_usage\",\"purpose\":\"recap\",\"provider\":\"anthropic\",\"model\":\"claude-opus-4-6\",\"usage\":"
+                      "{\"cacheRead\":%d,\"cacheWrite\":0},\"conversationReadAt\":%lld}", CASES[i].read, (long long)(now - 60000));
+        session_append_entry(a.session, json_parse_str(t));
+        free(t);
+        cache_status_t st;
+        CHECK(cachewarm_status(&a, now, 0, &st));
+        CHECK(st.inferred && st.cold == CASES[i].cold);
+        cache_status_free(&st);
+        session_free(a.session);
+    }
+    cachewarm_free(a.warmer);
+    agent_free(a.agent);
+}
+
 int main(void) {
+    test_side_turn_reads();
     test_rewrite_marker();
     test_file_targets();
     test_shake_delta();

@@ -287,6 +287,7 @@ int btw_run_turn(app_t *a, const char *question, const json_t *images, const jso
                          .on_text_delta = on_delta,
                          .ud = ud,
                          .cancel = cancel,
+                         .usage_purpose = "btw",
                          .read_tools = true};
     *assistant = app_ephemeral_turn(a, &e, reply, err);
     free(prompt);
