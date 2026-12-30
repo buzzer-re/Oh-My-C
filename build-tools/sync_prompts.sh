@@ -20,8 +20,9 @@ LOCAL=(
     prompts/coding-agent/prompts/internal-urls/git-reference.md # no "JSON selectors also apply to files" on git://show (omp 470c0210ea): omc has no JSON query reads
     prompts/coding-agent/prompts/tools/media.md # images and Python only: no hosted jobs, speech, audio, video, meshes or JS
     prompts/coding-agent/prompts/tools/media-image.md # the same: gen and edit through role-based image models
-    prompts/coding-agent/prompts/tools/read-sources.md # no JSON queries (jq), no executable metadata, no audio or clips: omc has none of them
+    prompts/coding-agent/prompts/tools/read-sources.md # no JSON queries (jq), executable metadata, audio, clips or archives beyond zip, tar and gz: omc has none of them
     prompts/coding-agent/prompts/tools/read.md # the same
+    prompts/coding-agent/prompts/tools/write.md # no .asar
 )
 is_local() { local l; for l in "${LOCAL[@]}"; do [ "$l" = "$1" ] && return 0; done; return 1; }
 # existing prompts: changed or removed upstream

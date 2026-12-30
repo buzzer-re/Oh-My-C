@@ -26,4 +26,4 @@ Sources:
 - URLs: reader text/markdown, :raw original HTML; bare host:port needs trailing slash.
 - PDF/DOCX/PPTX/XLSX/EPUB: extracted text; notebooks: editable cells; images: decoded inline.
 - Also, with selectors in help://read/sources (read it before first use):
-  - SQLite, archives (ZIP, TAR, 7z, RAR and more), video, SVG as image, merge conflicts.
+  - SQLite, archives (ZIP, TAR, GZ), video, SVG as image, merge conflicts.
