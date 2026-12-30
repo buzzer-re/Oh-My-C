@@ -249,9 +249,7 @@ static int handle_chunk(ollama_stream_t *s, const char *line, size_t len) {
         json_t *fn = json_get_obj(call, "function");
         const char *name = json_get_str(fn, "name");
         if (!name) name = "unknown_tool";
-        char *id = xasprintf("ollama:%d:%s", aib_block_count(&s->b), name);
-        aib_toolcall_start(&s->b, id, name);
-        free(id);
+        aib_toolcall_start(&s->b, NULL, name); /* a fresh id: one built from position and name repeats across turns */
         json_t *args = json_get(fn, "arguments");
         if (json_is_str(args)) {
             aib_toolcall_delta(&s->b, args->u.str.s, args->u.str.len);

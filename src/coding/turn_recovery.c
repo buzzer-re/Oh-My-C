@@ -79,7 +79,8 @@ static const struct {
     int flags;
     const char *re;
 } PATS[] = {
-    {P_SOCK_CLOSE, RX_ICASE, "\\b(?:the\\s+)?socket connection (?:was )?closed unexpectedly\\b"},
+    {P_SOCK_CLOSE, RX_ICASE, "\\b(?:the\\s+)?socket connection (?:was )?closed unexpectedly\\b|"
+     "(?<!connection error: )\\bconnection lost after [\\w.]+(?:, [\\w.]+ request body)?, no response received\\b"},
     {P_SOCK_IS_CLOSED, RX_ICASE, "^(?:error:\\s*)?socket is closed\\.?$"},
     {P_STREAM_STALL, RX_ICASE, "stream stall"},
     {P_HTTP2_RESET, RX_ICASE,

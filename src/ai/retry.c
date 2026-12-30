@@ -431,6 +431,48 @@ static double quota_reset_ms(const char *body) {
     return -1;
 }
 
+/* COMPOUND_WAIT_PATTERN from `p` on: a reset or retry wait stated in two or more units ("Resets in 2hr 15min", "try again
+ * in 6m50.832s", "Please retry in 1h28m19s", "resets in 9d 7h"), every part added up. The single-unit patterns read at most
+ * the leading unit. ms (0 when the units are unknown) with *next past the match, or -1. */
+static double compound_wait_ms(const char *p, bool *reset, const char **next) {
+    static const struct {
+        const char *const names[5];
+        double ms;
+    } UNITS[] = {{{"days", "day", "d"}, 86400000},
+                 {{"hours", "hour", "hrs", "hr", "h"}, 3600000},
+                 {{"minutes", "minute", "mins", "min", "m"}, 60000},
+                 {{"seconds", "second", "secs", "sec", "s"}, 1000}};
+    static const char *const LEADS[] = {"resets", "reset", "try again", "please retry"};
+    for (; *p; p++) {
+        for (size_t l = 0; l < ARRAY_LEN(LEADS); l++) {
+            size_t n = strlen(LEADS[l]);
+            if (strncasecmp(p, LEADS[l], n) || !ws_ch(p[n])) continue;
+            const char *q = skip_ws(p + n);
+            if (strncasecmp(q, "in", 2) || !ws_ch(q[2])) continue;
+            q = skip_ws(q + 2);
+            if (*q == '~') q = skip_ws(q + 1);
+            const char *a = q; /* another number has to follow the first unit */
+            while (isdigit((unsigned char)*a) || *a == '.') a++;
+            const char *u = a > q ? skip_ws(a) : a;
+            const char *ue = u;
+            while (isalpha((unsigned char)*ue)) ue++;
+            if (a == q || ue == u || !isdigit((unsigned char)ue[strspn(ue, ", \t\r\n\f\v")])) continue;
+            double total = 0, v;
+            for (size_t k = 0; k < ARRAY_LEN(UNITS); k++) {
+                const char *e = dec_num(q, &v);
+                e = e ? unit_in(skip_ws(e), UNITS[k].names, UNITS[k].names[3] ? 5 : 3) : NULL;
+                if (!e || isalpha((unsigned char)*e)) continue;
+                total += v * UNITS[k].ms;
+                q = e + strspn(e, ", \t\r\n\f\v");
+            }
+            *reset = l < 2;
+            *next = q;
+            return isfinite(total) ? total : 0;
+        }
+    }
+    return -1;
+}
+
 /* the body-text half of extractRetryHint */
 static int64_t body_retry_hint(const char *body, int64_t now) {
     hint_acc_t a = {-1, -1, false};
@@ -467,38 +509,24 @@ static int64_t body_retry_hint(const char *body, int64_t now) {
         int64_t t = parse_stamp(q, &off, true);
         if (t > now && strstr(q, "重置") && (double)(t - now) > a.naive) a.naive = (double)(t - now);
     }
-    /* RESET_IN_HR_MIN_PATTERN ("Resets in 2hr 15min", Devin "reset in 9 hours 45 minutes") and WILL_RESET_IN_PATTERN
-     * "(will) reset(s) in <n> <unit>"; neither when a structured quota delay was found */
-    bool hrmin = rpc_delay >= 0, resetin = rpc_delay >= 0;
-    for (const char *p = str_istr(body, "reset"); p && !(hrmin && resetin); p = str_istr(p + 1, "reset")) {
+    /* only a reset yields to structured quota timing; retry advice still competes */
+    bool is_reset;
+    double wait;
+    for (const char *p = body; (wait = compound_wait_ms(p, &is_reset, &p)) >= 0;)
+        if (!is_reset || rpc_delay < 0) consider(&a, wait);
+    /* WILL_RESET_IN_PATTERN "(will) reset(s) in <n> <unit>"; not when a structured quota delay was found */
+    bool resetin = rpc_delay >= 0;
+    for (const char *p = str_istr(body, "reset"); p && !resetin; p = str_istr(p + 1, "reset")) {
         const char *q = p + 5;
         if (*q == 's' || *q == 'S') q++;
         if (!ws_ch(*q)) continue;
         q = skip_ws(q);
         if (strncasecmp(q, "in", 2) || !ws_ch(q[2])) continue;
         q += 2;
-        if (!hrmin) {
-            static const char *const hours[] = {"hour", "hours", "hr", "hrs", "h"};
-            static const char *const mins[] = {"minute", "minutes", "min", "mins", "m"};
-            const char *r = skip_ws(q);
-            if (*r == '~') r = skip_ws(r + 1);
-            double hv = 0, mv = 0;
-            const char *x = dec_num(r, &hv);
-            x = x ? unit_in(skip_ws(x), hours, ARRAY_LEN(hours)) : NULL;
-            x = x ? dec_num(skip_ws(x), &mv) : NULL;
-            x = x ? unit_in(skip_ws(x), mins, ARRAY_LEN(mins)) : NULL;
-            double total = (hv * 60 + mv) * 60000;
-            if (x && !word_ch(*x) && isfinite(total) && hv >= 0 && mv >= 0 && total > 0) {
-                consider(&a, total);
-                hrmin = true;
-            }
-        }
-        if (!resetin) {
-            double ms = num_unit_after(q, true);
-            if (ms > 0) {
-                consider(&a, ms);
-                resetin = true;
-            }
+        double ms = num_unit_after(q, true);
+        if (ms > 0) {
+            consider(&a, ms);
+            resetin = true;
         }
     }
     /* "retry-after-ms=98497000" */
@@ -756,6 +784,7 @@ bool ai_provider_retryable_error(const char *message, int status) {
         /* unexpected socket closes, TLS corruption, TRANSIENT_TRANSPORT_PATTERN, provider extras, stream drops and
          * truncations, event-order envelopes, pi-utils TRANSIENT_MESSAGE_PATTERN, omc's own transport wording */
         "socket connection closed unexpectedly", "socket connection was closed unexpectedly", "socket is closed",
+        ", no response received",
         "bad record mac", "type=server_error", "no capacity", "no_capacity", "no-capacity", "high demand", "peak demand",
         "at capacity", "over capacity", "insufficient capacity", "capacity exceeded", "capacity exhausted",
         "capacity_exceeded", "capacity_exhausted", "peak load", "overloaded", "provider returned error", "rate limit",
