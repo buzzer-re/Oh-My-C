@@ -146,7 +146,7 @@ submit("paste menu reference", "local://paste-1.md")
 # over paste.autoFileThreshold (2000) lines the menu opens with "Attach as local file" first, so selected (omp a29b43a063)
 huge = "\n".join(f"r{i}" for i in range(1, 2002))
 send("\x1b[200~" + huge + "\x1b[201~", 1.0)
-if not wait_out("Pasted 2001 lines", 5) or "Saved 2001" in out:
+if not wait_out("Pasted 2001 lines", 5) or b"Saved 2001" in out:
     fail("paste menu over the file threshold", out[-400:])
 send("\r", 0.6)
 if not wait_out("Saved 2001 pasted lines to local://paste-2.md", 5):
