@@ -3608,6 +3608,7 @@ int run_acp_mode(const app_opts_t *base) {
     pthread_mutex_init(&a.mu, NULL);
     pthread_cond_init(&a.cv, NULL);
     a.base = base;
+    setenv("PI_NO_PTY", "1", 1); /* an ACP client shows no terminal of ours (omp c7f16b76a5) */
     /* postmortem: a termination signal records each live session's exit and ends the process (no teardown runs) */
     postmortem_install(NULL, NULL, false);
     if (isatty(0))

@@ -1299,8 +1299,7 @@ static void handle_add(ui_t *u, const char *text) {
 
 /* ---------- list ---------- */
 
-static const char *status_suffix(mcp_manager_t *m, const char *name, const json_t *cfg, char **own) {
-    bool inactive = cfg && json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true);
+static const char *status_suffix(mcp_manager_t *m, const char *name, bool inactive, char **own) {
     mcp_state_t st = mcp_server_state(m, name);
     if (inactive) *own = S(TUI_TC_WARNING, " ◌ inactive");
     else if (st == MCP_CONNECTED) *own = S(TUI_TC_SUCCESS, " ● connected");
@@ -1309,7 +1308,7 @@ static const char *status_suffix(mcp_manager_t *m, const char *name, const json_
     return *own;
 }
 
-static void list_level(sb_t *b, mcp_manager_t *m, const char *label, const char *path, const json_t *servers) {
+static void list_level(sb_t *b, mcp_manager_t *m, const char *label, const char *path, const json_t *servers, const json_t *user) {
     if (!json_len(servers)) return;
     char *sp = tc_shorten_path(path), *pl = xasprintf(" (%s):", sp), *a = accent(label), *mu = S(TUI_TC_MUTED, pl);
     sb_appendf(b, "%s%s\n", a, mu);
@@ -1320,7 +1319,7 @@ static void list_level(sb_t *b, mcp_manager_t *m, const char *label, const char 
         char *st = NULL, *an = accent(k);
         const char *type = json_get_str(v, "type") ? json_get_str(v, "type") : "stdio";
         char *tr = xasprintf("[%s]", type), *d = S(TUI_TC_DIM, tr);
-        sb_appendf(b, "  %s%s %s\n", an, status_suffix(m, k, v, &st), d);
+        sb_appendf(b, "  %s%s %s\n", an, status_suffix(m, k, !mcp_config_enabled(user, k, v), &st), d);
         free(st), free(an), free(tr), free(d);
     }
     sb_putc(b, '\n');
@@ -1372,8 +1371,8 @@ static void *list_worker(void *p) {
         free(mu), free(a), free(t);
     } else {
         sb_t b = SB_INIT;
-        list_level(&b, j->m, "User level", up, us);
-        list_level(&b, j->m, "Project level", pp, ps);
+        list_level(&b, j->m, "User level", up, us, uc);
+        list_level(&b, j->m, "Project level", pp, ps, uc);
         /* groupBySource: one group per provider + path, first-seen order */
         bool *done = xcalloc(json_len(discovered) + 1, sizeof(bool));
         for (size_t i = 0; i < json_len(discovered); i++) {
@@ -1390,7 +1389,7 @@ static void *list_worker(void *p) {
                     continue;
                 done[k] = true;
                 char *st = NULL, *an = accent(json_get_str(e, "name"));
-                sb_appendf(&b, "  %s%s\n", an, status_suffix(j->m, json_get_str(e, "name"), NULL, &st));
+                sb_appendf(&b, "  %s%s\n", an, status_suffix(j->m, json_get_str(e, "name"), false, &st));
                 free(st), free(an);
             }
             sb_putc(&b, '\n');
@@ -1544,7 +1543,7 @@ static void *test_worker(void *p) {
         free(a), free(m);
         goto out;
     }
-    if (json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true)) {
+    if (!mcp_server_enabled(j->cwd, j->name, cfg)) {
         char *m = xasprintf("Server \"%s\" is disabled. Run /mcp enable %s first.", j->name, j->name);
         ERR(u, m);
         free(m);
@@ -1796,7 +1795,7 @@ static int reauthorize(ui_t *u, const char *name, json_t *cfg, const char *path,
                        bool editor_esc, bool tui_messages, char **err, bool *cancelled) {
     *err = NULL;
     *cancelled = false;
-    if (json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true)) {
+    if (!mcp_server_enabled(u->app->cwd, name, cfg)) {
         *err = xasprintf("Server \"%s\" is disabled. Run /mcp enable %s first.", name, name);
         return -1;
     }
@@ -1876,7 +1875,7 @@ static void *reauth_worker(void *p) {
         free(m);
         goto out;
     }
-    if (json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true)) {
+    if (!mcp_server_enabled(j->cwd, j->name, cfg)) {
         char *m = xasprintf("Server \"%s\" is disabled. Run /mcp enable %s first.", j->name, j->name);
         ERR(u, m);
         free(m);
@@ -2334,8 +2333,7 @@ int ui_mcp_complete(ui_t *u, const char *arg, tui_ac_result_t *out) {
         if (dis_only) json_arr_foreach(json_get_arr(uc, "disabledServers"), i, x) if (json_is_str(x)) add_unique(&names, json_sv(x));
         for (int pass = 0; pass < 2; pass++)
             json_obj_foreach(json_get_obj(pass ? pc : uc, "mcpServers"), i, k, v) {
-                bool off = json_is_bool(json_get(v, "enabled")) && !json_get_bool(v, "enabled", true);
-                if (dis_cfg || !off) add_unique(&names, k);
+                if (dis_cfg || mcp_config_enabled(uc, k, v)) add_unique(&names, k);
             }
         json_t *rt = mcp_server_names(u->app->mcp);
         json_arr_foreach(rt, i, x) add_unique(&names, json_sv(x));

@@ -28,7 +28,6 @@ static void usagef(slash_rt_t *rt, slash_result_t *res, char *owned) {
     free(owned);
 }
 
-static bool disabled_cfg(const json_t *c) { return json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true); }
 
 static bool listed(const json_t *arr, const char *name) {
     json_t *x;
@@ -47,7 +46,6 @@ static json_t *config_entries(const char *cwd, char **err) {
     json_t *outj = NULL;
     if (!*err) {
         outj = json_arr();
-        json_t *dis = json_get_arr(uc, "disabledServers"), *forced = json_get_arr(uc, "enabledServers");
         json_t *seen = json_obj();
         for (int pass = 0; pass < 2; pass++) {
             const char *k;
@@ -59,7 +57,7 @@ static json_t *config_entries(const char *cwd, char **err) {
                 json_set_str(o, "name", k);
                 json_set(o, "config", json_clone(v));
                 json_set_str(o, "scope", pass ? "user" : "project");
-                json_set_bool(o, "enabled", !listed(dis, k) && (!disabled_cfg(v) || listed(forced, k)));
+                json_set_bool(o, "enabled", mcp_config_enabled(uc, k, v));
                 json_push(outj, o);
             }
         }
@@ -438,7 +436,7 @@ static void reauth_cmd(const char *rest, slash_rt_t *rt, slash_result_t *res) {
         return;
     }
     const char *url = mcp_config_url(cfg);
-    if (disabled_cfg(cfg)) {
+    if (!mcp_server_enabled(a->cwd, name, cfg)) {
         usagef(rt, res, xasprintf("Server \"%s\" is disabled. Run /mcp enable %s first.", name, name));
         goto out;
     }

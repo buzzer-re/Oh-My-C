@@ -177,6 +177,23 @@ static json_t *name_list(const char *path, const char *key) {
 json_t *mcp_config_disabled(const char *path) { return name_list(path, "disabledServers"); }
 json_t *mcp_config_force_enabled(const char *path) { return name_list(path, "enabledServers"); }
 
+bool mcp_config_enabled(const json_t *user, const char *name, const json_t *cfg) {
+    const json_t *x;
+    json_arr_foreach(json_get_arr(user, "disabledServers"), i, x) if (str_eq(json_sv(x), name)) return false;
+    if (!json_is_bool(json_get(cfg, "enabled")) || json_get_bool(cfg, "enabled", true)) return true;
+    json_arr_foreach(json_get_arr(user, "enabledServers"), i, x) if (str_eq(json_sv(x), name)) return true;
+    return false;
+}
+
+bool mcp_server_enabled(const char *cwd, const char *name, const json_t *cfg) {
+    char *path = mcp_config_path("user", cwd);
+    json_t *user = mcp_config_read(path, NULL);
+    bool on = mcp_config_enabled(user, name, cfg);
+    json_free(user);
+    free(path);
+    return on;
+}
+
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 /* add or remove `name` in the sorted string list `key` of the config at `path` (dropped when empty) */
