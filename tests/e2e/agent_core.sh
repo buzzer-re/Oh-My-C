@@ -265,3 +265,8 @@ r=[json.loads(l) for l in o.splitlines() if l.startswith("{")]
 d=[m["data"] for m in r if m.get("id")=="b"][0]
 f=glob.glob(sys.argv[2]+"/**/%s.log"%d.get("artifactId"),recursive=True)
 print("saved=%s lines=%d"%(d["truncated"] and bool(f), len(open(f[0]).read().splitlines()) if f else 0))' "$B" "$T/agent/sessions"
+# a usage-limit wait ends within seconds of a sign-in, here one from another omc process (omp 57dd21b915)
+mkdir -p "$T/uwagent"; cp "$T/agent/models.yml" "$T/uwagent/models.yml"
+( sleep 1.5; printf '{"mock":{"type":"api_key","key":"second-account"}}\n' > "$T/uwagent/auth.json" ) &
+OMC_CODING_AGENT_DIR="$T/uwagent" timeout 11 "$B" --model mock/mock-1 --no-session -p "fail:429:You have reached your usage limit. Please try again in 60s" </dev/null > "$T/uw.out" 2>&1
+check "usage wait wakes on login" "Retrying (2/10): 429 You have reached your usage limit" cat "$T/uw.out"

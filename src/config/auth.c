@@ -1122,3 +1122,13 @@ int auth_login_hooked(const char *provider, const auth_login_hooks_t *hooks, cha
 int auth_login_descriptor_hooked(const char *key, const json_t *d, const auth_login_hooks_t *hooks, char **err) {
     return login_run(key, d, true, hooks, err);
 }
+
+char *auth_login_identity(const char *provider) {
+    json_t *e = auth_get_credential_raw(provider);
+    const char *acct = json_get_str(e, "accountId"), *email = json_get_str(e, "email"), *org = json_get_str(e, "orgId"), *key = json_get_str(e, "key");
+    char *id = !e || str_eq(json_get_str(e, "type"), AUTH_REFUSED_TYPE) ? NULL
+               : key ? xasprintf("key:%016llx", (unsigned long long)hash_wyhash(0, key, strlen(key)))
+                     : xasprintf("%s|%s|%s", acct ? acct : "", email ? email : "", org ? org : "");
+    json_free(e);
+    return id;
+}

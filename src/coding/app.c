@@ -825,6 +825,7 @@ void app_usage_owner_free(app_usage_owner_t *o) {
     memset(o, 0, sizeof *o);
 }
 
+#define LOGIN_POLL_MS 5000 /* how often a usage-limit wait checks for a login */
 #define COMPLETION_TEXT_MAX_CHARS 4000
 
 /* completionRecord: what a text side channel was sent (`prompt`, when it did not read the conversation) and replied */
@@ -2112,13 +2113,31 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     /* ordinary backoff keeps its monotonic duration; a quota reset elapses while the machine sleeps too */
     int64_t until = time_add_ms(mono_ms(), ceil(delay));
     a->retry_waiting = 1; /* Esc cancels a retry still waiting to send without the stop-turn confirmation */
-    while (usage_limit ? now_ms() < usage_reset_deadline : mono_ms() < until) {
-        if (ag->cancel) break;
-        sleep_ms(50);
-    }
+    if (usage_limit) app_usage_reset_wait(json_get_str(assistant, "provider"), usage_reset_deadline, &ag->cancel);
+    else
+        while (!ag->cancel && mono_ms() < until) sleep_ms(50);
     a->retry_waiting = 0;
     if (ag->cancel) return false; /* run_guarded ends the saga (#endCancelledRetry) */
     return again;
+}
+
+void app_usage_reset_wait(const char *provider, int64_t deadline_ms, volatile sig_atomic_t *cancel) {
+    char *known = provider ? auth_login_identity(provider) : NULL;
+    int64_t poll = now_ms() + LOGIN_POLL_MS;
+    while (!*cancel && now_ms() < deadline_ms) {
+        sleep_ms(50);
+        if (!provider || now_ms() < poll) continue;
+        auth_reload(); /* a sign-in from another omc process counts too */
+        char *id = auth_login_identity(provider);
+        bool signed_in = id && !str_eq(id, known);
+        free(id);
+        if (signed_in) {
+            LOGI("Signed in to %s during a usage-limit wait; retrying now", provider);
+            break;
+        }
+        poll = now_ms() + LOGIN_POLL_MS;
+    }
+    free(known);
 }
 
 /* ---------- checkpoint / rewind ---------- */

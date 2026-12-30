@@ -1242,10 +1242,9 @@ static bool auto_retry_wait(app_t *a, const ai_model_t *c, const result_t *res, 
     }
     LOGW("Auto-compaction failed, retrying attempt=%d delayMs=%.0f error=%s model=%s/%s", attempt + 1, delay, err ? err : "",
          c->provider, c->id);
-    for (int64_t end = mono_ms() + (int64_t)delay; mono_ms() < end;) {
-        if (cancelled(a)) return false;
-        sleep_ms(50);
-    }
+    if (aie_is(id, AIE_USAGE_LIMIT)) app_usage_reset_wait(c->provider, now_ms() + (int64_t)delay, cancel_ptr(a));
+    else
+        for (int64_t end = mono_ms() + (int64_t)delay; mono_ms() < end && !cancelled(a);) sleep_ms(50);
     return !cancelled(a);
 }
 

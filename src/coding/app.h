@@ -514,6 +514,9 @@ int app_switch_session(app_t *a, const char *path, char **err);
 int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err);
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
  * question and its answer (branchFromBtw). 0, or -1 + *err (owned). */
+/* UsageResetWait: wait out a usage limit until `deadline_ms` (wall clock), or until another account is signed in to
+ * `provider`, here or in another process; *cancel ends it */
+void app_usage_reset_wait(const char *provider, int64_t deadline_ms, volatile sig_atomic_t *cancel);
 /* AgentSession.navigateTree: move the leaf to `target_id` in the same session file, the path it leaves staying as a
  * branch (the move behind Esc Esc, /branch, /rewind and /tree). A user request rewinds past itself (leaf = its parent,
  * its text in *editor_text, set only then); any other entry stays on the branch, landing through the recorded results
