@@ -6,6 +6,8 @@
 #include "core/fs.h"
 #include "tools/astpat.h"
 
+#include <unistd.h> /* mkdtemp on macOS */
+
 static int fails;
 #define CHECK(c)                                                       \
     do {                                                               \

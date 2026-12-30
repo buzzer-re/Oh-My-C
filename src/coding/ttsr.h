@@ -89,7 +89,8 @@ int ttsr_ask(struct app *a, const char *question, const ttsr_output_t *o, volati
 /* ttsrManager of the running session (NULL: TTSR is off) */
 ttsr_t *app_ttsr(struct app *a);
 
-/* the names (owned array) of the question rules to ask about `o`, NULL when none */
+bool ttsr_has_questions(ttsr_t *t); /* some question rule is registered */
+/* the question rules to ask about `o` as {name: question} (owned), NULL when none */
 json_t *ttsr_judged_candidates(ttsr_t *t, const ttsr_output_t *o);
 /* TtsrManager.claim: the flagged rules nobody else delivered meanwhile, now marked: their warning about `subject`
  * (ttsr-warning.md, owned) with *names and *triggered (owned), or NULL */

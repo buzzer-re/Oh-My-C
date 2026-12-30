@@ -98,6 +98,22 @@ printf -- '---\ncondition: WORD\nagents: scout\n---\nx\n' > "$R/scoped.md"
 printf -- '---\ncondition: WORD\n---\nx\n' > "$R/named.md"
 printf -- '---\ncondition: WORD\nastCondition: "foo($x)"\n---\nx\n' > "$R/broken.md"
 check "ttsr not for main" "WORD here"  ttsr --no-session -p "say:WORD here"
+# a subagent's session has rules of its own, those its agent's name is scoped to
+ttsr_dir sub
+printf -- '---\ncondition: SUBMARK\nscope: tool:bash\nagents: [task]\ninterruptMode: never\n---\nOnly for task agents.\n' > "$R/sub.md"
+n=$(wc -l < "$T/req.jsonl")
+ttsr --no-session -p 'calls:[["task",{"context":"c","tasks":[{"task":"bash:echo SUBMARK"}]}],["wait",{}]]' >/dev/null
+check "ttsr subagent"  "main=0 sub=1"  python3 -I -c 'import json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])][int(sys.argv[2]):]
+hit={"main":set(),"sub":set()}
+for r in rs:
+    if not r.get("tools"): continue
+    k="sub" if "Complete assignment thoroughly" in json.dumps(r["messages"][1:]) else "main"
+    for m in r["messages"][1:]:
+        if "Only for task agents." in json.dumps(m): hit[k].add(json.dumps(m))
+print("main=%d sub=%d" % (len(hit["main"]), len(hit["sub"])))' "$T/req.jsonl" $n
+check "ttsr not in main" "Tool said: SUBMARK"  ttsr --no-session -p "bash:echo SUBMARK"
+check "ttsr main untouched" $'assistant: call=bash\ntool:SUBMARK'  ttsr_msgs
 # omc ttsr
 ttsr_dir cli
 printf -- '---\ndescription: No console.\nastCondition: "console.log($$$)"\nscope: "tool:edit(*.ts)"\n---\nUse the logger.\n' > "$R/no-console.md"

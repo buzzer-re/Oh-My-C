@@ -671,25 +671,33 @@ bool ttsr_matches(ttsr_t *t, const ttsr_output_t *o) {
     return false;
 }
 
+bool ttsr_has_questions(ttsr_t *t) {
+    bool any = false;
+    pthread_mutex_lock(&t->mu);
+    for (size_t i = 0; enabled(t) && i < t->rules.n; i++) any |= t->rules.v[i]->rule.question != NULL;
+    pthread_mutex_unlock(&t->mu);
+    return any;
+}
+
 json_t *ttsr_judged_candidates(ttsr_t *t, const ttsr_output_t *o) {
-    json_t *names = NULL;
+    json_t *found = NULL;
     pthread_mutex_lock(&t->mu);
     for (size_t i = 0; enabled(t) && i < t->rules.n; i++) {
         const trule_t *r = t->rules.v[i];
         if (!r->rule.question || !can_trigger(t, r)) continue;
         bool prefilter = r->conds.n || r->asts.n;
         if (prefilter ? !output_hits(r, o) : !reaches(r, o->source, o->tool_name, &o->paths)) continue;
-        if (!names) names = json_arr();
-        json_push_str(names, r->rule.name);
+        if (!found) found = json_obj();
+        json_set_str(found, r->rule.name, r->rule.question);
     }
     pthread_mutex_unlock(&t->mu);
-    return names;
+    return found;
 }
 
 bool ttsr_question_reaches(ttsr_t *t, const ttsr_output_t *o) {
-    json_t *names = ttsr_judged_candidates(t, o);
-    json_free(names);
-    return names != NULL;
+    json_t *found = ttsr_judged_candidates(t, o);
+    json_free(found);
+    return found != NULL;
 }
 
 /* matchExcerpt: one bounded line around the first match, whitespace runs collapsed (owned); NULL for an empty match */
@@ -984,13 +992,14 @@ bool ttsr_check_message(ttsr_t *t, const ttsr_env_t *env, const json_t *assistan
     if (!t || !t->rules.n || !enabled(t)) return false;
     bool interrupt = false;
     const json_t *b;
+    bool cut = str_eq(json_get_str(assistant, "stopReason"), "length"); /* its calls never run */
     pthread_mutex_lock(&t->mu);
     for (size_t i = 0; i < t->streams.n; i++)
         if (t->streams.v[i].source != TTSR_TOOL) prose_check(t, &t->streams.v[i], CHECK_SETTLE, triggered);
     json_arr_foreach(json_get_arr(assistant, "content"), i, b) {
         if (interrupt || !str_eq(json_get_str(b, "type"), "toolCall")) continue;
         if (!stream_for(t, TTSR_TOOL, (int)i)->ended) call_check(t, env, b, json_get(b, "arguments"), NULL, CHECK_SETTLE, triggered);
-        interrupt = call_ast_check(t, env, b, triggered);
+        if (!cut) interrupt = call_ast_check(t, env, b, triggered);
     }
     pthread_mutex_unlock(&t->mu);
     return interrupt;

@@ -293,8 +293,7 @@ int ttsr_ask(app_t *a, const char *question, const ttsr_output_t *o, volatile si
 typedef struct {
     app_t *a;
     unsigned generation;
-    json_t *names;     /* the candidates */
-    strvec_t questions; /* index for index */
+    json_t *rules; /* {name: question} */
     char *subject, *content, *cwd;
 } judgment_t;
 
@@ -327,12 +326,17 @@ char *ttsr_session_take_idle(app_t *a) {
 static void judge_output(judgment_t *j) {
     app_t *a = j->a;
     struct ttsr_session *s = a->ttsr_session;
-    size_t n = j->questions.n;
+    size_t n = json_len(j->rules);
     bool *flags = xcalloc(n, sizeof *flags);
+    const char **questions = xcalloc(n, sizeof *questions), *name;
     char *err = NULL;
     json_t *flagged = json_arr(), *x;
-    if (ask_judge(a, (const char *const *)j->questions.v, n, j->subject, j->content, &s->cancel, flags, &err))
-        json_arr_foreach(j->names, i, x) if (flags[i]) json_push_str(flagged, json_sv(x));
+    size_t k = 0;
+    json_obj_foreach(j->rules, i, name, x) questions[k++] = json_sv(x);
+    k = 0;
+    if (ask_judge(a, questions, n, j->subject, j->content, &s->cancel, flags, &err))
+        json_obj_foreach(j->rules, i, name, x) if (flags[k++]) json_push_str(flagged, name);
+    free(questions);
     if (err && !s->cancel) LOGW("ttsr: judging the %s failed: %s", j->subject, err);
     free(err);
     free(flags);
@@ -355,8 +359,7 @@ static void *judge_main(void *p) {
     judgment_t *j = p;
     struct ttsr_session *s = j->a->ttsr_session;
     judge_output(j);
-    json_free(j->names);
-    strvec_free(&j->questions);
+    json_free(j->rules);
     free(j->subject);
     free(j->content);
     free(j->cwd);
@@ -370,21 +373,16 @@ static void *judge_main(void *p) {
 
 /* #judgeCompletedMessage: a request per output that some question reaches, in the background */
 static void judge_message(app_t *a, const json_t *assistant) {
-    bool any = false;
-    for (size_t i = 0; i < ttsr_rule_count(a->ttsr); i++) any |= ttsr_rule(a->ttsr, i)->question != NULL;
-    if (!any || !app_ttsr(a) || !tools_judge_gate_open("ttsr.judge")) return;
+    if (!ttsr_has_questions(a->ttsr) || !tools_judge_gate_open("ttsr.judge")) return;
     struct ttsr_session *s = a->ttsr_session;
     ttsr_outputs_t outs = {0};
     ttsr_message_outputs(a, assistant, &outs);
     for (size_t i = 0; i < outs.n; i++) {
-        json_t *names = ttsr_judged_candidates(a->ttsr, &outs.v[i]), *x;
-        if (!names) continue;
+        json_t *rules = ttsr_judged_candidates(a->ttsr, &outs.v[i]);
+        if (!rules) continue;
         judgment_t *j = xcalloc(1, sizeof *j);
-        *j = (judgment_t){.a = a, .names = names, .subject = outs.v[i].subject, .content = outs.v[i].content, .cwd = xstrdup(a->cwd)};
+        *j = (judgment_t){.a = a, .rules = rules, .subject = outs.v[i].subject, .content = outs.v[i].content, .cwd = xstrdup(a->cwd)};
         outs.v[i].subject = outs.v[i].content = NULL;
-        json_arr_foreach(names, k, x)
-            for (size_t r = 0; r < ttsr_rule_count(a->ttsr); r++)
-                if (str_eq(ttsr_rule(a->ttsr, r)->name, json_sv(x))) strvec_push(&j->questions, ttsr_rule(a->ttsr, r)->question);
         pthread_mutex_lock(&s->mu);
         j->generation = s->generation;
         s->judging++;

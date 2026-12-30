@@ -1642,6 +1642,7 @@ typedef struct {
     pthread_t th;
     bool skip;
     bool quiet;            /* no tool events (a Cursor edit's materialization frames) */
+    char *refused;         /* why the host's bridged_call hook refused a call run mid-stream (owned) */
     char *intent;          /* extracted `i` (owned) */
     size_t intent_too_long; /* >0: length of an over-long `i` (tool not run) */
     tool_effect_t effect;  /* resolveToolEffect, fixed before the batch starts */
@@ -1809,6 +1810,8 @@ static void run_tool(tool_job_t *j) {
         free(msg);
     } else if (a->cancel) { /* abortBeforeToolExecution: the run ended before this call could start */
         tool_result_error(&j->res, "Tool execution was aborted");
+    } else if (j->refused) {
+        tool_result_error(&j->res, "%s", j->refused);
     } else if (j->intent_too_long) {
         tool_result_error(&j->res,
                           "`%s` is a short intent label (at most %d chars); the value you sent is %zu chars. The tool was "
@@ -2001,7 +2004,10 @@ static json_t *cursor_bridge_run_as(void *ud, const char *id, const char *name, 
     j.call = call;
     j.tool = tool;
     j.args = json_is_obj(args) ? json_clone(args) : json_obj();
+    /* it runs before the response is complete, so message_ready comes too late for it */
+    if (a->hooks.bridged_call && a->hooks.bridged_call(a->hooks.ud, a, call, &j.refused) && !j.refused) j.refused = xstrdup("Tool call was blocked");
     run_tool(&j);
+    free(j.refused);
     json_t *m = msg_tool_result(id, name, &j.res);
     json_set_int(m, "timestamp", j.ended_at);
     tool_result_free(&j.res);

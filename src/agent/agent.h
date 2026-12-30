@@ -185,7 +185,7 @@ typedef struct {
      * closes as a refusal once `*cancel` is set (NULL: the agent's abort flag). */
     tool_gate_t (*approve_tool)(void *ud, agent_t *a, const json_t *tool_call, const json_t *args, volatile sig_atomic_t *cancel,
                                 char **reason);
-    /* A call issued outside the loop (eval's tool bridge, a bash tool command) is about to run with these arguments: true
+    /* A call issued outside the loop (eval's tool bridge, a bash tool command, a Cursor exec frame) is about to run with these arguments: true
      * with *reason (owned) refuses it. After it ran, bridged_result gives what the model should read beside the result
      * (owned or NULL). */
     bool (*bridged_call)(void *ud, agent_t *a, const json_t *tool_call, char **reason);
