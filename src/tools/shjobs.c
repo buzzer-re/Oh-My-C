@@ -23,7 +23,7 @@
 
 #define DEFAULT_BASH_TIMEOUT_MS (300 * 1000) /* TOOL_TIMEOUTS.bash.default */
 #define SCAN_SLACK_MS 20                     /* /proc start times are in clock ticks */
-#define TERM_GRACE_MS 2000                   /* a cancelled job's tree gets SIGTERM, then SIGKILL */
+#define TERM_GRACE_MS 1000                   /* a cancelled job's tree gets SIGTERM, then SIGKILL */
 #define TAIL_COLUMNS 240
 
 enum { TIMEOUT_OMITTED, TIMEOUT_FINITE, TIMEOUT_UNLIMITED };

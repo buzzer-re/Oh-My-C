@@ -267,6 +267,8 @@ const char *tool_edit_mode_setting(void); /* edit.mode / PI_EDIT_VARIANT: an edi
 const char *tool_edit_mode_resolve(const char *model);
 /* render settled background jobs ([{jobId,label,result}]) as the async-result notice (owned) */
 char *jobs_render_results(const json_t *jobs);
+/* kills background job `id` and reports how it ended (owned *text); false when it was already over */
+bool job_kill_report(struct jobs *jobs, const char *id, bool agent_killed, char **text);
 agent_tool_t *tool_grep_new(tool_env_t *env);
 agent_tool_t *tool_glob_new(tool_env_t *env);
 /* globSearchPath: glob's `path` with a `pattern` argument scoped under it (owned, NULL without either) */

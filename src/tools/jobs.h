@@ -149,11 +149,15 @@ size_t jobs_undelivered(jobs_t *j);
 json_t *jobs_take_finished(jobs_t *j);
 /* settledJobIds: ids of the jobs that have already settled (a call's entry state) */
 strvec_t jobs_settled_ids(jobs_t *j);
+/* job `id`'s row once it settled, waiting up to max_ms for that; its delivery is taken over (*consumed: it had already been
+ * delivered, or never will be). NULL while it still runs, or when there is none */
+json_t *jobs_take_settled(jobs_t *j, const char *id, int64_t max_ms, bool *consumed);
 /* block until a job settles (returns undelivered count), nothing runs, cancel, or max_ms; service watchers count
  * only with include_services */
 int jobs_wait_any(jobs_t *j, volatile sig_atomic_t *cancel, int64_t max_ms);
 int jobs_wait_any_ex(jobs_t *j, volatile sig_atomic_t *cancel, int64_t max_ms, bool include_services);
 bool jobs_cancel(jobs_t *j, const char *id); /* NULL = all visible jobs */
+bool jobs_kill_sent(jobs_t *j, const char *id); /* jobs_cancel already reached it */
 /* ShellJobController.terminate: kill every running shell child job and wait (up to max_ms) for them to settle */
 void jobs_terminate_shell_children(jobs_t *j, int64_t max_ms);
 /* the processes running shell child jobs watch (leftover scans leave their trees alone): owned array, count in *n */

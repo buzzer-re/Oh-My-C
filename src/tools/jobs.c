@@ -587,6 +587,14 @@ static jobs_t *lock_owner(bgjob_t *x) {
     }
 }
 
+bool jobs_kill_sent(jobs_t *j, const char *id) {
+    bool k = false;
+    pthread_mutex_lock(&j->mu);
+    for (size_t i = 0; i < j->v.n; i++) k = k || (str_eq(j->v.v[i]->id, id) && j->v.v[i]->killed);
+    pthread_mutex_unlock(&j->mu);
+    return k;
+}
+
 bool job_killed(bgjob_t *job) {
     jobs_t *o = lock_owner(job);
     bool k = job->killed;
@@ -1387,6 +1395,46 @@ size_t jobs_undelivered(jobs_t *j) {
 
 static const char *job_status(const bgjob_t *x);
 
+/* the settled job as its delivery and `wait` report it. Caller holds mu. */
+static json_t *finished_row(const bgjob_t *x) {
+    json_t *o = json_obj();
+    json_set_str(o, "jobId", x->id);
+    json_set_str(o, "label", x->label);
+    /* a bash job is named by its whole command: its label truncates the tail, so parallel jobs could read alike */
+    const char *job_cmd = x->bash ? x->bash->cmd : x->command;
+    const char *cmd_prefix = job_cmd ? settings_str("shellCommandPrefix", "") : NULL;
+    size_t cpl = cmd_prefix ? strlen(cmd_prefix) : 0;
+    if (cpl && !strncmp(job_cmd, cmd_prefix, cpl) && job_cmd[cpl] == '\n') job_cmd += cpl + 1;
+    char *ident = job_cmd ? job_command_identity(job_cmd) : NULL;
+    char *hl = job_escape_harness_tags(ident ? ident : x->label);
+    if (*hl) json_set_str(o, "headerLabel", hl);
+    json_set_bool(o, "namedByCommand", job_cmd != NULL);
+    free(hl);
+    free(ident);
+    json_set_str(o, "type", x->type);
+    if (x->intent) json_set_str(o, "intent", x->intent);
+    char *res = job_escape_harness_tags(x->result ? x->result : "");
+    json_set_str(o, "result", res);
+    free(res);
+    if (x->terminal) {
+        char *t = job_escape_harness_tags(x->terminal);
+        json_set_str(o, "terminal", t);
+        free(t);
+    }
+    json_set_bool(o, "failed", x->failed);
+    json_set_str(o, "status", job_status(x));
+    /* latestDetails.exitCode: a bash run that exited non-zero (the bash tool's details carry it only then) */
+    const proc_result_t *pr = x->bash && x->bash->rc == 0 ? &x->bash->res : NULL;
+    int code = pr && !pr->spawn_errno && !pr->timed_out && !pr->cancelled
+                   ? (pr->term_signal ? 128 + pr->term_signal : pr->exit_code)
+                   : 0;
+    if (code) json_set_int(o, "exitCode", code);
+    json_set_int(o, "durationMs", x->ended - x->started);
+    json_set_int(o, "settledAtMs", x->ended);
+    if (x->agent_id) json_set_str(o, "agentId", x->agent_id);
+    return o;
+}
+
 json_t *jobs_take_finished(jobs_t *j) {
     json_t *arr = json_arr();
     if (!j) return arr;
@@ -1398,45 +1446,36 @@ json_t *jobs_take_finished(jobs_t *j) {
         if (!ready_locked(x)) continue;
         x->delivered = true;
         x->delivered_at = now;
-        json_t *o = json_obj();
-        json_set_str(o, "jobId", x->id);
-        json_set_str(o, "label", x->label);
-        /* a bash job is named by its whole command: its label truncates the tail, so parallel jobs could read alike */
-        const char *job_cmd = x->bash ? x->bash->cmd : x->command;
-        const char *cmd_prefix = job_cmd ? settings_str("shellCommandPrefix", "") : NULL;
-        size_t cpl = cmd_prefix ? strlen(cmd_prefix) : 0;
-        if (cpl && !strncmp(job_cmd, cmd_prefix, cpl) && job_cmd[cpl] == '\n') job_cmd += cpl + 1;
-        char *ident = job_cmd ? job_command_identity(job_cmd) : NULL;
-        char *hl = job_escape_harness_tags(ident ? ident : x->label);
-        if (*hl) json_set_str(o, "headerLabel", hl);
-        json_set_bool(o, "namedByCommand", job_cmd != NULL);
-        free(hl);
-        free(ident);
-        json_set_str(o, "type", x->type);
-        if (x->intent) json_set_str(o, "intent", x->intent);
-        char *res = job_escape_harness_tags(x->result ? x->result : "");
-        json_set_str(o, "result", res);
-        free(res);
-        if (x->terminal) {
-            char *t = job_escape_harness_tags(x->terminal);
-            json_set_str(o, "terminal", t);
-            free(t);
-        }
-        json_set_bool(o, "failed", x->failed);
-        json_set_str(o, "status", job_status(x));
-        /* latestDetails.exitCode: a bash run that exited non-zero (the bash tool's details carry it only then) */
-        const proc_result_t *pr = x->bash && x->bash->rc == 0 ? &x->bash->res : NULL;
-        int code = pr && !pr->spawn_errno && !pr->timed_out && !pr->cancelled
-                       ? (pr->term_signal ? 128 + pr->term_signal : pr->exit_code)
-                       : 0;
-        if (code) json_set_int(o, "exitCode", code);
-        json_set_int(o, "durationMs", x->ended - x->started);
-        json_set_int(o, "settledAtMs", x->ended);
-        if (x->agent_id) json_set_str(o, "agentId", x->agent_id);
-        json_push(arr, o);
+        json_push(arr, finished_row(x));
     }
     pthread_mutex_unlock(&j->mu);
     return arr;
+}
+
+json_t *jobs_take_settled(jobs_t *j, const char *id, int64_t max_ms, bool *consumed) {
+    json_t *o = NULL;
+    int64_t deadline = mono_ms() + max_ms;
+    *consumed = false;
+    pthread_mutex_lock(&j->mu);
+    for (;;) {
+        bgjob_t *x = NULL;
+        for (size_t i = 0; i < j->v.n && !x; i++) x = str_eq(j->v.v[i]->id, id) ? j->v.v[i] : NULL;
+        if (!x) break;
+        if (x->done) {
+            *consumed = x->delivered;
+            if (!x->delivered) {
+                x->delivered = true;
+                x->delivered_at = now_ms();
+                x->wave_held_until = 0;
+            }
+            o = finished_row(x);
+            break;
+        }
+        if (mono_ms() >= deadline) break;
+        cond_wait_ms(j, MIN(100, MAX(1, deadline - mono_ms())));
+    }
+    pthread_mutex_unlock(&j->mu);
+    return o;
 }
 
 strvec_t jobs_settled_ids(jobs_t *j) {
