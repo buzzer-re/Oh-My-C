@@ -69,3 +69,15 @@ notice-once True
 goal-declared True
 outputs Reloaded. Changes are held for the warm prompt cache; \`/reload\` applies them now. | Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context.
 No live subagents to reload. | Usage: /reload [tree] [keep]"  cat "$T/hh.out"
+
+# a fork sends its parent's prompt-cache key until its model or thinking changes (omp b221b079a3)
+mkdir -p "$T/fkagent"
+sed 's/^      - id: mock-[12]$/&\n        compat:\n          supportsPromptCacheKey: true/' "$T/agent/models.yml" > "$T/fkagent/models.yml"
+FK=(env OMC_CODING_AGENT_DIR="$T/fkagent" "$B")
+FKEY=(python3 -I -c 'import json,sys; print([json.loads(l) for l in open(sys.argv[1])][-1].get("prompt_cache_key"))' "$T/req.jsonl")
+timeout 30 "${FK[@]}" --model mock/mock-1 -p "first" >/dev/null 2>&1 </dev/null
+FKS=$(ls -t "$T"/fkagent/sessions/*/*.jsonl | head -1)
+FKID=$("${FKEY[@]}")
+timeout 30 "${FK[@]}" --model mock/mock-1 --fork "$FKS" -p "second" >/dev/null 2>&1 </dev/null
+check "fork cache key"      "$FKID"  "${FKEY[@]}"
+check "fork cache header"   "\"providerPromptCacheKey\":\"$FKID\""  bash -c "head -3 \$(ls -t '$T'/fkagent/sessions/*/*.jsonl | head -1)"
