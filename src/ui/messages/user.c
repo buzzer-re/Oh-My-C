@@ -143,6 +143,23 @@ static json_t *prompt_marks(const char *shown, const chips_t *chips, const json_
     return NULL;
 }
 
+/* the Markdown source of the bubble: the punctuation in a chip's label is none (`__init__.py` is no bold `init`) */
+static char *shield_chips(const char *shown, const chips_t *chips) {
+    sb_t b = SB_INIT;
+    size_t at = 0;
+    for (size_t i = 0; i < chips->n; i++) {
+        const chip_t *c = &chips->v[i];
+        if (c->image) continue;
+        sb_appendn(&b, shown + at, c->from - at);
+        for (at = c->from; at < c->to; at++) {
+            if (ispunct((unsigned char)shown[at])) sb_putc(&b, '\\');
+            sb_putc(&b, shown[at]);
+        }
+    }
+    sb_append(&b, shown + at);
+    return sb_detach(&b);
+}
+
 tui_node_t *msg_prompt(tui_node_t *parent, const char *text, bool synthetic, const json_t *images) {
     chips_t chips = {0};
     char *shown = show_prompt(text, &chips);
@@ -154,6 +171,7 @@ tui_node_t *msg_prompt(tui_node_t *parent, const char *text, bool synthetic, con
     for (size_t i = 0; i < chips.n; i++)
         if (!chips.v[i].image) pills = msg_span(pills, chips.v[i].label, chips.v[i].style);
     if (pills) json_set(term, "chips", pills);
+    if (pills && !tui_native_rendering()) json_set(term, "source", json_str_own(shield_chips(shown, &chips)));
     tui_node_set(md, "term", term);
     if (tui_native_rendering()) tui_node_set(md, "marks", prompt_marks(shown, &chips, images, !synthetic));
     chips_free(&chips);
@@ -290,10 +308,10 @@ static void paint_image_chips(strvec_t *rows, size_t first, const char *resume) 
 
 void msg_bubble_rows(const tui_node_t *md, int width, strvec_t *o) {
     char sgr[48];
-    const json_t *synthetic = pt_term(md, "synthetic"), *pill;
+    const json_t *synthetic = pt_term(md, "synthetic"), *source = pt_term(md, "source"), *pill;
     if (synthetic) snprintf(sgr, sizeof sgr, "%s", tui_fg_seq(TH(), TUI_TC_DIM));
     else msg_fg_on_bg(TUI_TC_USER_MESSAGE_TEXT, TUI_TC_USER_MESSAGE_BG, sgr);
-    tui_markdown_t *m = tui_markdown_new(pt_str(md, "text"), 1, 1);
+    tui_markdown_t *m = tui_markdown_new(source ? json_sv(source) : pt_str(md, "text"), 1, 1);
     m->opts.text_sgr = sgr;
     m->opts.bg_slot = TUI_TC_USER_MESSAGE_BG;
     size_t first = o->n;

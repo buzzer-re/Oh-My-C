@@ -764,6 +764,24 @@ static void test_user_images(void) {
 #undef PNG
 }
 
+/* the punctuation in a chip's label is not Markdown (omp 5dba8b5998) */
+static void test_chip_labels(void) {
+    msgview_t *v = mv_new(MV_USER);
+    v->text = xstrdup("see git://branch/__init__ and *this*");
+    strvec_t out = {0};
+    tui_component_render(&v->base, 80, &out);
+    bool whole = false, styled = false;
+    for (size_t i = 0; i < out.n; i++) {
+        char *p = tui_strip_ansi(out.v[i]);
+        whole |= strstr(p, "__init__ and this") != NULL;
+        free(p);
+        styled |= strstr(out.v[i], tui_bg_seq(tui_theme(), TUI_TC_CUSTOM_MESSAGE_BG)) != NULL;
+    }
+    CHECK(whole && styled, "chip label: %s", out.n > 1 ? out.v[1] : "");
+    strvec_free(&out);
+    tui_component_destroy(&v->base);
+}
+
 static bool links_to(const char *dir, const char *text, const char *want) {
     char *base = msg_file_url(dir), *got = msg_resolve_links(xstrdup(text), dir), *expect = str_replace(want, "file://$", base);
     bool same = str_eq(got, expect);
@@ -824,6 +842,7 @@ int main(void) {
     test_fence_settles(u);
     test_connection_line_holds(u);
     test_user_images();
+    test_chip_labels();
     test_native_text(dir);
     fs_rm_rf(dir);
     free(dir);

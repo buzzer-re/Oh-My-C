@@ -11,6 +11,8 @@ static const struct {
     {"jsx", "javascript"}, {"mjs", "javascript"}, {"cjs", "javascript"}, {"rs", "rust"}, {"go", "go"}, {"c", "c"},
     {"h", "c"}, {"cpp", "cpp"}, {"cc", "cpp"}, {"cxx", "cpp"}, {"hh", "cpp"}, {"hpp", "cpp"}, {"hxx", "cpp"},
     {"inl", "cpp"}, {"ipp", "cpp"}, {"tpp", "cpp"}, {"cppm", "cpp"}, {"ixx", "cpp"}, {"cu", "cpp"}, {"cuh", "cpp"}, {"ino", "cpp"}, {"zig", "zig"}, {"py", "python"}, {"pyi", "python"},
+    {"glsl", "glsl"}, {"comp", "glsl"}, {"vert", "glsl"}, {"frag", "glsl"}, {"geom", "glsl"}, {"tesc", "glsl"}, {"tese", "glsl"}, {"mesh", "glsl"},
+    {"task", "glsl"}, {"rgen", "glsl"}, {"rchit", "glsl"}, {"rahit", "glsl"}, {"rmiss", "glsl"}, {"rint", "glsl"}, {"rcall", "glsl"}, {"vsh", "glsl"}, {"fsh", "glsl"},
     {"rb", "ruby"}, {"rbw", "ruby"}, {"gemspec", "ruby"}, {"erb", "erb"}, {"lua", "lua"}, {"sh", "bash"}, {"bash", "bash"},
     {"zsh", "bash"}, {"ksh", "bash"}, {"bats", "bash"}, {"tmux", "bash"}, {"cgi", "bash"}, {"fcgi", "bash"},
     {"command", "bash"}, {"tool", "bash"}, {"fish", "fish"}, {"pl", "perl"}, {"pm", "perl"}, {"perl", "perl"},
