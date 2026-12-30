@@ -427,6 +427,8 @@ void ui_hook_select(ui_t *u, const char *title, const char *const *options, size
  * cb index still the option's place in `options` */
 void ui_hook_select_at(ui_t *u, const char *title, const char *const *options, size_t n, int initial, bool searchable,
                        void (*cb)(void *ud, int index), void *ud);
+/* showHookInput: one line of text; cb(text or NULL when cancelled). A Tern terminal shows the placeholder. */
+void ui_hook_input(ui_t *u, const char *title, const char *placeholder, void (*cb)(void *ud, const char *text), void *ud);
 /* showHookEditor (hook style): multi-line editor, Ctrl+Q/Ctrl+Enter submits, Esc cancels; cb(text or NULL) */
 void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char *text), void *ud);
 tui_editor_t *ui_hook_editor_of(tui_component_t *c); /* its editor when c is a hook editor, else NULL */

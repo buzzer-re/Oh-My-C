@@ -1338,6 +1338,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                     json_set_str(call, "name", "edit");
                     json_set(call, "arguments", json_clone(ea));
                     blocked = a->hooks.approve_tool(a->hooks.ud, a, call, ea, NULL, &reason) == TOOL_BLOCK;
+                    /* a reminder waits on the bash call's own id, whose result this is */
+                    if (!blocked && a->hooks.bridged_call) blocked = a->hooks.bridged_call(a->hooks.ud, a, call, &reason);
                     json_free(call);
                 }
                 if (blocked) {

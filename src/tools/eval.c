@@ -216,6 +216,7 @@ static bool bridge_admit(bcall_t *c, agent_t *ag, agent_tool_t *t, const char *c
         } else {
             json_set(call, "arguments", json_clone(args));
             blocked = ag->hooks.approve_tool && ag->hooks.approve_tool(ag->hooks.ud, ag, call, args, &c->cancel, &reason) == TOOL_BLOCK;
+            if (!blocked) blocked = ag->hooks.bridged_call && ag->hooks.bridged_call(ag->hooks.ud, ag, call, &reason);
         }
         free(verr);
         free(recv);
@@ -295,6 +296,11 @@ static json_t *run_tool(bcall_t *c, char **err) {
     tool_result_t tr = {0};
     t->execute(t, &sub, targs, &tr);
     note_bash_jobs(st, tr.details);
+    /* the script reads the result, so nothing but the result reaches the model: a reminder leads it (afterBridgedToolCall) */
+    char *beside = ag->hooks.bridged_result ? ag->hooks.bridged_result(ag->hooks.ud, ag, call_id) : NULL;
+    if (beside && !tr.content) tr.content = json_arr();
+    if (beside) json_arr_insert(tr.content, 0, text_block(beside));
+    free(beside);
     json_free(targs);
     free(call_id);
     char *txt = tool_result_joined_text(&tr);

@@ -1,0 +1,240 @@
+== usage
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== waiting
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no `corners` replies:[2.5, \"{\\\"name\\\": \\\"no-corners\\\"\", 2.5, {\"name\": \"No Corners\", \"description\": \"Do the whole work\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do **all** of it.\"}, 2.5, {\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"(?i)cut corners\", \"scope\": \"text\", \"body\": \"Do all of it.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Attempt 1/3 · generating…"}],"wrap":"word"}
+    text {"spans":[{"s":"dim icon","t":""},{"s":"dim","t":"Waiting for candidate rule…"}]}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== second attempt
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no `corners` replies:[2.5, \"{\\\"name\\\": \\\"no-corners\\\"\", 2.5, {\"name\": \"No Corners\", \"description\": \"Do the whole work\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do **all** of it.\"}, 2.5, {\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"(?i)cut corners\", \"scope\": \"text\", \"body\": \"Do all of it.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Attempt 2/3 · generating…"}],"wrap":"word"}
+    text {"spans":[{"s":"dim icon","t":""},{"s":"dim","t":"Waiting for candidate rule…"}]}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== where
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no `corners` replies:[2.5, \"{\\\"name\\\": \\\"no-corners\\\"\", 2.5, {\"name\": \"No Corners\", \"description\": \"Do the whole work\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do **all** of it.\"}, 2.5, {\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"(?i)cut corners\", \"scope\": \"text\", \"body\": \"Do all of it.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Choose where to save or amend the TTSR rule…"}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-corners\ndescription: \"Do the whole work\"\ncondition: \"cut corners\"\nscope: \"text\"\n---\n\nDo **all** of it."}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Save TTSR rule where?"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","max":{"lines":15},"selected":"@item"}
+          item {"label":[{"t":"This project (.omp/rules)"}]}
+          item {"label":[{"t":"Global — all projects (~/.omp/agent/rules)"}]}
+          item {"label":[{"t":"Amend with feedback…"}]}
+== amendment
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no `corners` replies:[2.5, \"{\\\"name\\\": \\\"no-corners\\\"\", 2.5, {\"name\": \"No Corners\", \"description\": \"Do the whole work\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do **all** of it.\"}, 2.5, {\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"(?i)cut corners\", \"scope\": \"text\", \"body\": \"Do all of it.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Describe how to amend the rule…"}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-corners\ndescription: \"Do the whole work\"\ncondition: \"cut corners\"\nscope: \"text\"\n---\n\nDo **all** of it."}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-input
+        col omp.hook-input.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-input.title {"grow":1,"spans":[{"t":"Amend TTSR rule"}],"wrap":"word"}
+        col omp.hook-input.field
+          col omp.form {"gap":"md"}
+            col omp.form.field {"gap":"sm"}
+              input {"cursor":0,"placeholder":"e.g. Make it specific to Ruby string eval in tool:write(*.rb)","prompt":"> ","sendable":false,"text":""}
+              text {"hidden":true,"text":""}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== amendment typed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no `corners` replies:[2.5, \"{\\\"name\\\": \\\"no-corners\\\"\", 2.5, {\"name\": \"No Corners\", \"description\": \"Do the whole work\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do **all** of it.\"}, 2.5, {\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"(?i)cut corners\", \"scope\": \"text\", \"body\": \"Do all of it.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Describe how to amend the rule…"}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-corners\ndescription: \"Do the whole work\"\ncondition: \"cut corners\"\nscope: \"text\"\n---\n\nDo **all** of it."}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-input
+        col omp.hook-input.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-input.title {"grow":1,"spans":[{"t":"Amend TTSR rule"}],"wrap":"word"}
+        col omp.hook-input.field
+          col omp.form {"gap":"md"}
+            col omp.form.field {"gap":"sm"}
+              input {"cursor":8,"placeholder":"e.g. Make it specific to Ruby string eval in tool:write(*.rb)","prompt":"> ","sendable":false,"text":"any case"}
+              text {"hidden":true,"text":""}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"keys":["escape"],"text":"Cancel","title":"Cancel  esc"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== amended
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no `corners` replies:[2.5, \"{\\\"name\\\": \\\"no-corners\\\"\", 2.5, {\"name\": \"No Corners\", \"description\": \"Do the whole work\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do **all** of it.\"}, 2.5, {\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"(?i)cut corners\", \"scope\": \"text\", \"body\": \"Do all of it.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Choose where to save or amend the TTSR rule…"}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-corners\ndescription: \"Do it all\"\ncondition: \"(?i)cut corners\"\nscope: \"text\"\n---\n\nDo all of it."}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-select
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Save TTSR rule where?"}],"wrap":"word"}
+        list omp.hook-select.options {"empty":"No matching options","max":{"lines":15},"selected":"@item"}
+          item {"label":[{"t":"This project (.omp/rules)"}]}
+          item {"label":[{"t":"Global — all projects (~/.omp/agent/rules)"}]}
+          item {"label":[{"t":"Amend with feedback…"}]}
+== saved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== overwrite
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no corners replies:[{\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do all.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Choose where to save or amend the TTSR rule…"}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-corners\ndescription: \"Do it all\"\ncondition: \"cut corners\"\nscope: \"text\"\n---\n\nDo all."}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-confirm
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Overwrite TTSR rule?"}],"wrap":"word"}
+          text omp.hook-select.detail {"spans":[{"t":"<dir>/.omp/rules/no-corners.md already exists. Overwrite it?"}],"wrap":"word"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"pick:1"},"text":"No","title":"No"}
+          button omp.btn {"actions":{"click":"pick:0"},"text":"Yes","title":"Yes  ⏎","tone":"accent","variant":"primary"}
+== not saved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm","tone":"warning"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no corners replies:[{\"name\": \"no-corners\", \"description\": \"Do it all\", \"condition\": \"cut corners\", \"scope\": \"text\", \"body\": \"Do all.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Rule was not saved."}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-corners\ndescription: \"Do it all\"\ncondition: \"cut corners\"\nscope: \"text\"\n---\n\nDo all."}
+    row {"align":"center","gap":"md","wrap":true}
+      text {"spans":[{"s":"warning icon","t":""},{"s":"warning","t":"Not saved"}]}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["escape"]}
+          text {"spans":[{"s":"muted","t":"dismiss"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== no match
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      spinner
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" no tea replies:[{\"name\": \"no-tea\", \"description\": \"Coffee\", \"condition\": \"tea\", \"scope\": \"text\", \"body\": \"Drink coffee.\"}]"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Couldn't confirm a conversation match."}],"wrap":"word"}
+    md {"stream":false,"text":"---\nname: no-tea\ndescription: \"Coffee\"\ncondition: \"tea\"\nscope: \"text\"\n---\n\nDrink coffee."}
+    row omp.overlay.hints {"gap":"md","wrap":true}
+      row {"align":"center","gap":"xs"}
+        kbd {"keys":["escape"]}
+        text {"spans":[{"s":"muted","t":"cancel /omfg"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"dialog"}
+      col omp.overlay.hook-confirm
+        col omp.hook-select.head {"gap":"xs"}
+          row {"align":"baseline","gap":"md"}
+            text omp.hook-select.title {"grow":1,"spans":[{"t":"Validation"}],"wrap":"word"}
+          text omp.hook-select.detail {"spans":[{"t":"Couldn't confirm this rule matches the conversation. Save anyway?"}],"wrap":"word"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"pick:1"},"text":"No","title":"No"}
+          button omp.btn {"actions":{"click":"pick:0"},"text":"Yes","title":"Yes  ⏎","tone":"accent","variant":"primary"}
+== no rule
+  row omp.hud {"hidden":true,"justify":"end"}
+  col omp.overlay.omfg {"gap":"sm","tone":"error"}
+    row omp.sheet.head {"align":"center","gap":"sm"}
+      text {"lines":1,"spans":[{"s":"accent","t":"/omfg"},{"t":" fail"}],"truncate":"end"}
+    text {"spans":[{"s":"muted","t":"Could not create rule."}],"wrap":"word"}
+    text {"spans":[{"s":"error","t":"The model did not return a valid TTSR rule."}],"wrap":"word"}
+    row {"align":"center","gap":"md","wrap":true}
+      text {"spans":[{"s":"error icon","t":""},{"s":"error","t":"Error"}]}
+      row omp.overlay.hints {"gap":"md","wrap":true}
+        row {"align":"center","gap":"xs"}
+          kbd {"keys":["escape"]}
+          text {"spans":[{"s":"muted","t":"dismiss"}]}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}

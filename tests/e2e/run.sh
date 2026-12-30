@@ -1477,6 +1477,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     check "tui transcript" "transcript tui ok" python3 -I "$ROOT/tests/e2e/transcript_tui.py" "$B" "$T/req.jsonl" "$T/transcript"
     check "tui switch folder" "switch folder tui ok" python3 -I "$ROOT/tests/e2e/switch_folder_tui.py" "$B" "$T/req.jsonl" "$T/switch_folder"
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
+    CHECK_TIMEOUT=240 check "tui omfg"  "omfg tui ok"  python3 -I "$ROOT/tests/e2e/omfg_tui.py" "$B" "$T/req.jsonl" "$T/omfg"
     check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"
     check "tui predictions"  "predict tui ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict"
     check "tui prediction timeout"  "predict timeout ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict" timeout
@@ -2025,7 +2026,7 @@ CHECK_TIMEOUT=280 check "native tern" "native ok"  env MOCK_LOG="$T/req.jsonl" p
 CHECK_TIMEOUT=280 check "native outline" "outlines: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" TSPD_DIR="$T/tspd" \
     bash "$ROOT/tests/parity/tsp_diff.sh" outline
 # the dock: a turn, a queue, a retry, a compaction (dock-jobs takes longer: by hand)
-for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approval dock-settings-change dock-hook-editor dock-ask-form dock-ask-more dock-ask-timeout dock-ask-draft dock-ask-deck dock-ask-deck-draft; do
+for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approval dock-settings-change dock-hook-editor dock-omfg dock-ask-form dock-ask-more dock-ask-timeout dock-ask-draft dock-ask-deck dock-ask-deck-draft; do
     CHECK_TIMEOUT=280 check "native $tsp" "docks: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done

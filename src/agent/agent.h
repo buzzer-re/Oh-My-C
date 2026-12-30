@@ -185,6 +185,11 @@ typedef struct {
      * closes as a refusal once `*cancel` is set (NULL: the agent's abort flag). */
     tool_gate_t (*approve_tool)(void *ud, agent_t *a, const json_t *tool_call, const json_t *args, volatile sig_atomic_t *cancel,
                                 char **reason);
+    /* A call issued outside the loop (eval's tool bridge, a bash tool command) is about to run with these arguments: true
+     * with *reason (owned) refuses it. After it ran, bridged_result gives what the model should read beside the result
+     * (owned or NULL). */
+    bool (*bridged_call)(void *ud, agent_t *a, const json_t *tool_call, char **reason);
+    char *(*bridged_result)(void *ud, agent_t *a, const char *tool_call_id);
     /* Called after a tool finished; may modify the result. */
     void (*after_tool)(void *ud, agent_t *a, const json_t *tool_call, tool_result_t *res);
     /* A loop request is about to read the system prompt and tools (omp reconcileHead + noteHeadInFlight): the host
@@ -209,8 +214,12 @@ typedef struct {
      * warmer; borrowed for the call */
     void (*on_request)(void *ud, agent_t *a, const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts);
     /* Inspect stream events (deltas, block starts and ends). Return AGENT_STREAM_INTERRUPT to abort the stream and run
-     * should_retry(-1) (TTSR). */
+     * should_retry(-1) (TTSR); agent_t.interrupt_reason (owned) names the cause. */
     int (*on_stream_delta)(void *ud, agent_t *a, const ai_event_t *ev);
+    /* A response is complete and none of its tool calls has run: true interrupts it as on_stream_delta does. */
+    bool (*message_ready)(void *ud, agent_t *a, json_t *assistant);
+    /* The run is about to end (omp onBeforeYield): what the host queues here still joins it. */
+    void (*before_yield)(void *ud, agent_t *a);
     /* After an assistant message ends with an error (attempt >= 0) or a deliberate stream interrupt (attempt -1):
      * AGENT_RETRY_NONE ends the run, AGENT_RETRY_REPLAY drops the failed turn and requests again,
      * AGENT_RETRY_PRESERVE / _CONTINUE keep the failed turn (and the synthetic results of its tool calls) in context
@@ -271,6 +280,8 @@ struct agent {
      * `batch_source` is the first interrupt's origin ("user", "agent", "system", "unknown" or "irc"; NULL: none yet) */
     const char *batch_source;
     bool batch_steered, batch_soft;
+    json_t *tool_context; /* [{id, text}] of agent_add_tool_context, until the batch's results are in (under mu) */
+    char *interrupt_reason; /* why on_stream_delta / message_ready interrupted (owned): the response's errorMessage */
     bool batch_detach; /* omp detachSignal: a detaching interrupt asked the running tools to keep going */
     volatile sig_atomic_t cancel;
     volatile sig_atomic_t in_batch;          /* a tool batch is running (execute_tools) */
@@ -359,6 +370,9 @@ const char *agent_tool_interrupt_source(agent_t *a); /* the latched interrupt's 
 void agent_skipped_tool_result(tool_result_t *r, const char *source, bool started);
 void agent_follow_up(agent_t *a, json_t *msg);  /* owned */
 void agent_aside(agent_t *a, json_t *msg);      /* owned: joins the next step boundary without skipping any tool call */
+/* AfterToolCallResult.additionalContext: text the model reads beside the result of a running or just finished call. One
+ * developer message after the batch's results carries every call's, in call order. */
+void agent_add_tool_context(agent_t *a, const char *tool_call_id, const char *text);
 /* Take the steering and aside records `is_record` selects, steering first. With `wakes`, takes nothing unless one
  * record satisfies it (IrcBridge.drainInboxMessages ifAny). Owned array, possibly empty. */
 json_t *agent_take_records(agent_t *a, bool (*is_record)(const json_t *msg), bool (*wakes)(const json_t *msg));
@@ -405,6 +419,9 @@ int64_t agent_pause_gate_paused_at(void);   /* epoch ms of the current pause, 0 
 /* agent loops currently running and not parked at the gate (pauseWorkStatus unsettledTurns over every agent
  * in the process: main, subagents, advisor) */
 int agent_unsettled_loops(void);
+
+/* an abort that was an internal transition (a plan hand-off, a TTSR rule): no abort line renders */
+bool agent_silent_abort(const json_t *assistant);
 
 /* helpers to build messages (owned) */
 json_t *msg_user_text(const char *text);

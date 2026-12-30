@@ -176,6 +176,7 @@ struct ui {
     json_t *cmd_attachments; /* the submitted draft's attachments while its slash command runs (iqueue.c); a whole-draft
                               * command (/btw) may take them, setting it NULL */
     struct btw_ctl *btw;      /* /btw controller (btw.c), created on first use */
+    struct omfg_req *omfg;    /* the running or ended /omfg whose panel shows (omfg.c), NULL: none */
     /* message queue and background input work (queue.c, modes/interactive.c) */
     tui_container_t *pending_shell; /* `!`/`$` runs started while streaming (omp pendingShellContainer) */
     strvec_t q_steer, q_follow;     /* band snapshot (ui_queue_refresh) */
@@ -519,8 +520,16 @@ bool ui_btw_is_note(const tui_component_t *c);
 bool ui_btw_focused(const ui_t *u); /* the composer's drafts go to a note */
 bool ui_btw_follow_up(ui_t *u, const char *question, const json_t *images); /* ... as this; false: none started */
 const msgview_t *ui_message_view(const tui_component_t *c); /* a transcript block as a message, NULL when it is none (ui/chat.c) */
-void ui_btw_dispose(ui_t *u);                 /* session switch / fork / exit: cancel, hide, forget */
+void ui_btw_dispose(ui_t *u);                 /* ui_side_requests_dispose()'s part: cancel, hide, forget */
 void ui_btw_free(ui_t *u);
+
+/* omfg.c - /omfg: a stream rule forged from a complaint, its panel in the dock and the questions about saving it */
+tui_component_t *ui_omfg_slot_new(ui_t *u);
+void ui_omfg_command(ui_t *u, const char *complaint); /* replaces the one before */
+bool ui_omfg_escape(ui_t *u);                         /* Esc: cancels it, or dismisses the panel of an ended one; false: none */
+void ui_omfg_free(ui_t *u);
+void ui_side_requests_dispose(ui_t *u); /* session switch / fork: ends /btw and /omfg, which belong to the session */
+
 /* queue.c */
 void ui_queue_refresh(ui_t *u);              /* re-read the agent + compaction queues into the band */
 const char *ui_queue_shorthand(const char *text); /* body after a leading `->` / `=>`, else NULL */

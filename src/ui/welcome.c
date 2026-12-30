@@ -58,7 +58,7 @@ static bool g_tips_loaded;
 
 /* tips about what omc doesn't have */
 static bool other_tip(const char *t) {
-    static const char *const ABSENT[] = {"/tan ", "/omfg", "/collab", "`omp stats", "`omp cleanse", "`omp auth-broker",
+    static const char *const ABSENT[] = {"/tan ", "/collab", "`omp stats", "`omp cleanse", "`omp auth-broker",
                                          "load-balances", "PI_DIALECT"};
     for (size_t i = 0; i < ARRAY_LEN(ABSENT); i++)
         if (strstr(t, ABSENT[i])) return true;

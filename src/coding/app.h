@@ -38,6 +38,7 @@ typedef struct {
     bool no_context_files, no_skills, no_rules;
     const strvec_t *skill_paths; /* --skill: skill files / directories loaded besides discovery (copied) */
     bool subagent;
+    const char *agent_name; /* the agent definition a subagent runs, which rules' `agents` scope reads (NULL: "sub") */
     bool no_memory; /* agent frontmatter `memory: false`: no memory recall or instructions, memory tools or autolearn */
     const char *mcp_seed_scope; /* the spawner's view of the shared MCP manager (borrowed; NULL: the owner) */
     const json_t *mcp_servers;  /* servers the subagent may see (borrowed array; NULL: every server) */
@@ -146,7 +147,9 @@ struct app {
         char *original; /* selector "provider/id[:level]" of the primary */
         ai_effort_t original_thinking, last_thinking;
     } fallback;
-    struct ttsr *ttsr;
+    char *rule_agent;                  /* whom rules' `agents` scope admits: "main", the agent definition's name, "sub" */
+    struct ttsr *ttsr;                 /* the stream rules (ttsr.h) */
+    struct ttsr_session *ttsr_session; /* their judgments and deliveries under way (ttsr_session.c) */
     struct mcp_manager *mcp;
     bool owns_mcp;
     struct lsp_manager *lsp;

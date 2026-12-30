@@ -70,6 +70,8 @@ Mid-stream connection drops (turn recovery), driven by the latest user message:
   terminating chunk) or "rst" (TCP reset mid-body).
 /btw side questions ("<btw>…Question:\n<q>\n</btw>"): <q> may be md:/think:/slow:/streamfail:/fail:, else a fixed
   markdown answer naming <q>.
+/omfg rule requests ("<omfg>…Complaint:\n<complaint>"): a complaint `<text> replies:<JSON list>` answers its entries one request after the
+  other, the last one again after that; a number before an entry waits so many seconds.
 Thinking-capability probes (omp thinking-probe.md, "What is 17 times 23? ...") answer "391".
 $MOCK_REJECT_REASONING=1: any request carrying a reasoning control (reasoning_effort, reasoning, thinking,
   enable_thinking, chat_template_kwargs thinking/enable_thinking/reasoning_effort) fails with HTTP 400, like a server
@@ -89,6 +91,7 @@ SLOT_SECS = float(os.environ.get("MOCK_SLOT_SECS") or 0)
 THINK_SECS = float(os.environ.get("MOCK_THINK_SECS") or 0)
 TIMELOG = os.environ.get("MOCK_TIMELOG")
 SLOT = threading.Lock()
+OMFG = {}  # /omfg complaint -> its last reply
 DROPS = {}  # drop command text -> requests dropped so far
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tui", "fixtures")
 
@@ -393,6 +396,17 @@ class H(BaseHTTPRequestHandler):
                 pm = re.search(r"predict=(\S*)", prev[-1] if prev else "")
                 kind, rest = "say", (pm.group(1).replace("~", " ").replace("|", "\n") if pm else "PREDICTED-NEXT")
                 if "SLOWPREDICT" in (prev[-1] if prev else ""): time.sleep(3)
+            elif u.startswith("<omfg>") and " replies:" in u:  # /omfg (omfg-user.md): the complaint scripts the replies
+                line = u.split("Complaint:\n", 1)[1].split("\n", 1)[0]
+                replies = json.loads(line.split(" replies:", 1)[1])
+                n = OMFG[line] = OMFG.get(line, -1) + 1
+                turns, wait = [], 0
+                for r in replies:
+                    if isinstance(r, (int, float)): wait = r
+                    else: turns.append((wait, r)); wait = 0
+                wait, r = turns[min(n, len(turns) - 1)]
+                time.sleep(wait)
+                kind, rest = "say", r if isinstance(r, str) else json.dumps(r)
             elif u.startswith("<recap>"):  # idle recap side turn (recap-user.md)
                 kind, rest = "say", "Recap: goal is fixing the flaky park tests; next, rerun the suite."
             elif "You name coding-agent sessions" in sysc:  # title model fallback

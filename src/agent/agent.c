@@ -585,6 +585,7 @@ static json_t *result_json(const tool_result_t *r) {
 /* AIError.create(Flag.UserInterrupt) / create(Flag.Abort) (packages/ai/src/error/flags.ts; Class = 0x1000) */
 #define AIE_ID_USER_INTERRUPT (0x4000000 | 0x1000)
 #define AIE_ID_ABORT (0x8000000 | 0x1000)
+#define AIE_ID_SILENT_ABORT (0x2000000 | 0x1000)
 
 /* agent-loop.ts emitAbortedAssistantMessage leaves errorId unset for a user interrupt (classify(reason) is 0); the
  * session stamps UserInterrupt on the message_end copy only, so turn_end / agent_end carry the loop's own object */
@@ -709,6 +710,8 @@ void agent_free(agent_t *a) {
     json_free(a->steering);
     json_free(a->follow_up);
     json_free(a->asides);
+    json_free(a->tool_context);
+    free(a->interrupt_reason);
     free(a->api_key);
     free(a->session_id);
     pthread_mutex_destroy(&a->mu);
@@ -982,6 +985,20 @@ void agent_follow_up(agent_t *a, json_t *msg) {
 void agent_aside(agent_t *a, json_t *msg) {
     pthread_mutex_lock(&a->mu);
     json_push(a->asides, msg);
+    pthread_mutex_unlock(&a->mu);
+}
+
+bool agent_silent_abort(const json_t *m) {
+    return str_eq(json_get_str(m, "errorMessage"), "__omp.silent_abort__") || json_get_int(m, "errorId", 0) == AIE_ID_SILENT_ABORT;
+}
+
+void agent_add_tool_context(agent_t *a, const char *tool_call_id, const char *text) {
+    json_t *e = json_obj();
+    json_set_str(e, "id", tool_call_id);
+    json_set_str(e, "text", text);
+    pthread_mutex_lock(&a->mu);
+    if (!a->tool_context) a->tool_context = json_arr();
+    json_push(a->tool_context, e);
     pthread_mutex_unlock(&a->mu);
 }
 
@@ -1329,7 +1346,7 @@ static json_t *aborted_boundary(agent_t *a) {
     /* errorId: Abort for the default text, else classify(reason) || undefined (0 for the reasons omc passes: the
      * interrupted-turn label a SIGTERM / SIGHUP cuts a turn off with) */
     if (a->abort_silent || a->abort_user || !a->abort_reason)
-        json_set_int(m, "errorId", a->abort_silent ? 33558528 : a->abort_user ? AIE_ID_USER_INTERRUPT : AIE_ID_ABORT);
+        json_set_int(m, "errorId", a->abort_silent ? AIE_ID_SILENT_ABORT : a->abort_user ? AIE_ID_USER_INTERRUPT : AIE_ID_ABORT);
     json_set_int(m, "timestamp", ts);
     return m;
 }
@@ -1404,7 +1421,7 @@ static void on_ai_event(void *ud, const ai_event_t *ev) {
     agent_event_t ae = {.type = AGENT_EV_MESSAGE_UPDATE, .message = ev->partial, .ai = ev};
     emit(a, &ae);
     if (a->hooks.on_stream_delta && !s->abort_requested &&
-        (ev->type == AI_EV_TEXT_DELTA || ev->type == AI_EV_THINKING_DELTA || ev->type == AI_EV_TOOLCALL_DELTA ||
+        (ev->type == AI_EV_TEXT_DELTA || ev->type == AI_EV_TEXT_END || ev->type == AI_EV_THINKING_DELTA || ev->type == AI_EV_TOOLCALL_DELTA ||
          ev->type == AI_EV_TEXT_START || ev->type == AI_EV_THINKING_START || ev->type == AI_EV_THINKING_END ||
          ev->type == AI_EV_TOOLCALL_START || ev->type == AI_EV_TOOLCALL_END)) {
         int r = a->hooks.on_stream_delta(a->hooks.ud, a, ev);
@@ -1488,7 +1505,7 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     if ((silent || a->abort_silent) && str_eq(json_get_str(msg, "stopReason"), "aborted")) {
         /* SILENT_ABORT_MARKER + AIError.create(AIError.Flag.SilentAbort) */
         json_set_str(msg, "errorMessage", "__omp.silent_abort__");
-        json_set_int(msg, "errorId", 33558528);
+        json_set_int(msg, "errorId", AIE_ID_SILENT_ABORT);
     }
     if (silent) a->cancel = 0; /* internal transition: later side requests must not inherit the abort */
     else if (a->abort_user && !a->abort_silent && str_eq(json_get_str(msg, "stopReason"), "aborted") &&
@@ -2160,6 +2177,45 @@ static json_t *failed_turn_results(agent_t *a, const json_t *assistant, const js
     return out;
 }
 
+/* injectExecutionAdditionalContext: what was reported beside the turn's tool results follows them in one developer
+ * message (joinAdditionalContext: in call order, blank and repeated texts left out) */
+static void add_tool_context(agent_t *a, json_t *run_msgs, const json_t *results) {
+    pthread_mutex_lock(&a->mu);
+    json_t *entries = a->tool_context;
+    a->tool_context = NULL;
+    pthread_mutex_unlock(&a->mu);
+    if (!entries) return;
+    strvec_t texts = {0};
+    const json_t *r, *e;
+    json_arr_foreach(results, i, r) json_arr_foreach(entries, k, e) {
+        const char *text = json_get_str(e, "text");
+        if (str_eq(json_get_str(e, "id"), json_get_str(r, "toolCallId")) && text[strspn(text, " \t\r\n")] && !strvec_contains(&texts, text))
+            strvec_push(&texts, text);
+    }
+    json_free(entries);
+    if (texts.n) {
+        char *joined = strvec_join(&texts, "\n\n");
+        json_t *m = msg_developer_text(joined);
+        json_set_str(m, "attribution", "agent");
+        add_message(a, run_msgs, m);
+        free(joined);
+    }
+    strvec_free(&texts);
+}
+
+/* the queued messages a turn boundary takes open the next turn, which starts before they are emitted; `follow_ups` too
+ * when the run would otherwise end. False when there are none. */
+static bool deliver_queued(agent_t *a, json_t *run_msgs, bool follow_ups) {
+    json_t *queues[3] = {take_queue(a, &a->steering), take_asides(a), follow_ups ? take_queue(a, &a->follow_up) : NULL}, *m;
+    if (!queues[0] && !queues[1] && !queues[2]) return false;
+    emit_simple(a, AGENT_EV_TURN_START);
+    for (int q = 0; q < 3; q++) {
+        json_arr_foreach(queues[q], i, m) add_message(a, run_msgs, json_clone(m));
+        json_free(queues[q]);
+    }
+    return true;
+}
+
 /* agent-loop.ts unpairedToolCallTail: a continue whose history ends in an assistant turn with runnable tool calls
  * (AgentSession.retry stripped the failed results of that batch) resumes by executing them; display-only rows
  * (excludeFromContext) after it do not change the tail (lastContextMessage, omp 1090a56490). Owned clone or NULL. */
@@ -2247,6 +2303,7 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         turn_open = false;
         json_t *results = json_arr();
         execute_tools(a, run_msgs, resume, results, NULL, NULL);
+        add_tool_context(a, run_msgs, results);
         agent_event_t te = {.type = AGENT_EV_TURN_END, .message = resume, .tool_results = results};
         emit(a, &te);
         json_free(results);
@@ -2268,6 +2325,14 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         if (!ttsr && a->hooks.transform_assistant) a->hooks.transform_assistant(a->hooks.ud, a, assistant);
         /* restoreReply: the visible text restored once every recovery that reads it has run */
         md_restore_reply_text(assistant, a->model, a->req_edit_payload);
+        if (!ttsr && a->hooks.message_ready && a->hooks.message_ready(a->hooks.ud, a, assistant)) {
+            json_set_str(assistant, "stopReason", "aborted");
+            ttsr = 1;
+        }
+        if (ttsr) { /* control flow, not a failure: the reason stays on the message, the silent-abort class draws nothing */
+            json_set_str(assistant, "errorMessage", a->interrupt_reason ? a->interrupt_reason : "Request was aborted");
+            json_set_int(assistant, "errorId", AIE_ID_SILENT_ABORT);
+        }
         const char *stop = json_get_str(assistant, "stopReason");
         bool failed = stop && (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0);
         json_t *synth = NULL; /* synthetic results of a failed or cut turn's calls: emitted, not yet in the history */
@@ -2277,7 +2342,8 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             /* stream deliberately aborted by a rule: let the hook inject and retry */
             emit_message(a, AGENT_EV_MESSAGE_END, assistant);
             a->cancel = 0;
-            if (a->hooks.should_retry(a->hooks.ud, a, assistant, -1, &append)) {
+            outcome = a->hooks.should_retry(a->hooks.ud, a, assistant, -1, &append);
+            if (outcome == AGENT_RETRY_REPLAY) {
                 json_free(append);
                 json_free(assistant);
                 json_free(cursor_results);
@@ -2285,7 +2351,7 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
                 emit(a, &te);
                 continue;
             }
-            failed = true;
+            synth = failed_turn_results(a, assistant, cursor_results);
         } else if (failed && !a->cancel && a->hooks.should_retry) {
             /* the failed attempt ends before the retry policy runs (its notices follow it, as in omp) */
             emit_message(a, AGENT_EV_MESSAGE_END, assistant);
@@ -2360,6 +2426,7 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             if (execute_tools(a, run_msgs, assistant, results, cursor_results, unresolved)) cut_continuations = 0;
         }
         json_free(cursor_results);
+        add_tool_context(a, run_msgs, results);
         agent_event_t te = {.type = AGENT_EV_TURN_END, .message = assistant, .tool_results = results, .unresolved_ids = unresolved};
         emit(a, &te);
         json_free(unresolved);
@@ -2368,16 +2435,9 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         if (!failed && has_tools && a->cancel) end_aborted_before_model(a, run_msgs); /* the batch was stopped */
         if (failed || a->cancel) break;
         if (a->max_turns && turns >= a->max_turns) break;
-        json_t *steer = take_queue(a, &a->steering), *asides = take_asides(a);
-        if (steer || asides) {
-            /* runLoop: the next turn opens before its queued input messages are emitted */
-            emit_simple(a, AGENT_EV_TURN_START);
+        if (deliver_queued(a, run_msgs, false)) {
             turn_open = true;
             cut_continuations = 0;
-            if (steer) json_arr_foreach(steer, i, m) add_message(a, run_msgs, json_clone(m));
-            if (asides) json_arr_foreach(asides, i, m) add_message(a, run_msgs, json_clone(m));
-            json_free(steer);
-            json_free(asides);
             continue;
         }
         if (has_tools && !(cut && cut_continuations >= 3)) {
@@ -2392,16 +2452,10 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             paused_continuations++;
             continue;
         }
-        json_t *fu = take_queue(a, &a->follow_up);
-        if (fu) {
-            emit_simple(a, AGENT_EV_TURN_START);
-            turn_open = true;
-            cut_continuations = 0;
-            json_arr_foreach(fu, i, m) add_message(a, run_msgs, json_clone(m));
-            json_free(fu);
-            continue;
-        }
-        break;
+        if (a->hooks.before_yield) a->hooks.before_yield(a->hooks.ud, a);
+        if (a->cancel || !deliver_queued(a, run_msgs, true)) break;
+        turn_open = true;
+        cut_continuations = 0;
     }
     /* IrcBridge.flushPending: asides that missed their step boundary (an aborted or capped run) still reach the transcript */
     json_t *late = take_asides(a);

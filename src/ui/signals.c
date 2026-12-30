@@ -825,7 +825,6 @@ void ui_signals_user_message(const json_t *msg) {
     warp_emit(e);
 }
 
-static bool silent_abort(const json_t *m) { return str_eq(json_get_str(m, "errorMessage"), "__omp.silent_abort__"); }
 static bool user_interrupt(const json_t *m) { /* isInterruptReason */
     return str_eq(json_get_str(m, "errorMessage"), "Interrupted by user") || str_eq(json_get_str(m, "errorMessage"), "Stopped by parent agent");
 }
@@ -842,12 +841,12 @@ static void warp_stop(const json_t *msgs) {
         const char *stop = json_get_str(m, "stopReason"), *err = json_get_str(m, "errorMessage");
         char *response = t.len ? xstrdup(sb_cstr(&t)) : NULL;
         sb_free(&t);
-        if (!response && err && *err && !silent_abort(m) &&
+        if (!response && err && *err && !agent_silent_abort(m) &&
             (str_eq(stop, "error") || (str_eq(stop, "aborted") && !user_interrupt(m))))
             response = xstrdup(err);
         const char *ev = "stop", *etype = NULL;
         if (str_eq(stop, "error")) ev = "stop_failure", etype = "error";
-        else if (str_eq(stop, "aborted") && !silent_abort(m) && !user_interrupt(m) && err && *err)
+        else if (str_eq(stop, "aborted") && !agent_silent_abort(m) && !user_interrupt(m) && err && *err)
             ev = "stop_failure", etype = "aborted";
         e = warp_event(ev);
         if (g_warp_prompt) json_set_str(e, "query", g_warp_prompt);

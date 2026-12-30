@@ -2,6 +2,7 @@
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tools.h"
 #include "toolcmd.h"
+#include "astpat.h"
 
 #include "core/fs.h"
 #include "diff.h"
@@ -34,7 +35,16 @@ typedef VEC(unit_t *) units_t;
 
 typedef struct {
     bool hash_comments, dash_comments, slash_comments, triple_quotes;
+    bool js, go, rust;     /* regex literals; `[]T` types; lifetimes */
+    bool cfam;             /* C-like declarations and `(T)x` casts */
+    bool newline_ends;     /* a line end closes a statement */
 } lang_t;
+
+static bool ext_in(const char *e, const char *const *list) {
+    for (size_t i = 0; list[i]; i++)
+        if (!strcasecmp(e, list[i])) return true;
+    return false;
+}
 
 static lang_t lang_for(const char *path, const char *override) {
     const char *e = override ? override : path_ext(path);
@@ -54,6 +64,11 @@ static lang_t lang_for(const char *path, const char *override) {
     } else if (!strcasecmp(e, "php")) {
         l.hash_comments = true;
     }
+    l.js = ext_in(e, (const char *const[]){"js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "javascript", "typescript", "vue", "svelte", NULL});
+    l.go = !strcasecmp(e, "go");
+    l.rust = !strcasecmp(e, "rs") || !strcasecmp(e, "rust");
+    l.cfam = ext_in(e, (const char *const[]){"c", "h", "cc", "cpp", "cxx", "hpp", "cu", "cuh", "m", "mm", "java", "cs", "dart", NULL});
+    l.newline_ends = l.go || (!l.slash_comments && strcasecmp(e, "sql")) || ext_in(e, (const char *const[]){"swift", "kt", "kts", "scala", NULL});
     return l;
 }
 
@@ -71,6 +86,28 @@ static bool lang_supported(const char *path) {
 static const char *const MULTI_PUNCT[] = {">>>=", "<<=", ">>=", "...", "===", "!==", "**=", "&&=", "||=", "?" "?=", "::",
                                           "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=",
                                           "/=", "%=", "&=", "|=", "^=", "<<", ">>", "??", "?.", "**", ":=", NULL};
+
+/* a JS `/` at `i` opens a regex literal (no operand before it): its end, or 0 */
+static size_t regex_literal(const char *s, size_t n, size_t i, const toks_t *out) {
+    if (out->n) {
+        const tok_t *p = &out->v[out->n - 1];
+        static const char *const PREFIX[] = {"return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "do", "else", "await", "yield", NULL};
+        if (p->kind == T_NUM || p->kind == T_STR || p->kind == T_CLOSE || p->kind == T_META || p->kind == T_META_MULTI) return 0;
+        if (p->kind == T_IDENT && !ext_in(p->text, PREFIX)) return 0;
+        if (p->kind == T_PUNCT && (!strcmp(p->text, "<") || !strcmp(p->text, "++") || !strcmp(p->text, "--"))) return 0; /* `</tag>` */
+    }
+    bool cls = false;
+    for (size_t k = i + 1; k < n && s[k] != '\n'; k++) {
+        if (s[k] == '\\') k++;
+        else if (s[k] == '[') cls = true;
+        else if (s[k] == ']') cls = false;
+        else if (s[k] == '/' && !cls) {
+            for (k++; k < n && isalpha((unsigned char)s[k]);) k++;
+            return k;
+        }
+    }
+    return 0;
+}
 
 static void tokenize(const char *s, size_t n, lang_t L, bool pattern, toks_t *out) {
     size_t i = 0;
@@ -122,6 +159,14 @@ static void tokenize(const char *s, size_t n, lang_t L, bool pattern, toks_t *ou
             size_t k = i;
             while (k < n && (isalnum((unsigned char)s[k]) || s[k] == '.' || s[k] == '_')) k++;
             t.kind = T_NUM;
+            t.end = k;
+        } else if (L.js && !pattern && c == '/' && regex_literal(s, n, i, out)) {
+            t.kind = T_STR;
+            t.end = regex_literal(s, n, i, out);
+        } else if (L.rust && c == '\'' && i + 2 < n && s[i + 1] != '\\' && s[i + 2] != '\'' && (unsigned char)s[i + 1] < 0x80) {
+            size_t k = i + 1; /* a lifetime */
+            while (k < n && (isalnum((unsigned char)s[k]) || s[k] == '_')) k++;
+            t.kind = T_IDENT;
             t.end = k;
         } else if (c == '"' || c == '\'' || c == '`') {
             size_t k = i + 1;
@@ -190,6 +235,17 @@ static units_t build(toks_t *toks, size_t *pos, int depth) {
     return out;
 }
 
+/* a whole source: a stray closing bracket is skipped */
+static units_t build_all(toks_t *toks) {
+    units_t root = {0};
+    for (size_t pos = 0; pos < toks->n; pos++) {
+        units_t part = build(toks, &pos, 0);
+        for (size_t i = 0; i < part.n; i++) vec_push(&root, part.v[i]);
+        free(part.v);
+    }
+    return root;
+}
+
 static void units_free(units_t *v) {
     for (size_t i = 0; i < v->n; i++) {
         units_t k = {v->v[i]->kids.v, v->v[i]->kids.n, v->v[i]->kids.cap};
@@ -212,7 +268,16 @@ typedef struct {
 typedef struct {
     const char *src;
     VEC(capture_t) caps;
+    /* strict matching (astpat.h): the pattern, the sibling units a match is tried in, and the work left */
+    const struct astpat *strict;
+    unit_t **top;
+    size_t ntop;
+    const lang_t *lang;
+    size_t *steps;
 } mctx_t;
+
+static bool strict_one_node(const mctx_t *m, unit_t **u, size_t n);
+static bool strict_end_ok(const mctx_t *m, size_t end);
 
 static bool is_sep(const unit_t *u) { return !u->group && u->tok.kind == T_PUNCT && (!strcmp(u->tok.text, ",") || !strcmp(u->tok.text, ";")); }
 
@@ -232,7 +297,7 @@ static char *norm_span(const char *src, size_t a, size_t b) {
 }
 
 static bool mv_bind(mctx_t *m, const char *name, size_t a, size_t b) {
-    if (!*name || !strcmp(name, "_")) return true;
+    if (!*name || *name == '_') return true; /* `$_X` names a node without binding it */
     for (size_t i = 0; i < m->caps.n; i++) {
         if (!strcmp(m->caps.v[i].name, name)) {
             char *x = norm_span(m->src, m->caps.v[i].start, m->caps.v[i].end), *y = norm_span(m->src, a, b);
@@ -266,9 +331,12 @@ static bool match_unit(mctx_t *m, const unit_t *p, const unit_t *s, int depth) {
 
 /* match pattern units against source units; whole => must consume all of src */
 static bool match_seq(mctx_t *m, unit_t **pat, size_t np, unit_t **src, size_t ns, size_t *consumed, bool whole, int depth) {
-    if (depth > 100) return false;
+    if (depth > 1000) return false;
+    if (m->strict && !*m->steps) return false;
+    if (m->strict) --*m->steps;
     if (np == 0) {
         *consumed = 0;
+        if (m->strict) return whole ? ns == 0 || (ns == 1 && is_sep(src[0])) : strict_end_ok(m, (size_t)(src - m->top));
         return !whole || ns == 0;
     }
     const unit_t *p = pat[0];
@@ -279,6 +347,7 @@ static bool match_seq(mctx_t *m, unit_t **pat, size_t np, unit_t **src, size_t n
         /* single-node metavariable: no top-level separators; try shortest first */
         for (size_t k = min; k <= ns; k++) {
             if (!multi && k > 0 && is_sep(src[k - 1])) break;
+            if (!multi && m->strict && !strict_one_node(m, src, k)) continue;
             size_t a = k ? u_start(src[0]) : (ns ? u_start(src[0]) : 0);
             size_t b = k ? u_end(src[k - 1]) : a;
             if (!mv_bind(m, p->tok.text, a, b)) {
@@ -319,7 +388,7 @@ static void find_all(const char *src, units_t *pat, unit_t **seq, size_t n, matc
     if (depth > 200) return;
     size_t i = 0;
     while (i < n) {
-        mctx_t m = {src, {0}};
+        mctx_t m = {.src = src};
         size_t consumed = 0;
         if (match_seq(&m, pat->v, pat->n, seq + i, n - i, &consumed, false, 0) && consumed > 0) {
             match_t mt = {u_start(seq[i]), u_end(seq[i + consumed - 1]), {m.caps.v, m.caps.n, m.caps.cap}};
@@ -376,6 +445,278 @@ static void pat_free(cpat_t *cp) {
     units_free(&cp->units);
     for (size_t i = 0; i < cp->toks.n; i++) free(cp->toks.v[i].text);
     vec_free(&cp->toks);
+}
+
+/* ---------- strict matching (astpat.h) ---------- */
+
+struct astpat {
+    cpat_t cp;
+    size_t head, tail; /* units of the operand the pattern opens with, index of the one it ends with */
+};
+
+/* words that never name something, then those that only sometimes do */
+static const char *const HARD_KW[] = {
+    "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "function", "func", "fn", "def", "class",
+    "const", "var", "let", "new", "typeof", "instanceof", "in", "import", "export", "try", "catch", "finally", "throw", "await", "yield",
+    "delete", "void", "struct", "enum", "interface", "goto", "defer", "go", "chan", "range", "impl", "mut", "ref", "dyn", "unsafe", "match",
+    "loop", "elif", "except", "raise", "lambda", "with", "pass", "extends", "implements", "static", "public", "private", "protected", "final",
+    "abstract", "extern", "unsigned", "signed", "package", "use", "pub", "trait", "where", "using", "namespace", "template", "typename", NULL};
+static const char *const SOFT_KW[] = {"as", "is", "of", "and", "or", "not", "satisfies", "async", "keyof", "readonly", "infer", "unique", "get",
+                                      "set", "type", "from", "move", "box", "fun", "val", "map", "override", "virtual", "inline", "long",
+                                      "short", "assert", "asserts", "echo", "print", "accessor", "declare", NULL};
+/* words that make the next name a declaration */
+static const char *const DECL_KW[] = {"function", "func", "fn", "def", "fun", "class", "struct", "interface", "trait", "enum", "private", "public",
+                                      "protected", "static", "async", "get", "set", "override", "abstract", "final", "virtual", "readonly", NULL};
+static const char *const UNARY_KW[] = {"await", "typeof", "new", "delete", "void", "not", "yield", NULL};
+
+static bool word_in(const unit_t *u, const char *const *list) {
+    if (u->group || u->tok.kind != T_IDENT) return false;
+    for (size_t i = 0; list[i]; i++)
+        if (!strcmp(u->tok.text, list[i])) return true;
+    return false;
+}
+
+static bool is_kw(const unit_t *u) { return word_in(u, HARD_KW) || word_in(u, SOFT_KW); }
+static bool is_p(const unit_t *u, const char *p) { return !u->group && u->tok.kind == T_PUNCT && !strcmp(u->tok.text, p); }
+static bool is_g(const unit_t *u, char open) { return u->group && u->tok.text[0] == open; }
+static bool is_word(const unit_t *u) { return !u->group && (u->tok.kind == T_IDENT || u->tok.kind == T_NUM || u->tok.kind == T_STR); }
+static bool is_meta(const unit_t *u) { return !u->group && u->tok.kind == T_META; }
+static bool is_dot(const unit_t *u) { return is_p(u, ".") || is_p(u, "?.") || is_p(u, "::") || is_p(u, "->"); }
+static bool operand_end(const unit_t *u) { return is_g(u, '(') || is_g(u, '[') || is_meta(u) || (is_word(u) && !is_kw(u)); }
+
+/* a binary operator's precedence, -1 for anything else */
+static int binary_prec(const unit_t *u) {
+    static const struct {
+        const char *ops[12];
+        int prec;
+    } T[] = {{{","}, 0},
+             {{"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ":=", "=>"}, 1},
+             {{"<<=", ">>=", ">>>=", "**=", "&&=", "||=", "?" "?="}, 1},
+             {{"?"}, 2},
+             {{"??"}, 3},
+             {{"||", "or"}, 4},
+             {{"&&", "and"}, 5},
+             {{"|"}, 6},
+             {{"^"}, 7},
+             {{"&"}, 8},
+             {{"==", "!=", "===", "!=="}, 9},
+             {{"<", ">", "<=", ">=", "in", "instanceof", "as", "satisfies", "is"}, 10},
+             {{"<<", ">>"}, 11},
+             {{"+", "-"}, 12},
+             {{"*", "/", "%"}, 13},
+             {{"**"}, 14}};
+    if (u->group || (u->tok.kind != T_PUNCT && u->tok.kind != T_IDENT)) return -1;
+    for (size_t i = 0; i < ARRAY_LEN(T); i++)
+        for (size_t k = 0; k < ARRAY_LEN(T[i].ops) && T[i].ops[k]; k++)
+            if (!strcmp(u->tok.text, T[i].ops[k])) return T[i].prec;
+    return -1;
+}
+
+static bool newline_between(const char *src, const unit_t *a, const unit_t *b) {
+    return memchr(src + u_end(a), '\n', u_start(b) - u_end(a)) != NULL;
+}
+
+/* `$X`: the units read as one expression, type or name */
+static bool strict_one_node(const mctx_t *m, unit_t **u, size_t n) {
+    const lang_t *L = m->lang;
+    if (n == 1) return u[0]->group || (u[0]->tok.kind != T_PUNCT && !word_in(u[0], HARD_KW));
+    static const char *const PREFIX[] = {"-", "+", "!", "~", "&", "*", "++", "--", "...", "@", "#", "<", "::", "|", NULL};
+    static const char *const SUFFIX[] = {"++", "--", "!", "?", ">", "*", "&", "...", NULL};
+    const unit_t *a = u[0], *z = u[n - 1];
+    if (!a->group && a->tok.kind == T_PUNCT && !ext_in(a->tok.text, PREFIX) &&
+        !(L->rust && (is_p(a, "&&") || is_p(a, "||") || (is_p(a, ".") && is_p(u[1], ".")))))
+        return false;
+    if (!z->group && z->tok.kind == T_PUNCT && !ext_in(z->tok.text, SUFFIX)) return false;
+    if (word_in(z, UNARY_KW) || word_in(z, (const char *const[]){"as", "in", "instanceof", "satisfies", "return", NULL})) return false;
+    bool ternary = false, kw = is_kw(a);
+    for (size_t i = 0; i < n; i++) {
+        ternary |= is_p(u[i], "?") || word_in(u[i], (const char *const[]){"lambda", NULL});
+        if (is_p(u[i], ":") && !ternary) return false;
+        if (!i) continue;
+        const unit_t *p = u[i - 1], *q = u[i];
+        kw |= is_kw(q);
+        bool line = newline_between(m->src, p, q);
+        if (L->newline_ends && line && !is_dot(q) && (operand_end(p) || p->group)) return false; /* two statements */
+        if (is_g(q, '{') && !kw && (L->js || is_g(p, ')'))) return false; /* a block, not part of an expression */
+        if (is_kw(p) || is_kw(q) || !is_word(q)) continue;
+        /* a name or literal right after an operand is another expression, but for f"…", tag`…`, []T and (T)x */
+        if (is_word(p) && !(q->tok.kind == T_STR && u_end(p) == u_start(q))) return false;
+        if (is_g(p, '{') || (is_g(p, '(') && !L->cfam) || (is_g(p, '[') && !L->go)) return false;
+    }
+    return true;
+}
+
+/* the units of the operand `u` opens with: a name, literal or group and the members, calls and indexes on it; 0 none */
+static size_t head_operand(unit_t **u, size_t n) {
+    if (!n || (!operand_end(u[0]) && !is_g(u[0], '{'))) return 0;
+    size_t i = 1;
+    while (i < n) {
+        if (is_dot(u[i]) && i + 1 < n) i += 2;
+        else if (is_g(u[i], '(') || is_g(u[i], '[') || is_p(u[i], "++") || is_p(u[i], "--")) i++;
+        else break;
+    }
+    return i;
+}
+
+/* the index of the operand `u` ends with, n when it ends with none */
+static size_t tail_operand(unit_t **u, size_t n) {
+    size_t i = n;
+    while (i && (is_p(u[i - 1], "++") || is_p(u[i - 1], "--") || is_p(u[i - 1], "!"))) i--;
+    if (!i || !operand_end(u[i - 1])) return n;
+    for (i--; i;) {
+        if (is_dot(u[i - 1]) && i >= 2) i -= 2;
+        else if ((is_g(u[i], '(') || is_g(u[i], '[')) && operand_end(u[i - 1])) i--;
+        else break;
+    }
+    return i;
+}
+
+/* the pattern's node can start at unit `at`, given what stands before it */
+static bool strict_start_ok(const mctx_t *m, size_t at) {
+    if (!at) return true;
+    const astpat_t *p = m->strict;
+    unit_t **pat = p->cp.units.v;
+    const unit_t *l = m->top[at - 1], *f = m->top[at];
+    if (!pat[0]->group && pat[0]->tok.kind == T_META_MULTI) return true;
+    bool line = newline_between(m->src, l, f), ended = line && m->lang->newline_ends;
+    if (is_dot(l) && !(is_p(l, ".") && at > 1 && is_p(m->top[at - 2], "."))) return false; /* a member of a longer path */
+    if ((is_g(f, '(') || is_g(f, '[')) && !ended && (operand_end(l) || (is_p(l, ">") && u_end(l) == u_start(f)))) return false; /* its call or index */
+    if (is_word(f) && !is_kw(f)) {
+        if (word_in(l, DECL_KW)) return false;                     /* the name it declares */
+        if (is_word(l) && !is_kw(l) && !line) return false;        /* `int foo(…)` */
+    }
+    if (!p->head || p->head == p->cp.units.n) return true;
+    int next = binary_prec(pat[p->head]);
+    if (next < 0 || ended) return true;
+    if (word_in(l, UNARY_KW)) return false;
+    bool binary = at > 1 && (operand_end(m->top[at - 2]) || is_g(m->top[at - 2], '{'));
+    if (!binary) return !(is_p(l, "!") || is_p(l, "-") || is_p(l, "+") || is_p(l, "~") || is_p(l, "*") || is_p(l, "&"));
+    return binary_prec(l) < next;
+}
+
+/* the pattern's node can end before unit `end`, given what stands after it */
+static bool strict_end_ok(const mctx_t *m, size_t end) {
+    const astpat_t *p = m->strict;
+    unit_t **pat = p->cp.units.v;
+    size_t np = p->cp.units.n;
+    if (end >= m->ntop || !end) return true;
+    const unit_t *last = pat[np - 1], *r = m->top[end];
+    if (!last->group && last->tok.kind == T_META_MULTI) return true;
+    /* a statement without its `else` / `catch` is another node than one with it */
+    static const char *const IF_TAIL[] = {"else", "elif", NULL}, *const TRY_TAIL[] = {"catch", "finally", "except", "else", NULL};
+    const char *const *more = word_in(pat[0], (const char *const[]){"if", NULL}) ? IF_TAIL : word_in(pat[0], (const char *const[]){"try", NULL}) ? TRY_TAIL : NULL;
+    if (more) {
+        for (size_t i = 0; i < np; i++)
+            if (word_in(pat[i], more)) more = NULL, i = np;
+        const unit_t *q = is_p(r, ";") && end + 1 < m->ntop ? m->top[end + 1] : r;
+        if (more && word_in(q, more)) return false;
+    }
+    if (word_in(pat[0], (const char *const[]){"const", "let", "var", NULL}) && is_p(r, ",")) return false; /* more declarators */
+    if (newline_between(m->src, m->top[end - 1], r) && m->lang->newline_ends && !is_dot(r)) return true;
+    if (is_g(last, '(') && p->tail < np) { /* `foo(x) {` and `foo(x): T {` declare foo */
+        if (is_g(r, '{') && (m->lang->js || m->lang->cfam)) return false;
+    }
+    if (p->tail == 0 && np > 1 && is_g(last, '(') && m->lang->js && is_p(r, ":")) {
+        size_t at = end - 1;
+        while (at && !is_sep(m->top[at - 1]) && !is_g(m->top[at - 1], '{') && !is_p(m->top[at - 1], "?") && !word_in(m->top[at - 1], HARD_KW)) at--;
+        if (!at || is_sep(m->top[at - 1]) || is_g(m->top[at - 1], '{')) return false;
+    }
+    if (p->tail == 0 || p->tail == np) return true; /* a complete operand is a node of whatever follows it */
+    if (is_dot(r) || is_p(r, "++") || is_p(r, "--")) return false;
+    if ((is_g(r, '(') || is_g(r, '[')) || (r->tok.kind == T_STR && !r->group && u_end(m->top[end - 1]) == u_start(r))) return false;
+    int prec = binary_prec(r);
+    if (prec < 1) return true;
+    const unit_t *before = pat[p->tail - 1];
+    if (word_in(before, UNARY_KW) || is_p(before, "!")) return true;
+    return prec <= binary_prec(before);
+}
+
+/* a pattern string holds a metavariable, which a token cannot match a part of */
+static bool string_has_meta(const char *s) {
+    for (const char *p = strchr(s, '$'); p; p = strchr(p + 1, '$'))
+        if (isupper((unsigned char)p[1]) || (p[1] == '$' && p[2] == '$')) return true;
+    return false;
+}
+
+static bool bracket_closed(const units_t *u) {
+    for (size_t i = 0; i < u->n; i++) {
+        const unit_t *g = u->v[i];
+        if (!g->group) continue;
+        units_t k = {g->kids.v, g->kids.n, g->kids.cap};
+        if (!g->close.text || !bracket_closed(&k)) return false;
+    }
+    return true;
+}
+
+astpat_t *astpat_compile(const char *pattern, char **err) {
+    astpat_t *p = xcalloc(1, sizeof *p);
+    char *t = str_trim(pattern), *e = NULL;
+    if (pat_compile(t, &p->cp, &e) == 0) {
+        if (!bracket_closed(&p->cp.units)) e = xstrdup("pattern has unbalanced brackets");
+        else if (p->cp.toks.n > 400) e = xstrdup("pattern is too long (at most 400 tokens)");
+        else if (strstr(t, "/*")) e = xstrdup("a pattern cannot match comments");
+        for (size_t i = 0; i < p->cp.toks.n && !e; i++) {
+            const tok_t *k = &p->cp.toks.v[i];
+            if (k->kind == T_META && !*k->text) e = xstrdup("a lone `$` is not a metavariable: use $NAME, $_ or $$$");
+            else if (k->kind == T_META && isdigit((unsigned char)*k->text)) e = xasprintf("$%s is not a metavariable name", k->text);
+            else if (k->kind == T_STR && string_has_meta(k->text)) e = xasprintf("a metavariable cannot stand inside a string: %s", k->text);
+        }
+        unit_t **u = p->cp.units.v;
+        size_t n = p->cp.units.n;
+        if (!e && n == 1 && !u[0]->group && (u[0]->tok.kind == T_META || u[0]->tok.kind == T_META_MULTI))
+            e = xstrdup("the pattern is only a metavariable, which matches everything");
+        static const char *const OPENERS[] = {"-", "+", "!", "~", "&", "*", "++", "--", "...", "@", "#", "<", "::", "|", "&&", "||", NULL};
+        if (!e && !u[0]->group && u[0]->tok.kind == T_PUNCT && !ext_in(u[0]->tok.text, OPENERS))
+            e = xasprintf("the pattern starts with `%s`, so it is not a complete expression or statement", u[0]->tok.text);
+        if (!e && !u[n - 1]->group && (is_dot(u[n - 1]) || (u[n - 1]->tok.kind == T_PUNCT && binary_prec(u[n - 1]) >= 0 && !is_p(u[n - 1], ">") && !is_p(u[n - 1], "*") && !is_p(u[n - 1], "?"))))
+            e = xasprintf("the pattern ends with `%s`, so it is not a complete expression or statement", u[n - 1]->tok.text);
+        if (!e) {
+            p->head = head_operand(u, n);
+            p->tail = tail_operand(u, n);
+        }
+    }
+    free(t);
+    if (!e) return p;
+    if (err) *err = e;
+    else free(e);
+    astpat_free(p);
+    return NULL;
+}
+
+void astpat_free(astpat_t *p) {
+    if (!p) return;
+    pat_free(&p->cp);
+    free(p);
+}
+
+static bool strict_find(const astpat_t *p, const char *src, unit_t **seq, size_t n, const lang_t *L, size_t *steps, int depth) {
+    for (size_t i = 0; i < n && *steps; i++) {
+        mctx_t m = {.src = src, .strict = p, .top = seq, .ntop = n, .lang = L, .steps = steps};
+        size_t consumed = 0;
+        bool hit = strict_start_ok(&m, i) && match_seq(&m, p->cp.units.v, p->cp.units.n, seq + i, n - i, &consumed, false, 0) && consumed;
+        unbind_to(&m, 0);
+        vec_free(&m.caps);
+        if (hit || (seq[i]->group && depth < 200 && strict_find(p, src, seq[i]->kids.v, seq[i]->kids.n, L, steps, depth + 1))) return true;
+    }
+    return false;
+}
+
+bool astpat_matches(const astpat_t *p, const char *src, size_t len, const char *ext) {
+    char *name = xasprintf("x.%s", ext);
+    bool known = lang_supported(name);
+    free(name);
+    if (!known) return false;
+    lang_t L = lang_for("", ext);
+    toks_t toks = {0};
+    tokenize(src, len, L, false, &toks);
+    units_t root = build_all(&toks);
+    size_t steps = 4000000; /* several `$$$` in one pattern cost a power of the source's length */
+    bool hit = strict_find(p, src, root.v, root.n, &L, &steps, 0);
+    if (!hit && !steps) LOGW("astCondition: gave up matching a pattern on %zu tokens of source", toks.n);
+    units_free(&root);
+    for (size_t i = 0; i < toks.n; i++) free(toks.v[i].text);
+    vec_free(&toks);
+    return hit;
 }
 
 /* collect candidate files from a path spec ("a; b; !c"); *refusal (owned) when a scope resolves to a filesystem root
@@ -509,14 +850,7 @@ static int astgrep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
         }
         toks_t toks = {0};
         tokenize(src, n, lang_for(files.v[f], lang), false, &toks);
-        size_t pos = 0;
-        units_t root = {0};
-        while (pos < toks.n) {
-            units_t part = build(&toks, &pos, 0);
-            for (size_t i = 0; i < part.n; i++) vec_push(&root, part.v[i]);
-            free(part.v);
-            if (pos < toks.n) pos++; /* stray closer */
-        }
+        units_t root = build_all(&toks);
         matches_t ms = {0};
         find_all(src, &cp.units, root.v, root.n, &ms, 0);
         if (ms.n) {
@@ -772,14 +1106,7 @@ static int astedit_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
             toks_t toks = {0};
             size_t cl = strlen(cur);
             tokenize(cur, cl, lang_for(files.v[f], NULL), false, &toks);
-            size_t pos = 0;
-            units_t root = {0};
-            while (pos < toks.n) {
-                units_t part = build(&toks, &pos, 0);
-                for (size_t i = 0; i < part.n; i++) vec_push(&root, part.v[i]);
-                free(part.v);
-                if (pos < toks.n) pos++;
-            }
+            units_t root = build_all(&toks);
             matches_t ms = {0};
             find_all(cur, &pats.v[pi].units, root.v, root.n, &ms, 0);
             if (ms.n) {
