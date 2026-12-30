@@ -1757,6 +1757,8 @@ session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *
         json_set_str(n->header, "branchOf", origin);
         free(origin);
     }
+    const char *inherited = json_get_str(s->header, "providerPromptCacheKey");
+    if (!json_get(s->header, "taskPromptCacheKey")) json_set_str(n->header, "providerPromptCacheKey", inherited ? inherited : session_id(s));
     /* the fork keeps the source's extra workspace roots (minus its own cwd) */
     strvec_t roots = session_additional_dirs(s);
     session_set_additional_dirs(n, &roots);
@@ -1775,6 +1777,23 @@ session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *
     json_free(path);
     if (json_len(n->entries)) write_full(n);
     return n;
+}
+
+char *session_prompt_cache_key(const session_t *s) {
+    session_lock(s);
+    const char *k = json_get_str(s->header, "providerPromptCacheKey");
+    char *r = k ? xstrdup(k) : NULL;
+    session_unlock(s);
+    return r;
+}
+
+void session_drop_prompt_cache_key(session_t *s) {
+    session_lock(s);
+    if (json_get(s->header, "providerPromptCacheKey")) {
+        json_del(s->header, "providerPromptCacheKey");
+        if (s->on_disk) write_full(s);
+    }
+    session_unlock(s);
 }
 
 /* SessionManager #forkBaseline (omp 7ec130f963): what the fork's copied entries and `tree_cost` (the subagent tree's

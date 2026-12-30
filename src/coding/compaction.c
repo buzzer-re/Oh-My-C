@@ -2160,6 +2160,8 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
     o.provider_session_state = true;
     o.metadata = (json_t *)app_session_metadata(a, model->provider);
     o.prompt_cache_key = h->main_sid;
+    char *fork_key = app_fork_cache_key(a, false);
+    app_apply_fork_cache_key(model, fork_key, &o);
     compaction_effort(a, model, &o);
     o.disable_reasoning = false;
     o.cancel = cancel_ptr(a);
@@ -2233,6 +2235,7 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
     }
     json_free(r);
     free(key);
+    free(fork_key);
     if (text && auto_triggered && settings_bool("compaction.handoffSaveToDisk", false) && a->env && a->env->artifacts &&
         artifacts_dir(a->env->artifacts)) {
         /* handoff-<ISO timestamp with : and . as -> .md in the session artifacts dir */
