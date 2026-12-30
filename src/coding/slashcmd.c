@@ -451,6 +451,12 @@ int slash_resolve_effort(app_t *a, const char *args, char **level, char **err) {
     for (char *p = sel; *p; p++) *p = (char)tolower((unsigned char)*p);
     bool ok = false;
     for (size_t i = 0; i < ch.n && !ok; i++) ok = !strcmp(ch.v[i], sel);
+    ai_effort_t e; /* an alias spelling is applied and shown as its served tier (omp 575bbe2640) */
+    if (!ok && effort_parse(sel, &e) == 0 && (e = model_served_effort(a->model, e)) != EFFORT_OFF) {
+        free(sel);
+        sel = xstrdup(effort_name(e));
+        ok = true;
+    }
     if (ok) *level = xstrdup(sel);
     else {
         sb_t b = SB_INIT;

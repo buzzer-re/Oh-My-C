@@ -227,6 +227,9 @@ bool model_compat_bool(const ai_model_t *m, const char *key, bool def);
 const char *model_compat_str(const ai_model_t *m, const char *key);
 bool model_supports_effort(const ai_model_t *m, ai_effort_t e);
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e);
+/* resolveServedEffortForModel: the served tier `e` maps to: itself, or its effort alias's; EFFORT_OFF when there is none (no
+ * stepping down) */
+ai_effort_t model_served_effort(const ai_model_t *m, ai_effort_t e);
 /* canTurnThinkingOff: false for a mandatory-reasoning model (thinking.requiresEffort without suppressWhenOff, e.g.
  * Claude 5.6), which offers no Off and thinks at its lowest effort instead */
 bool model_can_turn_thinking_off(const ai_model_t *m);

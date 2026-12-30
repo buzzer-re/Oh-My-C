@@ -20,6 +20,8 @@
 /* Builder ID: the public Builder portal in us-east-1, with no organization and so no profile */
 #define BUILDER_ID_START_URL "https://view.awsapps.com/start"
 #define BUILDER_ID_REGION "us-east-1"
+/* the fixed profile every Builder ID login uses; the control plane rejects a bearer without one ("Invalid profileArn") */
+#define BUILDER_ID_PROFILE_ARN "arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX"
 /* Kiro's auth service behind Google/GitHub sign-in; it needs no client registration */
 #define SOCIAL_AUTH_URL "https://prod.us-east-1.auth.desktop.kiro.dev"
 /* the profile the Kiro CLI assigns a social account that lists none; the runtime rejects a bearer without one */
@@ -425,7 +427,7 @@ static json_t *login_device(const actx_t *c, const char *start_url, const char *
     json_set_str(tokens, "kiroClientSecret", client_secret);
     json_set_str(tokens, "kiroOidcRegion", oidc_region);
     if (!strcmp(start_url, BUILDER_ID_START_URL)) {
-        json_set_str(tokens, "region", BUILDER_ID_REGION);
+        profile_row(tokens, BUILDER_ID_PROFILE_ARN, "Builder ID");
         cred = tokens;
         tokens = NULL;
         goto out;
