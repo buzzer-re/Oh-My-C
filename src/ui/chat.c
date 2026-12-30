@@ -713,7 +713,7 @@ static void auto_compaction_event(ui_t *u, bool start, const char *text) {
             add_notice(u, "state", "Auto-shake completed");
         }
     } else if (json_get_obj(ev, "result")) {
-        ui_chat_rebuild(u);
+        ui_chat_rebuild_in_place(u);
     } else if (em) {
         add_notice(u, "warning", em);
     } else if (str_eq(action, "handoff")) {
@@ -799,7 +799,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
         /* the transcript is rebuilt around the compaction divider */
         if (u->worker_running) ui_working_start(u);
         else ui_working_stop(u);
-        ui_chat_rebuild(u);
+        ui_chat_rebuild_in_place(u);
         tui_request_replay_keep_dock(u->tui); /* the dock stays at the bottom (omp c1b4efa086) */
         return;
     }
@@ -1548,6 +1548,80 @@ const char *ui_session_title(ui_t *u) {
         }
     strvec_push_own(&seen, t);
     return t;
+}
+
+/* ---------- a rebuild that keeps rows (Transcript.repairInPlace) ---------- */
+
+static const char *first_read(const msgview_t *v) {
+    const json_t *reads = v->kind == MV_TOOL ? json_get_arr(v->msg, "group") : NULL;
+    return json_len(reads) ? json_get_str(json_at(reads, 0), "id") : NULL;
+}
+
+/* whether two views show the same message or call */
+static bool same_row(const msgview_t *a, const msgview_t *b) {
+    if (a->kind != b->kind || a->streaming || b->streaming) return false;
+    switch (a->kind) {
+    case MV_TOOL: {
+        const char *ra = first_read(a), *rb = first_read(b);
+        return ra || rb ? str_eq(ra, rb) : a->tool_id && str_eq(a->tool_id, b->tool_id) && str_eq(a->tool_name, b->tool_name);
+    }
+    case MV_ASSISTANT: {
+        double at = json_get_num(a->msg, "timestamp", 0);
+        return at && at == json_get_num(b->msg, "timestamp", 0) && json_len(json_get(a->msg, "content")) == json_len(json_get(b->msg, "content"));
+    }
+    case MV_BASH: return json_equal(json_get(a->args, "command"), json_get(b->args, "command")) && str_eq(a->output, b->output);
+    default: return a->at == b->at && str_eq(a->text, b->text) && str_eq(a->level, b->level) && (a->msg && b->msg ? json_equal(a->msg, b->msg) : a->msg == b->msg);
+    }
+}
+
+/* `v`, made by the replay, takes the place `old` has in the terminal's document and what only the live view knew: its folds, how
+ * long its thoughts and its call took */
+static void take_row(msgview_t *v, msgview_t *old) {
+    static const char *const LIVE[] = {"fold", "foldSeq", "startMs", "endMs", "startedAt", "calledAt"};
+    if (v->kind == MV_ASSISTANT && !v->live) {
+        v->live = old->live;
+        old->live = NULL;
+    }
+    v->fold = old->fold;
+    v->fold_under = old->fold_under;
+    if (v->kind == MV_TOOL && !first_read(v) && v->done && old->done && !json_get_bool(old->msg, "parked", false)) {
+        for (size_t i = 0; i < ARRAY_LEN(LIVE); i++) {
+            const json_t *known = json_get(old->msg, LIVE[i]);
+            if (known) json_set(v->msg, LIVE[i], json_clone(known));
+        }
+        if (!json_get_bool(old->msg, "replayed", false)) json_del(v->msg, "replayed");
+    }
+    tui_component_take_place(&v->base, &old->base);
+}
+
+/* The rebuild after a compaction. A text terminal's scrollback is not rebuilt in place; sending Tern every row again would show
+ * the old and the new transcript together while it takes the frames of a large one. */
+void ui_chat_rebuild_in_place(ui_t *u) {
+    if (!tui_native_rendering()) {
+        ui_chat_rebuild(u);
+        return;
+    }
+    VEC(tui_component_t *) old = {0};
+    for (size_t i = 0; i < u->chat->children.n; i++) vec_push(&old, u->chat->children.v[i]);
+    u->chat->children.n = 0;
+    for (size_t i = 0; i < old.n; i++)
+        if (old.v[i]->describe == mv_describe) toolcard_forget((msgview_t *)old.v[i]);
+    ui_chat_rebuild(u);
+    size_t from = 0; /* what is kept keeps its order */
+    for (size_t i = 0; i < u->chat->children.n; i++) {
+        tui_component_t *c = u->chat->children.v[i];
+        if (c->describe != mv_describe) continue;
+        for (size_t k = from; k < old.n; k++) {
+            if (old.v[k]->describe != mv_describe || !same_row((msgview_t *)c, (msgview_t *)old.v[k])) continue;
+            take_row((msgview_t *)c, (msgview_t *)old.v[k]);
+            from = k + 1;
+            break;
+        }
+    }
+    for (size_t i = 0; i < old.n; i++) tui_component_destroy(old.v[i]);
+    vec_free(&old);
+    /* a collapsed chat fits Tern's budget again; the full one would only have its oldest rows evicted anew */
+    if (settings_bool("display.collapseCompacted", true)) tui_restore_evicted(u->tui);
 }
 
 /* Rebuild the transcript from the session tree (renderSessionContext): the path root..leaf after the last

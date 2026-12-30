@@ -265,13 +265,14 @@ int tsp_backend_flush(tsp_backend_t *b) {
 /* The terminal evicted settled main blocks. Those of queued ops that name lost nodes go, and insertions whose `before`
  * sibling was lost keep their place before the next one that stays. */
 static void forget(tsp_backend_t *b, const strvec_t *ids) {
+    bool covered = !is_active(b);
     if (!b->pending.n) {
-        tsp_recon_forget(b->recon, ids, NULL);
+        tsp_recon_forget(b->recon, ids, covered, NULL);
         return;
     }
     hmap_t gone;
     hmap_init(&gone);
-    tsp_recon_forget(b->recon, ids, &gone);
+    tsp_recon_forget(b->recon, ids, covered, &gone);
     /* an evicted id the reconciler still holds (a changed settled block queued as del and add) keeps its ops, so the add
      * creates it again */
     for (size_t i = 0; i < ids->n; i++)
@@ -648,6 +649,7 @@ void tsp_backend_release(tsp_backend_t *b) {
 }
 
 void tsp_backend_renew(tsp_backend_t *b) { tsp_recon_renew(b->recon); }
+void tsp_backend_restore_evicted(tsp_backend_t *b) { tsp_recon_restore_evicted(b->recon); }
 void tsp_backend_redescribe(tsp_backend_t *b, const tui_node_t *n) { tsp_recon_redescribe(b->recon, n); }
 const char *tsp_backend_id(const tsp_backend_t *b) { return b->id; }
 const char *tsp_backend_role(const tsp_backend_t *b) { return b->role; }

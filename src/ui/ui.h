@@ -381,6 +381,7 @@ int ui_draft_mode(const char *text, bool *excluded, size_t *sigil_at, size_t *si
 /* the draft's sigil in its mode's color on the composer's first row (omp d31d06cda7); NULL when nothing changes */
 char *ui_draft_sigil_deco(tui_editor_t *ed, size_t line, size_t seg_start, const char *row);
 void ui_chat_rebuild(ui_t *u); /* replay the transcript from the session tree (resume, branch, reload) */
+void ui_chat_rebuild_in_place(ui_t *u); /* the same after a compaction: in Tern the rows that did not change stay as they are */
 /* detectCacheInvalidation(prev usage, current usage): reprocessed prompt tokens, 0 = no invalidation */
 int64_t ui_detect_cache_invalidation(const json_t *prev, const json_t *cur);
 char *ui_cache_miss_divider(int64_t tokens, int width); /* the marker's rule row (owned) */

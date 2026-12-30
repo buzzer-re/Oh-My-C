@@ -99,8 +99,8 @@ a click on it closes the sheet. Rows, order and hits of a large catalog are buil
 
 **Asks, approvals and other dialogs.** They too keep one state for both renderers. A selector in the composer's place that describes
 itself is a card over the folded composer (`omp.dock.dialog`); a click on the composer gives it the keys, one on the card takes them back
-(`ui_focus_editor_area()`). `approval.c` describes the approval itself. The ask is the last block of the transcript (`ui_ask_slot_new()`,
-`TUI_SLOT_TAIL`): `ui/formdlg.c` holds a form's state, keys and cells, `ui/forms/html_form.c` its nodes and what Tern sends back (clicks,
+(`ui_focus_editor_area()`). `approval.c` describes the approval itself. The ask rises over the composer too (`ui_ask_slot_new()`), in a
+box of its own (`tui_component_t.box`), its answer count beside Cancel and Submit: `ui/formdlg.c` holds a form's state, keys and cells, `ui/forms/html_form.c` its nodes and what Tern sends back (clicks,
 edits of a field), `ui/forms/media.c` its pictures as blobs. `ui/forms/swipe_deck.c` is a `<booldeck>` of yes/no cards, their
 state, keys and nodes. In cells `swipe_look.c` draws it (omp's `ui/styles/forms/swipe-deck.ts`): `swipe_faces.c` lays out what a card shows,
 `card_raster.c` rasterizes the posed cards into characters, and `deck_paint()` takes the clock, so a test can stop any motion where it likes.
@@ -438,9 +438,14 @@ startup) gets its first frame once the resumed transcript is in it, after 10 s a
 **The dock** (`ui/dock/`, omp's `ui/dock` and `ui/shell/dock.ts`). `ui_dock_mount()` adds every slot to the root in the text
 terminal's order and gives a Tern terminal another one with `tui_set_native_slots()`: pills, `/btw`, a docked report, the pinned
 error, the role track, queued messages, progress, the status row, job lines, the agent tray, and
-the composer last, in a column whose contents glide; a `!` run and a waiting ask stand at the end of `main` instead. A slot that
+the composer last, in a column whose contents glide; a `!` run stands at the end of `main` instead. A slot that
 shows nothing (`tui_describe_nothing()`) has no node. A selector that takes the composer's place in cells is a dialog over it
-(`omp.dock.dialog`), and the composer keeps its node. What the slots show is `ui_t.dock`.
+(`omp.dock.dialog`; an ask and an approval each have their own box, above it), and the composer keeps its node. What the slots show is `ui_t.dock`.
+
+**After a compaction** the transcript is replayed (`ui_chat_rebuild_in_place()`), and in Tern each row that shows the same message or call
+as before takes the old row's node (`tui_component_take_place()`), so the terminal is only told what changed. A collapsed transcript fits Tern's
+retention budget again: the rows it had evicted are described anew (`tui_restore_evicted()`), as are those evicted while another view covered the
+transcript.
 
 A Tern terminal animates the dock itself: its working row is a `spinner`, an `elapsed` and a `shimmer` node that go out once,
 with the age the row had then. Only a retry's countdown is looked at every 500 ms and the jobs' newest output every 100 ms, and a

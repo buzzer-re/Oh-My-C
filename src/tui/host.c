@@ -208,6 +208,10 @@ void tui_host_resized(tui_host_t *h) {
     if (h->conn) tsp_conn_set_size(h->conn, h->term->cols);
 }
 
+void tui_host_restore_evicted(tui_host_t *h) {
+    if (h->native) tui_native_restore_evicted(h->native);
+}
+
 void tui_host_renew(tui_host_t *h) {
     if (h->native) tui_native_renew(h->native);
 }

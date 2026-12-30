@@ -230,6 +230,8 @@ void tui_native_renew(tui_native_t *n) {
     if (n->screen && !n->screen_page) tsp_backend_renew(n->screen);
 }
 
+void tui_native_restore_evicted(tui_native_t *n) { tsp_backend_restore_evicted(n->inline_); }
+
 void tui_native_redescribe(tui_native_t *n, tui_node_t *node) {
     tsp_backend_redescribe(n->inline_, node);
     if (n->screen) tsp_backend_redescribe(n->screen, node);

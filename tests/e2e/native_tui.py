@@ -1173,6 +1173,25 @@ def dock_compaction():
 
 
 @case
+def compaction_keeps_rows():
+    """a compaction takes the older rows away and leaves the kept ones as Tern holds them"""
+    r = Run("compaction_keeps_rows", config="setupVersion: 3\ncompaction:\n  keepRecentTokens: 60\n")
+    r.ready()
+    for i in range(5): r.say("say:" + "turn%d " % i * 12, "turn%d" % i, no_node={"role": "omp.working"})
+    def turns():
+        named = [(re.search(r"turn\d", json.dumps(r.t.live().doc.tree(n["id"]))), n) for n in r.region("main")]
+        return {m.group(0) + n["p"].get("role", ""): n["id"] for m, n in named if m and n["p"].get("role") != "omp.compaction"}
+    before = turns()
+    frames = len(r.sent("f"))
+    r.do(*prompt("/compact soft", {"wait": {"node": {"role": "omp.compaction"}, "no_node": {"role": "omp.working"}, "idle": 0.7}, "timeout": 20}))
+    after = turns()
+    r.expect(0 < len(after) < len(before) and all(before[k] == i for k, i in after.items()), "rows %s, before %s" % (after, before))
+    again = [o[1] for o in r.ops(frames) if o[0] in ("add", "del") and o[1] in after.values()]
+    r.expect(not again, "sent again: %s" % again)
+    r.quit()
+
+
+@case
 def dock_jobs():
     """background jobs: a line each, sent again only when its output or the lines change; cancelling one and opening the list"""
     r = Run("dock_jobs")
@@ -1196,7 +1215,7 @@ def dock_jobs():
 
 @case
 def dock_order():
-    """what stands where: the plan beside the working row, an error over it, a shell run and an ask at the transcript's end"""
+    """what stands where: the plan beside the working row, an error over it, a shell run at the transcript's end, an ask over the composer"""
     r = Run("dock_order", config="setupVersion: 3\ntodo:\n  reminders: false\n")  # a reminder's turn would take the next prompt along
     r.ready()
     composer = r.region("dock")[-1]["id"]
@@ -1209,8 +1228,8 @@ def dock_order():
     r.do({"wait": {"text": "Tool said:", "no_node": {"role": "omp.working"}}, "timeout": 20}, {"wait": role("omp.hud.todo")})
     q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
     r.do(*prompt("calls:" + json.dumps([["ask", q]]), {"wait": {"text": "Submit"}}))
-    last = r.region("main")[-1]
-    r.expect(last["p"].get("role") == "omp.ask.card", "the ask is not at the end: %s" % roles(r))
+    over = r.t.live().doc.tree(r.region("dock")[-1]["id"])["c"][0]
+    r.expect(over["p"] == {"role": "omp.dock.dialog", "motionKey": "ask"} and over["c"][0]["p"]["role"] == "omp.ask.card", "the ask is not over the composer: %s" % over)
     r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "no_node": {"role": "omp.working"}, "idle": 0.5}})
     # a dialog in the composer's place rises over it, in its column; the column stays the same node
     r.do(*prompt("/debug", {"wait": role("omp.dock.dialog", motionKey="dialog")}))

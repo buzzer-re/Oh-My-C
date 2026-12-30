@@ -202,7 +202,7 @@ static const char *apply_op(tern_t *t, mdoc_t *d, const json_t *op) {
         if ((b && !before) || before == n) return "bad before";
         for (const mnode_t *p = parent; p; p = p->parent)
             if (p == n) return "move into its own subtree";
-        unsettle(n->parent);
+        unsettle(n); /* a move clears the hint */
         detach(n);
         return insert(parent, n, before);
     }
@@ -916,6 +916,15 @@ static void check_doc(h_t *h, int line) {
 }
 
 /* the terminal evicts settled main blocks, as its retention budget does */
+static void evict_node(h_t *h, mdoc_t *d, mnode_t *n) {
+    char *id = xstrdup(n->id);
+    detach(n);
+    unindex(d, n);
+    mnode_free(n);
+    event(&h->t, "{\"ev\":\"gone\",\"sf\":\"%s\",\"ids\":[\"%s\"]}", d->id, id);
+    free(id);
+}
+
 static void evict(h_t *h, const char *id) {
     mdoc_t *d = doc(h);
     mnode_t *n = doc_node(d, id);
@@ -924,11 +933,7 @@ static void evict(h_t *h, const char *id) {
         const tui_node_t *m = tui_node_at(MAIN(h), i);
         if (str_eq(id_of(h, m), id)) vec_push(&h->evicted, tui_node_id(m));
     }
-    if (!n) return;
-    detach(n);
-    unindex(d, n);
-    mnode_free(n);
-    event(&h->t, "{\"ev\":\"gone\",\"sf\":\"s:t\",\"ids\":[\"%s\"]}", id);
+    if (n) evict_node(h, d, n);
 }
 
 /* ---------- reconciler ---------- */
@@ -1217,6 +1222,31 @@ static void test_eviction(void) {
     settle_down(h);
     CHECK_DOC(h);
     close_h(h);
+
+    /* a transcript cut short enough to fit gets its evicted rows again (omp e0f4e9a8c0) */
+    h = open_h("restored rows", (opt_t){0});
+    for (int i = 0; i < 3; i++) {
+        tui_node_t *row = txt(NULL, i ? "kept" : "gone");
+        tui_node_add(MAIN(h), row);
+        tui_node_settle(row);
+    }
+    start(h, false);
+    evict(h, "main/0");
+    EXPECT_OPS(h, "[]");
+    tsp_backend_restore_evicted(h->b);
+    h->evicted.n = 0;
+    settle_down(h);
+    CHECK_DOC(h);
+    json_free(take_ops(h));
+    /* a move clears the terminal's settle hint: the moved row settles again (omp 9fe9a7eb46) */
+    tui_node_t *first = tui_node_ref(tui_node_at(MAIN(h), 0));
+    tui_node_insert(MAIN(h), 3, first);
+    settle_down(h);
+    CHECK_DOC(h);
+    json_t *ops = heads(take_ops(h), 1), *last = json_at(ops, json_len(ops) - 1);
+    CHECK(json_len(ops) == 2 && str_eq(json_sv(json_at(json_at(ops, 0), 0)), "move") && str_eq(json_sv(json_at(last, 0)), "settle"), "a moved row settles again");
+    json_free(ops);
+    close_h(h);
 }
 
 static void test_hoists(void) {
@@ -1318,16 +1348,16 @@ static void test_reveal(void) {
     /* the first request a node gets scrolls; the one it was added with does not */
     tui_node_set_scroll(md, (tui_scroll_req_t){"start", 1});
     EXPECT_OPS(h, "[[\"scroll\",\"main/0\",\"start\"]]");
-    /* a rebuilt node reveals again only when its request moves */
+    /* a rebuilt node reveals or scrolls again only when its request moves (omp f10c68a6bc) */
     int64_t n[] = {0, 1, 1, 2};
-    const char *want[] = {"[]", "[[\"reveal\",\"main/q\"]]", "[]", "[[\"reveal\",\"main/q\"]]"};
+    const char *want[] = {"[[\"scroll\",\"main/q\"]]", "[[\"reveal\",\"main/q\"]]", "[]", "[[\"reveal\",\"main/q\"]]"};
     tui_node_add(MAIN(h), N("col", "q", NULL));
     settle_down(h);
     json_free(take_ops(h));
     for (int i = 0; i < 4; i++) {
         tui_node_t *q = N("col", "q", NULL);
         if (n[i]) tui_node_set_reveal(q, (tui_reveal_t){TUI_REVEAL_START, n[i]});
-        tui_node_set_scroll(q, (tui_scroll_req_t){"end", 9});
+        tui_node_set_scroll(q, (tui_scroll_req_t){"end", 1});
         replace_child(MAIN(h), 2, q);
         settle_down(h);
         CHECK_DOC(h);
@@ -2041,6 +2071,23 @@ static void test_screens(void) {
     tui_surface_set_cover_inline(h->s, false);
     settle_down(h);
     CHECK(!surface_of_mode(h, "screen") && h->t.frames == frames, "back without a frame");
+    EXPECT_SHAPE(in, "main", "[[\"card\",{\"head\":\"Main history\"}]]");
+    /* what is evicted while it is covered made room for the cover: it is described anew once it shows (omp 6127d22f19) */
+    tui_node_settle(main_card);
+    settle_down(h);
+    tui_surface_set_cover_inline(h->s, true);
+    tui_node_ref(main_card);
+    tui_node_remove(MAIN(h), main_card);
+    tui_node_add(MAIN(h), txt("worker", "Worker history"));
+    settle_down(h);
+    mnode_t *gone = doc_node(in, "main/main-card");
+    CHECK(gone && gone->settled, "a settled card");
+    evict_node(h, in, gone);
+    settle_down(h);
+    tui_node_clear(MAIN(h));
+    tui_node_add(MAIN(h), main_card);
+    tui_surface_set_cover_inline(h->s, false);
+    settle_down(h);
     EXPECT_SHAPE(in, "main", "[[\"card\",{\"head\":\"Main history\"}]]");
     close_h(h);
 

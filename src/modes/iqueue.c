@@ -183,7 +183,7 @@ static void bg_done(void *p) {
             free(m);
         }
     } else if (b->kind != BG_COMPACT || b->in_place) {
-        ui_chat_rebuild(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
+        ui_chat_rebuild_in_place(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
         if (b->kind != BG_COMPACT) add_notice(u, "state", "Compaction complete");
     }
     if (b->kind == BG_COMPACT && u->after_compact) {

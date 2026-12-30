@@ -60,6 +60,7 @@ bool tui_host_key(tui_host_t *h, const tui_key_t *k);
 bool tui_host_paste(tui_host_t *h, const char *text, size_t len);
 void tui_host_resized(tui_host_t *h);
 void tui_host_renew(tui_host_t *h);
+void tui_host_restore_evicted(tui_host_t *h);
 bool tui_host_visible(const tui_host_t *h); /* false while the pane is hidden */
 /* around handing the terminal to another program, inside tui_term_stop() / tui_term_start() */
 void tui_host_suspend(tui_host_t *h);

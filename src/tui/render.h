@@ -71,6 +71,9 @@ struct tui_component {
     /* Optional: the node below its own that has the keys while the component does (a composer's `editor`), borrowed; NULL: its
      * own. Asked again after every description. */
     tui_node_t *(*focus_node)(tui_component_t *c);
+    /* Optional: natively it rises over the composer in a box of its own with this name (static), as it can stand there together
+     * with the dialogs; NULL: in theirs. */
+    const char *box;
     /* Optional, in cells: the rows a component of the dock may take, before it is drawn. INT_MAX first; when the dock then outgrows
      * the terminal, what the rest of it leaves, and the component is drawn again if it returns true (omp's `fittable`). */
     bool (*fit)(tui_component_t *c, int rows);
@@ -171,7 +174,8 @@ typedef struct {
     tui_slot_at_t at;
 } tui_slot_t;
 /* The native order of the root's children after the transcript (copied); in cells they stack as they were added. One that shows
- * nothing has no node. Those no slot names are dialogs in the composer's place: natively they rise over it (`omp.dock.dialog`), and one
+ * nothing has no node. Those no slot names are dialogs in the composer's place: natively they rise over it (`omp.dock.dialog`, one for
+ * each tui_component_t.box: an ask, an approval and a dialog can stand there together, and each moves on its own key), and one
  * that is a sheet (tui_component_floats()) stands over the pane instead. */
 void tui_set_native_slots(tui_t *t, const tui_slot_t *slots, size_t n);
 /* natively: the mounted component is a sheet over the pane, and nothing where it stands */
@@ -186,6 +190,10 @@ void tui_set_host(tui_t *t, const tui_host_opts_t *opts);
 void tui_release_first_frame(tui_t *t);
 /* the transcript shows another session from the next frame on (omp Host.renew): Tern starts at its end */
 void tui_renew(tui_t *t);
+/* the transcript was cut short enough to fit (omp Host.restoreEvicted): Tern gets the blocks it evicted again */
+void tui_restore_evicted(tui_t *t);
+/* `to` replaces the component `from` in the place it has on the surface: its description is diffed against what `from` showed */
+void tui_component_take_place(tui_component_t *to, tui_component_t *from);
 /* Hand the terminal to another program and take it back (an external editor): the surface or page closes, the terminal is
  * restored, and everything is drawn again afterwards. */
 void tui_handoff(tui_t *t);
@@ -200,6 +208,8 @@ void tui_attach(tui_t *t, tui_component_t *c); /* set c->tui without focusing */
 /* Global key hook, called before the focused component. Return true to consume. */
 typedef bool (*tui_key_hook_fn)(tui_t *t, const tui_key_t *k, void *ud);
 void tui_set_key_hook(tui_t *t, tui_key_hook_fn fn, void *ud);
+/* the terminal's responses nothing here asked for: `fn` returns whether it took one */
+void tui_set_response_hook(tui_t *t, bool (*fn)(const char *seq, size_t n));
 /* Signal hook for SIGINT/SIGTERM/SIGHUP/SIGQUIT received while running. Return true if
  * handled; otherwise the loop stops with exit code 128+sig. */
 typedef bool (*tui_signal_hook_fn)(tui_t *t, int sig, void *ud);

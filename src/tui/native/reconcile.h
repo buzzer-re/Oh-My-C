@@ -94,8 +94,11 @@ void tsp_recon_drop_live(tsp_recon_t *r);
 void tsp_recon_renew(tsp_recon_t *r);
 /* describe the settled block holding `n` again though it looks the same */
 void tsp_recon_redescribe(tsp_recon_t *r, const tui_node_t *n);
-/* The terminal evicted settled main blocks: never describe or name them again. With `gone` (frames are still queued): the
- * ids lost with them, each with the id of the next sibling that stays (owned, or NULL). */
-void tsp_recon_forget(tsp_recon_t *r, const strvec_t *ids, hmap_t *gone);
+/* The terminal evicted settled main blocks: never describe or name them again. Those it evicted while the surface was
+ * `covered` made room for what covers it: the next pass, once it shows again, describes them anew. With `gone` (frames are
+ * still queued): the ids lost with them, each with the id of the next sibling that stays (owned, or NULL). */
+void tsp_recon_forget(tsp_recon_t *r, const strvec_t *ids, bool covered, hmap_t *gone);
+/* describe the evicted blocks main still holds again: it was cut short enough to fit */
+void tsp_recon_restore_evicted(tsp_recon_t *r);
 
 #endif

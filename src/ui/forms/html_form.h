@@ -165,9 +165,9 @@ tui_node_t *html_form_describe(fd_t *v, tui_component_t *slot);
 tui_node_t *form_block(form_pics_t *pics, const hf_block_t *b, int rows);
 int form_picture_rows(tui_t *tui);
 
-/* shared with the deck: an empty card with its head (`moves`: its parts glide to their new places), the warning that sending the
- * draft skips it (NULL: none), and the start of its action bar, the seconds left (-1: no countdown) and a spacer */
-tui_node_t *form_card(const char *progress, bool moves);
+/* shared with the deck: an empty card, the warning that sending the draft skips it (NULL: none; `moves`: it glides to its new
+ * place), and the start of its action bar, the seconds left (-1: no countdown) and a spacer */
+tui_node_t *form_card(void);
 void form_skip_notice(tui_node_t *card, tui_node_t *body, const char *notice, bool moves);
 void form_countdown(tui_node_t *actions, int remaining);
 

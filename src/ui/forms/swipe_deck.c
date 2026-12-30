@@ -456,8 +456,8 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
 tui_node_t *deck_describe(tui_component_t *c, tui_component_t *slot) {
     deck_t *d = (deck_t *)c;
     d->hidden = false; /* only cells hide it */
-    char *progress = deck_progress(d), *notice = d->o.skip_notice(d->o.hook_ud);
-    tui_node_t *root = form_card(progress, false), *body = msg_node(root, "col", "body", "omp.ask.card.body"), *intro = NULL, *deck, *n;
+    char *notice = d->o.skip_notice(d->o.hook_ud);
+    tui_node_t *root = form_card(), *body = msg_node(root, "col", "body", "omp.ask.card.body"), *intro = NULL, *deck, *n;
     ov_handle(root, slot, on_event);
     tui_node_set_str(body, "gap", "lg");
     for (size_t s = 0; s < d->form->sections.n; s++) {
@@ -496,7 +496,7 @@ tui_node_t *deck_describe(tui_component_t *c, tui_component_t *slot) {
     }
     form_skip_notice(root, body, notice, false);
     add_actions(d, root);
-    free(progress), free(notice);
+    free(notice);
     return root;
 }
 

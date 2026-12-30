@@ -2727,6 +2727,7 @@ tui_component_t *ui_ask_slot_new(ui_t *u) {
     tui_component_init(c, &SLOT_VT);
     c->describe = slot_describe;
     c->fit = slot_fit;
+    c->box = "ask";
     g_slot_comp = c;
     return c;
 }
