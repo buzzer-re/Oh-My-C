@@ -422,6 +422,8 @@ int agent_unsettled_loops(void);
 
 /* an abort that was an internal transition (a plan hand-off, a TTSR rule): no abort line renders */
 bool agent_silent_abort(const json_t *assistant);
+/* of those, a TTSR rule's: the turn runs again */
+bool agent_rule_abort(const json_t *assistant);
 
 /* helpers to build messages (owned) */
 json_t *msg_user_text(const char *text);

@@ -992,6 +992,11 @@ bool agent_silent_abort(const json_t *m) {
     return str_eq(json_get_str(m, "errorMessage"), "__omp.silent_abort__") || json_get_int(m, "errorId", 0) == AIE_ID_SILENT_ABORT;
 }
 
+bool agent_rule_abort(const json_t *m) {
+    const char *why = json_get_str(m, "errorMessage");
+    return why && str_starts(why, "TTSR matched ") && agent_silent_abort(m);
+}
+
 void agent_add_tool_context(agent_t *a, const char *tool_call_id, const char *text) {
     json_t *e = json_obj();
     json_set_str(e, "id", tool_call_id);

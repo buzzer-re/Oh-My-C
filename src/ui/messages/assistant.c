@@ -641,14 +641,15 @@ tui_node_t *msg_assistant(msgview_t *v) {
     bool has_tools = n < json_len(content), answered = false;
     for (size_t i = 0; i < n && !answered; i++) answered = msg_visible(json_get_str(json_at(content, i), "text"));
 
-    tui_node_t *col = msg_node(NULL, "col", NULL, "omp.assistant");
+    bool rewound = native && agent_rule_abort(v->msg);
+    tui_node_t *col = msg_node(NULL, "col", NULL, rewound ? "omp.assistant.rewound" : "omp.assistant");
     const char *stop = json_get_str(v->msg, "stopReason");
     int64_t at = json_d2i(json_get_num(v->msg, "timestamp", 0));
     if (native) {
         if (at) tui_node_set_int(col, "at", at);
         if (str_eq(stop, "aborted") && !agent_silent_abort(v->msg))
             tui_node_set_bool(col, "interrupted", true);
-        if (v->ends_turn && answered && at) msg_hold_menu(col, false, v->copy_only);
+        if (v->ends_turn && answered && at && !rewound) msg_hold_menu(col, false, v->copy_only);
         tui_node_set_handlers(col, &(tui_handlers_t){.on_event = on_reply, .ud = v});
     }
     add_blocks(col, v, content, n);
@@ -688,6 +689,11 @@ tui_node_t *msg_assistant(msgview_t *v) {
     char *note = reqtrace_note(v->msg);
     if (note) msg_request_note(col, note);
     free(note);
+    if (rewound) {
+        tui_node_t *badge = msg_node(col, "badge", "rewound", "omp.assistant.rewound-tag");
+        tui_node_set_str(badge, "text", "↺ rewound");
+        tui_node_set_str(badge, "tone", "muted");
+    }
     add_usage(col, v, answered);
     return col;
 }
