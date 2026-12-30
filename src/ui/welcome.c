@@ -56,6 +56,15 @@ typedef struct {
 static strvec_t g_tips;
 static bool g_tips_loaded;
 
+/* tips about what omc doesn't have */
+static bool other_tip(const char *t) {
+    static const char *const ABSENT[] = {"/tan ", "/omfg", "/collab", "`omp stats", "`omp cleanse", "`omp auth-broker",
+                                         "load-balances", "PI_DIALECT"};
+    for (size_t i = 0; i < ARRAY_LEN(ABSENT); i++)
+        if (strstr(t, ABSENT[i])) return true;
+    return false;
+}
+
 static void load_tips(void) {
     if (g_tips_loaded) return;
     g_tips_loaded = true;
@@ -65,9 +74,7 @@ static void load_tips(void) {
     char *all = xstrndup(d, n);
     for (char *line = strtok(all, "\n"); line; line = strtok(NULL, "\n")) {
         char *t = str_trim(line);
-        if (*t) {
-            strvec_push(&g_tips, t);
-        }
+        if (*t && !other_tip(t)) strvec_push_own(&g_tips, str_replace(t, "`omp ", "`omc "));
         free(t);
     }
     free(all);
