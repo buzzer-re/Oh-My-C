@@ -106,7 +106,8 @@ printf -- '---\nmodels: "mock/*"\nat: general\n---\nMI-GENERAL.\n' > "$T/agent-m
 printf -- '---\nmodels: [mock-1]\n---\n\nMI-APPEND.\n\n' > "$T/agent-mi/model-instructions/a.md"
 printf -- '---\nmodels: "*"\nexclude: "mock-1"\nat: critical\n---\nMI-NOT-ONE\n' > "$T/agent-mi/model-instructions/c.md"
 printf -- '---\nmodels: "*"\nat: nowhere\n---\nMI-BAD\n' > "$T/agent-mi/model-instructions/d.md"
-MIQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; s=r[-1]["messages"][0]["content"]; print(" | ".join(repr(s[max(0,s.find(k)-30):s.find(k)+len(k)+12]) for k in sys.argv[2:] if k in s) + " #")'
+# (omc's own paragraph after them is left out)
+MIQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; s=r[-1]["messages"][0]["content"].split("\n\nTreat my request")[0]; print(" | ".join(repr(s[max(0,s.find(k)-30):s.find(k)+len(k)+12]) for k in sys.argv[2:] if k in s) + " #")'
 : > "$T/req.jsonl"
 OMC_CODING_AGENT_DIR="$T/agent-mi" timeout 30 "$B" --model mock/mock-1 --no-session -p "say:x" </dev/null >/dev/null 2>&1
 check "model instructions" "'t by re-reading or grepping.\\n\\nMI-GENERAL.\\n\\n# Tool I/' | 'hem, then reply.\\n</critical>\\n\\nMI-APPEND.' #"  python3 -I -c "$MIQ" "$T/req.jsonl" MI-GENERAL MI-APPEND MI-NOT-ONE MI-BAD
