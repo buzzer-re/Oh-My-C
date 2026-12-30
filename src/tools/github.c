@@ -133,6 +133,21 @@ static bool parse_list(const gh_iurl_t *u, bool pr, char *repo, parsed_t *p, cha
     return true;
 }
 
+/* repoFromSegments: `[HOST/]OWNER/REPO`; an encoded slash in any part would make the joined ref name another repository */
+static char *repo_from_segments(const char *scheme, const char *host, const char *owner, const char *name, char **err) {
+#define SEGMENT "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-"
+    size_t h = host ? strspn(host, SEGMENT) : 0;
+    bool host_ok = !host || (h && (!host[h] || (host[h] == ':' && host[h + 1] && !host[h + 1 + strspn(host + h + 1, "0123456789")])));
+    if (!host_ok || !*owner || owner[strspn(owner, SEGMENT "_")] || !*name || name[strspn(name, SEGMENT "_")]) {
+        *err = xasprintf("Invalid %s:// URL: malformed repository", scheme);
+        return NULL;
+    }
+#undef SEGMENT
+    char *slug = xasprintf("%s/%s", owner, name), *repo = gh_format_ref(host, slug);
+    free(slug);
+    return repo;
+}
+
 static bool parse_url(const gh_iurl_t *u, bool pr, parsed_t *p, char **err) {
     memset(p, 0, sizeof *p);
     p->fetched_at = -1;
@@ -152,7 +167,7 @@ static bool parse_url(const gh_iurl_t *u, bool pr, parsed_t *p, char **err) {
                          scheme, scheme);
         goto out;
     }
-    bool prefixed = dotted ? parts.n >= 2 : parts.n >= 3 && gh_parse_pos_int(parts.v[2]) > 0;
+    bool prefixed = dotted ? parts.n >= 2 : gh_parse_pos_int(host) < 0 && parts.n >= 3 && gh_parse_pos_int(parts.v[2]) > 0;
     if (prefixed) {
         repo_host = xstrdup(host);
         host = parts.v[0];
@@ -171,16 +186,12 @@ static bool parse_url(const gh_iurl_t *u, bool pr, parsed_t *p, char **err) {
         diff_from = off;
         diff_n = np;
     } else if (*host && np == 1) {
-        char *slug = xasprintf("%s/%s", host, pv[0]);
-        repo = gh_format_ref(repo_host, slug);
-        free(slug);
+        if (!(repo = repo_from_segments(scheme, repo_host, host, pv[0], err))) goto out;
         ok = parse_list(u, pr, repo, p, err);
         repo = NULL;
         goto out;
     } else if (*host && np >= 2) {
-        char *slug = xasprintf("%s/%s", host, pv[0]);
-        repo = gh_format_ref(repo_host, slug);
-        free(slug);
+        if (!(repo = repo_from_segments(scheme, repo_host, host, pv[0], err))) goto out;
         number_part = pv[1];
         diff_from = off + 2;
         diff_n = np - 2;

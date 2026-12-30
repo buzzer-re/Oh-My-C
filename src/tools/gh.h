@@ -16,11 +16,12 @@ typedef struct {
 void gh_res_free(gh_res_t *r);
 
 /* github.run: spawn `gh args...` in cwd with the non-interactive forge env; never fails on a non-zero exit.
- * Returns -1 with *err (owned) when gh is missing or the command timed out. */
-int gh_run(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char **err);
+ * Returns -1 with *err (owned) when gh is missing or the command timed out. read_only: the command only reads, so it is
+ * tried once more when its connection dropped or never opened (omp bbda4e5b6f); gh_json always is */
+int gh_run(const char *cwd, const strvec_t *args, bool trim, bool read_only, gh_res_t *r, char **err);
 /* github.json / github.text: NULL with *err (owned ToolError message) on failure */
 json_t *gh_json(const char *cwd, const strvec_t *args, bool repo_provided, bool trim, char **err);
-char *gh_text(const char *cwd, const strvec_t *args, bool repo_provided, bool trim, char **err);
+char *gh_text(const char *cwd, const strvec_t *args, bool repo_provided, bool trim, bool read_only, char **err);
 
 /* JS String.prototype.trim / trimEnd (ECMAScript white space + line terminators), owned */
 char *gh_js_trim(const char *s);

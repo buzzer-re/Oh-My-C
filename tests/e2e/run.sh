@@ -1809,6 +1809,13 @@ check "pr:// view"       "Review Comments (2)"   "${GENV[@]}" "$B" --model mock/
 check "pr:// diff list"  "3. new.txt  +0 -0  [renamed]  (renamed from old.txt)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets/12/diff"
 check "issue:// list"    "# Issues in acme/widgets (open, up to 30)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:issue://acme/widgets"
 check "issue:// error"   "issue:// resolution failed: GraphQL: Could not resolve"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:issue://acme/widgets/999"
+# a read is tried once more when its connection dropped; a write is not (omp bbda4e5b6f); search IDs are blob SHAs (f836dcc4e8)
+mkdir -p "$T/ghdrop" && printf '#!/bin/sh\necho "$*" >> "%s/log"\nif [ ! -e "%s/dropped" ]; then : > "%s/dropped"; echo "Get https://api.github.com: unexpected EOF" >&2; exit 1; fi\nexec "%s/tests/e2e/bin-gh/gh" "$@"\n' "$T/ghdrop" "$T/ghdrop" "$T/ghdrop" "$ROOT" > "$T/ghdrop/gh" && chmod +x "$T/ghdrop/gh"
+check "gh read retried"  "Default branch: main"  "${GENV[@]}" PATH="$T/ghdrop:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"repo_view","repo":"acme/widgets"}')"
+rm -f "$T/ghdrop/dropped" "$T/ghdrop/log"
+check "gh write not retried"  "unexpected EOF"  "${GENV[@]}" PATH="$T/ghdrop:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"12","title":"Renamed"}')"
+check "gh blob sha"  "  Blob SHA: "  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_code","query":"frob","repo":"acme/widgets"}')"
+check "pr:// encoded slash"  "Invalid pr:// URL: malformed repository"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets%2F..%2Fother/12"
 # gh's default repo pick: origin over an upstream it is no fork of; a fork's upstream stays (fake gh logs its argv)
 mkdir -p "$T/ghorigin/bin" "$T/ghorigin/w" && cat > "$T/ghorigin/bin/gh" <<'SH'
 #!/bin/sh
