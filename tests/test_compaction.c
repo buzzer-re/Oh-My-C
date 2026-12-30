@@ -2,6 +2,10 @@
  * dialect + serializeConversationForSummary), shake block-region scanning and the read supersede key
  * (coding/compaction.c). Expected strings follow omp's dialect renderers. */
 #include "ai/dialect.h"
+#include "agent/agent.h"
+#include "coding/app.h"
+#include "coding/branchsum.h"
+#include "coding/cachewarm.h"
 #include "coding/compaction.h"
 #include "session/shakedelta.h"
 
@@ -124,18 +128,44 @@ static void test_block_ranges(void) {
 
 static void test_supersede_key(void) {
     json_t *a = json_parse_str("{\"path\":\"src/a.c\"}");
-    CHECK_STR(cmp_read_supersede_key("read", a), "src/a.c");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "src/a.c");
     json_free(a);
     a = json_parse_str("{\"path\":\"src/a.c:10-20\"}");
-    CHECK_STR(cmp_read_supersede_key("read", a), "src/a.c\x01" "10-20");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "src/a.c\x01" "10-20");
+    json_free(a);
+    /* a tail is a selector, unless the read opened a file really named so */
+    a = json_parse_str("{\"path\":\"notes:-60\"}");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "notes\x01" "-60");
+    json_t *res = json_parse_str("{\"details\":{\"readTarget\":{\"path\":\"notes:-60\"}}}");
+    CHECK_STR(cmp_read_supersede_key("read", a, res), "notes:-60");
+    json_free(res);
     json_free(a);
     a = json_parse_str("{\"path\":\"nb.ipynb:raw\"}");
-    CHECK_STR(cmp_read_supersede_key("read", a), "nb.ipynb\x02raw");
+    CHECK_STR(cmp_read_supersede_key("read", a, NULL), "nb.ipynb\x02raw");
     json_free(a);
     a = json_parse_str("{\"path\":\"skill://x\"}");
-    CHECK(cmp_read_supersede_key("read", a) == NULL);
-    CHECK(cmp_read_supersede_key("write", a) == NULL);
+    CHECK(cmp_read_supersede_key("read", a, NULL) == NULL);
+    CHECK(cmp_read_supersede_key("write", a, NULL) == NULL);
     json_free(a);
+}
+
+/* the files a call touched, as its result recorded them (omp 05834a8f09, b053ca5da3) */
+static void test_file_targets(void) {
+    json_t *msgs = json_parse_str(
+        "[{\"role\":\"assistant\",\"content\":["
+        "{\"type\":\"toolCall\",\"id\":\"e1\",\"name\":\"edit\",\"arguments\":{\"input\":\"*** Begin Patch\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"r1\",\"name\":\"read\",\"arguments\":{\"path\":\"notes:-60\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"r2\",\"name\":\"read\",\"arguments\":{\"path\":\"log.txt:-20\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"e2\",\"name\":\"edit\",\"arguments\":{\"path\":\"old.c\"}}]},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"e1\",\"details\":{\"editedPaths\":[\"a.c\",\"b.c\"]}},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"r1\",\"details\":{\"readTarget\":{\"path\":\"notes:-60\"}}}]");
+    json_t *ops = json_parse_str("{\"read\":[],\"written\":[],\"edited\":[]}"), *targets = branchsum_file_targets(msgs);
+    branchsum_extract_ops(json_at(msgs, 0), targets, ops);
+    char *s = json_dump(ops, 0);
+    CHECK_STR(s, "{\"read\":[\"notes:-60\",\"log.txt\"],\"written\":[],\"edited\":[\"a.c\",\"b.c\",\"old.c\"]}");
+    json_free(targets);
+    json_free(ops);
+    json_free(msgs);
 }
 
 /* SessionHandoff: a document needs a `## Goal` heading line, text before it allowed (omp 421281302f, ad5bcde746) */
@@ -203,6 +233,11 @@ static void test_shake_delta(void) {
     CHECK_EQ(json_get_str(json_at(json_get_arr(json_get(json_at(path, 0), "message"), "content"), 0), "text"), "q"); /* stale */
     CHECK_EQ(json_get_str(json_at(path, 4), "customType"), SHAKE_DELTA_TYPE ":applied");
     CHECK(!json_get(json_at(path, 4), "data"));
+    /* every message the shake rewrote carries its time, so that replays drop the signed thinking of later turns
+     * (omp c3932ec35b); one it did not touch carries none */
+    CHECK(json_get_int(a1, "shakeRewriteAt", 0) == 7 && json_get_int(r1, "shakeRewriteAt", 0) == 7);
+    CHECK(json_get_int(json_get(json_at(path, 3), "message"), "shakeRewriteAt", 0) == 7);
+    CHECK(!json_get(json_get(json_at(path, 0), "message"), "shakeRewriteAt"));
     CHECK(!shake_project_branch(path)); /* projecting the view again is inert */
     free(bd);
     json_free(path);
@@ -218,7 +253,64 @@ static void test_excluded_tokens(void) {
     json_free(m);
 }
 
+/* the summary marks when it rewrote the history; an Anthropic-native one leaves its exact tail's thinking valid */
+static void test_rewrite_marker(void) {
+    static const char *const PRESERVE[] = {"", ",\"preserveData\":{\"anthropicCompaction\":{\"provider\":\"anthropic\",\"content\":\"x\",\"exactTail\":true}}"};
+    for (int k = 0; k < 2; k++) {
+        char *txt = xasprintf("[{\"type\":\"message\",\"id\":\"u1\",\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"q\",\"timestamp\":900}},"
+                              "{\"type\":\"compaction\",\"id\":\"c1\",\"timestamp\":\"1970-01-01T00:00:05.000Z\",\"summary\":\"s\",\"firstKeptEntryId\":\"u1\"%s}]", PRESERVE[k]);
+        json_t *path = json_parse_str(txt);
+        free(txt);
+        session_context_t sc;
+        session_build_context_for(path, &sc);
+        CHECK(json_get_int(json_at(sc.messages, 0), "historyRewriteAt", 0) == (k ? 899 : 5000));
+        CHECK(json_get_int(json_at(sc.messages, 0), "timestamp", 0) == 5000);
+        session_context_free(&sc);
+        json_free(path);
+    }
+}
+
+/* a side turn that read the whole cached conversation restarts its lifetime; a smaller read, or one after a switch, does not
+ * (omp 5d62adde3f, 3491d3a37a) */
+static void test_side_turn_reads(void) {
+    static const struct {
+        const char *between;
+        int read;
+        bool cold;
+    } CASES[] = {{"", 1000, false}, {"", 100, true}, {"{\"type\":\"thinking_level_change\",\"thinkingLevel\":\"high\"}", 1000, true}};
+    app_t a = {0};
+    a.agent = agent_new();
+    a.model = catalog_find("anthropic", "claude-opus-4-6");
+    CHECK(a.model != NULL);
+    if (!a.model) return;
+    a.warmer = cachewarm_new(&a, "idle");
+    int64_t now = now_ms();
+    for (size_t i = 0; i < ARRAY_LEN(CASES); i++) {
+        a.session = session_in_memory("/tmp");
+        char *t = xasprintf("{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[],\"provider\":\"anthropic\",\"model\":"
+                            "\"claude-opus-4-6\",\"stopReason\":\"stop\",\"timestamp\":%lld,\"usage\":{\"input\":0,\"output\":1,"
+                            "\"cacheRead\":600,\"cacheWrite\":400}}}", (long long)(now - 600000));
+        session_append_entry(a.session, json_parse_str(t));
+        free(t);
+        if (*CASES[i].between) session_append_entry(a.session, json_parse_str(CASES[i].between));
+        t = xasprintf("{\"type\":\"model_usage\",\"purpose\":\"recap\",\"provider\":\"anthropic\",\"model\":\"claude-opus-4-6\",\"usage\":"
+                      "{\"cacheRead\":%d,\"cacheWrite\":0},\"conversationReadAt\":%lld}", CASES[i].read, (long long)(now - 60000));
+        session_append_entry(a.session, json_parse_str(t));
+        free(t);
+        cache_status_t st;
+        CHECK(cachewarm_status(&a, now, 0, &st));
+        CHECK(st.inferred && st.cold == CASES[i].cold);
+        cache_status_free(&st);
+        session_free(a.session);
+    }
+    cachewarm_free(a.warmer);
+    agent_free(a.agent);
+}
+
 int main(void) {
+    test_side_turn_reads();
+    test_rewrite_marker();
+    test_file_targets();
     test_shake_delta();
     test_handoff_goal();
     test_dialects();

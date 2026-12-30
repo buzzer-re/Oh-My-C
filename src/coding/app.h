@@ -97,7 +97,13 @@ struct app {
     int64_t last_context_tokens;
     bool compacting;
     struct cmp_spec *cmp_spec; /* background speculative compaction run (compaction.c), NULL when idle */
-    char *failed_remote_spec;  /* #failedRemoteSpeculation: "<session>/<provider>/<id>" until a compaction commits */
+    /* #failedSpeculations: methods (CMP_FAILED_* bits) whose background request failed for good, and the
+     * "<session>/<provider>/<id>" they failed on; kept until a compaction commits */
+    char *failed_spec_key;
+    unsigned failed_spec_methods;
+    /* #failedCompactionKey: what the last threshold pass that left the context over the ceiling measured against (owned) */
+    char *failed_compaction_key;
+    unsigned compaction_epoch;
     struct cmp_bg *cmp_bg;     /* background (handoff) compaction in flight (compaction.c), NULL when idle */
     bool title_done;
     int retry_count;
@@ -253,6 +259,7 @@ struct app {
     bool auto_thinking;
     int auto_resolved;      /* last classified effort, -1 before the first turn */
     int effort_ceiling;     /* a subagent's cap: its spawner's effective effort (omp parentThinkingLevel); -1 none */
+    json_t *skill_allow;    /* a subagent's `skills` allowlist, applied again on a reload (owned; NULL: every skill) */
     int abort_gen;          /* bumped by app_abort: a prompt superseded during auto-thinking setup is dropped */
     struct guards *guards;  /* loop guard, todo reminders, stop recovery (guards.c) */
     /* outermost permission gate (ACP client permission, omp #wrapToolForAcpPermission), run before the approval
@@ -263,7 +270,7 @@ struct app {
     /* service tiers, fast/slow mode (modelctl.c) */
     ai_service_tiers_t tiers;      /* live per-family map (guarded by tier_mu) */
     pthread_mutex_t tier_mu;
-    /* ImageEvictionMemory: model key -> {epoch, evicted: {image key: true}} (images_mu) */
+    /* what the newest main-loop request left out ({model key: {image key: true}}), until its reply is saved; NULL: nothing (images_mu) */
     json_t *image_evictions;
     pthread_mutex_t images_mu;
     json_t *fast_disabled;         /* Anthropic endpoint+model keys whose fast mode was rejected (tier_mu) */
@@ -371,8 +378,14 @@ int app_prompt_notice(app_t *a, const char *text);
 int app_resume(app_t *a, char **err); /* the `.`/`c` continue shortcut; -1 + *err "Nothing to resume" */
 bool app_has_unanswered_prompt(app_t *a); /* the history ends in a prompt the model has not answered (omp unansweredPrompt) */
 int app_set_model(app_t *a, const char *pattern, char **err);
+/* setThinkingLevel: an explicit choice of the user, which a subagent's effort ceiling does not limit */
 void app_set_thinking(app_t *a, ai_effort_t e);
-/* clampThinkingLevelToCeiling at a->effort_ceiling on model m (the ceiling never below m's lowest effort) */
+/* setThinkingLevelWithinCeiling: an automatic or agent-originated change (agent:// writes, prewalk, retry fallback) */
+void app_set_thinking_within_ceiling(app_t *a, ai_effort_t e);
+/* bring the level a model change just carried over back under the ceiling (an agent-originated one) */
+void app_enforce_effort_ceiling(app_t *a);
+/* clampThinkingLevelToCeiling at a->effort_ceiling on model m: level and ceiling go through m's effort aliases first (the
+ * ceiling never below m's lowest effort) */
 ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e);
 /* `auto`: classify each user turn (provisional level until the first); persists configured "auto" */
 void app_set_thinking_auto(app_t *a);
@@ -505,6 +518,9 @@ int app_switch_session(app_t *a, const char *path, char **err);
 int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err);
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
  * question and its answer (branchFromBtw). 0, or -1 + *err (owned). */
+/* UsageResetWait: wait out a usage limit until `deadline_ms` (wall clock), or until another account is signed in to
+ * `provider`, here or in another process; *cancel ends it */
+void app_usage_reset_wait(const char *provider, int64_t deadline_ms, volatile sig_atomic_t *cancel);
 /* AgentSession.navigateTree: move the leaf to `target_id` in the same session file, the path it leaves staying as a
  * branch (the move behind Esc Esc, /branch, /rewind and /tree). A user request rewinds past itself (leaf = its parent,
  * its text in *editor_text, set only then); any other entry stays on the branch, landing through the recorded results
@@ -554,6 +570,7 @@ typedef struct {
      * journaled, for app_note_offered_usage once the caller knows whether it offered it (composer predictions) */
     json_t **pending_usage;
     struct app_usage_owner *pending_owner;
+    bool reads_conversation; /* recorded as a read of the conversation's cache entry although capped (composer predictions) */
     /* output cap (0 = none); a capped budget-thinking model turns reasoning off (a hard resource boundary) */
     int64_t max_tokens;
     /* minimizeEffort: the lowest effort where a per-message control carries it. omc has no mid-conversation effort
@@ -658,6 +675,9 @@ void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg);
 typedef struct app_usage_owner {
     char *session, *parent;
     bool set;
+    /* the request replays the live conversation, so a cache read of it is a read of the conversation's entry: its send time is
+     * recorded as conversationReadAt */
+    bool reads_conversation;
 } app_usage_owner_t;
 void app_usage_owner(app_t *a, app_usage_owner_t *o);
 void app_usage_owner_free(app_usage_owner_t *o);
@@ -736,9 +756,8 @@ typedef struct {
     int reloaded, changed;
 } app_reload_tree_t;
 void app_reload_subagents(app_t *a, bool keep, app_reload_tree_t *out);
-/* the provider-boundary image chain for a request to `m` (ai_prepare_context_images) with the session's eviction
- * memory: an image the clamps dropped for `m` stays dropped while its sent-form epoch (head_sent_form_epoch) holds, so
- * pruning a result or removing an attachment never brings one back and rewrites the cached prompt */
+/* the provider-boundary image chain for a request beside the main loop's (/btw, a handoff, the auto-learn capture): images
+ * the conversation's requests left out for `m` (session_image_evictions) stay out, and what it drops itself is not kept */
 void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools);
 void app_fill_request_opts(app_t *a, ai_stream_opts_t *o);
 /* /sampling: a parameter's effective value ("temperature", "topP", "topK": the session override, else the setting;

@@ -143,7 +143,8 @@ if not done or "inject" in done:
 with open("btw-note.txt", "w") as f:
     f.write("BTW-FILE-CONTENT\n")
 for qid, q, want in (("br", "read:btw-note.txt", "BTW-FILE-CONTENT"),
-                     ("bb", "bash:echo hi", "bash does not run in a side turn; only read, grep, glob do.")):
+                     ("bb", "bash:echo hi", "bash does not run in a side turn; only read, grep, glob"),
+                     ("bs", "read:ssh://nohost/x", "This read call does more than read; a side turn cannot run it.")):
     send({"id": qid, "type": "btw", "question": q})
     r = response(qid)
     tid = r and r["success"] and r["data"]["record"]["id"]

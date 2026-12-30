@@ -84,6 +84,10 @@ static bool valid_op(const json_t *op) {
     return false;
 }
 
+/* stampShakeRewrite: a rewrite invalidates the signed thinking of every later turn, whose signature covers it (the replay reads
+ * the stamp); never moved back in time */
+static void stamp(json_t *owner, int64_t at) { json_set_int(owner, "shakeRewriteAt", MAX(json_get_int(owner, "shakeRewriteAt", at), at)); }
+
 static json_t *message_of(json_t *e) { return str_eq(json_get_str(e, "type"), "message") ? json_get_obj(e, "message") : NULL; }
 
 /* stripImagesFromArrayContent: never an empty content array */
@@ -105,13 +109,24 @@ static int strip_images(json_t *owner) {
     return removed;
 }
 
+static int message_images(const json_t *m) {
+    const json_t *b, *f;
+    int n = 0;
+    json_arr_foreach(json_get_arr(m, "content"), i, b) n += str_eq(json_get_str(b, "type"), "image");
+    json_arr_foreach(json_get_arr(m, "images"), i, b) n++;
+    json_arr_foreach(json_get_arr(json_get_obj(m, "details"), "images"), i, b) n += str_eq(json_get_str(b, "type"), "image");
+    json_arr_foreach(json_get_arr(m, "files"), i, f) n += json_get(f, "image") != NULL;
+    return n;
+}
+
 /* applyShakeImages: the images a message (or custom message) carries leave the model view */
-static void apply_images(json_t *e) {
+static void apply_images(json_t *e, int64_t at) {
     json_t *m = message_of(e);
     if (!m) {
-        if (str_eq(json_get_str(e, "type"), "custom_message")) strip_images(e);
+        if (str_eq(json_get_str(e, "type"), "custom_message") && strip_images(e)) stamp(e, at);
         return;
     }
+    if (message_images(m)) stamp(m, at);
     const char *role = json_get_str(m, "role");
     if (str_eq(role, "bashExecution")) {
         json_del(m, "images");
@@ -128,12 +143,13 @@ static void apply_images(json_t *e) {
     }
 }
 
-static void suppress_note(json_t *e) {
+static void suppress_note(json_t *e, int64_t at) {
     json_t *m = message_of(e);
     json_t *owner = m && str_eq(json_get_str(m, "role"), "custom") ? m : str_eq(json_get_str(e, "type"), "custom_message") ? e : NULL;
     if (!owner || !str_eq(json_get_str(owner, "customType"), "interrupted-thinking")) return;
     json_set_str(owner, "content", "");
     json_set_bool(owner, "excludeFromContext", true);
+    stamp(owner, at);
 }
 
 /* a queued region edit (ShakeApplicationItem) */
@@ -211,11 +227,11 @@ static void queue(items_t *items, json_t *path, hmap_t *idx, const json_t *op, i
     if (!str_eq(t, "message") && !str_eq(t, "custom_message")) return;
     const char *k = json_get_str(op, "kind");
     if (str_eq(k, "images")) {
-        apply_images(e);
+        apply_images(e, at);
         return;
     }
     if (str_eq(k, "suppressNote")) {
-        suppress_note(e);
+        suppress_note(e, at);
         return;
     }
     if (str_eq(k, "block") || str_eq(k, "prose")) {
@@ -299,22 +315,25 @@ static void apply_item(const item_t *it, int64_t at) {
         }
         json_set(m, "content", kept);
         if (str_eq(json_get_str(op, "level"), "elide")) json_set_int(m, "prunedAt", at);
+        else if (str_eq(json_get_str(op, "level"), "compact")) json_set_int(m, "compactedAt", at);
         return;
     }
     if (str_eq(k, "block") || str_eq(k, "prose")) {
         json_t *owner = m ? m : it->entry;
         const char *text = slot_text(owner, it->block);
         if (!text || it->end > strlen(text) || it->start > it->end) return;
+        if (it->end - it->start == strlen(repl) && !strncmp(text + it->start, repl, it->end - it->start)) return;
         char *nt = xasprintf("%.*s%s%s", (int)it->start, text, repl, text + it->end);
         if (it->block < 0) json_set(owner, "content", json_str_own(nt));
         else json_set(json_at(json_get_arr(owner, "content"), (size_t)it->block), "text", json_str_own(nt));
+        stamp(owner, at);
         if (m && str_eq(json_get_str(m, "role"), "assistant"))
             add_elided(m, json_get_int(op, "tokens", 0) - json_get_int(op, "replacementTokens", 0));
     }
 }
 
 /* applyCollapsedExchanges: an emptied call plus a one-line note in its result */
-static void apply_exchange(const item_t *it) {
+static void apply_exchange(const item_t *it, int64_t at) {
     json_t *m = message_of(it->entry);
     json_t *c = json_arr(), *tb = json_obj();
     json_set_str(tb, "type", "text");
@@ -323,6 +342,8 @@ static void apply_exchange(const item_t *it) {
     json_set(m, "content", c);
     json_del(m, "useless");
     json_set_bool(m, "collapsedStub", true);
+    stamp(m, at);
+    stamp(it->assistant, at);
     json_t *b;
     json_arr_foreach(json_get_arr(it->assistant, "content"), i, b) {
         if (!str_eq(json_get_str(b, "type"), "toolCall") || !str_eq(json_get_str(b, "id"), json_get_str(it->op, "toolCallId"))) continue;
@@ -333,12 +354,14 @@ static void apply_exchange(const item_t *it) {
     }
 }
 
-static void strip_thinking(json_t *m) {
+static void strip_thinking(json_t *m, int64_t at) {
     json_t *c = json_get_arr(m, "content");
+    size_t before = json_len(c);
     for (size_t i = json_len(c); i-- > 0;) {
         const char *t = json_get_str(json_at(c, i), "type");
         if (str_eq(t, "thinking") || str_eq(t, "redactedThinking")) json_free(json_arr_remove(c, i));
     }
+    if (json_len(c) < before) stamp(m, at);
 }
 
 static int64_t item_start(const item_t *it) {
@@ -362,9 +385,9 @@ static void apply_pass(items_t *items, int64_t at) {
         if (!str_eq(k, "thinking") && !str_eq(k, "toolExchange")) apply_item(&items->v[i], at);
     }
     for (size_t i = 0; i < items->n; i++)
-        if (str_eq(json_get_str(items->v[i].op, "kind"), "toolExchange")) apply_exchange(&items->v[i]);
+        if (str_eq(json_get_str(items->v[i].op, "kind"), "toolExchange")) apply_exchange(&items->v[i], at);
     for (size_t i = 0; i < items->n; i++)
-        if (str_eq(json_get_str(items->v[i].op, "kind"), "thinking")) strip_thinking(message_of(items->v[i].entry));
+        if (str_eq(json_get_str(items->v[i].op, "kind"), "thinking")) strip_thinking(message_of(items->v[i].entry), at);
 }
 
 bool shake_project_branch(json_t *path) {

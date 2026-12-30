@@ -287,6 +287,7 @@ static void *run_main(void *p) {
     app_ephemeral_t e = {0};
     e.prompt_text = j->prompt;
     e.cancel = &j->cancel;
+    e.usage_purpose = "recap";
     char *reply = NULL, *err = NULL;
     json_t *msg = app_ephemeral_turn(j->u->app, &e, &reply, &err);
     json_free(msg);

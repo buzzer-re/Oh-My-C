@@ -1013,6 +1013,9 @@ session_t *session_open(const char *path, char **err) {
                 free(s->title);
                 s->title = xstrdup(json_get_str(j, "title"));
             }
+            /* normalizeAssistantMessage: the id the foreign-session importers record for a turn whose model is not known */
+            json_t *m = str_eq(type, "message") ? json_get_obj(j, "message") : NULL;
+            if (str_eq(json_get_str(m, "role"), "assistant") && !json_get(m, "model")) json_set_str(m, "model", "unknown");
             json_push(s->entries, j);
         } else {
             json_free(j);
@@ -1075,6 +1078,46 @@ json_t *session_path_to(const session_t *s, const char *leaf) {
     for (size_t i = json_len(rev); i > 0; i--) json_push(out, json_clone(json_at(rev, i - 1)));
     json_free(rev);
     return out;
+}
+
+json_t *session_image_evictions(const session_t *s) {
+    json_t *out = json_obj();
+    session_lock(s);
+    const char *cur = s->leaf_id;
+    for (size_t left = json_len(s->entries); cur && left; left--) {
+        const json_t *e = session_get(s, cur);
+        const char *t = json_get_str(e, "type");
+        if (!e || str_eq(t, "compaction") || str_eq(t, "reset_boundary")) break;
+        const json_t *data = json_get_obj(e, "data");
+        const char *model = json_get_str(data, "model");
+        if (str_eq(t, "custom") && str_eq(json_get_str(e, "customType"), IMAGE_EVICTIONS_CUSTOM_TYPE) && model) {
+            json_t *keys = json_get_obj(out, model), *k;
+            if (!keys) json_set(out, model, keys = json_obj());
+            json_arr_foreach(json_get_arr(data, "evicted"), i, k) if (json_is_str(k)) json_set_bool(keys, json_sv(k), true);
+        }
+        cur = json_get_str(e, "parentId");
+    }
+    session_unlock(s);
+    return out;
+}
+
+void session_record_image_evictions(session_t *s, const json_t *evictions) {
+    json_t *had = json_len(evictions) ? session_image_evictions(s) : NULL, *keys, *v;
+    const char *model, *key;
+    json_obj_foreach(evictions, i, model, keys) {
+        const json_t *known = json_get_obj(had, model);
+        json_t *added = json_arr();
+        json_obj_foreach(keys, k, key, v) if (v && !(known && json_get(known, key))) json_push_str(added, key);
+        if (!json_len(added)) {
+            json_free(added);
+            continue;
+        }
+        json_t *data = json_obj();
+        json_set_str(data, "model", model);
+        json_set(data, "evicted", added);
+        session_append_custom(s, IMAGE_EVICTIONS_CUSTOM_TYPE, data);
+    }
+    json_free(had);
 }
 
 json_t *session_children(const session_t *s, const char *id) {
@@ -1244,7 +1287,12 @@ static json_t *summary_msg(const char *tpl_path, const char *summary) {
 }
 
 /* convert a persisted message to an LLM message (custom roles) or NULL to skip */
-static json_t *to_llm(const json_t *msg);
+static json_t *to_llm_plain(const json_t *msg);
+static json_t *to_llm(const json_t *msg) {
+    json_t *m = to_llm_plain(msg);
+    if (m && json_get(msg, "shakeRewriteAt") && !json_get(m, "shakeRewriteAt")) json_set(m, "shakeRewriteAt", json_clone(json_get(msg, "shakeRewriteAt")));
+    return m;
+}
 json_t *session_message_to_llm(const json_t *msg) { return to_llm(msg); }
 
 bool session_message_is_user(const json_t *m) {
@@ -1252,7 +1300,7 @@ bool session_message_is_user(const json_t *m) {
            !json_get_bool(m, "sessionSummary", false);
 }
 
-static json_t *to_llm(const json_t *msg) {
+static json_t *to_llm_plain(const json_t *msg) {
     const char *role = json_get_str(msg, "role");
     if (!role) return NULL;
     if (!strcmp(role, "user") || !strcmp(role, "assistant") || !strcmp(role, "toolResult") || !strcmp(role, "developer"))
@@ -1278,6 +1326,8 @@ static json_t *to_llm(const json_t *msg) {
     return NULL;
 }
 
+static int64_t entry_time_ms(const json_t *e);
+
 static void emit_entry(json_t *out, const json_t *e) {
     const char *t = json_get_str(e, "type");
     if (str_eq(t, "message")) {
@@ -1287,7 +1337,14 @@ static void emit_entry(json_t *out, const json_t *e) {
         /* one-run directives never return from persisted history (buildSessionContext): the prewalk nudge, and the plan
          * and Vibe mode rules a legacy session persisted, which would read as live after the mode ended (omp #20375) */
         const char *ct = json_get_str(e, "customType");
-        if (json_get_bool(e, "excludeFromContext", false)) return; /* display only (a fleet receipt) */
+        if (json_get_bool(e, "excludeFromContext", false)) { /* display only (a fleet receipt) */
+            /* a note a shake took out of the context: the turn it belonged to carries the rewrite */
+            json_t *prev = json_len(out) ? json_at(out, json_len(out) - 1) : NULL;
+            const int64_t at = json_get_int(e, "shakeRewriteAt", 0);
+            if (at && str_eq(json_get_str(prev, "role"), "assistant"))
+                json_set_int(prev, "shakeRewriteAt", MAX(json_get_int(prev, "shakeRewriteAt", at), at));
+            return;
+        }
         if (str_eq(ct, "prewalk-plan") || str_eq(ct, "vibe-mode-context") || str_eq(ct, "plan-mode-context")) return;
         json_t *m = json_obj();
         /* attributed custom messages (image-attachment notices) replay as omp's developer turns */
@@ -1312,10 +1369,15 @@ static void emit_entry(json_t *out, const json_t *e) {
         json_set_int(m, "timestamp", now_ms());
         if (!json_get_bool(e, "display", true)) json_set_bool(m, "synthetic", true);
         if (json_get_str(e, "customType")) json_set_str(m, "customType", json_get_str(e, "customType"));
+        if (json_get(e, "shakeRewriteAt")) json_set(m, "shakeRewriteAt", json_clone(json_get(e, "shakeRewriteAt")));
         json_push(out, m);
     } else if (str_eq(t, "branch_summary")) {
         json_t *bm = summary_msg("agent/compaction/prompts/branch-summary-context.md", json_get_str(e, "summary"));
         json_del(bm, "historyRewrite"); /* only a compaction floors the context gauge (getContextBreakdown) */
+        if (entry_time_ms(e)) {
+            json_set_int(bm, "timestamp", entry_time_ms(e));
+            json_set_int(bm, "historyRewriteAt", entry_time_ms(e));
+        }
         json_push(out, bm);
     }
 }
@@ -1430,6 +1492,17 @@ void session_build_context_for(const json_t *path, session_context_t *out) {
     json_free(own);
 }
 
+/* a natively replayed (Anthropic) summary leaves the retained tail's bound thinking valid: its rewrite marker predates the first
+ * retained entry instead of carrying the commit time. By that message's own time, since an entry is saved after its turn's
+ * stream started; summaries without `exactTail` were signed against requests that had stripped it */
+static void predate_native_summary(json_t *summary, const json_t *payload, const json_t *first) {
+    if (!payload || !first || str_eq(json_get_str(payload, "type"), "openaiResponsesHistory")) return;
+    const json_t *m = str_eq(json_get_str(first, "type"), "message") ? json_get_obj(first, "message") : NULL;
+    bool exact = m && json_truthy(json_get(payload, "exactTail"));
+    int64_t at = exact ? json_get_int(m, "timestamp", 0) : entry_time_ms(first);
+    if (at) json_set_int(summary, "historyRewriteAt", at - 1);
+}
+
 static void build_context_path(const json_t *path, session_context_t *out, const reader_t *rd) {
     size_t n = json_len(path);
     json_t *role_models = json_obj(); /* buildSessionContext models: role -> "provider/id" */
@@ -1525,9 +1598,11 @@ static void build_context_path(const json_t *path, session_context_t *out, const
         json_t *sm = summary_msg(str_eq(json_get_str(c, "method"), "handoff") ? "agent/compaction/prompts/handoff-summary-context.md"
                                                                                : "agent/compaction/prompts/compaction-summary-context.md",
                                  json_get_str(c, "summary"));
-        double ts;
-        if (json_get_str(c, "timestamp") && trace_parse_iso_ms(json_get_str(c, "timestamp"), &ts))
-            json_set_int(sm, "timestamp", (int64_t)ts); /* the summary carries the compaction's commit time */
+        int64_t committed = entry_time_ms(c);
+        if (committed) { /* the summary carries the compaction's commit time, when it rewrote the history before it */
+            json_set_int(sm, "timestamp", committed);
+            json_set_int(sm, "historyRewriteAt", committed);
+        }
         bool openai_history = false;
         json_t *payload = session_compaction_payload(c, &openai_history);
         if (payload) json_set(sm, "providerPayload", payload);
@@ -1546,12 +1621,14 @@ static void build_context_path(const json_t *path, session_context_t *out, const
             if (through >= 0)
                 for (size_t i = (size_t)through + 1; i < (size_t)compaction; i++) emit_entry(out->messages, json_at(path, i));
         } else if (kept >= 0) {
+            predate_native_summary(sm, payload, json_at(path, (size_t)kept));
             for (size_t i = (size_t)kept; i < (size_t)compaction; i++) emit_entry(out->messages, json_at(path, i));
         } else if (first_kept && !*first_kept && replay_through) {
             /* an empty kept tail: turns appended after the summarized snapshot replay */
             ssize_t snap = -1;
             for (size_t i = start; i < (size_t)compaction; i++)
                 if (str_eq(json_get_str(json_at(path, i), "id"), replay_through)) snap = (ssize_t)i;
+            predate_native_summary(sm, payload, json_at(path, (size_t)(snap >= 0 && snap + 1 < compaction ? snap : compaction) + 1));
             if (snap >= 0)
                 for (size_t i = (size_t)snap + 1; i < (size_t)compaction; i++) emit_entry(out->messages, json_at(path, i));
         }

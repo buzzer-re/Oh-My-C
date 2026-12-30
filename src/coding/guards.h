@@ -21,16 +21,21 @@ void guards_free(guards_t *g);
 void guards_reset_cycle(struct app *a);
 /* print mode: stop-time todo reminders never start extra turns (omp disableStopTimeTodoReminders) */
 void guards_disable_stop_reminders(struct app *a);
+/* the goal entered or left `paused`: a pause stops continuation while the agent is blocked on the user, so the todo
+ * reminders stay silent until a resume or the next prompt */
+void guards_set_goal_paused(struct app *a, bool paused);
 /* agent events: tool results feed the todo tracker; turn ends run the tool-call loop guard (redirect steered in) */
 void guards_on_event(struct app *a, const agent_event_t *ev);
 /* turn end after background-job delivery: the hidden mid-run todo nudge (steered in) */
 void guards_mid_run_nudge(struct app *a, const agent_event_t *ev);
 /* after a run settles (omp agent_end order: these first, then the plan-mode decision reminder, then the todo
- * reminder): the empty-stop / unexpected-stop retries. 1 = a hidden retry message was appended, agent_continue();
- * 2 = capped empty stop (terminal, no reminders); 0 = nothing */
+ * reminder): the empty-stop / unexpected-stop / length-stop retries. 1 = a hidden retry message was appended (or the
+ * context compacted), agent_continue(); 2 = a capped empty or length stop (terminal, no reminders); 0 = nothing */
 int guards_stop_recovery(struct app *a);
 /* the stop-time todo completion reminder; true when it was appended and the caller must agent_continue() */
 bool guards_todo_reminder(struct app *a);
+/* the newest user-typed message's text (owned, NULL without one) */
+char *guards_latest_request(struct app *a);
 /* a ToolCallLoopGuard of its own for a detached loop (the auto-learn capture; `g` from guards_new): records one turn
  * end; returns the repeated tool's name (owned) and *count once the model.toolCallLoopGuard threshold is reached */
 char *guards_loop_observe(guards_t *g, const json_t *msg, const json_t *results, const json_t *unresolved, int *count);

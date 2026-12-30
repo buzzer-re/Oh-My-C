@@ -3,6 +3,7 @@ AC="$T/acagent"; ACW="$T/acwork"
 mkdir -p "$AC" "$ACW/.omc/skills"
 cp "$T/agent/models.yml" "$AC/models.yml"
 printf 'modelRoles:\n  default: mock/mock-1\nmemory:\n  backend: local\nautolearn:\n  enabled: true\n  autoContinue: false\n' > "$AC/config.yml"
+export ACW
 ACENV=(env OMC_CODING_AGENT_DIR="$AC")
 # ac_req.py <log> <mark> <code>: python over the main (tool-carrying) requests logged since line <mark>
 cat > "$T/ac_req.py" <<'PY'
@@ -241,3 +242,31 @@ ops=[o["kind"] for e in ents if e.get("customType")=="shake-delta-v1" for o in e
 print("sent:", [c(m)[:41] for m in tools][:1], "kept:", orig, "ops:", ops)'
 check "prune delta" "sent: ['[Superseded by a newer read of this file]'] kept: 2 ops: ['prune']"  python3 -I -c "$PRUNEQ" "$T/req.jsonl" "$T/agent/sessions"
 cd "$T/work"
+# a call cut at the output limit never runs, and is asked again at most three times in a row (omp bf774d23a3, 0e5062e22f)
+M=$(ac_mark)
+(cd "$ACW" && rm -f cut-ran && timeout 60 "$B" --model mock/mock-1 -p 'cut:9:touch cut-ran' </dev/null >/dev/null 2>&1)
+check "cut calls" "requests=4 ran=False told=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+import os
+r=[r for r in main if any("cut:9" in text(m) for m in r["messages"])]
+print("requests=%d ran=%s told=%s" % (len(r), os.path.exists(os.environ["ACW"]+"/cut-ran"), "hit its output token limit (stop_reason: length)" in text(r[-1]["messages"][-1])))'
+# a reply that spent the output cap on reasoning is dropped and asked again with a hint, three times (omp d75e849c4d)
+M=$(ac_mark)
+(cd "$ACW" && timeout 60 "$B" --model mock/mock-1 -p 'thinkcut:2' </dev/null > "$T/thinkcut.out" 2>&1)
+check "length stop retried" "cut done" cat "$T/thinkcut.out"
+M=$(ac_mark)
+(cd "$ACW" && timeout 60 "$B" --model mock/mock-1 -p 'thinkcut:9' </dev/null >/dev/null 2>&1)
+check "length stop capped" "requests=4 hint=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+r=[r for r in main if any("thinkcut:9" in text(m) for m in r["messages"])]
+print("requests=%d hint=%s" % (len(r), "hit the 20-token output limit" in text(r[-1]["messages"][-1]) and "Attempt #3/3" in text(r[-1]["messages"][-1])))'
+# a `!` / RPC bash output too large for the message is kept whole in a session log (omp c22d6aba0f)
+check "user bash spill" "saved=True lines=20000" python3 -I -c 'import glob,json,os,subprocess,sys
+o=subprocess.run([sys.argv[1],"--model","mock/mock-1","--mode","rpc"],input=json.dumps({"id":"b","type":"bash","command":"seq 1 20000"})+"\n",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=25).stdout
+r=[json.loads(l) for l in o.splitlines() if l.startswith("{")]
+d=[m["data"] for m in r if m.get("id")=="b"][0]
+f=glob.glob(sys.argv[2]+"/**/%s.log"%d.get("artifactId"),recursive=True)
+print("saved=%s lines=%d"%(d["truncated"] and bool(f), len(open(f[0]).read().splitlines()) if f else 0))' "$B" "$T/agent/sessions"
+# a usage-limit wait ends within seconds of a sign-in, here one from another omc process (omp 57dd21b915)
+mkdir -p "$T/uwagent"; cp "$T/agent/models.yml" "$T/uwagent/models.yml"
+( sleep 1.5; printf '{"mock":{"type":"api_key","key":"second-account"}}\n' > "$T/uwagent/auth.json" ) &
+OMC_CODING_AGENT_DIR="$T/uwagent" timeout 11 "$B" --model mock/mock-1 --no-session -p "fail:429:You have reached your usage limit. Please try again in 60s" </dev/null > "$T/uw.out" 2>&1
+check "usage wait wakes on login" "Retrying (2/10): 429 You have reached your usage limit" cat "$T/uw.out"

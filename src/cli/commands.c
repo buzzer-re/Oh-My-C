@@ -56,6 +56,9 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "no-spotlight", .kind = CF_BOOL, .ch = 0, .desc = "Restrict Spotlight calls to the active model's provider"},
     {.name = "offline", .kind = CF_BOOL, .ch = 0, .desc = "Restrict auxiliary services to the active model's provider (not a network firewall)"},
     {.name = "no-lsp", .kind = CF_BOOL, .ch = 0, .desc = "Disable LSP tools, formatting, and diagnostics"},
+    {.name = "untrusted-project", .kind = CF_BOOL, .ch = 0,
+     .desc = "Ignore all configuration, prompts and code the project supplies to omc, and disable LSP; start outside the project and "
+             "pass --cwd. Relative --config paths resolve against the agent directory (~/.omc/agent), so prefer absolute ones"},
     {.name = "tools", .kind = CF_STR, .ch = 0, .desc = "Comma-separated built-in tool names to enable (default: tools enabled in settings; see Built-in Tools)"},
     {.name = "thinking", .kind = CF_STR, .ch = 0, .desc = "Set thinking level: off, minimal, low, medium, high, xhigh, max, persistent, auto", .options = THINKING_OPTS},
     {.name = "service-tier", .kind = CF_STR, .ch = 0, .desc = "OpenAI service tier for this session (none omits service_tier)",

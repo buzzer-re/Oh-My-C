@@ -793,8 +793,8 @@ static int cmp_order(const void *x, const void *y) {
     return a->index < b->index ? -1 : a->index > b->index; /* a stable sort */
 }
 
-/* dropToFit: blocks too large for `room` alone go first (one would evict every other message, then itself), then those nearest
- * the middle, prompts after agent work; each dropped run becomes one marker */
+/* dropToFit: blocks nearest the middle go first, prompts after agent work; each dropped run becomes one marker. A block no
+ * choice of drops could show is left out before any of them */
 static int drop_to_fit(const blocks_t *blocks, double room, double marker_chars, strvec_t *lines) {
     size_t count = blocks->n;
     double size = 0;
@@ -804,10 +804,13 @@ static int drop_to_fit(const blocks_t *blocks, double room, double marker_chars,
     if (size > room) {
         double middle = ((double)count - 1) / 2;
         order_t *order = xcalloc(count, sizeof *order);
+        double before = 0;
         for (size_t i = 0; i < count; i++) {
-            /* too large to show even alone, between markers for the rest */
-            bool never = (double)js_len(blocks->v[i].text) + 1 + ((i > 0) + (i + 1 < count)) * marker_chars > room;
-            order[i] = (order_t){i, never ? -1 : fabs((double)i - middle) / (double)count + (blocks->v[i].prompt < 0 ? 0 : PROMPT_KEEP_BIAS)};
+            double chars = (double)js_len(blocks->v[i].text) + 1, after = size - before - chars;
+            /* the least room that shows it: each side whole or as one marker, whichever is shorter */
+            double least = chars + fmin(before, marker_chars) + fmin(after, marker_chars);
+            before += chars;
+            order[i] = (order_t){i, least > room ? -1 : fabs((double)i - middle) / (double)count + (blocks->v[i].prompt < 0 ? 0 : PROMPT_KEEP_BIAS)};
         }
         xqsort(order, count, sizeof *order, cmp_order);
         double gaps = 0;

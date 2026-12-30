@@ -269,6 +269,7 @@ int mcp_find_server(const char *name, const char *cwd, mcp_manager_t *m, bool en
     *cfg = NULL;
     *discovered = false;
     *scope = "user";
+    enable_project = enable_project && project_trusted();
     char *up = mcp_config_path("user", cwd), *pp = mcp_config_path("project", cwd);
     json_t *uc = mcp_config_read(up, NULL), *pc = enable_project ? mcp_config_read(pp, NULL) : NULL;
     json_t *hit;

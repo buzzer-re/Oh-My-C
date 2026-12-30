@@ -1129,6 +1129,7 @@
   "icon": "compress",
   "description": "Manually compact the session context",
   "acpDescription": "Compact the conversation",
+  "acpInputHint": "[remote|snapcompact|handoff|spotlight|shake|smolscan|soft] [focus]",
   "allowArgs": true,
   "subcommands": [
    {

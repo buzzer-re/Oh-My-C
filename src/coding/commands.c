@@ -261,10 +261,10 @@ static void plugin_cmd_cb(void *ud, const char *path, const char *plugin, const 
 void commands_load(const char *cwd, file_cmds_t *out) {
     memset(out, 0, sizeof *out);
     const char *home = home_dir();
-    bool cwd_is_home = !strcmp(cwd, home);
+    bool cwd_is_home = !strcmp(cwd, home), trusted = project_trusted();
     /* native (priority 100): <cwd>/.omc|.omp (non-empty), then the agent dir */
     if (!list_setting_has("disabledProviders", "native")) {
-        if (!cwd_is_home) {
+        if (!cwd_is_home && trusted) {
             const char *pd[] = {".omc", ".omp"};
             for (size_t k = 0; k < 2; k++) {
                 char *d = path_join(cwd, pd[k]);
@@ -287,7 +287,7 @@ void commands_load(const char *cwd, file_cmds_t *out) {
     }
     /* claude (80): <cwd>/.claude/commands, recursive with ns aliases (omp 55237d7e69: ~/.claude is not read) */
     if (!list_setting_has("disabledProviders", "claude")) {
-        if (settings_bool("commands.enableClaudeProject", true)) {
+        if (trusted && settings_bool("commands.enableClaudeProject", true)) {
             char *d = path_join(cwd, ".claude/commands");
             load_claude_dir(out, d, "project");
             free(d);
@@ -321,7 +321,7 @@ void commands_load(const char *cwd, file_cmds_t *out) {
     }
     /* opencode (55): <cwd>/.opencode/commands */
     if (!list_setting_has("disabledProviders", "opencode")) {
-        if (settings_bool("commands.enableOpencodeProject", true)) {
+        if (trusted && settings_bool("commands.enableOpencodeProject", true)) {
             char *d = path_join(cwd, ".opencode/commands");
             load_flat(out, d, "OpenCode", "project", NULL, true, NULL);
             free(d);
@@ -409,7 +409,7 @@ void prompt_templates_load(const char *cwd, prompt_tpls_t *out) {
     load_templates_dir(out, u, "user");
     free(u);
     const char *pd[] = {".omc", ".omp"};
-    for (size_t k = 0; k < 2; k++) {
+    for (size_t k = 0; k < 2 && project_trusted(); k++) {
         char *d = path_join(cwd, pd[k]);
         bool ok = fs_is_dir(d);
         if (ok) {

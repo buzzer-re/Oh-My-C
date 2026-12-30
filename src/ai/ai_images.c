@@ -329,6 +329,14 @@ static char *image_key(const char *scope, const json_t *b) {
     return xasprintf("%s#%s", scope, buf + i);
 }
 
+/* parseProviderImageOmission: the images an omission note of the clamps counts, 0 for any other text */
+static int omission_count(const char *text) {
+    int n = 0, end = 0;
+    if (!text || (sscanf(text, "[%d image omitted: provider image limit]%n", &n, &end) != 1 || !end))
+        if (!text || sscanf(text, "[%d images omitted: provider image limit]%n", &n, &end) != 1 || !end) return 0;
+    return text[end] ? 0 : n;
+}
+
 /* clampContent for one message; returns true when changed. Images the eviction memory holds are always dropped, and
  * every image this clamp drops joins it. */
 static bool clamp_message(json_t *msg, clamp_t *s) {
@@ -361,6 +369,14 @@ static bool clamp_message(json_t *msg, clamp_t *s) {
     }
     free(scope);
     if (!changed) return false;
+    /* one note per message, whichever pass dropped the images: the next request drops them all in one pass and must send the
+     * same bytes (omp 245ba4cb4a) */
+    size_t n = json_len(c);
+    int noted = n && str_eq(json_get_str(json_at(c, n - 1), "type"), "text") ? omission_count(json_get_str(json_at(c, n - 1), "text")) : 0;
+    if (noted) {
+        json_free(json_arr_remove(c, n - 1));
+        dropped += noted;
+    }
     if (json_len(c) == 0) {
         json_push(c, text_block(AI_IMAGE_OMISSION_TEXT));
     } else { /* kept text must not read as the whole result: say images were there (omp 3967d6bcc6) */

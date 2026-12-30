@@ -242,7 +242,7 @@ json_t *mcp_discover_config_ex(const char *cwd, const json_t *allowed, json_t **
     if (drops) *drops = json_obj();
     json_t *out = json_obj();
     json_t *disabled = json_arr(), *forced = json_arr();
-    bool project = settings_bool("mcp.enableProjectConfig", true);
+    bool project = settings_bool("mcp.enableProjectConfig", true) && project_trusted();
     static const struct {
         const char *rel, *provider;
     } proj[] = {{".omc/mcp.json", "OMP"},         {".omp/mcp.json", "OMP"},         {".omc/.mcp.json", "OMP"},
@@ -1451,8 +1451,12 @@ static int server_connect(mcp_server_t *s) {
         json_t *v;
         json_obj_foreach(json_get_obj(s->cfg, "env"), i, k, v) if (json_is_str(v)) strvec_push_own(&envv, xasprintf("%s=%s", k, json_sv(v)));
         vec_push(&envv, NULL);
+        /* an untrusted project is never where a server starts: `npx` and `python -m` ones load code from there. The server
+         * still learns the project from its roots. */
         const char *cwd = json_get_str(s->cfg, "cwd");
-        int rc = child_spawn((const char *const *)argv.v, cwd, (const char *const *)envv.v, false, false, &s->child);
+        char *base = project_trusted() ? NULL : path_abs(cwd ? cwd : ".", omc_agent_dir());
+        int rc = child_spawn((const char *const *)argv.v, base ? base : cwd, (const char *const *)envv.v, false, false, &s->child);
+        free(base);
         argv.n--;
         envv.n--;
         strvec_free(&argv);

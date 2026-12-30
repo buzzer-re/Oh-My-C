@@ -25,7 +25,7 @@ static const char *const STRING_FLAGS[] = {
 static const char *const OPTIONAL_FLAGS[] = {"--resume", "-r", "--restore", "--session", NULL};
 
 static const char *const VALUELESS_FLAGS[] = {
-    "--help", "--version", "--continue", "--no-session", "--no-tools", "--no-lsp", "--hide-thinking", "--advisor", "--wait-async", "--external-thinking",
+    "--help", "--version", "--continue", "--no-session", "--no-tools", "--no-lsp", "--untrusted-project", "--hide-thinking", "--advisor", "--wait-async", "--external-thinking",
     "--plan-yolo", "--prewalk", "--no-prewalk", "--print", "--print-thoughts", "--no-skills", "--no-rules", "--no-context-files", "--no-title",
     "--auto-approve", "--yolo",
     "--plan-mode", /* omc: start in read-only plan mode */
@@ -321,6 +321,7 @@ static bool set_valueless(launch_args_t *r, const char *a) {
     else if (!strcmp(a, "--no-session")) r->no_session = true;
     else if (!strcmp(a, "--no-tools")) r->no_tools = true;
     else if (!strcmp(a, "--no-lsp")) r->no_lsp = true;
+    else if (!strcmp(a, "--untrusted-project")) r->untrusted_project = true;
     else if (!strcmp(a, "--no-judge")) r->no_judge = true;
     else if (!strcmp(a, "--no-spotlight")) r->no_spotlight = true;
     else if (!strcmp(a, "--offline")) r->offline = true;
@@ -599,6 +600,12 @@ bool resolve_cli_argv(int argc, char **argv, strvec_t *out, char **err) {
                 strvec_push(out, argv[i]);
                 if (!strcmp(argv[i], "--config") && i + 1 < sub) strvec_push(out, argv[++i]);
                 continue;
+            }
+            /* dropping this one would run the subcommand with the trust the user withheld */
+            if (!launch_like && !strcmp(argv[i], "--untrusted-project")) {
+                *err = xasprintf("--untrusted-project is not supported by `%s %s`", CLI_BIN, name);
+                strvec_free(out);
+                return false;
             }
             if (!launch_like && is_launch_global_flag(argv[i])) {
                 if (flag_consumes_value(argv[i], i + 1 < sub ? argv[i + 1] : NULL)) i++;

@@ -38,11 +38,22 @@ void cmp_mid_turn(app_t *a, const json_t *assistant);
 
 /* runPrePromptCompactionIfNeeded: the pending prompt (`pending` messages) pushes the context over the trigger */
 void cmp_before_prompt(app_t *a, const json_t *pending);
-/* cancelSpeculation: cancel and join a background speculation (session transitions, app teardown) */
+/* cancelSpeculation + resetColdCompactionState: cancel and join a background speculation and forget a failed pass (session
+ * transitions, app teardown) */
 void cmp_cancel_speculation(app_t *a);
 /* compactionSpeculation: 0 idle, 1 a summary is being written, 2 one is ready. Never waits: while a pass holds the state, what
  * was last seen. UI thread. */
 int cmp_speculation(app_t *a);
+/* clearCompactionFailure: forget that automatic compaction could not get the context under the ceiling (the session or
+ * branch changed, the user made room) */
+void cmp_clear_failure(app_t *a);
+/* automatic follow-up turns (goal continuation, todo reminder) wait until a threshold pass gets under the ceiling again */
+bool cmp_blocks_follow_up(app_t *a);
+/* SessionMaintenance.compactionBoundaries: where a threshold pass runs on the live model and where its summary is
+ * prepared in the background, in percent of the context window, by the checks those passes apply themselves. Owned
+ * `{thresholdPercent, speculationPercent}` (speculationPercent null when nothing is prepared ahead), or a JSON null when no
+ * threshold pass would compact or the window is unknown. Any thread. */
+json_t *cmp_boundaries(app_t *a);
 /* cache-warming bridge compaction (CacheBridgeCompactor): cost inputs for compacting a prompt_tokens prompt, false when
  * no bridge-capable method (remote or handoff, async and mid-turn compaction on) can run now */
 bool cmp_bridge_estimate(app_t *a, int64_t prompt_tokens, int64_t *summary_tokens, int64_t *kept_tokens);
@@ -65,6 +76,9 @@ bool cmp_context_fits_model(app_t *a, const ai_model_t *m, const json_t *exclude
 /* overrunsNativeCompaction: `reader` cannot replay the OpenAI-native compaction the active model reads, nor hold the
  * history behind it; a manual pass for `a->compact_reader` then starts with a handoff */
 bool cmp_overruns_native(app_t *a, const ai_model_t *reader);
+/* the window, not the output cap, is what cut this `length` reply: its prompt was over the compaction trigger, or prompt and
+ * output over the window's own prompt budget (also for an unknown window). *occupied: prompt + output */
+bool cmp_window_exhausted(app_t *a, const json_t *assistant, int64_t *occupied);
 /* rough per-message token estimate (omp uses its tokenizer) */
 int64_t cmp_message_tokens(const json_t *msg);
 
@@ -73,7 +87,8 @@ int64_t cmp_message_tokens(const json_t *msg);
 size_t cmp_block_ranges(const char *text, size_t **out);
 /* SessionHandoff's document check `/^## Goal[ \t]*\r?$/m`: a `## Goal` heading line anywhere in the text */
 bool cmp_handoff_has_goal(const char *text);
-/* readToolSupersedeKey (owned; NULL when exempt). "\x01" / "\x02" stand for omp's U+0000 / U+0001 separators. */
-char *cmp_read_supersede_key(const char *tool, const json_t *args);
+/* readToolSupersedeKey (owned; NULL when exempt); `result` (may be NULL): the toolResult, whose details.readTarget names the
+ * file really opened. "\x01" / "\x02" stand for omp's U+0000 / U+0001 separators. */
+char *cmp_read_supersede_key(const char *tool, const json_t *args, const json_t *result);
 
 #endif

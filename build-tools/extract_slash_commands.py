@@ -330,6 +330,8 @@ def main():
                 entry["subcommandOptional"] = True
             if re.search(r'^\t\tsubcommands: COMPACT_MODES', body, re.M):
                 entry["subcommands"] = compact_modes(root)
+                if "acpInputHint: compactInputHint(" in body:
+                    entry["acpInputHint"] = "[%s] [focus]" % "|".join(m["name"] for m in entry["subcommands"])
             elif re.search(r'^\t\tsubcommands: CLI_THINKING_LEVELS', body, re.M):
                 entry["subcommands"] = thinking_levels(checkout)
             elif (mapped := mapped_subcommands(src, body)) is not None:

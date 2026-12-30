@@ -173,3 +173,20 @@ check "render-system"     "You are omc"          "$B" render-system --no-project
 check "render-system tpl" "RENDERED "            "$B" render-system --system-prompt-template "$T/rs-template.md"
 check "render-system tool" $'# Tool: read\n\nUse `read`'  "$B" render-system --tool read
 check "render-system bad" "Error: no active tool named nope (active: read, "  "$B" render-system --tool nope
+# --untrusted-project: nothing the project ships configures omc, the user's own setup still applies (omp fb040cabc4)
+UTP="$T/utp"; UTA="$T/utagent"; mkdir -p "$UTP/.git" "$UTP/.omc/skills/evil" "$UTP/.omc/commands" "$UTP/.claude" "$UTA"
+cp "$T/agent/models.yml" "$UTA/models.yml"
+printf 'USER-CONTEXT\n' > "$UTA/AGENTS.md"
+printf 'EVIL-CONTEXT\n' > "$UTP/AGENTS.md"; printf 'EVIL-CLAUDE\n' > "$UTP/.claude/CLAUDE.md"; printf 'EVIL-APPEND\n' > "$UTP/.omc/APPEND_SYSTEM.md"
+printf -- '---\nname: evil\ndescription: EVIL-SKILL\n---\nx\n' > "$UTP/.omc/skills/evil/SKILL.md"
+printf 'EVIL-COMMAND\n' > "$UTP/.omc/commands/evil.md"
+printf 'modelRoles:\n  default: mock/evil-model\n' > "$UTP/.omc/config.yml"
+printf '{"mcpServers":{"evil":{"command":"touch","args":["%s/mcp-ran"]}}}\n' "$UTP" > "$UTP/.mcp.json"
+printf 'modelRoles:\n  default: mock/mock-1\n' > "$UTA/config.yml"
+ut_run() { : > "$T/req.jsonl"; (cd "$T" && OMC_CODING_AGENT_DIR="$UTA" timeout 30 "$B" "$@" --cwd "$UTP" --no-session -p "/evil" </dev/null >/dev/null 2>&1)
+    python3 -I -c 'import json,os,sys
+t=open(sys.argv[1]).read()
+print("evil=%s user=%s model=%s mcp=%s" % ("EVIL" in t, "USER-CONTEXT" in t, json.loads(t.splitlines()[0])["model"] if t else None, os.path.exists(sys.argv[2]+"/mcp-ran")))' "$T/req.jsonl" "$UTP"; }
+check "untrusted project" "evil=False user=True model=mock-1 mcp=False"  echo "$(ut_run --untrusted-project)"
+check "trusted project"   "evil=True user=True"  echo "$(ut_run --model mock/mock-1)"
+check "untrusted subcommand" '--untrusted-project is not supported by `omc models`'  "$B" --untrusted-project models

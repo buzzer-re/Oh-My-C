@@ -814,7 +814,8 @@ Every request runs omp's image policy before the provider converts messages (`ag
    Claude < 4.6; OpenAI 200; Codex 200 / 2,000 official; Google 200; Bedrock 90;
    Cursor 60 / 20; OpenRouter 90; xAI 60; unknown hosts the models.yml root `fallbackImageCountBudget`, a positive
    count or `off` for no count limit, default 5; a model's own `imageCountBudget` wins). A message
-   left without content becomes `[image omitted: provider image limit]`.
+   left without content becomes `[image omitted: provider image limit]`; any other ends with one
+   `[N images omitted: provider image limit]`, whichever clamps dropped them.
 2. **STB WebP rewrite** for llama.cpp-backed servers (Ollama, LM Studio, `imageInputDecoder: stb`): WebP history
    is re-encoded, or replaced by `[image omitted: WebP could not be decoded for this model]`.
 3. **Undecodable images** (full decode, verdicts cached by payload hash) become
@@ -826,9 +827,9 @@ Both clamps evict in steps (`steppedExcess`, omp b71f0e1662): the excess is roun
 `images.evictionStep` percent of the budget (default 25; `0` evicts exactly the excess), so while new images add less
 than a step the same oldest images stay dropped and every request still extends the previous one; the sent prefix
 moves once per step instead of once per image. The clamps also remember what they evicted per model
-(`ImageEvictionMemory`, `app_prepare_images`; omp fa42b655ce), keyed by the message (`toolResult:<id>`,
-`user:<timestamp>`) and the image's content digest: an evicted image stays dropped until that model's sent-form epoch
-moves (`head_sent_form_epoch`: its own byte-changing folds, forced events such as compaction, transcript restarts), so a
+(`session_image_evictions`, `app_prepare_images`; omp fa42b655ce, 8faa516da1), keyed by the message (`toolResult:<id>`,
+`user:<timestamp>`) and the image's content digest: an evicted image stays dropped on its branch, restarts included,
+until a compaction or `/clear`; side requests (`/btw`, handoff, auto-learn) start from the record and add nothing to it. So a
 request with fewer images (a pruned result, a removed attachment) never brings an old image back and rewrites the
 cached prompt.
 

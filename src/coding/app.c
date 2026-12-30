@@ -12,6 +12,7 @@
 #include "coding/power.h"
 #include "coding/goal.h"
 #include "coding/guards.h"
+#include "coding/yieldask.h"
 #include "coding/prewalk.h"
 #include "coding/keywords.h"
 #include "coding/title.h"
@@ -422,6 +423,8 @@ static void log_turn_error(const json_t *msg) {
     sb_free(&b);
 }
 
+static void record_image_evictions(app_t *a, const json_t *reply);
+
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
     if (ev->type == AGENT_EV_AGENT_START) {
@@ -527,14 +530,18 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         if (!a->rewind_graveyard) a->rewind_graveyard = json_arr();
         while ((int64_t)json_len(msgs) > a->checkpoint_index) json_push(a->rewind_graveyard, json_arr_remove(msgs, json_len(msgs) - 1));
         pthread_mutex_unlock(&a->agent->mu);
+        cmp_clear_failure(a);
         json_t *ctx = json_obj();
         json_set_str(ctx, "report", a->pending_rewind);
         char *txt = prompt_render("coding-agent/prompts/system/rewind-report.md", ctx);
         json_free(ctx);
         json_t *m = msg_user_text(txt);
         json_set_bool(m, "synthetic", true);
+        json_t *evictions = a->session ? session_image_evictions(a->session) : NULL; /* holdEvictions: the cut takes their record */
         if (a->session && a->checkpoint_entry) session_branch(a->session, a->checkpoint_entry);
         if (a->session) session_append_message(a->session, m);
+        if (evictions) session_record_image_evictions(a->session, evictions);
+        json_free(evictions);
         agent_append_message(a->agent, m);
         free(txt);
         free(a->pending_rewind);
@@ -610,6 +617,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             } else session_append_custom_message(a->session, ctype, txt, false);
             free(txt);
         } else if (role && a->session) {
+            if (str_eq(role, "assistant")) record_image_evictions(a, ev->message);
             session_append_message(a->session, ev->message);
         }
         report_persist_error(a);
@@ -824,6 +832,7 @@ void app_usage_owner_free(app_usage_owner_t *o) {
     memset(o, 0, sizeof *o);
 }
 
+#define LOGIN_POLL_MS 5000 /* how often a usage-limit wait checks for a login */
 #define COMPLETION_TEXT_MAX_CHARS 4000
 
 /* completionRecord: what a text side channel was sent (`prompt`, when it did not read the conversation) and replied */
@@ -887,6 +896,8 @@ static void note_side_usage(app_t *a, const char *purpose, const char *role, con
     if (json_get_str(msg, "errorMessage")) json_set_str(e, "errorMessage", json_get_str(msg, "errorMessage"));
     if (json_is_num(json_get(msg, "duration"))) json_set(e, "duration", json_clone(json_get(msg, "duration")));
     if (json_is_num(json_get(msg, "ttft"))) json_set(e, "ttft", json_clone(json_get(msg, "ttft")));
+    if (owner && owner->reads_conversation && json_is_num(json_get(msg, "timestamp")))
+        json_set(e, "conversationReadAt", json_clone(json_get(msg, "timestamp")));
     if (completion) json_set(e, "completion", completion);
     double cost = json_get_num(json_get(json_get(msg, "usage"), "cost"), "total", 0);
     /* appendModelUsage on the branch the request ran from (the leaf when it started), right as it settles */
@@ -1071,25 +1082,48 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
 }
 
-void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+/* the images `m`'s requests left out before stay left out, so fewer images never bring one back and rewrite the cached prompt.
+ * `take`: this is the conversation's own request, whose evictions are saved with its reply; any other works on a copy */
+static void prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools, bool take) {
     if (!m) return;
-    int epoch = head_sent_form_epoch(a, m);
     char *id = xasprintf("%s/%s", m->provider, m->id);
-    pthread_mutex_lock(&a->images_mu);
-    json_t *scope = json_get_obj(a->image_evictions, id);
-    if (!scope || json_get_int(scope, "epoch", -1) != epoch) { /* a moved epoch forgets the previous evictions */
-        scope = json_obj();
-        json_set_int(scope, "epoch", epoch);
-        json_set(scope, "evicted", json_obj());
-        json_set(a->image_evictions, id, scope);
+    json_t *all = a->session ? session_image_evictions(a->session) : json_obj(), *evicted = json_take(all, id);
+    if (!evicted) evicted = json_obj();
+    ai_prepare_context_images(messages, m, system, tools, evicted);
+    if (take) {
+        pthread_mutex_lock(&a->images_mu);
+        json_free(a->image_evictions);
+        a->image_evictions = NULL;
+        if (json_len(evicted)) {
+            a->image_evictions = json_obj();
+            json_set(a->image_evictions, id, evicted);
+            evicted = NULL;
+        }
+        pthread_mutex_unlock(&a->images_mu);
     }
-    ai_prepare_context_images(messages, m, system, tools, json_get_obj(scope, "evicted"));
-    pthread_mutex_unlock(&a->images_mu);
+    json_free(evicted);
+    json_free(all);
     free(id);
 }
 
+/* takePending, just before the reply is saved: a move onto it keeps what its request left out. A reply without content records
+ * nothing: its request may never have gone out, and a retry evicts the same images again */
+static void record_image_evictions(app_t *a, const json_t *reply) {
+    pthread_mutex_lock(&a->images_mu);
+    json_t *pending = a->image_evictions;
+    a->image_evictions = NULL;
+    pthread_mutex_unlock(&a->images_mu);
+    if (pending && json_len(json_get_arr(reply, "content"))) session_record_image_evictions(a->session, pending);
+    json_free(pending);
+}
+
+void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+    prepare_images(a, messages, m, system, tools, false);
+}
+
 static void hook_prepare_images(void *ud, agent_t *ag, json_t *messages, const json_t *system, const json_t *tools) {
-    app_prepare_images(ud, messages, ag->model, system, tools);
+    app_t *a = ud;
+    prepare_images(a, messages, ag->model, system, tools, ag == a->agent);
 }
 
 /* prepareConversationRequest: the main loop's turns carry the Persistent controls; another agent on this transform (the
@@ -1544,7 +1578,7 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     char *key = mr_model_key(cand);
     session_append_fallback_change(a->session, key, "fallback", from, trigger, reason);
     mr_usage_record(key);
-    if (next != a->thinking) app_set_thinking(a, next);
+    if (next != a->thinking) app_set_thinking_within_ceiling(a, next);
     if (!a->fallback.active) {
         a->fallback.active = true;
         free(a->fallback.role);
@@ -2161,13 +2195,31 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     /* ordinary backoff keeps its monotonic duration; a quota reset elapses while the machine sleeps too */
     int64_t until = time_add_ms(mono_ms(), ceil(delay));
     a->retry_waiting = 1; /* Esc cancels a retry still waiting to send without the stop-turn confirmation */
-    while (usage_limit ? now_ms() < usage_reset_deadline : mono_ms() < until) {
-        if (ag->cancel) break;
-        sleep_ms(50);
-    }
+    if (usage_limit) app_usage_reset_wait(json_get_str(assistant, "provider"), usage_reset_deadline, &ag->cancel);
+    else
+        while (!ag->cancel && mono_ms() < until) sleep_ms(50);
     a->retry_waiting = 0;
     if (ag->cancel) return false; /* run_guarded ends the saga (#endCancelledRetry) */
     return again;
+}
+
+void app_usage_reset_wait(const char *provider, int64_t deadline_ms, volatile sig_atomic_t *cancel) {
+    char *known = provider ? auth_login_identity(provider) : NULL;
+    int64_t poll = now_ms() + LOGIN_POLL_MS;
+    while (!*cancel && now_ms() < deadline_ms) {
+        sleep_ms(50);
+        if (!provider || now_ms() < poll) continue;
+        auth_reload(); /* a sign-in from another omc process counts too */
+        char *id = auth_login_identity(provider);
+        bool signed_in = id && !str_eq(id, known);
+        free(id);
+        if (signed_in) {
+            LOGI("Signed in to %s during a usage-limit wait; retrying now", provider);
+            break;
+        }
+        poll = now_ms() + LOGIN_POLL_MS;
+    }
+    free(known);
 }
 
 /* ---------- checkpoint / rewind ---------- */
@@ -2350,6 +2402,15 @@ static bool app_intercept(app_t *a, agent_t *ag, const char *name, const json_t 
 
 /* the extension wrapper's approval gate (extensibility/extensions/wrapper.ts execute): resolve against the
  * validated input, deny, or prompt through the UI (requestApproval) and remember what the answer covers */
+/* checkApprovalContext: a verdict holds only for the session and working directory it was asked in */
+static bool approval_context_moved(app_t *a, const char *sid, const char *cwd, char **reason) {
+    const char *now = a->session ? session_id(a->session) : NULL;
+    if ((sid ? str_eq(now, sid) : !now) && str_eq(a->cwd, cwd)) return false;
+    free(*reason);
+    *reason = xstrdup("Session or working directory changed before the tool could run");
+    return true;
+}
+
 static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, volatile sig_atomic_t *cancel,
                                      char **reason) {
     if (!cancel) cancel = &ag->cancel;
@@ -2357,9 +2418,10 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     const char *name = json_get_str(call, "name");
     if (!name) return TOOL_ALLOW;
     bool client_approved = false;
-    const char *sid = a->session ? session_id(a->session) : NULL;
+    /* copies: the session or the directory can change while a client or the user is asked */
+    char *sid = a->session && session_id(a->session) ? xstrdup(session_id(a->session)) : NULL, *cwd = xstrdup(a->cwd);
     approval_ctx_t ctx;
-    approval_ctx_from_settings(&ctx, a->opts.auto_approve, sid, a->cwd);
+    approval_ctx_from_settings(&ctx, a->opts.auto_approve, sid, cwd);
     approval_call_t c = {a->env, ag, name, args};
     approval_resolved_t r;
     approval_resolve(&c, &ctx, &r);
@@ -2376,6 +2438,10 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
         }
     }
     if (a->permission_gate && a->permission_gate(a->permission_gate_ud, a, call, args, &client_approved, reason) == TOOL_BLOCK) {
+        gate = TOOL_BLOCK;
+        goto done;
+    }
+    if (client_approved && approval_context_moved(a, sid, cwd, reason)) {
         gate = TOOL_BLOCK;
         goto done;
     }
@@ -2424,18 +2490,25 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
                                     status, &p, &grant, &always, cancel);
     agents_user_wait(a->env, false);
     free(status);
-    if (answer == APPROVE_SESSION && scoped) approval_session_grant(sid, scope_key);
+    bool answered = answer == APPROVE_ONCE || answer == APPROVE_SESSION || answer == APPROVE_GRANT;
+    if (answered && approval_context_moved(a, sid, cwd, reason)) gate = TOOL_BLOCK;
+    else if (answer == APPROVE_SESSION && scoped) approval_session_grant(sid, scope_key);
     else if (answer == APPROVE_GRANT && grant >= 0 && (size_t)grant < p.ngrants)
         approval_record_grant(&c, sid, r.tier, p.grants[grant].folder, always);
     else if (answer != APPROVE_ONCE) {
         *reason = xasprintf("Tool call denied by user: %s", name);
         gate = TOOL_BLOCK;
     }
-    /* an abort (Esc, a session switch) closes the prompt as a refusal too */
-    approval_record_resolved(a, call_id, name, gate == TOOL_ALLOW,
-                             gate == TOOL_ALLOW ? NULL : *cancel ? "approval aborted" : "denied by user");
+    /* an abort (Esc, a session switch) closes the prompt as a refusal too; the record goes to the session that holds the
+     * request, never to one opened since */
+    const char *now = a->session ? session_id(a->session) : NULL;
+    if (sid ? str_eq(now, sid) : !now)
+        approval_record_resolved(a, call_id, name, gate == TOOL_ALLOW,
+                                 gate == TOOL_ALLOW ? NULL : answered ? *reason : *cancel ? "approval aborted" : "denied by user");
     approval_prompt_free(&p);
 done:
+    free(sid);
+    free(cwd);
     strvec_free(&targets);
     free(scope_subject);
     free(scope_key);
@@ -2576,7 +2649,7 @@ static void install_agent(app_t *a) {
     if (a->mcp && !a->opts.no_tools) mcp_register_tools(a->mcp, ag);
     /* subagents always get the lsp tool; task.enableLsp (off by default) only gates the formatting / diagnostics
      * writethrough on their edits (executor.ts subagentLspWritethroughSettings, omp 3312e428d0) */
-    bool lsp_ok = !a->opts.no_tools && settings_bool("lsp.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "lsp"));
+    bool lsp_ok = !a->opts.no_tools && project_trusted() && settings_bool("lsp.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "lsp"));
     if (lsp_ok) {
         if (!a->lsp && a->opts.lsp) a->lsp = a->opts.lsp;
         if (!a->lsp) {
@@ -2810,19 +2883,19 @@ static const ai_model_t *restore_session_model(const session_context_t *sc, cons
 /* capEffortCeilingAtParent: a subagent never thinks harder than its spawner did (omp 2a37f428c5); on a model whose
  * lowest effort is above that, the cap is the floor, so the child runs as low as its model allows */
 ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e) {
-    if (a->effort_ceiling < 0 || e == EFFORT_OFF) return e;
-    if (e == EFFORT_PERSISTENT) {
-        if (!m) return e;
+    ai_effort_t cap = (ai_effort_t)a->effort_ceiling;
+    if (a->effort_ceiling < 0 || e == EFFORT_OFF || (e == EFFORT_PERSISTENT && !m)) return e;
+    if (m && m->reasoning) {
         e = model_clamp_effort(m, e);
-        if (e == EFFORT_OFF) return e;
+        cap = model_clamp_effort(m, cap);
     }
-    ai_effort_t sup[6], cap = (ai_effort_t)a->effort_ceiling;
-    size_t n = m ? autothink_supported(m, sup) : 0;
-    if (n && sup[0] > cap) cap = sup[0];
-    if (e <= cap) return e;
-    for (size_t i = n; i-- > 0;)
-        if (sup[i] <= cap) return sup[i];
-    return n ? e : cap;
+    return e <= cap ? e : cap;
+}
+
+void app_set_thinking_within_ceiling(app_t *a, ai_effort_t e) { app_set_thinking(a, app_cap_effort(a, a->model, e)); }
+
+void app_enforce_effort_ceiling(app_t *a) {
+    if (!a->auto_thinking && app_cap_effort(a, a->model, a->thinking) != a->thinking) app_set_thinking_within_ceiling(a, a->thinking);
 }
 
 /* auto thinking's provisional level before the first classified turn */
@@ -2842,8 +2915,8 @@ static void restore_thinking_selector(app_t *a, const char *level) {
     } else if (level && effort_parse(level, &e) == 0) {
         a->auto_thinking = false;
         a->auto_resolved = -1;
-        a->thinking = app_cap_effort(a, a->model, e);
-        a->agent->thinking = a->thinking;
+        a->thinking = e; /* as saved: a level the user picked above a subagent's ceiling survives a revive */
+        a->agent->thinking = e;
     }
 }
 
@@ -2900,6 +2973,7 @@ void app_refresh_skills_and_commands(app_t *a) {
         discovery_t fresh = {0};
         discover_all(a->cwd, &fresh, true, false, true);
         discovery_add_explicit_skills(&fresh, &a->skill_paths); /* a reload keeps the --skill ones */
+        if (a->skill_allow) discovery_keep_skills(&fresh, a->skill_allow);
         autolearn_adopt_skills(a, &fresh);
         discovery_free(&fresh);
     }
@@ -2957,7 +3031,6 @@ app_t *app_create(const app_opts_t *o, char **err) {
     pthread_mutex_init(&a->mu, NULL);
     pthread_mutex_init(&a->tier_mu, NULL);
     pthread_mutex_init(&a->images_mu, NULL);
-    a->image_evictions = json_obj();
     app_slow_hooks_init(a);
     a->opts = *o;
     a->text_sink = o->subagent ? TEXT_SINK_BUFFERED : TEXT_SINK_COMMITTED; /* a subagent's text reaches no sink until
@@ -3347,7 +3420,9 @@ void app_free(app_t *a) {
     strvec_free(&a->demoted_refused_models);
     strvec_free(&a->fit_rejections);
     free(a->fixed_dead_end_session);
-    free(a->failed_remote_spec);
+    json_free(a->skill_allow);
+    free(a->failed_spec_key);
+    free(a->failed_compaction_key);
     free(a->plan_file);
     free(a->plan_prev_identity);
     free(a->plan_reference_path);
@@ -3429,7 +3504,6 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 void app_set_thinking(app_t *a, ai_effort_t e) {
     if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
     e = model_resolve_off(a->model, e);
-    e = app_cap_effort(a, a->model, e);
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
     a->auto_thinking = false;
@@ -3574,7 +3648,7 @@ static void reapply_thinking(app_t *a, const ai_model_t *prev) {
     ai_effort_t base = prev ? model_clamp_effort(prev, a->thinking) : a->thinking, d;
     const char *dl = json_get_str(m->thinking, "defaultLevel");
     if (prev && !prev->reasoning && dl && effort_parse(dl, &d) == 0) base = d;
-    ai_effort_t eff = base == EFFORT_OFF ? model_resolve_off(m, EFFORT_OFF) : app_cap_effort(a, m, model_clamp_effort(m, base));
+    ai_effort_t eff = base == EFFORT_OFF ? model_resolve_off(m, EFFORT_OFF) : model_clamp_effort(m, base);
     if (eff == a->thinking) return;
     if (prev && eff == model_clamp_effort(prev, a->thinking)) {
         /* omp already stores the level clamped to the previous model: nothing changes there */
@@ -3831,7 +3905,7 @@ char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type,
         }
         free(t);
     }
-    if (a->goal_held) return NULL; /* continuationBlocked: an RPC loop owns the next turn */
+    if (a->goal_held || cmp_blocks_follow_up(a)) return NULL; /* continuationBlocked: an RPC loop owns the next turn */
     char *g = app_goal_after_run(a, run_messages, str_eq(prev_type, "goal-continuation"), mode);
     if (g) *custom_type = "goal-continuation";
     return g;
@@ -3918,9 +3992,10 @@ static json_t *side_tool_result(const json_t *call, const char *text) {
     return m;
 }
 
-/* #runSideTool: one side-turn call from the turn's own slate; a tool outside it is refused. Errors come back as the
- * call's result, like the main loop's. Images reach only a model that reads them. */
-static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *slate, size_t n,
+/* #runSideTool: one side-turn call from the turn's own slate; a tool outside it, or a call that does more than read
+ * (ssh://, an lsp action that writes), is refused. The user's approval rules apply as to the agent's own calls. Errors come
+ * back as the call's result, like the main loop's. Images reach only a model that reads them. */
+static json_t *run_side_tool(app_t *a, tool_env_t *env, const json_t *call, agent_tool_t *const *slate, size_t n,
                              const ai_model_t *model, volatile sig_atomic_t *cancel) {
     const char *name = json_get_str(call, "name");
     agent_tool_t *t = NULL;
@@ -3947,6 +4022,22 @@ static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *
         free(msg);
     } else {
         static volatile sig_atomic_t never;
+        approval_call_t c = {env, a->agent, name, args};
+        approval_decision_t d;
+        approval_tool_decision(&c, &d);
+        char *refused = NULL;
+        if (d.tier != TIER_READ) refused = xasprintf("This %s call does more than read; a side turn cannot run it.", name);
+        else if (hook_approve_tool(a, a->agent, call, args, cancel ? cancel : &never, &refused) == TOOL_BLOCK && !refused)
+            refused = xstrdup("Tool execution was blocked");
+        approval_decision_free(&d);
+        if (refused) {
+            m = side_tool_result(call, refused);
+            free(refused);
+            free(recv);
+            free(verr);
+            json_free(args);
+            return m;
+        }
         tool_ctx_t ctx = {.tool_call_id = json_get_str(call, "id"), .tool_name = name, .cancel = cancel ? cancel : &never,
                           .app = a};
         tool_result_t r = {0};
@@ -3991,6 +4082,25 @@ bool app_ephemeral_max_tokens_preserves_request(app_t *a) {
     return !budget_thinking(m) || a->thinking == EFFORT_OFF;
 }
 
+/* BTW_READ_TOOLS: what a side turn may read with, as far as the session has them */
+static const char *const SIDE_READ_TOOLS[] = {"read", "grep", "glob", "find", "ast_grep", "lsp", "web_search"};
+
+static agent_tool_t *side_tool_new(app_t *a, tool_env_t *env, const char *name) {
+    static agent_tool_t *(*const make[])(tool_env_t *) = {tool_read_new, tool_grep_new, tool_glob_new, tool_find_new,
+                                                          tool_ast_grep_new, NULL, tool_web_search_new};
+    if (str_eq(name, "lsp")) return a->lsp ? tool_lsp_new(env, a->lsp) : NULL;
+    for (size_t i = 0; i < ARRAY_LEN(make); i++)
+        if (str_eq(SIDE_READ_TOOLS[i], name)) return make[i](env);
+    return NULL;
+}
+
+/* the request declares `name`: a tool the schema does not carry is never offered */
+static bool side_tool_declared(const json_t *tools, const char *name) {
+    const json_t *t;
+    json_arr_foreach(tools, i, t) if (str_eq(json_get_str(t, "name"), name)) return true;
+    return false;
+}
+
 json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, char **err) {
     *reply = NULL;
     *err = NULL;
@@ -4002,6 +4112,8 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     /* created with the snapshot, so the usage entry sits on the leaf the turn read */
     app_usage_owner_t owner;
     app_usage_owner(a, &owner);
+    /* under an output cap or after an earlier side turn it can read an entry of its own */
+    owner.reads_conversation = e->reads_conversation || (e->max_tokens <= 0 && !json_len(e->history));
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = json_clone(a->agent->messages);
     json_t *sys = json_clone(a->agent->system_prompt);
@@ -4042,7 +4154,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     }
     /* a fresh slate per turn: its tool session, not main's, keeps what the calls record */
     tool_env_t *senv = NULL;
-    agent_tool_t *slate[3];
+    agent_tool_t *slate[ARRAY_LEN(SIDE_READ_TOOLS)];
     size_t nslate = 0;
     char *reminder;
     if (e->read_tools) {
@@ -4051,16 +4163,27 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         free(senv->edit_mode);
         senv->edit_mode = xstrdup(a->env->edit_mode);
         senv->disc = a->env->disc;
-        slate[nslate++] = tool_read_new(senv);
-        slate[nslate++] = tool_grep_new(senv);
-        slate[nslate++] = tool_glob_new(senv);
+        senv->session = a;
+        senv->judge = a->env->judge;
+        senv->active_model = a->env->active_model;
+        senv->side_usage = a->env->side_usage;
+        senv->mcp_servers = a->env->mcp_servers;
+        sb_t names = SB_INIT;
+        for (size_t i = 0; i < ARRAY_LEN(SIDE_READ_TOOLS); i++) {
+            agent_tool_t *t = side_tool_declared(tools, SIDE_READ_TOOLS[i]) ? side_tool_new(a, senv, SIDE_READ_TOOLS[i]) : NULL;
+            if (!t) continue;
+            sb_appendf(&names, "%s%s", nslate ? ", " : "", t->name);
+            slate[nslate++] = t;
+        }
         json_t *c = json_obj();
-        json_set_str(c, "tools", "read, grep, glob");
-        reminder = prompt_render("coding-agent/prompts/system/side-channel-read-tools.md", c);
+        json_set_str(c, "tools", sb_cstr(&names));
+        reminder = nslate ? prompt_render("coding-agent/prompts/system/side-channel-read-tools.md", c) : NULL;
         json_free(c);
+        sb_free(&names);
     } else {
-        reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
+        reminder = NULL;
     }
+    if (!nslate) reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
     json_t *dev = msg_developer_text(reminder ? reminder : "");
     json_set_str(dev, "attribution", "agent");
     json_set_bool(dev, PERSIST_SIDE_START_KEY, true);
@@ -4084,6 +4207,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     }
     json_t *base = tx ? tx : msgs; /* the side context the tool rounds extend */
     if (tx) json_free(msgs);
+    app_prepare_images(a, base, model, sys, tools);
     json_t *wire = ai_transform_messages(base, model);
     ai_context_t ctx = {.system_prompt = sys, .messages = wire, .tools = json_len(tools) ? tools : NULL};
     ai_stream_opts_t o = a->agent->base_opts;
@@ -4134,11 +4258,12 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         }
         if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL);
         json_push(rounds, r);
-        json_arr_foreach(calls, i, blk) json_push(rounds, run_side_tool(a, blk, slate, nslate, model, e->cancel));
+        json_arr_foreach(calls, i, blk) json_push(rounds, run_side_tool(a, senv, blk, slate, nslate, model, e->cancel));
         json_free(calls);
         json_t *all = json_clone(base), *m;
         json_arr_foreach(rounds, i, m) json_push(all, json_clone(m));
         json_free(wire);
+        app_prepare_images(a, all, model, sys, tools);
         wire = ai_transform_messages(all, model);
         json_free(all);
         ctx.messages = wire;
@@ -4922,7 +5047,7 @@ static void begin_turn_budget(app_t *a, const char *text) {
 }
 
 /* run the agent, then the settle passes in omp's agent_end order: empty/unexpected-stop retries, the plan-mode
- * decision reminder, the stop-time todo reminder; each may append a hidden message and continue the agent */
+ * decision reminder, the stop-time todo reminder, the yield-to-ask form; each may append a message and continue the agent */
 static int run_guarded_inner(app_t *a, json_t *msgs);
 
 /* run state idle: idle cache warming takes over (or streaming warming stops), paid warms are recorded */
@@ -4951,6 +5076,7 @@ static bool leftover_yield_ok(app_t *a) {
 }
 
 static int run_guarded_inner(app_t *a, json_t *msgs) {
+    int asked = 0; /* forms put to the user for prose questions of this prompt */
     int rc = agent_prompt(a->agent, msgs);
     while (rc == 0 && !a->agent->cancel) {
         int rec = guards_stop_recovery(a);
@@ -4962,8 +5088,17 @@ static int run_guarded_inner(app_t *a, json_t *msgs) {
         size_t before = json_len(a->agent->messages);
         rc = app_plan_settle(a, rc);
         if (rc != 0 || json_len(a->agent->messages) != before) continue; /* the plan reminder ran a turn */
-        if (!guards_todo_reminder(a) && !(leftover_yield_ok(a) && leftovers_remind(a))) break;
-        rc = agent_continue(a->agent);
+        if (cmp_blocks_follow_up(a)) break;
+        if (guards_todo_reminder(a) || (leftover_yield_ok(a) && leftovers_remind(a))) {
+            rc = agent_continue(a->agent);
+            continue;
+        }
+        json_t *answer = asked < YIELD_TO_ASK_MAX_PER_TURN ? yieldask_run(a) : NULL;
+        if (!answer) break;
+        asked++;
+        json_t *next = json_arr();
+        json_push(next, answer);
+        rc = agent_prompt(a->agent, next);
     }
     return rc;
 }
@@ -5478,9 +5613,11 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     senv.n--;
     strvec_free(&senv);
     if (prc != 0) return NULL;
-    /* omp executeBash without an artifact: sanitized, column-capped, head/tail elided capture */
+    /* executeBash: sanitized, column-capped, head/tail elided capture; what does not fit goes to a session log */
     out_sink_opts_t so;
     out_sink_opts_from_settings(&so);
+    so.artifact_alloc = a->env->artifacts ? artifacts_alloc_lazy : NULL;
+    so.artifact_alloc_ud = a->env->artifacts;
     out_sink_t *sink = out_sink_new(&so);
     out_sink_push(sink, r.out ? r.out : "", r.out_len);
     out_summary_t sum;
@@ -5500,7 +5637,8 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     if (meta) json_set(m, "meta", meta);
     if (exclude) json_set_bool(m, "excludeFromContext", true);
     json_set_int(m, "timestamp", now_ms());
-    /* BashResult counters for RPC callers (dropped when recorded) */
+    /* BashResult fields for RPC callers (dropped when recorded) */
+    if (sum.artifact_id) json_set_str(m, "artifactId", sum.artifact_id);
     json_set_int(m, "totalLines", sum.total_lines);
     json_set_int(m, "totalBytes", sum.total_bytes);
     json_set_int(m, "outputLines", sum.output_lines);
@@ -5523,7 +5661,7 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
 
 void app_record_bash(app_t *a, const json_t *result) {
     json_t *m = json_clone(result);
-    static const char *const counters[] = {"totalLines", "totalBytes", "outputLines", "outputBytes", "elidedBytes", "elidedLines",
+    static const char *const counters[] = {"artifactId", "totalLines", "totalBytes", "outputLines", "outputBytes", "elidedBytes", "elidedLines",
                                            "columnDroppedBytes", "columnTruncatedLines", "columnTruncatedRange", "columnMax"};
     for (size_t i = 0; i < ARRAY_LEN(counters); i++) json_del(m, counters[i]);
     if (a->session) session_append_message(a->session, m);
@@ -5903,6 +6041,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     o.service_tiers = &child_tiers;
     strvec_t roots = session_additional_dirs(parent->session); /* forwarded to subagents (ToolSession) */
     o.add_dirs = &roots;
+    bool revived = session_file && fs_exists(session_file);
     app_t *child = app_create(&o, err);
     strvec_free(&roots);
     free(label);
@@ -5917,7 +6056,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     if (allow) { /* executor.ts subagentSkills: the child lists only what the agent's allowlist admits */
         discovery_keep_skills(&child->disc, allow);
         discovery_keep_skills(&child->prompt_skills, allow);
-        json_free(allow);
+        child->skill_allow = allow;
         app_rebuild_system_prompt(child);
     }
     postmortem_set_spawner(child, parent);
@@ -5932,6 +6071,11 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     bool cap = settings_bool("task.capEffortAtParent", true);
     bool parent_off = cap && parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
     if (cap && parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
+    bool saved = false; /* a revived one keeps the level its transcript restored, also one the user set above the ceiling */
+    json_t *path = revived ? session_current_path(child->session) : NULL, *pe;
+    json_arr_foreach(path, i, pe) saved |= str_eq(json_get_str(pe, "type"), "thinking_level_change");
+    json_free(path);
+    if (saved) return child;
     child->thinking = app_cap_effort(child, child->model, parent->thinking);
     child->agent->thinking = child->thinking;
     child->auto_thinking = parent->auto_thinking && !parent_off;

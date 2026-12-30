@@ -863,6 +863,21 @@ static void test_fallback_image_budget(const char *dir) {
             CHECK(json_len(evicted) == 12);
             json_free(msgs);
         }
+        /* a message that loses images to the memory and to the count carries one note (omp 245ba4cb4a) */
+        json_t *msgs = json_arr();
+        for (int i = 0; i < 65; i++) {
+            char *s = xasprintf("{\"role\":\"user\",\"timestamp\":%d,\"content\":[{\"type\":\"text\",\"text\":\"t\"},"
+                                "{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\","
+                                "\"mimeType\":\"image/png\"}%s]}", i + 1,
+                                i ? "" : ",{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQUDAAAACkAGE0Zn1yAAAAAElFTkSuQmCC\",\"mimeType\":\"image/png\"}");
+            json_push(msgs, json_parse_str(s));
+            free(s);
+        }
+        ai_prepare_context_images(msgs, &m, NULL, NULL, evicted);
+        const json_t *c = json_get(json_at(msgs, 0), "content");
+        CHECK(json_len(c) == 2);
+        CHECK(str_eq(json_get_str(json_at(c, 1), "text"), "[2 images omitted: provider image limit]"));
+        json_free(msgs);
         json_free(evicted);
     }
     m.input_image = false;

@@ -17,6 +17,7 @@
 #include "core/fs.h"
 #include "prompt/template.h"
 #include "tools/artifacts.h"
+#include "tools/readsel.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -30,10 +31,13 @@
 #define SUPERSEDE_SUFFIX_TOKEN_LIMIT 8000
 #define PRUNE_IDLE_FLUSH_MS (90LL * 60000)
 
-/* compaction/registry.ts COMPACTION_METHOD_DEFS order (DEFAULT_COMPACTION_METHOD_ORDER). omc runs remote, handoff, shake
- * and soft; snapcompact and smolscan are not implemented and spotlight needs the omp-hosted service (never available,
- * as for an omp session without Stencil access), so the ladders pass over those three. */
-static const char *const DEFAULT_METHODS[] = {"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"};
+/* registry.ts DEFAULT_COMPACTION_METHOD_ORDER: the methods that read the warm prompt cache in the background first
+ * (server-native, then handoff), then local ones, the portable summary last. omc runs remote, handoff, shake and soft;
+ * snapcompact and smolscan are not implemented and spotlight needs the omp-hosted service (never available, as for an
+ * omp session without Stencil access), so the ladders pass over those three. */
+static const char *const DEFAULT_METHODS[] = {"remote", "handoff", "snapcompact", "spotlight", "shake", "smolscan", "soft"};
+/* app_t.failed_spec_methods */
+enum { CMP_FAILED_REMOTE = 1, CMP_FAILED_HANDOFF = 2 };
 /* set while a bridge speculation is prepared: the history before the pending tool call is what it summarizes */
 static __thread bool tl_bridge;
 /* a claimed bridge speculation the next cmp_auto pass commits (owned until consumed) */
@@ -206,6 +210,15 @@ static int64_t usage_prompt_tokens(const json_t *u) {
     if (json_get(u, "contextTokens")) return MAX(0, json_get_int(u, "contextTokens", 0));
     int64_t p = json_get_int(u, "input", 0) + json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0);
     return p > 0 ? p : usage_context_tokens(u);
+}
+
+bool cmp_window_exhausted(app_t *a, const json_t *assistant, int64_t *occupied) {
+    const json_t *u = json_get_obj(assistant, "usage");
+    int64_t w = a->model ? a->model->context_window : 0;
+    *occupied = usage_context_tokens(u);
+    if (w <= 0) return true;
+    return MAX(0, *occupied - json_get_int(u, "output", 0)) > threshold_for(a->model) ||
+           *occupied > MAX(0, MIN(w - 1, w - budget_reserve(w)));
 }
 
 /* ---------- entries -> messages ---------- */
@@ -550,16 +563,14 @@ static int prepare(app_t *a, const ai_model_t *model, prep_t *p) {
     p->ops = new_ops();
     if (p->prev && !json_get_bool(p->prev, "fromExtension", false)) {
         const json_t *d = json_get(p->prev, "details"), *x;
-        json_arr_foreach(json_get_arr(d, "readFiles"), i, x) if (json_is_str(x)) {
-            char *s = branchsum_strip_read_selector(json_sv(x));
-            ops_add(p->ops, "read", s);
-            free(s);
-        }
+        json_arr_foreach(json_get_arr(d, "readFiles"), i, x) if (json_is_str(x)) ops_add(p->ops, "read", json_sv(x));
         json_arr_foreach(json_get_arr(d, "modifiedFiles"), i, x) if (json_is_str(x)) ops_add(p->ops, "edited", json_sv(x));
     }
     const json_t *m;
-    json_arr_foreach(p->summarize, i, m) branchsum_extract_ops(m, p->ops);
-    json_arr_foreach(p->prefix, i, m) branchsum_extract_ops(m, p->ops);
+    json_t *targets = branchsum_file_targets(p->path);
+    json_arr_foreach(p->summarize, i, m) branchsum_extract_ops(m, targets, p->ops);
+    json_arr_foreach(p->prefix, i, m) branchsum_extract_ops(m, targets, p->ops);
+    json_free(targets);
 out:
     vec_free(&cps);
     free(tok);
@@ -609,6 +620,10 @@ static void journal(app_t *a, const json_t *resp) { note(a, tl_purpose ? tl_purp
 /* one summarization oneshot: owned text, NULL + *err (owned) on failure; *status the HTTP status if known */
 static char *oneshot_ex(app_t *a, const ai_model_t *m, const char *system, const char *user, int64_t max_tokens,
                         const char *what, char **err, int *status, bool disable_reasoning) {
+    if (cancelled(a)) { /* cancellation ends before any request */
+        *err = xstrdup("Compaction cancelled");
+        return NULL;
+    }
     json_t *sys = json_arr();
     json_push_str(sys, system ? system : "");
     json_t *msgs = json_arr();
@@ -635,7 +650,15 @@ static char *oneshot_ex(app_t *a, const ai_model_t *m, const char *system, const
     else if (str_eq(stop, "error") || !r) {
         const char *em = json_get_str(r, "errorMessage");
         *err = xasprintf("%s: %s", what, em && *em ? em : "Unknown error");
-    } else text = joined_text(r);
+    } else if (str_eq(stop, "length")) *err = xasprintf("%s: model output ended incomplete (stopReason: length)", what);
+    else {
+        text = joined_text(r);
+        if (!text[strspn(text, " \t\n\r\f\v")]) { /* a blank summary would replace the conversation with nothing */
+            free(text);
+            text = NULL;
+            *err = xasprintf("%s: empty summary", what);
+        }
+    }
     json_free(r);
     json_free(sys);
     json_free(msgs);
@@ -819,19 +842,11 @@ static char *short_summary(app_t *a, const ai_model_t *m, const json_t *recent, 
     free(sys);
     sb_free(&p);
     free(err);
-    if (out) {
-        char *t = str_trim(out);
-        bool empty = !*t;
-        free(t);
-        if (empty) {
-            free(out);
-            out = NULL;
-        }
-    }
     return out;
 }
 
 static void spec_cancel(app_t *a);
+static void clear_failure(app_t *a);
 
 /* ---------- results ---------- */
 
@@ -933,7 +948,11 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
                          : "";
         if (!*first_kept) cut = json_len(all);
     }
-    for (size_t i = orig; i < cut; i++) branchsum_extract_ops(json_at(all, i), p->ops);
+    if (cut > orig) {
+        json_t *targets = branchsum_file_targets(p->path);
+        for (size_t i = orig; i < cut; i++) branchsum_extract_ops(json_at(all, i), targets, p->ops);
+        json_free(targets);
+    }
     json_t *msgs = json_arr();
     const char *prev = p->prev ? json_get_str(p->prev, "summary") : NULL;
     if (prev) {
@@ -1223,10 +1242,9 @@ static bool auto_retry_wait(app_t *a, const ai_model_t *c, const result_t *res, 
     }
     LOGW("Auto-compaction failed, retrying attempt=%d delayMs=%.0f error=%s model=%s/%s", attempt + 1, delay, err ? err : "",
          c->provider, c->id);
-    for (int64_t end = mono_ms() + (int64_t)delay; mono_ms() < end;) {
-        if (cancelled(a)) return false;
-        sleep_ms(50);
-    }
+    if (aie_is(id, AIE_USAGE_LIMIT)) app_usage_reset_wait(c->provider, now_ms() + (int64_t)delay, cancel_ptr(a));
+    else
+        for (int64_t end = mono_ms() + (int64_t)delay; mono_ms() < end && !cancelled(a);) sleep_ms(50);
     return !cancelled(a);
 }
 
@@ -1345,9 +1363,9 @@ static int64_t branch_tokens(app_t *a) {
 
 /* #commitCompactionEntry */
 static void commit(app_t *a, const prep_t *p, const result_t *r, const char *method) {
-    /* a committed compaction starts a new cycle: remote compaction gets a fresh try */
-    free(a->failed_remote_spec);
-    a->failed_remote_spec = NULL;
+    /* a committed compaction starts a new cycle: failed methods get a fresh try */
+    free(a->failed_spec_key);
+    a->failed_spec_key = NULL;
     session_compaction_t c = {.summary = r->summary,
                               .short_summary = r->short_summary,
                               .first_kept_id = r->first_kept,
@@ -1485,9 +1503,11 @@ static const char *read_path(const json_t *result, const json_t *call) {
     return json_get_str(json_get(call, "arguments"), "path");
 }
 
-/* isProtectedToolResult with skill / skill:// read (and local://N.log spill recovery read) matchers */
+/* isProtectedToolResult with BASE_PROTECTED_TOOLS (loaded skills, and `ask` answers, the user's own words: a model that
+ * loses one asks for the same decision again) and local://N.log spill recovery reads */
 static bool protected_result(const json_t *result, const json_t *call, bool artifact_reads) {
-    if (str_eq(json_get_str(result, "toolName"), "skill")) return true;
+    const char *tool = json_get_str(result, "toolName");
+    if (str_eq(tool, "skill") || str_eq(tool, "ask")) return true;
     const char *p = read_path(result, call);
     if (p && str_starts(p, "skill://")) return true;
     if (!artifact_reads) return false;
@@ -1655,7 +1675,8 @@ static json_t *strip_thinking(const json_t *content) {
 
 /* pushThinkingRegion: an older turn's reasoning, elided whole (signed reasoning cannot be rewritten in place) and saved
  * to the artifact; the tokens are what the next request stops sending (#thinkingSavings: omc replays no provider-native
- * history, so every dropped block counts) */
+ * history, so every dropped block counts). 0 tokens (signed empty thinking): it only goes along with another rewrite of
+ * the same turn, whose original text its signature may cover */
 static void push_thinking(json_t *e, json_t *m, regions_t *out) {
     sb_t texts = SB_INIT;
     int blocks = 0;
@@ -1677,10 +1698,6 @@ static void push_thinking(json_t *e, json_t *m, regions_t *out) {
     json_set(stripped, "content", strip_thinking(json_get(m, "content")));
     int64_t saved = MAX(0, cmp_message_tokens(m) - cmp_message_tokens(stripped));
     json_free(stripped);
-    if (saved <= 0) {
-        sb_free(&texts);
-        return;
-    }
     region_t r = {.thinking = true, .blocks = blocks, .entry = e, .tokens = saved, .label = "thinking"};
     r.text = sb_detach(&texts);
     vec_push(out, r);
@@ -1757,6 +1774,14 @@ static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, reg
         regions_free(out);
         memset(out, 0, sizeof *out);
     }
+    /* a turn's thinking region precedes its text regions: one that frees nothing stays only ahead of those */
+    size_t k = 0;
+    for (size_t i = 0; i < out->n; i++) {
+        region_t *r = &out->v[i];
+        if (r->thinking && !r->tokens && !(i + 1 < out->n && out->v[i + 1].entry == r->entry)) free(r->text);
+        else out->v[k++] = *r;
+    }
+    out->n = k;
 }
 
 static char *placeholder(const region_t *r, size_t index, const char *artifact) {
@@ -1904,6 +1929,7 @@ void app_shake(app_t *a, const char *mode, app_shake_result_t *r) {
     memset(r, 0, sizeof *r);
     r->mode = str_eq(mode, "images") ? "images" : str_eq(mode, "thinking") ? "thinking" : "elide";
     if (!a->session) return;
+    if (!a->compacting) cmp_clear_failure(a); /* the user made room */
     if (!strcmp(r->mode, "elide")) {
         shake_elide(a, &AGGRESSIVE_SHAKE, false, false, r);
         return;
@@ -2136,9 +2162,11 @@ static char *js_seconds(double v) {
     return v == floor(v) && fabs(v) < 1e15 ? xasprintf("%lld", (long long)v) : xasprintf("%g", v);
 }
 
-/* SessionHandoff.generateDocument's request: owned text, NULL + *err on failure; NULL without *err for an empty
- * auto-triggered document */
-static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char **err) {
+#define HANDOFF_TIMED_OUT "Handoff timed out after "
+
+/* SessionHandoff.generateDocument's request: owned text, NULL + *err on failure (*status, may be NULL: its HTTP status);
+ * NULL without *err for an empty auto-triggered document */
+static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char **err, int *status) {
     const ai_model_t *model = a->model;
     /* generateHandoffFromContext: a handoff reads the whole prepared context, which may have expanded behind a native
      * compaction this model cannot replay; one that cannot fit is refused before the provider is called, so automatic
@@ -2211,12 +2239,13 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
     else if (timed_out) {
         /* an aborted stream returns its partial text; never validate or commit it */
         char *secs = js_seconds(timeout_s);
-        *err = xasprintf("Handoff timed out after %ss (compaction.handoffTimeoutSeconds)", secs);
+        *err = xasprintf(HANDOFF_TIMED_OUT "%ss (compaction.handoffTimeoutSeconds)", secs);
         free(secs);
     } else if (str_eq(stop, "aborted")) *err = xstrdup("Handoff cancelled");
     else if (str_eq(stop, "error") || !r) {
         em = json_get_str(r, "errorMessage");
         *err = xasprintf("Handoff generation failed: %s", em && *em ? em : "Unknown error");
+        if (status) *status = (int)json_get_int(r, "errorStatus", 0);
     } else if (str_eq(stop, "length")) {
         *err = xstrdup("Handoff generation failed: model output ended incomplete (stopReason: length)");
     } else {
@@ -2253,7 +2282,7 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
 static char *handoff_document(app_t *a, const char *focus, bool auto_triggered, char **err) {
     handoff_req_t h;
     if (!handoff_build(a, focus, &h, err)) return NULL;
-    char *doc = handoff_exec(a, &h, auto_triggered, err);
+    char *doc = handoff_exec(a, &h, auto_triggered, err, NULL);
     handoff_req_free(&h);
     return doc;
 }
@@ -2391,7 +2420,7 @@ int app_handoff_background(app_t *a, const char *focus, bool (*idle_commit)(app_
     }
     bg->snapshot_leaf = leaf;
     if (!handoff_build(a, focus, &h, err)) goto done;
-    char *doc = handoff_exec(a, &h, false, err);
+    char *doc = handoff_exec(a, &h, false, err, NULL);
     handoff_req_free(&h);
     if (!doc) {
         if (bg->cancel) {
@@ -2631,6 +2660,7 @@ static int app_compact_mode_locked(app_t *a, const char *mode, const char *instr
         return -1;
     }
     spec_cancel(a); /* a manual pass supersedes background speculation */
+    clear_failure(a);
     a->compacting = true;
     if (!agent_is_running(a->agent)) a->agent->cancel = 0; /* a stale Esc must not cancel this pass */
     int rc = manual(a, mode, instructions, err);
@@ -2674,29 +2704,28 @@ static bool has_progress(app_t *a, int kind) {
     return stored <= budget;
 }
 
-/* #rescueCompactionDeadEnd: elide inside the kept tail, then drop images */
-static bool rescue_dead_end(app_t *a, bool skip_elide, int kind, int *flags) {
+/* #rescueCompactionDeadEnd: elide inside the kept tail (also after a `shake` method, which spares the recent tail), and
+ * drop images, which no artifact keeps, only when that was not enough */
+static bool rescue_dead_end(app_t *a, int kind, int *flags) {
     if (cancelled(a)) return false;
     int elided = 0;
     int64_t elided_tokens = 0;
     bool artifact = false;
-    if (!skip_elide) {
-        app_shake_result_t r;
-        memset(&r, 0, sizeof r);
-        r.mode = "elide";
-        if (shake_elide(a, &RESCUE_SHAKE, false, false, &r) > 0) {
-            elided = r.tool_results_dropped + r.blocks_dropped + r.thinking_dropped; /* countShakenItems */
-            elided_tokens = r.tokens_freed;
-            artifact = a->env && a->env->artifacts && artifacts_dir(a->env->artifacts);
-            *flags |= CMP_REWRITTEN;
-        }
-        if (elided > 0 && has_progress(a, kind)) {
-            char *t = thousands(elided_tokens);
-            app_notice(a, "info", "Compaction dead-end recovery: elided %d heavy block%s (~%s tokens) to %s so maintenance could make progress.",
-                       elided, elided == 1 ? "" : "s", t, artifact ? "an artifact" : "placeholders");
-            free(t);
-            return true;
-        }
+    app_shake_result_t r;
+    memset(&r, 0, sizeof r);
+    r.mode = "elide";
+    if (shake_elide(a, &RESCUE_SHAKE, false, false, &r) > 0) {
+        elided = r.tool_results_dropped + r.blocks_dropped + r.thinking_dropped; /* countShakenItems */
+        elided_tokens = r.tokens_freed;
+        artifact = a->env && a->env->artifacts && artifacts_dir(a->env->artifacts);
+        *flags |= CMP_REWRITTEN;
+    }
+    if (elided > 0 && has_progress(a, kind)) {
+        char *t = thousands(elided_tokens);
+        app_notice(a, "info", "Compaction dead-end recovery: elided %d heavy block%s (~%s tokens) to %s so maintenance could make progress.",
+                   elided, elided == 1 ? "" : "s", t, artifact ? "an artifact" : "placeholders");
+        free(t);
+        return true;
     }
     if (cancelled(a)) return false;
     app_shake_result_t ir;
@@ -2718,14 +2747,20 @@ static bool rescue_dead_end(app_t *a, bool skip_elide, int kind, int *flags) {
     return false;
 }
 
+#define FIXED_CONTEXT_DEAD_END                                                                                                      \
+    "Compaction cannot create headroom. The system prompt and always-sent tool schemas alone exceed the recovery band; reduce "      \
+    "fixed context or adjust compaction.modelThresholds."
+
+/* #fixedContextExceedsRecoveryBand: the system prompt and tool schemas alone leave a pass nothing to land under */
+static bool fixed_context_exceeds_band(app_t *a, const ai_model_t *m) {
+    return m && m->context_window > 0 && nonmessage_tokens(a) > (int64_t)floor((double)threshold_for(m) * RECOVERY_BAND);
+}
+
 /* #compactionDeadEndWarning (owned) */
 static char *dead_end_warning(app_t *a, const char *remedies) {
-    const ai_model_t *m = a->model;
-    if (m && m->context_window > 0 && nonmessage_tokens(a) > (int64_t)floor((double)threshold_for(m) * RECOVERY_BAND))
-        return xstrdup("Compaction cannot create headroom \xe2\x80\x94 pausing automatic maintenance. The system prompt and always-sent "
-                       "tool schemas alone exceed the recovery band; reduce fixed context or adjust compaction.modelThresholds.");
-    return xasprintf("Compaction freed too little context to make progress \xe2\x80\x94 pausing automatic maintenance to avoid a "
-                     "compaction loop. The most recent turn alone is too large to reduce further; %s or switch to a larger-context model.",
+    if (fixed_context_exceeds_band(a, a->model)) return xstrdup(FIXED_CONTEXT_DEAD_END);
+    return xasprintf("Compaction freed too little context to make progress. The most recent turn alone is too large to reduce further; "
+                     "%s or switch to a larger-context model.",
                      remedies);
 }
 
@@ -2773,9 +2808,9 @@ struct cmp_spec {
     bool bridge;           /* bridges a long tool call: the armed result commits at the next mid-run boundary */
     bridge_ticket_t *ticket;
     bool armed, joined;
-    bool remote_failed; /* a remote run failed for a reason a retry would hit again (set by the run's thread) */
-    bool latched;       /* remote_failed was taken into app_t.failed_remote_spec */
-    char *latch_key;    /* #remoteSpeculationKey of the session and model when the run started */
+    bool failed;        /* the run failed for a reason a retry would hit again (set by the run's thread) */
+    bool latched;       /* failed was taken into app_t.failed_spec_methods */
+    char *latch_key;    /* #speculationKey of the session and model when the run started */
     const ai_model_t *latch_model; /* that model (catalog-owned) */
     char *method; /* remote | handoff | soft */
     char *snapshot_leaf;
@@ -2794,17 +2829,22 @@ static bool async_enabled(void) {
     return settings_bool("compaction.enabled", true) && settings_bool("compaction.asyncEnabled", true);
 }
 
-/* resolveSpeculationMethod: the first available configured method when it is an LLM one; local methods
+static unsigned failed_bit(const char *method) {
+    return str_eq(method, "remote") ? CMP_FAILED_REMOTE : str_eq(method, "handoff") ? CMP_FAILED_HANDOFF : 0;
+}
+
+/* resolveSpeculationMethod: the first available configured method outside `failed` when it is an LLM one; local methods
  * (shake, snapcompact) are instant and are not speculated. Anthropic-native compaction replays the live
  * turn's transformed prefix, which a background thread cannot rebuild, so it is not speculated in omc. */
-static const char *spec_method(app_t *a, bool skip_remote) {
+static const char *spec_method(app_t *a, unsigned failed) {
     const ai_model_t *m = a->model;
     strvec_t methods = cmp_method_order(a);
     const char *out = NULL;
     for (size_t i = 0; i < methods.n; i++) {
         const char *c = methods.v[i];
+        if (failed & failed_bit(c)) continue;
         if (str_eq(c, "remote")) {
-            if (skip_remote || !remote_usable(m)) continue;
+            if (!remote_usable(m)) continue;
             out = (remote_endpoint_set() || openai_v1(m)) ? "remote" : NULL;
             break;
         }
@@ -2834,24 +2874,27 @@ static void *spec_main(void *arg) {
     tl_purpose = NULL;
     dcr_set_side_thread(true); /* the turn that writes the session may still be running */
     char *err = NULL;
-    bool ok;
+    bool ok, spent = false; /* spent: asking again would fail the same way, whatever the error's class */
+    int status = 0;
     if (str_eq(sp->method, "handoff")) {
-        char *doc = handoff_exec(sp->a, &sp->hreq, true, &err);
+        char *doc = handoff_exec(sp->a, &sp->hreq, true, &err, &status);
         ok = doc != NULL;
         if (ok) handoff_result(&sp->prep, doc, &sp->result);
         free(doc);
+        /* no usable document, or one that outlived compaction.handoffTimeoutSeconds and would run as long again */
+        spent = !ok && (!err || str_starts(err, HANDOFF_TIMED_OUT));
     } else {
-        bool remote = str_eq(sp->method, "remote");
-        ok = compact_candidates(sp->a, &sp->prep, NULL, remote, false, &sp->result, &err);
-        /* any remote failure but a retriable one (429, 5xx, timeouts, network) latches remote speculation off until a
-         * compaction commits, a native rejection and an endpoint one alike (omp c398b30162); so does a native failure
-         * whose transport already retried (Anthropic Messages), as in the blocking pass (omp b47dd94a07) */
-        if (!ok && remote && !sp->cancel && sp->latch_key &&
-            ((sp->result.native_error && str_eq(sp->latch_model->api, "anthropic-messages")) ||
-             !aie_retriable(aie_classify_text(err, sp->result.status, sp->latch_model->api, sp->latch_model->provider))))
-            sp->remote_failed = true;
+        ok = compact_candidates(sp->a, &sp->prep, NULL, str_eq(sp->method, "remote"), false, &sp->result, &err);
+        status = sp->result.status;
+        /* a native failure whose transport already retried (Anthropic Messages), as in the blocking pass */
+        spent = !ok && sp->result.native_error && str_eq(sp->latch_model->api, "anthropic-messages");
         if (!ok) result_free(&sp->result);
     }
+    /* any other failure but a retriable one (429, 5xx, timeouts, network) keeps the method out until a compaction
+     * commits, a native rejection and an endpoint one alike */
+    if (!ok && !sp->cancel && failed_bit(sp->method) &&
+        (spent || !aie_retriable(aie_classify_text(err, status, sp->latch_model->api, sp->latch_model->provider))))
+        sp->failed = true;
     free(err);
     sp->armed = ok && !sp->cancel;
     __atomic_store_n(&sp->done, 1, __ATOMIC_RELEASE);
@@ -2859,14 +2902,24 @@ static void *spec_main(void *arg) {
     return NULL;
 }
 
+/* take a settled run's verdict into the session's failed methods */
+static void spec_latch(struct cmp_spec *sp) {
+    app_t *a = sp->a;
+    if (!sp->failed || sp->latched) return;
+    if (!str_eq(a->failed_spec_key, sp->latch_key)) {
+        free(a->failed_spec_key);
+        a->failed_spec_key = xstrdup(sp->latch_key);
+        a->failed_spec_methods = 0;
+    }
+    a->failed_spec_methods |= failed_bit(sp->method);
+    sp->latched = true;
+}
+
 static void spec_free(struct cmp_spec *sp) {
     if (!sp) return;
     sp->cancel = 1;
     if (!sp->joined) pthread_join(sp->th, NULL);
-    if (sp->remote_failed && !sp->latched) { /* the run failed for good before anything read it */
-        free(sp->a->failed_remote_spec);
-        sp->a->failed_remote_spec = xstrdup(sp->latch_key);
-    }
+    spec_latch(sp);
     free(sp->latch_key);
     prep_free(&sp->prep);
     handoff_req_free(&sp->hreq);
@@ -2886,25 +2939,21 @@ static void spec_cancel(app_t *a) {
 
 static bool spec_done(const struct cmp_spec *sp) { return __atomic_load_n(&sp->done, __ATOMIC_ACQUIRE) != 0; }
 
-/* #remoteSpeculationKey: the session and model a remote speculation ran for (owned) */
-static char *remote_spec_key(app_t *a, const ai_model_t *m) {
+/* #speculationKey: the session and model a speculation ran for (owned) */
+static char *spec_key(app_t *a, const ai_model_t *m) {
     return xasprintf("%s/%s/%s", a->session ? session_id(a->session) : "", m->provider, m->id);
 }
 
-/* #remoteSpeculationFailed: `m`'s remote speculation already failed for good this cycle (a settled run's verdict is taken
- * into app_t.failed_remote_spec first; the latch outlives the run until a compaction commits) */
-static bool remote_spec_failed(app_t *a, const ai_model_t *m) {
+/* #failedSpeculationMethods: the methods whose speculation on `m` already failed for good this cycle (they outlive the
+ * run until a compaction commits) */
+static unsigned failed_specs(app_t *a, const ai_model_t *m) {
     struct cmp_spec *sp = a->cmp_spec;
-    if (sp && spec_done(sp) && sp->remote_failed && !sp->latched) {
-        free(a->failed_remote_spec);
-        a->failed_remote_spec = xstrdup(sp->latch_key);
-        sp->latched = true;
-    }
-    if (!m || !a->failed_remote_spec) return false;
-    char *k = remote_spec_key(a, m);
-    bool r = str_eq(k, a->failed_remote_spec);
+    if (sp && spec_done(sp)) spec_latch(sp);
+    if (!m || !a->failed_spec_key) return 0;
+    char *k = spec_key(a, m);
+    bool same = str_eq(k, a->failed_spec_key);
     free(k);
-    return r;
+    return same ? a->failed_spec_methods : 0;
 }
 
 /* a->cmp_spec is driven from the agent thread's maintenance hooks and, for a bridge compaction, from the cache
@@ -2963,7 +3012,7 @@ static void spec_start(app_t *a, int64_t ctx, const char *method) {
     }
     sp->method = xstrdup(method);
     sp->latch_model = a->model; /* keyed now: the session can switch before the run settles */
-    sp->latch_key = remote_spec_key(a, a->model);
+    sp->latch_key = spec_key(a, a->model);
     /* a bridge's snapshot ends before the pending tool call: the call and its coming result stay in the kept tail */
     const json_t *last = json_at(sp->prep.path, json_len(sp->prep.path) - 1);
     sp->snapshot_leaf = xstrdup(sp->bridge && json_get_str(last, "id") ? json_get_str(last, "id") : a->session->leaf_id);
@@ -3038,14 +3087,81 @@ static struct cmp_spec *spec_claim(app_t *a, int64_t trigger) {
     return sp;
 }
 
+/* #canAwaitInFlightSpeculation: whether a blocking pass for `method` waits for the background run already writing its
+ * summary instead of cancelling and restarting it. A run that could not pass spec_valid once finished is refused: another
+ * method or model, a branch it no longer describes, or so much history added since that even an empty summary would not
+ * free enough. */
+static bool can_await(app_t *a, const struct cmp_spec *sp, const char *method, int64_t trigger) {
+    const ai_model_t *m = a->model;
+    if (!sp || spec_done(sp) || sp->cancel || !settings_bool("compaction.asyncEnabled", true) || !str_eq(sp->method, method)) return false;
+    if (!m || !str_eq(m->provider, sp->latch_model->provider) || !str_eq(m->id, sp->latch_model->id)) return false;
+    entvec_t ents = {0};
+    branch_entries(a, &ents);
+    ssize_t leaf = branch_index(ents.v, ents.n, sp->snapshot_leaf);
+    bool ok = leaf >= 0;
+    for (size_t i = (size_t)(leaf + 1); ok && i < ents.n; i++) {
+        const char *t = json_get_str(ents.v[i], "type");
+        if (str_eq(t, "compaction") || str_eq(t, "reset_boundary")) ok = false;
+    }
+    bool grew = ok && (size_t)leaf + 1 < ents.n;
+    if (grew && branch_index(ents.v, ents.n, sp->prep.first_kept) < 0) ok = false;
+    vec_free(&ents);
+    if (!ok || !grew) return ok;
+    result_t least = {.summary = "", .first_kept = sp->prep.first_kept};
+    if (str_eq(sp->method, "remote")) { /* replays only what came after the snapshot */
+        json_t *oa = json_obj();
+        json_set_str(oa, "provider", m->provider);
+        json_set(oa, "replacementHistory", json_arr());
+        least.preserve = json_obj();
+        json_set(least.preserve, "openaiRemoteCompaction", oa);
+        least.replay_through = sp->snapshot_leaf;
+    }
+    int64_t projected = project_after(a, NULL, &least, sp->method), stored = stored_context_tokens(a);
+    json_free(least.preserve);
+    return projected < branch_tokens(a) && projected <= (int64_t)floor((double)threshold_for(m) * RECOVERY_BAND) &&
+           !(stored > 0 && projected >= stored) && !(trigger > 0 && projected >= trigger);
+}
+
+/* #compactionKey: what a threshold pass measures against (owned) */
+static char *compaction_key(app_t *a) {
+    const ai_model_t *m = a->model;
+    strvec_t order = cmp_method_order(a);
+    sb_t b = SB_INIT;
+    sb_appendf(&b, "%u/%s/%s/%s/%lld", a->compaction_epoch, a->session ? session_id(a->session) : "", m ? m->provider : "",
+               m ? m->id : "", (long long)threshold_for(m));
+    for (size_t i = 0; i < order.n; i++) sb_appendf(&b, "/%s", order.v[i]);
+    strvec_free(&order);
+    return sb_detach(&b);
+}
+
+/* #compactionFailed: the last threshold pass left the context over the ceiling and nothing it measured changed */
+static bool compaction_failed(app_t *a) {
+    if (!a->failed_compaction_key) return false;
+    char *k = compaction_key(a);
+    bool same = str_eq(k, a->failed_compaction_key);
+    free(k);
+    return same;
+}
+
+/* clearCompactionFailure: automatic compaction runs again */
+static void clear_failure(app_t *a) {
+    free(a->failed_compaction_key);
+    a->failed_compaction_key = NULL;
+    a->compaction_epoch++;
+}
+
 /* maybeStartSpeculativeCompaction: inside [threshold - lead, threshold) a background run prepares the summary */
 static void spec_maybe_start(app_t *a, int64_t ctx) {
     const ai_model_t *m = a->model;
     if (!m || m->context_window <= 0 || !async_enabled() || a->compacting || !a->session) return;
     int64_t th = threshold_for(m);
+    if (compaction_failed(a)) {
+        if ((double)ctx > RECOVERY_BAND * (double)th) return;
+        clear_failure(a);
+    }
     if (ctx >= th || th - ctx > spec_lead(th)) return;
     struct cmp_spec *sp = a->cmp_spec;
-    bool skip_remote = remote_spec_failed(a, a->model);
+    unsigned failed = failed_specs(a, a->model);
     if (sp) {
         if (!spec_done(sp) || sp->bridge) return; /* one run at a time; a bridge result waits for the boundary that commits it */
         if (sp->armed) {
@@ -3056,7 +3172,7 @@ static void spec_maybe_start(app_t *a, int64_t ctx) {
         }
         spec_cancel(a);
     }
-    const char *method = spec_method(a, skip_remote);
+    const char *method = spec_method(a, failed);
     if (method) spec_start(a, ctx, method);
 }
 
@@ -3066,8 +3182,7 @@ static bool spec_defer(app_t *a, int64_t ctx) {
     const ai_model_t *m = a->model;
     if (!m || m->context_window <= 0 || !async_enabled() || a->compacting || !a->session) return false;
     struct cmp_spec *sp = a->cmp_spec;
-    bool skip_remote = remote_spec_failed(a, a->model);
-    const char *method = spec_method(a, skip_remote);
+    const char *method = spec_method(a, failed_specs(a, a->model));
     if (!method) return false;
     int64_t th = threshold_for(m);
     int64_t grace = MIN(th + spec_lead(th), m->context_window - SPECULATION_LEAD_MIN_TOKENS);
@@ -3097,9 +3212,9 @@ static bool method_usable(const char *m, cmp_reason_t reason, const ai_model_t *
     return true;
 }
 
-static bool later_usable(const strvec_t *methods, size_t from, cmp_reason_t reason, const ai_model_t *model, bool skip_shake) {
+static bool later_usable(const strvec_t *methods, size_t from, cmp_reason_t reason, const ai_model_t *model) {
     for (size_t i = from; i < methods->n; i++)
-        if (!(skip_shake && str_eq(methods->v[i], "shake")) && method_usable(methods->v[i], reason, model)) return true;
+        if (method_usable(methods->v[i], reason, model)) return true;
     return false;
 }
 
@@ -3171,24 +3286,22 @@ static const char *context_prefix(cmp_reason_t reason) {
 /* #thresholdFixedContextDeadEnd: when the system prompt and tool schemas alone exceed the recovery band, no threshold
  * pass can land under it, and re-running one every turn loops (#18589). Warns once per session. */
 static bool threshold_fixed_context_dead_end(app_t *a) {
-    const ai_model_t *m = a->model;
-    if (!m || m->context_window <= 0 ||
-        nonmessage_tokens(a) <= (int64_t)floor((double)threshold_for(m) * RECOVERY_BAND)) {
+    if (!fixed_context_exceeds_band(a, a->model)) {
         free(a->fixed_dead_end_session);
         a->fixed_dead_end_session = NULL;
         return false;
     }
     const char *sid = a->session ? session_id(a->session) : NULL;
     if (!sid || !str_eq(a->fixed_dead_end_session, sid)) {
-        app_notice(a, "warning", "%s",
-                   "Compaction cannot create headroom \xe2\x80\x94 pausing automatic maintenance. The system prompt and "
-                   "always-sent tool schemas alone exceed the recovery band; reduce fixed context or adjust "
-                   "compaction.modelThresholds.");
+        app_notice(a, "warning", "%s", FIXED_CONTEXT_DEAD_END);
         free(a->fixed_dead_end_session);
         a->fixed_dead_end_session = sid ? xstrdup(sid) : NULL;
     }
     return true;
 }
+
+/* set by a mid-turn pass after a failed one: only the local `shake` runs */
+static __thread bool tl_shake_only;
 
 static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64_t trigger) {
     if (reason != CMP_IDLE && !settings_bool("compaction.enabled", true)) return CMP_NONE;
@@ -3205,33 +3318,49 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
     a->compacting = true;
     if (!agent_is_running(a->agent)) a->agent->cancel = 0;
     int flags = CMP_NONE;
-    bool from_shake = false, picked_any = false;
+    bool settled = false; /* a method ended the pass; else the order ran out */
     for (size_t idx = 0; idx < methods.n; idx++) {
         const char *m = methods.v[idx];
         /* a claimed bridge result commits under its own method whatever the configured order, with no fallback */
         struct cmp_spec *forced = tl_forced;
         tl_forced = NULL;
-        if (!forced && !method_usable(m, reason, a->model)) continue;
-        /* re-sending a remote request that just failed for good only delays the fallback: skipped while a later method
-         * can still run */
-        if (!forced && str_eq(m, "remote") && a->model && remote_spec_failed(a, a->model) &&
-            later_usable(&methods, idx + 1, reason, a->model, false)) {
-            LOGD("Skipping remote compaction after a failed speculative attempt model=%s/%s", a->model->provider, a->model->id);
+        if (!forced && (!method_usable(m, reason, a->model) || (tl_shake_only && !str_eq(m, "shake")))) continue;
+        /* re-sending a request that just failed for good only delays the fallback: skipped while a later method can
+         * still run */
+        if (!forced && a->model && (failed_specs(a, a->model) & failed_bit(m)) && later_usable(&methods, idx + 1, reason, a->model)) {
+            LOGD("Skipping compaction method after a failed speculative attempt method=%s model=%s/%s", m, a->model->provider, a->model->id);
             continue;
         }
         /* a native remote pass of history already over the model's window would be rejected: a later method runs
          * (omp 0b9f4e9799; omc has no compaction.remoteEndpoint, which would still be tried) */
         if (!forced && str_eq(m, "remote") && a->model && a->model->context_window > 0 &&
-            later_usable(&methods, idx + 1, reason, a->model, false) && stored_context_tokens(a) > a->model->context_window) {
+            later_usable(&methods, idx + 1, reason, a->model) && stored_context_tokens(a) > a->model->context_window) {
             LOGD("Skipping native remote compaction of history over the model's window model=%s/%s", a->model->provider, a->model->id);
             continue;
         }
-        picked_any = true;
-        /* an armed background speculation supplies this pass's summary (snapcompact is local and never waits) */
-        struct cmp_spec *armed = forced ? forced : str_eq(m, "snapcompact") ? NULL : spec_claim(a, trigger);
+        /* an armed background speculation supplies this pass's summary; one still writing it for the same method is
+         * waited for, so reaching the grace cap does not throw away a request already paid for and start it again */
+        bool awaited = !forced && can_await(a, a->cmp_spec, m, trigger);
+        if (awaited) {
+            emit_start(a, reason, action_of(m));
+            LOGD("Awaiting in-flight speculative compaction method=%s reason=%s", m, reason_name(reason));
+            while (!spec_done(a->cmp_spec) && !cancelled(a)) sleep_ms(20);
+            if (cancelled(a)) {
+                emit_end(a, action_of(m), "aborted", NULL, false, NULL);
+                settled = true;
+                break;
+            }
+        }
+        struct cmp_spec *armed = forced ? forced : spec_claim(a, trigger);
+        if (awaited && !armed && (failed_specs(a, a->model) & failed_bit(m)) && later_usable(&methods, idx + 1, reason, a->model)) {
+            char *msg = xasprintf("Speculative %s compaction failed; trying the next preferred compaction method.", m);
+            emit_end(a, action_of(m), "error", msg, false, NULL);
+            free(msg);
+            continue;
+        }
         if (armed) {
-            const char *action = str_eq(armed->method, "remote") ? "remote" : str_eq(armed->method, "handoff") ? "handoff" : "context-full";
-            emit_start(a, reason, action);
+            const char *action = action_of(armed->method);
+            if (!awaited) emit_start(a, reason, action);
             result_t *r = &armed->result;
             r->tokens_before = MAX(MAX(r->tokens_before, trigger > 0 ? trigger : 0), branch_tokens(a));
             commit(a, &armed->prep, r, armed->method);
@@ -3239,9 +3368,9 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
             bool progress = true;
             if (will_retry) {
                 drop_failed_tail(a, reason);
-                progress = has_progress(a, PROGRESS_RETRY_FIT) || rescue_dead_end(a, from_shake, PROGRESS_RETRY_FIT, &flags);
+                progress = has_progress(a, PROGRESS_RETRY_FIT) || rescue_dead_end(a, PROGRESS_RETRY_FIT, &flags);
             } else if (reason != CMP_IDLE) {
-                progress = has_progress(a, PROGRESS_HEADROOM) || rescue_dead_end(a, from_shake, PROGRESS_HEADROOM, &flags);
+                progress = has_progress(a, PROGRESS_HEADROOM) || rescue_dead_end(a, PROGRESS_HEADROOM, &flags);
             }
             char *warning = progress ? NULL : dead_end_warning(a, "clear large tool output");
             if (warning) stamp_warning(a, warning);
@@ -3250,28 +3379,30 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
             free(warning);
             spec_free(armed);
             flags |= progress ? CMP_COMMITTED : CMP_BLOCKED;
+            settled = true;
             break;
         }
         if (str_eq(m, "shake")) {
             int64_t freed;
             if (auto_shake(a, reason, will_retry, trigger, &flags, &freed) == 1) {
-                from_shake = true;
                 /* the rewritten history's savings count against the threshold trigger figure, so the next method's
                  * recovery-band check sees the chain's combined reduction (omp 969ad96388) */
                 if (reason == CMP_THRESHOLD && freed > 0 && trigger > 0) trigger = MAX(0, trigger - freed);
                 continue;
             }
+            settled = true;
             break;
         }
         const char *action = action_of(m);
-        emit_start(a, reason, action);
+        if (!awaited) emit_start(a, reason, action);
         if (!a->model) {
             emit_end(a, action, "skipped", NULL, false, NULL);
+            settled = true;
             break;
         }
         prep_t p;
         int pr = prepare(a, a->model, &p);
-        if (pr && reason != CMP_IDLE && rescue_dead_end(a, from_shake, PROGRESS_PREPARE, &flags)) {
+        if (pr && reason != CMP_IDLE && rescue_dead_end(a, PROGRESS_PREPARE, &flags)) {
             /* dead-end rescue: an oversized kept tail was reduced so the cut can move */
             prep_free(&p);
             pr = prepare(a, a->model, &p);
@@ -3285,6 +3416,7 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
                 free(w);
                 flags |= CMP_BLOCKED;
             }
+            settled = true;
             break;
         }
         result_t r;
@@ -3300,6 +3432,7 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
                 free(err);
                 prep_free(&p);
                 emit_end(a, action, "aborted", NULL, false, NULL);
+                settled = true;
                 break;
             }
             if (!doc && !err) {
@@ -3318,6 +3451,7 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
             if (cancelled(a)) {
                 free(err);
                 emit_end(a, action, "aborted", NULL, false, NULL);
+                settled = true;
                 break;
             }
             char *msg = xasprintf("%s%s", context_prefix(reason), err ? err : "compaction failed");
@@ -3340,7 +3474,7 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
         int64_t after = project_after(a, &p, &r, m);
         int64_t baseline = MAX(effective, before_branch);
         if (after >= baseline) {
-            bool later = later_usable(&methods, idx + 1, reason, a->model, false);
+            bool later = later_usable(&methods, idx + 1, reason, a->model);
             char *msg = later ? xasprintf("%s compaction would not reduce context; trying the next preferred compaction method.", action)
                               : xasprintf("%s compaction would not reduce context.", action);
             app_notice(a, "warning", "%s", msg);
@@ -3355,7 +3489,6 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
             result_free(&r);
             prep_free(&p);
             if (later) continue;
-            if (reason == CMP_THRESHOLD) flags |= CMP_BLOCKED;
             break;
         }
         if (after < MAX(effective, before_branch)) r.tokens_before = MAX(effective, before_branch);
@@ -3365,9 +3498,9 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
         bool progress = true;
         if (will_retry) {
             drop_failed_tail(a, reason);
-            progress = has_progress(a, PROGRESS_RETRY_FIT) || rescue_dead_end(a, from_shake, PROGRESS_RETRY_FIT, &flags);
+            progress = has_progress(a, PROGRESS_RETRY_FIT) || rescue_dead_end(a, PROGRESS_RETRY_FIT, &flags);
         } else if (reason != CMP_IDLE) {
-            progress = has_progress(a, PROGRESS_HEADROOM) || rescue_dead_end(a, from_shake, PROGRESS_HEADROOM, &flags);
+            progress = has_progress(a, PROGRESS_HEADROOM) || rescue_dead_end(a, PROGRESS_HEADROOM, &flags);
         }
         char *warning = progress ? NULL : dead_end_warning(a, "clear large tool output");
         if (warning) stamp_warning(a, warning);
@@ -3378,32 +3511,87 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
         prep_free(&p);
         if (progress) flags |= CMP_COMMITTED;
         else flags |= CMP_BLOCKED;
+        settled = true;
         break;
     }
-    if (!picked_any && reason == CMP_THRESHOLD && from_shake) flags |= CMP_BLOCKED;
+    if (!settled && reason == CMP_THRESHOLD) flags |= CMP_BLOCKED; /* every method failed, or none could run */
     strvec_free(&methods);
     a->compacting = false;
     return flags;
 }
 
+static const char *latest_compaction_id(app_t *a) {
+    entvec_t ents = {0};
+    branch_entries(a, &ents);
+    const char *id = NULL;
+    for (size_t i = ents.n; i-- > 0 && !id;)
+        if (str_eq(json_get_str(ents.v[i], "type"), "compaction")) id = json_get_str(ents.v[i], "id");
+    vec_free(&ents);
+    return id;
+}
+
+/* #runThresholdPass: a pass that leaves the context over the ceiling is logged, and shown unless the one before failed
+ * too: the running turn goes on, only the end of a turn (or a request the model rejects as too long) starts another full
+ * pass, and automatic follow-up turns stay blocked. `trigger` is the context that fired it, `pending` the tokens of a
+ * prompt not sent yet. */
+static void threshold_pass(app_t *a, int64_t trigger, int64_t pending, bool shake_only) {
+    bool shown = compaction_failed(a);
+    free(a->failed_compaction_key);
+    a->failed_compaction_key = NULL;
+    char *key = compaction_key(a);
+    const char *cid = latest_compaction_id(a);
+    char *before = cid ? xstrdup(cid) : NULL;
+    int64_t stored_before = stored_context_tokens(a);
+    tl_shake_only = shake_only;
+    int flags = cmp_auto_locked(a, CMP_THRESHOLD, false, trigger);
+    tl_shake_only = false;
+    char *now = compaction_key(a);
+    /* a model, session or branch that replaced the one this pass measured gets a pass of its own */
+    bool blocked = (flags & CMP_BLOCKED) && str_eq(now, key);
+    free(now);
+    int64_t stored = blocked ? stored_context_tokens(a) : 0;
+    int64_t tokens = !str_eq(latest_compaction_id(a), before) ? stored + pending
+                                                              : (trigger > 0 ? trigger : stored_before) - MAX(0, stored_before - stored);
+    free(before);
+    int64_t ceiling = threshold_for(a->model);
+    if (!blocked || tokens <= ceiling) {
+        free(key);
+        return;
+    }
+    a->failed_compaction_key = key;
+    if (shown) return;
+    LOGW("Automatic compaction failed to get context under the ceiling; continuing model=%s/%s tokens=%lld ceiling=%lld", a->model->provider,
+         a->model->id, (long long)tokens, (long long)ceiling);
+    char *t = fmt_number((double)tokens, 1), *c = fmt_number((double)ceiling, 1);
+    app_notice(a, "warning",
+               "Compaction failed: context is still ~%s tokens, over the %s-token ceiling. omp tries again at the end of each turn, and "
+               "starts no goal or other follow-up turns until it succeeds.",
+               t, c);
+    free(t), free(c);
+}
+
 /* ---------- pruning (compaction/pruning.ts) ---------- */
 
-/* splitReadSelector's selector part: everything after the stripped path, or NULL */
-char *cmp_read_supersede_key(const char *tool, const json_t *args) {
+char *cmp_read_supersede_key(const char *tool, const json_t *args, const json_t *result) {
     if (!str_eq(tool, "read")) return NULL;
     const char *path = json_get_str(args, "path");
     if (!path || !*path || strstr(path, "://")) return NULL;
-    char *base = branchsum_strip_read_selector(path);
-    size_t bl = strlen(base);
-    if (bl == strlen(path)) return base;
-    const char *sel = path + bl + 1;
+    const json_t *target = json_get_obj(json_get_obj(result, "details"), "readTarget");
+    char *base = NULL, *sel = NULL;
+    if (json_get_str(target, "path")) {
+        base = xstrdup(json_get_str(target, "path"));
+        if (json_get_str(target, "sel")) sel = xstrdup(json_get_str(target, "sel"));
+    } else read_split_path_sel(path, &base, &sel);
+    if (!sel) return base;
+    /* isAlternateFormReadSelector */
     bool alt = false;
-    char *selc = xstrdup(sel);
-    for (char *tok = strtok(selc, ":"); tok; tok = strtok(NULL, ":"))
-        if (!strcasecmp(tok, "raw") || !strcasecmp(tok, "conflicts")) alt = true;
-    free(selc);
+    strvec_t parts = str_split(sel, ":");
+    for (size_t i = 0; i < parts.n; i++)
+        alt |= !strcasecmp(parts.v[i], "raw") || !strcasecmp(parts.v[i], "conflicts") || !strcasecmp(parts.v[i], "img");
+    strvec_free(&parts);
     char *k = xasprintf("%s%c%s", base, alt ? '\x02' : '\x01', sel);
     free(base);
+    free(sel);
     return k;
 }
 
@@ -3454,7 +3642,7 @@ static void collect_superseded(json_t **ents, size_t n, size_t start, cands_t *o
         if (!m || json_get(m, "prunedAt")) continue;
         const json_t *call = find_call(ents, n, json_get_str(m, "toolCallId"));
         if (!call || protected_result(m, call, false)) continue;
-        char *key = cmp_read_supersede_key(json_get_str(call, "name"), json_get(call, "arguments"));
+        char *key = cmp_read_supersede_key(json_get_str(call, "name"), json_get(call, "arguments"), m);
         if (!key) continue;
         char *sep = strchr(key, '\x01');
         char *parent_key = sep ? xstrndup(key, (size_t)(sep - key)) : NULL;
@@ -3627,7 +3815,7 @@ static void cmp_after_turn_locked(app_t *a) {
         return;
     }
     if (spec_defer(a, ctx)) return; /* a background speculation absorbs the blocking summarization */
-    cmp_auto_locked(a, CMP_THRESHOLD, false, ctx);
+    threshold_pass(a, ctx, 0, false);
 }
 
 static void cmp_before_prompt_locked(app_t *a, const json_t *pending) {
@@ -3638,14 +3826,14 @@ static void cmp_before_prompt_locked(app_t *a, const json_t *pending) {
     strvec_free(&methods);
     if (!nm) return;
     int64_t th = threshold_for(a->model);
-    int64_t ctx = stored_context_tokens(a) + messages_tokens(pending);
+    int64_t added = messages_tokens(pending), ctx = stored_context_tokens(a) + added;
     if (th <= 0) return;
     if (ctx <= th) {
         spec_maybe_start(a, ctx);
         return;
     }
-    if (spec_defer(a, ctx)) return;
-    cmp_auto_locked(a, CMP_THRESHOLD, false, ctx);
+    if (compaction_failed(a) || spec_defer(a, ctx)) return;
+    threshold_pass(a, ctx, added, false);
 }
 
 static void cmp_mid_turn_locked(app_t *a, const json_t *assistant) {
@@ -3664,7 +3852,7 @@ static void cmp_mid_turn_locked(app_t *a, const json_t *assistant) {
     /* a bridge compaction replaced the long tool call's prompt-cache entry: its result lands here, whatever the
      * threshold says; one still summarizing leaves this turn on the old, still warm, context */
     struct cmp_spec *bs = a->cmp_spec;
-    if (bs && bs->bridge && spec_done(bs) && bs->armed) {
+    if (bs && bs->bridge && spec_done(bs) && bs->armed && !compaction_failed(a)) {
         struct cmp_spec *claimed = spec_claim(a, ctx);
         if (claimed) {
             tl_forced = claimed;
@@ -3681,15 +3869,59 @@ static void cmp_mid_turn_locked(app_t *a, const json_t *assistant) {
         spec_maybe_start(a, ctx);
         return;
     }
-    if (spec_defer(a, ctx)) return;
-    cmp_auto_locked(a, CMP_THRESHOLD, false, ctx);
+    /* after a failed pass only a configured `shake` still runs at every step: it is local, and skips itself while there
+     * is too little to remove */
+    bool shake_only = compaction_failed(a);
+    if (shake_only) {
+        methods = cmp_method_order(a);
+        bool shakes = strvec_contains(&methods, "shake");
+        strvec_free(&methods);
+        if (!shakes) return;
+    } else if (spec_defer(a, ctx)) return;
+    threshold_pass(a, ctx, 0, shake_only);
 }
 
 /* ---------- locked entry points ---------- */
 
+void cmp_clear_failure(app_t *a) {
+    spec_lock();
+    clear_failure(a);
+    spec_unlock();
+}
+
+bool cmp_blocks_follow_up(app_t *a) {
+    spec_lock();
+    bool failed = compaction_failed(a);
+    spec_unlock();
+    return failed;
+}
+
+json_t *cmp_boundaries(app_t *a) {
+    const ai_model_t *m = a->model;
+    int64_t window = m ? m->context_window : 0;
+    if (window <= 0 || !settings_bool("compaction.enabled", true)) return json_null();
+    strvec_t methods = cmp_method_order(a);
+    bool compacts = later_usable(&methods, 0, CMP_THRESHOLD, m);
+    strvec_free(&methods);
+    int64_t th = threshold_for(m);
+    if (!compacts || th <= 0 || th > window || fixed_context_exceeds_band(a, m)) return json_null();
+    unsigned failed = 0;
+    if (spec_trylock()) { /* a blocking pass owns the state: its verdict is not known yet */
+        failed = failed_specs(a, m);
+        spec_unlock();
+    }
+    bool speculates = settings_bool("compaction.asyncEnabled", true) && spec_method(a, failed);
+    json_t *o = json_obj();
+    json_set_num(o, "thresholdPercent", (double)th / (double)window * 100);
+    if (speculates) json_set_num(o, "speculationPercent", (double)MAX(0, th - spec_lead(th)) / (double)window * 100);
+    else json_set(o, "speculationPercent", json_null());
+    return o;
+}
+
 void cmp_cancel_speculation(app_t *a) {
     spec_lock();
     spec_cancel(a);
+    clear_failure(a);
     spec_unlock();
 }
 
@@ -3736,7 +3968,7 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
             start = i + 1;
             break;
         }
-    json_t *requests = json_arr(), *activity = json_obj(), *ops = json_obj();
+    json_t *requests = json_arr(), *activity = json_obj(), *ops = json_obj(), *targets = branchsum_file_targets(entries);
     json_set(ops, "read", json_arr());
     json_set(ops, "written", json_arr());
     json_set(ops, "edited", json_arr());
@@ -3760,7 +3992,7 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
                 json_arr_foreach(json_get_arr(m, "content"), k, blk) if (str_eq(json_get_str(blk, "type"), "image")) images++;
             }
         } else if (str_eq(role, "assistant")) {
-            branchsum_extract_ops(m, ops);
+            branchsum_extract_ops(m, targets, ops);
             const json_t *blk;
             json_arr_foreach(json_get_arr(m, "content"), k, blk) {
                 if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
@@ -3813,6 +4045,7 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
     }
     json_free(requests);
     json_free(activity);
+    json_free(targets);
     json_free(ops);
     return out;
 }
@@ -3880,15 +4113,16 @@ static const char *bridge_method(app_t *a) {
         !settings_bool("compaction.midTurnEnabled", true))
         return NULL;
     if (a->compacting || cmp_bg_active(a)) return NULL;
-    bool skip_remote = remote_spec_failed(a, a->model);
-    const char *m = spec_method(a, skip_remote);
+    unsigned failed = failed_specs(a, a->model);
+    const char *m = spec_method(a, failed);
     if (str_eq(m, "soft")) {
         /* resolveSpeculationMethod over the order without soft */
         strvec_t methods = cmp_method_order(a);
         m = NULL;
         for (size_t i = 0; i < methods.n && !m; i++) {
             const char *c = methods.v[i];
-            if (str_eq(c, "remote") && !skip_remote && remote_usable(a->model) && (remote_endpoint_set() || openai_v1(a->model))) m = "remote";
+            if (failed & failed_bit(c)) continue;
+            if (str_eq(c, "remote") && remote_usable(a->model) && (remote_endpoint_set() || openai_v1(a->model))) m = "remote";
             else if (str_eq(c, "handoff")) m = "handoff";
             else if (str_eq(c, "snapcompact") && a->model->input_image) break;
         }
@@ -3910,7 +4144,7 @@ bool cmp_bridge_estimate(app_t *a, int64_t prompt_tokens, int64_t *summary_token
 
 int cmp_bridge_start(app_t *a, volatile sig_atomic_t *stop) {
     if (!spec_trylock()) return CMP_BRIDGE_FAILED_UNACCEPTED; /* a blocking pass owns the session */
-    const char *method = bridge_method(a);
+    const char *method = compaction_failed(a) ? NULL : bridge_method(a);
     bridge_ticket_t *t = NULL;
     if (method) {
         t = xcalloc(1, sizeof *t);

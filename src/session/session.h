@@ -130,6 +130,13 @@ json_t *session_get(const session_t *s, const char *id); /* borrowed */
 void session_branch(session_t *s, const char *entry_id);   /* moves leaf */
 void session_reset_leaf(session_t *s);
 json_t *session_path_to(const session_t *s, const char *leaf_id); /* owned array of borrowed->cloned entries root..leaf */
+/* SentImages #recorded: what the current branch's requests left out of their images since the prompt last started over (a
+ * compaction, /clear): {"provider/id": {image key: true}} (owned). Kept as custom entries of this type, each written just before
+ * the reply its request got: {model, evicted: [keys]} */
+#define IMAGE_EVICTIONS_CUSTOM_TYPE "image-evictions"
+json_t *session_image_evictions(const session_t *s);
+/* writes what `evictions` (same shape) adds to the branch's record */
+void session_record_image_evictions(session_t *s, const json_t *evictions);
 /* assistantCacheUsage: prompt-cache counters of the session's own assistant turns on the active branch since the latest
  * compaction or /clear (no side requests, subagent rollups or earlier history) */
 void session_assistant_cache_usage(const session_t *s, double *input, double *cache_read, double *cache_write);

@@ -28,6 +28,9 @@ int auth_logout(const char *provider);
 json_t *auth_list(void); /* owned: [{provider, type, expires?}] */
 /* the provider's entry in an auth_list() (borrowed), NULL when none is stored */
 const json_t *auth_list_entry(const json_t *list, const char *provider);
+/* who is signed in to provider (its account, or a digest of its API key; owned), NULL without a stored credential: a token
+ * refresh keeps it, a sign-in with another account changes it */
+char *auth_login_identity(const char *provider);
 /* resolveProviderAuthMode: "oauth", "api key", "env api key", "runtime/fallback" or "unknown" (static) */
 const char *auth_mode_name(const char *provider, const json_t *stored);
 /* KeyCascade.describe: where the provider's credential comes from (owned), NULL when none is configured */

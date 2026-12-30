@@ -85,6 +85,10 @@ typedef struct {
     int64_t timestamp, prompt_tokens;
     const char *observed_tier;
     int64_t warmed_at;
+    int64_t cached_tokens; /* what the reply read and wrote */
+    bool served_other;     /* a fallback model wrote the reply: its usage says nothing about the requested model's entry */
+    /* later side turns may read another entry: a model, thinking or tier change, or a side turn that wrote its own */
+    bool switched;
     bool refresh_missed, compacted;
 } observation_t;
 
@@ -1165,6 +1169,17 @@ void cache_status_free(cache_status_t *st) {
     memset(st, 0, sizeof *st);
 }
 
+/* Share of the last prompt a side turn must read: a reply that reports no cache writes understates what it cached */
+#define SIDE_TURN_MIN_PROMPT_SHARE 0.8
+
+/* readsCachedPrompt: the side turn read all the observed reply cached */
+static bool reads_cached_prompt(const json_t *entry, const observation_t *ob) {
+    if (ob->served_other || !str_eq(json_get_str(entry, "provider"), ob->provider) || !str_eq(json_get_str(entry, "model"), ob->model))
+        return false;
+    double needed = MAX((double)ob->cached_tokens, (double)ob->prompt_tokens * SIDE_TURN_MIN_PROMPT_SHARE);
+    return (double)json_get_int(json_get_obj(entry, "usage"), "cacheRead", 0) >= needed;
+}
+
 /* foldBranch: the branch's newest reply that used the prompt cache, with what followed it (scanBranchPromptCache) */
 static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
     const char *leaf = s->leaf_id;
@@ -1179,11 +1194,18 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
         const char *t = json_get_str(e, "type");
         if (str_eq(t, "compaction") || shake_is_delta(e)) { /* a shake rewrites the prefix like a compaction */
             if (ob->have) ob->compacted = true;
+        } else if (str_eq(t, "model_change") || str_eq(t, "thinking_level_change") || str_eq(t, "service_tier_change")) {
+            ob->switched = true;
         } else if (str_eq(t, "reset_boundary")) {
             /* /clear starts a new transcript: nothing before the boundary is a prefix of the next request */
             ob->have = false;
         } else if (str_eq(t, "model_usage")) {
             const json_t *cr = json_get_obj(e, "cacheRefresh");
+            int64_t read_at = json_get_int(e, "conversationReadAt", 0);
+            if (!cr && read_at > 0 && ob->have && !ob->switched) { /* a read restarts the entry's lifetime (omp 5d62adde3f, 3491d3a37a) */
+                if (reads_cached_prompt(e, ob)) ob->warmed_at = MAX(ob->warmed_at, read_at);
+                else if (json_get_int(json_get_obj(e, "usage"), "cacheWrite", 0) > 0) ob->switched = true;
+            }
             if (!cr || !ob->have) continue;
             /* a refresh that wrote the prefix again left it cached from its send, as a hit does */
             bool cached = json_get_bool(cr, "hit", false) || json_get_int(json_get_obj(e, "usage"), "cacheWrite", 0) > 0;
@@ -1204,9 +1226,12 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
                 if (str_eq(json_get_str(b, "type"), "fallback") && json_get_str(json_get_obj(b, "from"), "model"))
                     mid = json_get_str(json_get_obj(b, "from"), "model");
             }
+            ob->served_other = mid != json_get_str(m, "model");
             ob->model = xstrdup(mid ? mid : "");
             ob->timestamp = json_get_int(m, "timestamp", 0);
             ob->prompt_tokens = prompt_tokens_of(u);
+            ob->cached_tokens = json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0);
+            ob->switched = false;
             ob->observed_tier = observed_tier(u);
             ob->warmed_at = 0;
             ob->refresh_missed = false;
@@ -1256,6 +1281,13 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
             model = e->model;
             tier = e->tier;
             touched = e->touched_at;
+            /* the warmer sees only its own requests and the conversation's: side turns are read off the branch, which records no
+             * upstream, so they speak only for the newest entry (omp 3795fc17ea) */
+            if (!own && a->session) {
+                scan_branch(w, a->session, &w->obs);
+                if (w->obs.have && str_eq(w->obs.provider, model->provider) && str_eq(w->obs.model, model->id))
+                    touched = MAX(touched, w->obs.warmed_at);
+            }
             kept_alive = kept_alive_until(e);
             prompt_tokens = e->prompt_tokens;
             refresh_missed = e->refresh_missed;

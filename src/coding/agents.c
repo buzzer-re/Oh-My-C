@@ -14,6 +14,7 @@
 #include "coding/transcript_view.h"
 #include "coding/reqtrace.h"
 #include "coding/agentcalls.h"
+#include "coding/prewalk.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -1991,7 +1992,11 @@ char *agents_model_control(tool_env_t *env, const char *named, const char *field
         bool ok = str_eq(v, "auto") || (effort_parse(v, &e) == 0);
         if (!ok) res = xasprintf("Unknown effort \"%s\". Use off, minimal, low, medium, high, xhigh, max, persistent, auto.", v);
         else if (!target->model) res = xstrdup("Agent session has no active model.");
-        else app_set_thinking_level(target, v); /* clamps to the model's supported efforts */
+        else if (str_eq(v, "auto")) app_set_thinking_auto(target);
+        else { /* setThinkingLevelWithinCeiling, clamped to the model's supported efforts */
+            prewalk_release_handoff(target);
+            app_set_thinking_within_ceiling(target, e > EFFORT_PERSISTENT ? EFFORT_OFF : e);
+        }
     } else {
         /* resolveModelChange: `kind[:effort]`, a permitted task agent kind */
         char *kind = NULL;
@@ -2026,7 +2031,10 @@ char *agents_model_control(tool_env_t *env, const char *named, const char *field
                     const char *level = lv ? lv : r.explicit_level ? r.level : json_get_str(def, "thinking");
                     char *err = NULL;
                     if (app_set_model_temporary(target, r.model, level, NULL, &err) != 0) res = err ? err : xstrdup("Agent model change failed.");
-                    else free(err);
+                    else {
+                        free(err);
+                        app_enforce_effort_ceiling(target);
+                    }
                     done = true;
                 }
                 mr_result_clear(&r);
@@ -2354,28 +2362,53 @@ void agents_user_wait(tool_env_t *env, bool on) {
     pthread_mutex_unlock(&g_mu);
 }
 
-/* AgentAwaits.#reaches: whether `id` finishes only after `target` does */
-static bool await_reaches_locked(const char *id, const char *target, strvec_t *path) {
-    if (str_eq(id, target)) return true;
-    if (strvec_contains(path, id)) return false;
-    aref_t *r = find_locked(id);
-    if (!r || !r->waiting || !r->wait_watched.n) return false;
-    strvec_push(path, id);
-    bool all = true;
-    for (size_t i = 0; i < r->wait_watched.n && all; i++) all = await_reaches_locked(r->wait_watched.v[i], target, path);
-    free(path->v[--path->n]);
-    return all;
+bool agents_awaits_blocked(const agents_hold_t *holds, size_t n, const char *agent, const char *target) {
+    VEC(const agents_hold_t *) blocked = {0};
+    for (size_t i = 0; i < n; i++)
+        if (!str_eq(holds[i].id, target)) vec_push(&blocked, &holds[i]);
+    /* drop the agents with a way out; each one dropped may be another's way out */
+    for (bool dropped = true; dropped;) {
+        dropped = false;
+        for (size_t i = blocked.n; i-- > 0;) {
+            bool stuck = true;
+            for (size_t k = 0; k < blocked.v[i]->awaited->n && stuck; k++) {
+                const char *id = blocked.v[i]->awaited->v[k];
+                stuck = str_eq(id, target);
+                for (size_t m = 0; m < blocked.n && !stuck; m++) stuck = str_eq(blocked.v[m]->id, id);
+            }
+            if (stuck) continue;
+            blocked.v[i] = blocked.v[--blocked.n];
+            dropped = true;
+        }
+    }
+    /* walk outward from `target`: agents it never reaches block only each other, it cannot free them */
+    strvec_t reached = {0};
+    strvec_push(&reached, target);
+    bool found = false;
+    for (size_t i = 0; i < reached.n && !found; i++)
+        for (size_t k = blocked.n; k-- > 0;) {
+            if (!strvec_contains(blocked.v[k]->awaited, reached.v[i])) continue;
+            found |= str_eq(blocked.v[k]->id, agent);
+            strvec_push(&reached, blocked.v[k]->id);
+            blocked.v[k] = blocked.v[--blocked.n];
+        }
+    strvec_free(&reached);
+    vec_free(&blocked);
+    return found;
 }
 
-/* AgentAwaits.blocksOn: `agent` cannot act on a message `target` sent at `sent_at` until `target` finishes */
-static bool await_blocks_locked(aref_t *agent, const char *target, int64_t sent_at) {
-    if (!agent->waiting || !agent->wait_watched.n || agent->wait_since < sent_at) return false; /* interruptible */
-    strvec_t path = {0};
-    strvec_push(&path, agent->id);
-    bool all = true;
-    for (size_t i = 0; i < agent->wait_watched.n && all; i++) all = await_reaches_locked(agent->wait_watched.v[i], target, &path);
-    strvec_free(&path);
-    return all;
+/* AgentAwaits.blocksOn: `agent` cannot act on a message `target` sent at `sent_at` until `target` finishes; a wait it entered
+ * before the message is interrupted by it */
+static bool await_blocks_locked(const aref_t *agent, const char *target, int64_t sent_at) {
+    VEC(agents_hold_t) holds = {0};
+    for (size_t i = 0; i < g_refs.n; i++) {
+        const aref_t *r = g_refs.v[i];
+        if (r->gone || !r->waiting || !r->wait_watched.n || (r == agent && r->wait_since < sent_at)) continue;
+        vec_push(&holds, ((agents_hold_t){r->id, &r->wait_watched}));
+    }
+    bool blocked = agents_awaits_blocked(holds.v, holds.n, agent->id, target);
+    vec_free(&holds);
+    return blocked;
 }
 
 void agents_pending_replies(tool_env_t *env, agents_replies_t *out) {

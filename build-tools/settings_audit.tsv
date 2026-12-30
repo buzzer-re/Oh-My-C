@@ -250,7 +250,7 @@ pty.notify	inert	no pty input notification yet (added in omp v19.0-19.1)
 task.crossInstance	inert	no cross-instance agent:// peers yet (added in omp v19.0-19.1)
 tools.commands	wired	src/tools/tools_common.c tools_finalize: mounts discoverable tools as bash tool commands while bash is on (toolcmd.c)
 auth.encrypt	inert	no credential encryption: omc keeps auth.json (omp encrypts agent.db rows with an OS-vault key)
-git.childRepoDiscovery	inert	added in omp v19.3-19.4, not ported yet (stream d)
+git.childRepoDiscovery	inert	added in omp v19.3-19.4, not ported: the status line shows no git state of repositories below the working directory
 composer.providerIcon	partial	the native (Tern) composer bar: Tern's logo of the provider; no icons set in models.yml (`providerIcons`)
 tui.screen	wired	src/modes/interactive.c ui_apply_screen_mode -> src/tui/render.c fullscreen path (window, scrollbar, keys, wheel) + src/tui/fsview.c (selection, find bar)
 tui.copyOnSelect	wired	src/modes/interactive.c ui_apply_screen_mode -> tui_set_fullscreen_pointer (fsview.c copy on release)
@@ -282,6 +282,5 @@ dev.perfPush.token	oos	JS CPU sampling (added in omp v19.9.0)
 spotlight.experiment.find	oos	omp-hosted spotlight service
 task.agentSpotlightOverrides	oos	omp-hosted spotlight service
 btw.ternActions	inert	stream ce (added in omp v19.9.0)
-compaction.snapcompactReminder	inert	stream d (added in omp v19.9.0)
-features.yieldToAsk	inert	stream d (added in omp v19.9.0)
+compaction.snapcompactReminder	inert	snapcompact is not implemented (added in omp v19.9.0; its snapcompact-recovery.md prompt is not embedded)
 media.enabled	partial	images only (media.image.gen / edit): omp's speech, audio, video, meshes and hosted jobs are not in omc; the description says so

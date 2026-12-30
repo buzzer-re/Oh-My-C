@@ -204,11 +204,16 @@ static void load_hosts(const char *cwd, ssh_hosts_t *out) {
     memset(out, 0, sizeof(*out));
     char *paths[6];
     size_t n = 0;
-    paths[n++] = path_join3(cwd, ".omc", "ssh.json");
-    paths[n++] = path_join3(cwd, ".omp", "ssh.json");
+    bool trusted = project_trusted();
+    if (trusted) {
+        paths[n++] = path_join3(cwd, ".omc", "ssh.json");
+        paths[n++] = path_join3(cwd, ".omp", "ssh.json");
+    }
     paths[n++] = path_join(omc_agent_dir(), "ssh.json");
-    paths[n++] = path_join(cwd, "ssh.json");
-    paths[n++] = path_join(cwd, ".ssh.json");
+    if (trusted) {
+        paths[n++] = path_join(cwd, "ssh.json");
+        paths[n++] = path_join(cwd, ".ssh.json");
+    }
     for (size_t i = 0; i < n; i++) {
         load_file(out, paths[i]);
         free(paths[i]);

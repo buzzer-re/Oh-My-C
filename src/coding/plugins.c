@@ -60,6 +60,7 @@ static bool is_user_config_root(const char *dir) {
 /* nearest project registry: <dir>/.omc/plugins/installed_plugins.json for the nearest .omc dir,
  * else the nearest git root; never at/above home or temp roots (resolveActiveProjectRegistryPath) */
 static char *project_registry_path(const char *cwd) {
+    if (!project_trusted()) return NULL;
     char *git_anchor = NULL;
     char *dir = path_normalize(cwd);
     while (!is_ceiling(dir)) {

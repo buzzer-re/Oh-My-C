@@ -219,4 +219,52 @@ second = [i for i, r in enumerate(rs) if r["path"].endswith("/responses") and "C
 ev = [json.loads(l) for l in open(sys.argv[2]) if l.startswith("{")]
 soft = any(e.get("type") == "auto_compaction_end" and e.get("action") == "context-full" and e.get("result") for e in ev)
 print("compact requests=%d speculated=%s soft=%s" % (len(compact), bool(compact and second and compact[0] < second[0]), soft))' "$T/cprov.jsonl" "$T/cg8.out"
+# blank summaries never replace the conversation, and a threshold pass that leaves it over the ceiling is announced once and
+# not repeated for the next prompt, only at the end of its turn (omp 4e3f111e10, 29deb9c7a9)
+cagent "$T/cg9" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  methodOrder: [soft]'
+sed -i.bak '/^  mockr:/,$d' "$T/cg9/models.yml" # no other candidate answers the summary
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/cg9" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1 BLANKSUMMARY\"}" "{\"type\":\"prompt\",\"message\":\"$BIG2\"}" \
+    '{"type":"prompt","message":"say:third"}' '{"type":"get_state"}' > "$T/cg9.out"
+check "blank summary refused"  "passes=3 blank=3 warned=1 committed=0"  python3 -I -c '
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+ends = [e for e in ev if e.get("type") == "auto_compaction_end"]
+blank = sum(e.get("errorMessage", "").endswith("ummarization failed: empty summary") for e in ends)
+warned = sum("over the 75K-token ceiling. omp tries again at the end of each turn" in e.get("message", "") for e in ev if e.get("type") == "notice")
+print("passes=%d blank=%d warned=%d committed=%d" % (len(ends), blank, warned, sum(bool(e.get("result")) for e in ends)))' "$T/cg9.out"
+# reaching the grace cap waits for the background summary already being written instead of starting it again (omp 4ce222e573)
+cagent "$T/cg10" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  methodOrder: [handoff, soft]'
+: > "$T/req.jsonl"
+RPC_COMPACT_QUIET=0.4 OMC_CODING_AGENT_DIR="$T/cg10" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1 SLOWSUMMARY\"}" \
+    "{\"_quiet\":5,\"type\":\"prompt\",\"message\":\"$BIG2\"}" > "$T/cg10.out"
+check "in-flight summary awaited" "handoffs=2 requests=2"  python3 -I -c '
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
+print("handoffs=%d requests=%d" % (sum(e.get("type") == "auto_compaction_end" and e.get("action") == "handoff" and bool(e.get("result")) for e in ev),
+    sum("Write a handoff document" in json.dumps(json.loads(l).get("messages", [])[-1:]) for l in open(sys.argv[2]))))' "$T/cg10.out" "$T/req.jsonl"
+# images a request left out for the count budget are saved on the branch before its reply and stay out after a restart, even
+# once the budget would allow them again; a /btw request leaves them out too (omp 8faa516da1)
+cagent "$T/cg11" $'modelRoles:\n  default: mock/mock-1'
+sed -i.bak 's/^      - id: mock-1$/&\n        input: [text, image]/' "$T/cg11/models.yml"
+cp "$T/cg11/models.yml" "$T/cg11/models.big"
+echo 'fallbackImageCountBudget: 2' >> "$T/cg11/models.yml"
+: > "$T/req.jsonl"
+CIMG=$(python3 -I -c '
+import base64, json, struct, zlib
+def c(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+for i in range(3):
+    d = b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress(bytes([0, i, 9, 9]))) + c(b"IEND", b"")
+    print(json.dumps({"type": "prompt", "message": "say:img%d" % i, "images": [{"type": "image", "data": base64.b64encode(d).decode(), "mimeType": "image/png"}]}))')
+mapfile -t CIMGS <<< "$CIMG"
+OMC_CODING_AGENT_DIR="$T/cg11" "${CR[@]}" "${CIMGS[@]}" '{"type":"btw","question":"say:side"}' > "$T/cg11.out"
+mv "$T/cg11/models.big" "$T/cg11/models.yml"
+OMC_CODING_AGENT_DIR="$T/cg11" timeout 60 "$B" -c -p "say:again" </dev/null >/dev/null 2>&1
+check "image evictions kept" "images=1,2,2,2,2 order=True"  python3 -I -c '
+import glob, json, sys
+n = [json.dumps(json.loads(l)["messages"]).count("image_url\": {") for l in open(sys.argv[1])]
+es = [json.loads(l) for f in glob.glob(sys.argv[2] + "/sessions/*/*.jsonl") for l in open(f)]
+at = [i for i, e in enumerate(es) if e.get("customType") == "image-evictions"]
+nxt = es[at[0] + 1] if len(at) == 1 else {}
+print("images=%s order=%s" % (",".join(str(x) for x in n if x), nxt.get("message", {}).get("role") == "assistant"))' "$T/req.jsonl" "$T/cg11"
 kill $CMPID 2>/dev/null

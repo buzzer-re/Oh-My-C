@@ -44,6 +44,7 @@ after a finished answer, an older release's false abort over one, or a recorded 
 is; a turn the host's SIGTERM/SIGHUP cut off is labelled interrupted on the way out, a quit or Ctrl+C stops it; once the
 retry runs, each background bash job the branch shows running with no outcome is reported as a failed job, "its outcome
 is unknown", delivered after the retried run), `--session-dir`, `--no-session`, `--fork`, `--tools`, `--no-tools`, `--no-lsp`,
+`--untrusted-project` ([security.md](security.md)),
 `--hide-thinking`, `--advisor`, `--skills <globs>` (`skills.includeSkills`), `--no-skills`, `--no-rules`,
 `--no-context-files`, `--export <session> [out]`, `--no-title`, `--print-thoughts`, `--max-time 600|10m|1h`
 (runs stop at the deadline), `--warn-cost` / `--max-cost` (`session.warnCost` / `session.maxCost`:

@@ -2,6 +2,7 @@
  * config/prompt-templates.ts, extensibility/skills.ts): argument parsing and substitution, template
  * rendering, file-command discovery and precedence, prompt templates, /skill: parsing and the
  * user-invocation message. */
+#include "tools/gh.h"
 #include "coding/commands.h"
 #include "coding/discovery.h"
 #include "config/settings.h"
@@ -364,7 +365,17 @@ static void test_search_excerpts(void) {
     artifacts_unref(store);
 }
 
+/* only a connection that dropped or never opened is worth a second read (omp afe52e5a63, c82b54175c) */
+static void test_gh_dropped(void) {
+    CHECK(gh_dropped_connection("error connecting to api.github.com: unexpected EOF\n"));
+    CHECK(gh_dropped_connection("Get \"https://api.github.com/graphql\": EOF"));
+    CHECK(gh_dropped_connection("read tcp: wsarecv: An existing connection was forcibly closed by the remote host."));
+    CHECK(!gh_dropped_connection("HTTP 404: Not Found"));
+    CHECK(!gh_dropped_connection("connection reset by peer (while writing)"));
+}
+
 int main(void) {
+    test_gh_dropped();
     const char *tmp = getenv("TMPDIR");
     char *root = xasprintf("%s/omc-test-commands-%d", tmp && *tmp ? tmp : "/tmp", (int)getpid());
     fs_rm_rf(root);

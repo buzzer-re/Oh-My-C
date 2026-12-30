@@ -52,6 +52,11 @@ A coding agent runs model-chosen commands with the user's privileges. omc follow
   start (`mcp.enabled: false`, or `no_mcp` in the library options, disables this).
 - **Network peers are untrusted.** Every byte from providers, MCP/LSP/DAP servers, web pages and
   remote hosts goes through bounded parsers (below).
+- **`--untrusted-project`** (omp fb040cabc4; `project_trusted()` in `src/core/fs.c`, inherited by child processes through
+  `OMP_UNTRUSTED_PROJECT=1`) opens a checkout without trusting it: project settings, context files, rules, skills, commands,
+  prompt templates, SYSTEM.md files, agents, plugins, SSH hosts and MCP servers are ignored, LSP is off, MCP servers start in the
+  agent dir, and relative paths of user-level configuration resolve against the agent dir. Start omc outside the project and
+  pass `--cwd`. A subcommand that would drop the flag refuses it. The commands the model runs are not restricted by it.
 
 ## Untrusted-input parsers
 

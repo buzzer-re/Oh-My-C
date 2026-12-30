@@ -526,7 +526,7 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
     /* configFileSources("lsp"), lowest priority first: home, user dirs, project dirs, cwd */
     static const char *const names[] = {".lsp.yml", "lsp.yml", ".lsp.yaml", "lsp.yaml", ".lsp.json", "lsp.json"};
     /* `lsp.projectConfig: false` loads user-level config only */
-    bool project = lsp_operator_bool("lsp.projectConfig");
+    bool project = lsp_operator_bool("lsp.projectConfig") && project_trusted();
     strvec_t dirs = {0};
     strvec_push(&dirs, home_dir());
     strvec_push(&dirs, omc_agent_dir());

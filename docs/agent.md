@@ -27,6 +27,7 @@ loop:
   steering queued?      → turn_start, append, continue
   tool calls made?      → continue
   stopReason pause_turn → re-sample (up to 8 times)
+  stopReason length with tool calls → the calls get never-ran results, re-sample (up to 3 times in a row)
   follow-up queued?     → turn_start, append, continue
   else break
 agent_end(messages added in this run)
@@ -86,6 +87,8 @@ agent_end(messages added in this run)
   assistant_stop_error|assistant_stop_aborted, executed: false, upstreamError}`), emitted as a tool execution. The
   request transform keeps an errored turn's calls paired with these results (or `aborted`), so turn recovery can
   continue a preserved turn without re-running anything.
+- **Cut-off turns** (omp bf774d23a3): a turn that ended with `length` may hold truncated arguments, so none of its calls
+  runs, whole or not. A reply with visible text resets the count of consecutive re-samples.
 - **Abort** (`agent_abort`) sets `agent->cancel`, which providers, tools, HTTP and retry waits
   poll. An interrupt with queued user input (interrupt-and-send: the empty Enter, RPC `abort_and_deliver_queue`, `.`/`c`
   resume; and Esc / RPC `abort_and_restore_queue` returning input) first calls `agent_detach_tools` (omp
@@ -212,8 +215,9 @@ advisor continuation, or a goal continuation) that the mode runs with `app_promp
 Other entry points: `app_set_model`, `app_set_thinking`, `app_compact`, `app_new_session`,
 `app_switch_session`, `app_fork_from`, `app_branch_to`, `app_clear_context`, `app_handoff_background`,
 `app_retry`, `app_shake` (elide large tool results from the live context), `app_side_question`
-(`/btw`: answer from context, reading through its own read/grep/glob slate for as many rounds as it needs and
-refusing every other tool, not added to history) and `app_user_bash` (`!cmd`).
+(`/btw`: answer from context, reading through its own slate of `read`, `grep`, `glob`, `find`, `ast_grep`, `lsp` and
+`web_search`, as far as the session has them, for as many rounds as it needs; every other tool and any call above the read
+approval tier is refused, the user's approval rules apply; not added to history) and `app_user_bash` (`!cmd`).
 
 ## Auto thinking, magic keywords and agent guards
 
@@ -262,8 +266,13 @@ continuations print mode suppresses).
   as a warning and the budget starts over), the
   unexpected-stop retry (`features.unexpectedStopDetection`: mechanical for signed-thinking-only stops, smart judges
   text stops with `judge/unexpected-stop.json`), and the stop-time todo reminder (`todo.reminders`, `remindersMax`,
-  skipped when the reply waits for the user, while async jobs run, in plan mode and in print mode; surfaced as the
-  TUI's todo-reminder notice card and RPC `todo_reminder`).
+  skipped when the reply waits for the user, while async jobs run, after a goal pause, in plan mode and in print mode;
+  surfaced as the TUI's todo-reminder notice card and RPC `todo_reminder`).
+- **Length stops** (`handle_length_stop`): a reply cut off by the output limit is continued, or, when the window itself is
+  full, compacted first; the streak limit resets on every delivered turn, not on a dropped or cut-off one.
+- **Yield to ask** (`coding/yieldask.c`, `features.yieldToAsk`): when the judge says a final reply leaves a decision to the
+  user in prose, the smol model extracts it and the `ask` form opens with it; commit/push wrap-ups are left alone. `auto`
+  runs it only when the judge role has a native backend.
 - **Stream loop guard** (`ai/loop_guard.c`, inside every `ai_stream` request; see [ai.md](ai.md)). Exact suffix
   cycles for every guarded model, plus near-duplicate and low-information paragraph heuristics for Gemini/DeepSeek/Grok;
   the heuristics skip structured answer content (segments that are mostly pipe-led markdown table rows or JSON
@@ -297,13 +306,22 @@ assistant message, and then the whole session is written at once.
   `appendModelUsage`) hangs off the leaf the request started from (`session_append_usage`): settling after the leaf
   moved, it is a side branch carrying `activeLeafId` (the leaf it left) and keeps the leaf; the loader replays an
   off-branch tail's `activeLeafId` as the leaf. Fields: `purpose`, `api`, `provider`, `model`, `usage`, `stopReason`,
-  `errorMessage?`, `duration?`, `ttft?`, and for titles and ephemeral side turns `completion: {prompt?, reply}` (prompt
+  `errorMessage?`, `duration?`, `ttft?`, `conversationReadAt?` (the send time of a side turn that replayed the live
+  conversation, see [Prompt-cache warming](#prompt-cache-warming-codingcachewarmc)), and for titles and ephemeral side turns `completion: {prompt?, reply}` (prompt
   only when the request did not read the conversation; each kept up to 4,000 characters). The title fork is
   `title-fork` (owned by the prompt it forked from), the title model `title`. `/session` and RPC
   `get_session_stats` add the usage of `model_usage` entries on the active branch since the latest compaction's kept
   window or `/clear` (omp `forEachActiveModelUsage`), and `/session` counts a `task` result's subagent usage.
 - **`committed-head`** custom entry: the request head a primary request first sent (see Committed request heads); omp
   19.7 dropped the `system-prompt-digest` record it replaces.
+- **`image-evictions`** custom entry (`{model, evicted: [keys]}`): the images a request left out for the provider's limits,
+  written just before its reply; `session_image_evictions` collects a branch's since the last compaction or `/clear`, and a
+  checkpoint rewind writes them again.
+- **Rewrite stamps**: a message a history rewrite changed carries `historyRewriteAt` (user), `prunedAt` / `compactedAt` (tool
+  result) or `shakeRewriteAt` (any), so signed thinking produced after it is not replayed against another prefix. An
+  assistant message without a `model` loads as `unknown`.
+- **User bash** output too long for the transcript is kept whole in a session artifact (`artifactId` on the
+  `bashExecution` message).
 - **Exit diagnostics** (`coding/restore.c`, omp `session/exit-diagnostics.ts`): every `tool_execution_start` event
   appends a `tool_execution_start` custom entry before the tool runs (`{toolCallId, toolName, startedAt, args?, intent?}`,
   `args` only the `command` / `path` arguments, each cut at 200 UTF-16 units plus `…`), so the result follows it on the
@@ -364,8 +382,8 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
 - **Preparation** (`prepareCompaction`): the branch after the latest readable compaction (or reset
   boundary) is cut with omp's `findCutPoint`: the oldest suffix fitting `compaction.keepRecentTokens`
   (shrunk to the recovery band under the trigger and by the billed/estimated ratio), cut only at
-  user/assistant/custom turns, so a cut inside a turn is a *split turn*. File operations
-  (read/write/edit tool calls plus the previous summary's lists) become the `<files>` section.
+  user/assistant/custom turns, so a cut inside a turn is a *split turn*. The files results name (`details.readTarget`,
+  `editedPaths`; the call's own path for older sessions) plus the previous summary's lists become the `<files>` section.
 - **Soft summary** (`compact()`): the summarized messages are serialized in the summarizer's transcript
   dialect (`src/ai/dialect.c`: xml, anthropic, glm, gemini, gemma, kimi, qwen3, deepseek, minimax,
   harmony, hermes; shared with branch summaries) into omp's `<conversation>` /
@@ -388,7 +406,7 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   switch (`/switch`, Alt+P) to a model that cannot read the current OpenAI-native compaction and cannot hold the history
   behind it compacts first, starting with a handoff by the current model (one request instead of a summary of all that
   history, even outside `methodOrder`); when that pass fails the switch still runs (omp e5014b6962, dce1b54a61).
-- **Method ladder** (`compaction.methodOrder`, default remote → snapcompact → handoff → shake → soft):
+- **Method ladder** (`compaction.methodOrder`, default remote → handoff → snapcompact → shake → soft):
   manual `/compact` (and plan approval) uses remote/soft and ends an order that omits `soft` with it, so a manual
   pass always compacts (a `/compact <mode>` keeps the mode's pinned chain); a failed method warns and falls through only
   when a runnable method follows, else its own error stands; automatic passes
@@ -432,8 +450,13 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   that fails for a reason a retry would hit again (anything but a 429, 5xx, timeout or network error, e.g. a 404 for
   the model) latches remote compaction off for that session and model until a compaction commits: speculation runs
   the next method instead, and a threshold pass skips remote while a later method can run.
+- **Failed passes** (omp 29deb9c7a9, 271a49053a): an automatic pass that failed is not repeated at every step. The same
+  context is tried again at the end of the next turn, or after it was rewritten; a speculation method that failed is skipped for
+  that epoch. A blank summary or one cut off by the output limit never replaces the conversation, and no request goes out once
+  the pass is cancelled. A pass that needs the summary a running speculation is writing waits for it.
+- `cmp_boundaries` gives the positions a session would run at (`{thresholdPercent, speculationPercent}`).
 - **Dead ends**: when preparation finds nothing or a commit leaves no headroom (or no retry fit), a
-  rescue elides inside the kept tail, then drops images; otherwise omp's dead-end warning is shown
+  rescue always elides text inside the kept tail before it drops images; otherwise omp's dead-end warning is shown
   and stamped on the compaction entry. A threshold pass is not started at all while the system prompt and
   tool schemas alone exceed the recovery band: it blocks automatic continuation and warns once per session
   (`Compaction cannot create headroom …`), so it never loops every turn.
@@ -764,7 +787,9 @@ Converse), the request under the wire API's minimum output cap (16 tokens on Res
 included; one on Messages and Converse, with adaptive thinking counted against it and an empty reply accepted) read to
 its terminal usage and priced with the session's mean
 billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways) let entries
-expire ("provider has no prompt-cache refresh"). A decision is due at 90% of the tier's lifetime (the model's
+expire ("provider has no prompt-cache refresh"). A side turn (recap, composer prediction, first `/btw`, title fork) that
+read the whole cached conversation restarts the entry's lifetime (its usage entry's `conversationReadAt`), until a model,
+thinking or tier change, or a side turn that wrote an entry of its own. A decision is due at 90% of the tier's lifetime (the model's
 `promptCache`, else five minutes; at least ten seconds before expiry). While Anthropic's cache keepalive renews the
 entry's request (`cache_touch`, `providers.anthropic.cacheKeepalive`, on by default) the entry lives at least until the
 renewal lapses, and decisions wait until a minute before it. A completed response that neither read nor wrote the
@@ -911,7 +936,7 @@ tools are `exclusive` and mountable as bash tool commands.
   on) it never thinks harder than the spawner's effective effort (its resolved level under `auto`): that effort caps the
   child's `auto` turns and later effort changes (`agent://<id>/effort`, fallbacks), a spawner thinking `off` spawns it
   with thinking off, and a child model whose lowest effort is above the cap runs at that floor; off, later changes are
-  not capped. With `async.enabled` (the default), each spawn becomes a background
+  not capped. An effort the user picks for a subagent may exceed the cap and survives a revive. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
 - **`wake: "all"` waves** (batch shape, top level and per item; an item's `wake` overrides the call's): the background
   spawns of one call that resolve to `"all"` share a wave keyed fresh per call (`jobs_set_wave`). A member that settles
@@ -947,7 +972,8 @@ tools are `exclusive` and mountable as bash tool commands.
   once nothing else is left: the top-level interactive session is told to end its turn (results and messages start its
   next one; the description says so too), every other caller to call `wait` right away alone. From the second rung it
   appends the `wait-idle.md` nudge. A wait woken by a job keeps collecting for up to 1.5 s while other watched jobs run. A wait for a reply
-  ends at once when the asked agent can no longer answer soon: it finished its turn, it waits on the caller, or a dialog of
+  ends at once when the asked agent can no longer answer soon: it finished its turn, it waits on the caller (directly or
+  through a ring of agents waiting on each other, `agents_awaits_blocked`), or a dialog of
   its own (`ask`, an approval) waits on the user.
   Outputs are readable at `agent://<id>`, transcripts at `history://<id>`, and running agents at
   `proc://`.

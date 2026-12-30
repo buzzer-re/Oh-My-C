@@ -121,7 +121,27 @@ static void test_registry_empty(void) {
     CHECK(g_changes == 0, "no spurious change notifications");
 }
 
+/* a parent waiting on two subagents, each waiting on the parent, are all blocked (omp da4e2474b0) */
+static void test_awaits(void) {
+    strvec_t main_on = {0}, on_main = {0}, on_c = {0};
+    strvec_push(&main_on, "A");
+    strvec_push(&main_on, "B");
+    strvec_push(&on_main, "Main");
+    strvec_push(&on_c, "C");
+    agents_hold_t h[] = {{"Main", &main_on}, {"A", &on_main}};
+    CHECK(agents_awaits_blocked(h, 2, "A", "Main"), "A waits on Main alone");
+    CHECK(!agents_awaits_blocked(h, 1, "Main", "B"), "A can still act for Main");
+    CHECK(agents_awaits_blocked(h, 2, "Main", "B"), "Main and A form a ring only B can end");
+    agents_hold_t ring[] = {{"A", &on_c}, {"C", &on_main}, {"Main", &main_on}};
+    CHECK(agents_awaits_blocked(ring, 3, "A", "B"), "a longer ring");
+    CHECK(!agents_awaits_blocked(ring, 2, "A", "B"), "Main still acts");
+    strvec_free(&main_on);
+    strvec_free(&on_main);
+    strvec_free(&on_c);
+}
+
 int main(void) {
+    test_awaits();
     tui_sym_set_preset("unicode");
     test_format();
     test_metric_columns();
