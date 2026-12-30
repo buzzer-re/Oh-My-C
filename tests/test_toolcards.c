@@ -737,6 +737,18 @@ int main(void) {
         json_free(r);
         json_free(a);
     }
+    /* a failed edit names files of the home directory with `~` (omp 1f364ecd89) */
+    {
+        char *text = xasprintf("{\"content\":[{\"type\":\"text\",\"text\":\"File not found: %s/x/a.c\"}],\"details\":{}}", getenv("HOME"));
+        json_t *args = J("{\"input\":\"\"}"), *r = J(text);
+        tc_call_t c = call("edit", args, r, true);
+        strvec_t out = {0};
+        tc_render(&c, 80, &out);
+        CHECK(has_row(&out, "File not found: ~/x/a.c"), "home path in an edit error");
+        strvec_free(&out);
+        json_free(args), json_free(r);
+        free(text);
+    }
     /* a wait card standing for a run (omp ce9089fdf8, 7225e56fcd): the waits counted in the head, the jobs' reported
      * output under it, the cut-short wait drawing the output instead of "interrupted by message" (checked side by side
      * with omp 19.7.0 replays) */

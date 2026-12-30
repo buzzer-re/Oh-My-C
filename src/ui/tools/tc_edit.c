@@ -210,13 +210,21 @@ static tui_node_t *diagnostics_section(const json_t *diagnostics) {
 }
 
 /* the change `d` made to one file, below `parent` (NULL: the card itself) */
+/* shownError: home paths as `~`; the model still gets them whole */
+static tui_node_t *shown_error(const char *text) {
+    char *shown = tc_shorten_embedded_paths(text);
+    tui_node_t *n = tc_error_node(shown);
+    free(shown);
+    return n;
+}
+
 static void add_change(const tc_call_t *c, tc_view_t *v, tui_node_t *parent, const json_t *d, const head_t *h, bool failed, const char *error) {
     VEC(tui_node_t *) body = {0};
     const char *path = json_get_str(d, "path") ? json_get_str(d, "path") : h->path, *diff = json_get_str(d, "diff");
     const char *rejected = json_get_str(d, "rejected"), *notice = json_get_str(d, "checkoutNotice");
     if (notice) vec_push(&body, tc_note_node(notice, "muted"));
     if (failed) {
-        if (error && *error) vec_push(&body, tc_error_node(error));
+        if (error && *error) vec_push(&body, shown_error(error));
     } else if (diff && *diff) {
         vec_push(&body, diff_node(diff, path, false));
     } else if (d && !str_eq(h->op, "delete") && !str_eq(h->op, "create") && !h->rename) {
@@ -225,7 +233,7 @@ static void add_change(const tc_call_t *c, tc_view_t *v, tui_node_t *parent, con
         free(t);
         free(shown);
     }
-    if (rejected) vec_push(&body, tc_error_node(rejected));
+    if (rejected) vec_push(&body, shown_error(rejected));
     tui_node_t *diagnostics = diagnostics_section(json_get_obj(d, "diagnostics"));
     if (diagnostics) vec_push(&body, diagnostics);
     for (size_t i = 0; i < body.n; i++) {
@@ -339,7 +347,7 @@ static bool edit_present(const tc_call_t *c, tc_view_t *v) {
     bool failed = c->has_result && c->is_error && !json_get_str(d, "rejected");
     char *error = !failed ? NULL : first_of(d, "displayErrorText", d, "errorText") ? xstrdup(first_of(d, "displayErrorText", d, "errorText"))
                                                                                   : tc_text_of(c->content);
-    if (error && *error) json_set_str(v->term, "text", error);
+    if (error && *error) json_set(v->term, "text", json_str_own(tc_shorten_embedded_paths(error)));
 
     const char *path = json_get_str(d, "sourcePath");
     if (!path) path = tc_path_arg(c->args);
@@ -433,6 +441,16 @@ static char *mid_trunc(const char *s, int maxw) {
     free(h);
     free(t);
     return r;
+}
+
+/* a failure's lines, home paths as `~` */
+static void error_rows(const char *text, strvec_t *body) {
+    char *tabs = tc_replace_tabs(text), *shown = tc_shorten_embedded_paths(tabs);
+    strvec_t lines = {0};
+    tc_split_lines(shown, &lines);
+    for (size_t i = 0; i < lines.n; i++) strvec_push_own(body, tc_fg(TUI_TC_ERROR, lines.v[i]));
+    strvec_free(&lines);
+    free(tabs), free(shown);
 }
 
 static char *edit_header(int width, const char *cwd, const char *title, tc_status_t icon, const char *icon_override,
@@ -558,14 +576,7 @@ static void paint_edit(tui_node_t *n, tui_paint_t *cx, tui_block_t *block) {
     int inner = MAX(1, width - 2);
     strvec_t body = {0};
     if (failed) {
-        if (c->text) {
-            char *rt = tc_replace_tabs(c->text);
-            strvec_t el = {0};
-            tc_split_lines(rt, &el);
-            for (size_t i = 0; i < el.n; i++) strvec_push_own(&body, tc_fg(TUI_TC_ERROR, el.v[i]));
-            strvec_free(&el);
-            free(rt);
-        }
+        if (c->text) error_rows(c->text, &body);
     } else if (diff) {
         int hh = 0, hl = 0;
         char *shown = c->expanded ? xstrdup(diff) : truncate_diff(diff, 8, 40, &hh, &hl);
@@ -612,14 +623,7 @@ static void paint_edit(tui_node_t *n, tui_paint_t *cx, tui_block_t *block) {
         free(p);
     }
     size_t diff_rows = diff ? body.n : 0;
-    if (rejected) {
-        char *rt = tc_replace_tabs(rejected);
-        strvec_t el = {0};
-        tc_split_lines(rt, &el);
-        for (size_t i = 0; i < el.n; i++) strvec_push_own(&body, tc_fg(TUI_TC_ERROR, el.v[i]));
-        strvec_free(&el);
-        free(rt);
-    }
+    if (rejected) error_rows(rejected, &body);
     /* diff rows self-wrap; error/no-change rows wrap generically */
     strvec_t wrapped = {0};
     for (size_t i = 0; i < body.n; i++) {
