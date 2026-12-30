@@ -465,8 +465,11 @@ void toolcard_result(ui_t *u, msgview_t *v, const char *id, json_t *result, bool
         v->done = true;
         v->is_error = is_error;
         if (!parked && v->tool_id) hmap_del(&g_bg, v->tool_id);
-        /* remember an open wait so the next `wait` call can take its place */
-        if (!g_single && str_eq(v->tool_name, "wait") && wait_open(v)) g_open_wait = v;
+        /* remember an open wait so the next `wait` call can take its place; a parallel one of the same message seals */
+        if (!g_single && str_eq(v->tool_name, "wait") && wait_open(v)) {
+            if (g_open_wait != v) toolcard_wait_resolve(g_ui);
+            g_open_wait = v;
+        }
     }
     v->dirty = true;
 }

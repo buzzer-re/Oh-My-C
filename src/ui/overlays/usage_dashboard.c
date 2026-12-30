@@ -373,6 +373,14 @@ static void provider(tui_node_t *parent, const udash_t *d, const ucard_t *c) {
     tui_node_set(ends(msg_spans(name, NULL, "omp.usage.provider.name", msg_span(NULL, c->name, NULL)), "end"), "title", msg_str(c->name));
     if (c->accounts > 1) meta(who, spanf(NULL, "dim", "%d accounts", c->accounts));
     if (c->has_resets) resets_meta(who, c);
+    for (size_t i = 0; i < c->credits.n; i++) {
+        const ucredits_t *k = &c->credits.v[i];
+        char *account = line(k->account), *owner = c->accounts > 1 ? xasprintf(SEP "%s", account) : xstrdup("");
+        char *title = xasprintf("Purchased credits" SEP "%s%s", k->s.text, owner);
+        json_t *spans = msg_span(msg_span(NULL, k->s.brief, k->s.paying ? "warning" : "error"), owner, "muted");
+        tui_node_set(words(meta(who, spans)), "title", msg_str(title));
+        free(account), free(owner), free(title);
+    }
     for (size_t i = 0; i < c->daybreak.n; i++) {
         char *account = line(c->daybreak.v[i]), *title = xasprintf("Daybreak access" SEP "%s", account);
         tui_node_set(ends(meta(who, spanf(NULL, "success", "Daybreak" SEP "%s", account)), "middle"), "title", msg_str(title));
@@ -552,7 +560,7 @@ static void overview(tui_node_t *body, const udash_t *d) {
     group_t framed = {room, 0}, untouched = {room + n, 0}, unreported = {room + 2 * n, 0}, unmetered = {room + 3 * n, 0};
     for (size_t i = 0; i < n; i++) {
         const ucard_t *c = &d->cards.v[i];
-        bool shown = c->windows.n || c->has_resets || c->daybreak.n;
+        bool shown = c->windows.n || c->has_resets || c->credits.n || c->daybreak.n;
         group_t *g = shown ? (c->idle ? &untouched : &framed) : c->unavailable.n ? &unreported : &unmetered;
         g->v[g->n++] = c;
     }
@@ -791,6 +799,18 @@ static void detail_report(tui_node_t *parent, const udash_t *d, const json_t *sh
         free(all);
     }
     size_t limits = 0;
+    json_t *peers = json_arr();
+    for (size_t i = 0; i < own.n; i++) json_push(peers, json_clone(own.v[i]));
+    for (size_t i = 0; i < own.n; i++) {
+        usage_credits_summary_t s;
+        if (usage_credits_summary(json_get_obj(own.v[i], "credits"), &s)) {
+            char *raw = usage_credit_account(own.v[i], peers, i), *who = line(raw);
+            fact(facts, spanf(NULL, "muted", "Credits" SEP "%s", who), msg_span(NULL, s.text, s.paying ? "warning" : s.stopped ? "error" : "muted"));
+            free(raw), free(who);
+        }
+        usage_credits_summary_free(&s);
+    }
+    json_free(peers);
     for (size_t i = 0; i < own.n; i++) {
         reset_fact(facts, own.v[i], i, d->now);
         limits += json_len(json_get_arr(own.v[i], "limits"));

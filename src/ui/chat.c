@@ -334,7 +334,12 @@ static int mv_unsettled_from(tui_component_t *c, size_t a) {
     if (ui_btw_is_note(c)) return 0;
     if (c->vt != &MV_VT) return -1;
     msgview_t *v = (msgview_t *)c;
-    if (v->kind == MV_TOOL || v->kind == MV_BASH) return !v->done || toolcard_group_open(v) ? 0 : -1;
+    if (v->kind == MV_TOOL || v->kind == MV_BASH) {
+        /* a returned call whose job runs on: a text terminal retires its card for the rows below, Tern patches it until the
+         * job's last frame (omp 1a1dbd9559) */
+        bool follows = tui_native_rendering() && json_get_bool(v->msg, "parked", false);
+        return !v->done || follows || toolcard_group_open(v) ? 0 : -1;
+    }
     if (v->kind != MV_ASSISTANT || (!v->streaming && !v->reveal_timer)) return -1;
     return MAX(0, tui_component_stable(c) - (int)a);
 }

@@ -80,6 +80,8 @@ void usage_cards_free(ucards_t *c) {
         strvec_free(&k->unavailable), strvec_free(&k->notes), strvec_free(&k->reasons), strvec_free(&k->daybreak);
         for (size_t w = 0; w < k->windows.n; w++) free(k->windows.v[w].label), free(k->windows.v[w].tag), free(k->windows.v[w].used_text), json_free(k->windows.v[w].allowance);
         vec_free(&k->windows);
+        for (size_t w = 0; w < k->credits.n; w++) free(k->credits.v[w].account), usage_credits_summary_free(&k->credits.v[w].s);
+        vec_free(&k->credits);
     }
     vec_free(c);
 }
@@ -112,6 +114,14 @@ static char *account_identity(const json_t *r, size_t number) {
     if (!id || !*id) id = json_get_str(md, "accountId");
     if (!id || !*id) id = json_get_str(json_get_obj(json_at(json_get_arr(r, "limits"), 0), "scope"), "accountId");
     return id && *id ? xstrdup(id) : xasprintf("account %zu", number);
+}
+
+char *usage_credit_account(const json_t *r, const json_t *peers, size_t index) {
+    char *id = account_identity(r, index + 1);
+    if (!str_eq(json_get_str(r, "provider"), "openai-codex")) return id;
+    char *label = usage_codex_label(r, peers, id, false);
+    free(id);
+    return label;
 }
 
 void usage_cards(const json_t *reports, double now, const json_t *unavailable, bool native, ucards_t *out) {
@@ -240,6 +250,16 @@ void usage_cards(const json_t *reports, double now, const json_t *unavailable, b
             if (any_exp) c.has_exp = true, c.exp_ms = (isfinite(soonest) ? soonest : latest_exp) - now;
         }
         size_t idx = 0;
+        json_t *peers = json_arr();
+        json_arr_foreach(disp, i, r) if (str_eq(json_get_str(r, "provider"), prov)) json_push(peers, json_ref(r));
+        json_arr_foreach(peers, i, r) {
+            ucredits_t cr = {0};
+            if (usage_credits_summary(json_get_obj(r, "credits"), &cr.s) && (cr.s.paying || cr.s.stopped)) {
+                cr.account = usage_credit_account(r, peers, i);
+                vec_push(&c.credits, cr);
+            } else usage_credits_summary_free(&cr.s);
+        }
+        json_free(peers);
         json_arr_foreach(disp, i, r) {
             if (!str_eq(json_get_str(r, "provider"), prov)) continue;
             const json_t *md = json_get_obj(r, "metadata");
@@ -255,7 +275,7 @@ void usage_cards(const json_t *reports, double now, const json_t *unavailable, b
         c.unlimited = c.windows.n == 0 && c.unavailable.n == 0;
         bool all_idle = true;
         for (size_t q = 0; q < c.windows.n; q++) all_idle &= c.windows.v[q].has_f && c.windows.v[q].f < IDLE_FRACTION;
-        c.idle = !pooled && c.unavailable.n == 0 && !c.has_resets && c.daybreak.n == 0 && all_idle;
+        c.idle = !pooled && c.unavailable.n == 0 && !c.has_resets && c.credits.n == 0 && c.daybreak.n == 0 && all_idle;
         c.worst = -1;
         for (size_t q = 0; q < c.windows.n; q++) c.worst = MAX(c.worst, c.windows.v[q].has_f ? c.windows.v[q].f : -1);
         vec_push(out, c);
@@ -863,11 +883,14 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
             free(j), free(o), free(t), free(d), free(l2);
         }
         strvec_free(&notes);
-        /* saved resets */
-        strvec_t rlines = {0};
+        /* purchased credits, then saved resets */
+        strvec_t rlines = {0}, clines = {0};
         for (size_t ri = 0; ri < pr.n; ri++) {
+            usage_credits_summary_t cs;
             usage_reset_summary_t rs;
-            if (!usage_reset_summary(json_get_obj(pr.v[ri], "resetCredits"), (int64_t)now, &rs) || rs.banked <= 0) {
+            bool has_credits = usage_credits_summary(json_get_obj(pr.v[ri], "credits"), &cs);
+            bool has_resets = usage_reset_summary(json_get_obj(pr.v[ri], "resetCredits"), (int64_t)now, &rs) && rs.banked > 0;
+            if (!has_credits && !has_resets) {
                 usage_reset_summary_free(&rs);
                 continue;
             }
@@ -885,6 +908,17 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
                 is_active = orgm && active &&
                             ((json_get_str(active, "accountId") && str_eq(json_get_str(active, "accountId"), meta(pr.v[ri], "accountId"))) ||
                              (json_get_str(active, "email") && str_eq(json_get_str(active, "email"), meta(pr.v[ri], "email"))));
+            }
+            if (has_credits) {
+                char *t = xasprintf("    \xe2\x80\xa2 %s: %s%s", label, cs.text, is_active ? " (active)" : "");
+                strvec_push_own(&clines, S(cs.paying ? TUI_TC_WARNING : cs.stopped ? TUI_TC_ERROR : TUI_TC_DIM, t));
+                free(t);
+            }
+            usage_credits_summary_free(&cs);
+            if (!has_resets) {
+                usage_reset_summary_free(&rs);
+                free(label);
+                continue;
             }
             char *avail = rs.redeemable == rs.banked ? xstrdup("") : xasprintf(" \xc2\xb7 %lld usable now", (long long)rs.redeemable);
             char *l2 = xasprintf("    \xe2\x80\xa2 %s: %lld saved reset%s%s%s", label, (long long)rs.banked, rs.banked == 1 ? "" : "s", avail,
@@ -909,6 +943,13 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
             }
             usage_reset_summary_free(&rs);
         }
+        if (clines.n) {
+            char *k = S(TUI_TC_ACCENT, "Purchased credits");
+            strvec_push_own(&lines, xasprintf("  %s", k));
+            free(k);
+            for (size_t q = 0; q < clines.n; q++) strvec_push(&lines, clines.v[q]);
+        }
+        strvec_free(&clines);
         if (rlines.n) {
             char *k = S(TUI_TC_ACCENT, "Saved rate-limit resets"), *h = S(TUI_TC_DIM, "(/usage reset to spend)"), *l2 = xasprintf("  %s %s", k, h);
             strvec_push(&lines, l2);
@@ -1181,6 +1222,19 @@ static void card_lines(const ucard_t *c, int width, strvec_t *labels, const card
     int pad = MAX(0, width - 2 - tui_visible_width(title) - tui_visible_width(accd));
     strvec_push_own(out, xasprintf("%s %s%*s%s", icon, title, pad, "", accd));
     free(acc), free(accd), free(tn), free(title), free(icon);
+    for (size_t i = 0; i < c->credits.n; i++) {
+        const ucredits_t *k = &c->credits.v[i];
+        char *who = one(k->account), *t = xasprintf("%s%s%s", k->s.brief, c->accounts > 1 ? " \xc2\xb7 " : "", c->accounts > 1 ? who : "");
+        strvec_t w = {0};
+        tui_wrap_text_with_ansi(t, MAX(1, width - 2), &w);
+        for (size_t q = 0; q < w.n; q++) {
+            char *s = S(k->s.paying ? TUI_TC_WARNING : TUI_TC_ERROR, w.v[q]);
+            strvec_push_own(out, xasprintf("  %s", s));
+            free(s);
+        }
+        strvec_free(&w);
+        free(who), free(t);
+    }
     for (size_t i = 0; i < c->daybreak.n; i++) {
         char *lab = one(c->daybreak.v[i]), *t = xasprintf("daybreak \xc2\xb7 %s", lab), *tt = tui_truncate_to_width(t, width - 2, NULL), *s = S(TUI_TC_SUCCESS, tt);
         strvec_push_own(out, xasprintf("  %s", s));

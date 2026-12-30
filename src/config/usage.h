@@ -113,6 +113,17 @@ typedef struct {
 } usage_reset_summary_t;
 bool usage_reset_summary(const json_t *reset_credits, int64_t now, usage_reset_summary_t *out);
 void usage_reset_summary_free(usage_reset_summary_t *s);
+/* summarizeUsageCredits: purchased credits worth showing (any the account holds, or why they cannot pay once the included
+ * usage is spent) as every usage display words them; false when there is nothing to show */
+typedef struct {
+    char *balance;  /* `1,234.5 credits`, `<0.01 credits`, `unlimited credits`, `credits available`, `no credits`, `credit balance unknown` */
+    char *text;     /* the balance and what it means for the next request */
+    char *brief;    /* `text` for narrow cards: `paying` or `capped` in place of the explanation */
+    bool paying;    /* credits pay for the account's requests now */
+    bool stopped;   /* a cap stops them and the included usage is spent */
+} usage_credits_summary_t;
+bool usage_credits_summary(const json_t *credits, usage_credits_summary_t *out);
+void usage_credits_summary_free(usage_credits_summary_t *s);
 /* formatUsageResetWindow: "anthropic:5h" -> "Claude 5h" ... (static or the id itself) */
 const char *usage_reset_window_name(const char *window_id);
 /* usage-amounts.ts */
