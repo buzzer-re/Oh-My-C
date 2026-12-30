@@ -1166,6 +1166,31 @@ static void cview_destroy(tui_component_t *c) {
 
 static const tui_component_vt CVIEW_VT = {"context-viewer", cview_render, cview_key, NULL, cview_destroy};
 
+json_t *context_breakdown(app_t *a) {
+    if (!a->model || a->model->context_window <= 0) return NULL;
+    cdata_t d = {.native = true};
+    build(&d, a);
+    int64_t w[C_N], share[C_N] = {0};
+    for (int i = 0; i < C_N; i++) w[i] = d.cats[i].tokens;
+    if (!allocate(w, C_N, d.used, share)) memset(share, 0, sizeof share);
+    json_t *o = json_obj(), *cats = json_arr();
+    json_set_int(o, "contextWindow", d.window);
+    json_set_int(o, "usedTokens", d.used);
+    json_set_int(o, "autoCompactBufferTokens", d.buffer);
+    json_set_int(o, "freeTokens", d.free_);
+    if (d.threshold >= 0) json_set_int(o, "thresholdTokens", d.threshold);
+    for (int i = 0; i < C_N; i++) {
+        json_t *c = json_obj();
+        json_set_str(c, "id", CONTEXT_LOOKS[i].id);
+        json_set_str(c, "label", CONTEXT_LOOKS[i].label);
+        json_set_int(c, "tokens", share[i]);
+        json_push(cats, c);
+    }
+    json_set(o, "categories", cats);
+    cdata_free(&d);
+    return o;
+}
+
 void ui_context_command(ui_t *u) {
     app_t *a = u->app;
     if (!a->model) {
