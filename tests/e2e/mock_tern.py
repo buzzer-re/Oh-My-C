@@ -282,6 +282,7 @@ class MockTern:
         self.kinds = KINDS if kinds is None else kinds
         self.credits, self.apc, self.ack = credits, apc, ack
         self.t0 = self.last_message = time.time()
+        self.last_input = 0
         self.surfaces, self.removed, self.snapshots, self.blobs = [], [], {}, {}
         self.messages, self.errors, self.warnings = [], [], []
         self.query, self.chunk, self.lose, self.listening = None, None, 0, False
@@ -580,7 +581,9 @@ class MockTern:
             except Rejected as e: self.error(str(e), sf=sf, s=seq, op=at)
             else: self.look(s, op)
         if s.seq is None: s.before = seq - 1  # a program numbers on when it opens its surface again
-        if s.seq is not None and s.seq - (s.before if s.acked is None else s.acked) >= self.credits: self.warn("frame %d of %s sent without a credit" % (seq, sf))
+        # an echo of input may overdraw the credits by two (omp's INPUT_OVERDRAFT)
+        allowed = self.credits + (2 if time.time() - self.last_input < 5 else 0)
+        if s.seq is not None and s.seq - (s.before if s.acked is None else s.acked) >= allowed: self.warn("frame %d of %s sent without a credit" % (seq, sf))
         s.seq = seq
 
     def look(self, s, op):
@@ -689,6 +692,7 @@ class MockTern:
     def step(self, s):
         if isinstance(s, str): s = {s: True}
         if not s.keys() & {"wait", "sleep", "snapshot"}: self.last_message = time.time()
+        if s.keys() & {"keys", "key", "paste", "event"}: self.last_input = time.time()
         if "wait" in s:
             if not self.wait(s["wait"], s.get("timeout", 20)): return "timed out waiting for " + json.dumps(s["wait"], ensure_ascii=False)
         elif "sleep" in s: self.pump(s["sleep"])
