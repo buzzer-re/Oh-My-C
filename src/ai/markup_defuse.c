@@ -360,8 +360,81 @@ static bool in_list(const strvec_t *ids, const char *id) {
     return false;
 }
 
-/* defuseMessage over `msg` in place (`apply`) or as a probe */
-static bool defuse_message(json_t *msg, const layer_t *L, const char *edit_tool, const strvec_t *refused, bool apply) {
+/* ---------- signed turns (omp e052424fe5) ---------- */
+
+/* whether `message` carries reasoning a host signed, which it may check against the rest of the turn */
+static bool is_signed(const json_t *message) {
+    json_t *b;
+    json_arr_foreach(json_get_arr(message, "content"), i, b) {
+        const char *type = json_get_str(b, "type"), *sig = json_get_str(b, "thinkingSignature");
+        if (str_eq(type, "redactedThinking")) return true;
+        if (str_eq(type, "thinking") && sig && sig[strspn(sig, " \t\r\n")]) return true;
+    }
+    return false;
+}
+
+/* bytes of the UTF-8 character at `s`, and its length in UTF-16 units (the offsets omp stores) */
+static size_t char_units(const char *s, int64_t *units) {
+    unsigned char c = (unsigned char)*s;
+    size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    *units += n == 4 ? 2 : 1;
+    return strnlen(s, n);
+}
+
+static int64_t units_of(const char *s) {
+    int64_t u = 0;
+    while (*s) s += char_units(s, &u);
+    return u;
+}
+
+/* spacesTakenOut: the spaces `restored` lacks of `written`, the text it was restored from (RestoredMarkup) */
+static json_t *spaces_taken_out(const char *written, const char *restored) {
+    json_t *o = json_obj(), *offsets = json_arr();
+    int64_t to = 0;
+    while (*written) {
+        int64_t from = 0;
+        size_t n = char_units(written, &from);
+        if (!strncmp(written, restored, n)) {
+            restored += n;
+            to += from;
+        } else {
+            json_push(offsets, json_int(to));
+        }
+        written += n;
+    }
+    json_set_int(o, "length", to);
+    json_set(o, "offsets", offsets);
+    return o;
+}
+
+/* writtenText of a signed turn's text block: as the model wrote it, or defused in full when it was rewritten since what it
+ * copied was restored. True when that differs from the stored text. */
+static bool written_text(json_t *block, const set_t *map, bool apply) {
+    const json_t *rm = json_get_obj(block, "restoredMarkup");
+    json_t *text = json_get(block, "text");
+    if (!rm || !json_is_str(text)) return false;
+    if (json_get_int(rm, "length", -1) != units_of(text->u.str.s)) return map_value(text, map, false, apply);
+    const json_t *offsets = json_get_arr(rm, "offsets");
+    if (!json_len(offsets)) return false;
+    if (!apply) return true;
+    sb_t out = SB_INIT;
+    size_t k = 0;
+    int64_t at = 0;
+    for (const char *s = text->u.str.s;;) {
+        for (; k < json_len(offsets) && (int64_t)json_at(offsets, k)->u.num.d <= at; k++) sb_append(&out, ZWSP);
+        if (!*s) break;
+        size_t n = char_units(s, &at);
+        sb_appendn(&out, s, n);
+        s += n;
+    }
+    json_set(block, "text", json_str_own(sb_detach(&out)));
+    return true;
+}
+
+/* defuseMessage over `msg` in place (`apply`) or as a probe. The text of a turn signed for Anthropic Messages, replayed to
+ * that API, stays as written: a host may bind the signature to it. */
+static bool defuse_message(json_t *msg, const layer_t *L, const ai_model_t *target, const char *edit_tool, const strvec_t *refused,
+                           bool apply) {
     const char *role = json_get_str(msg, "role");
     bool tool_result = str_eq(role, "toolResult");
     if (tool_result && in_list(refused, json_get_str(msg, "toolCallId"))) return false;
@@ -369,13 +442,15 @@ static bool defuse_message(json_t *msg, const layer_t *L, const char *edit_tool,
                                                                                                    : &L->content;
     json_t *content = json_get(msg, "content");
     if (json_is_str(content)) return map_value(content, map, false, apply);
+    bool signed_turn = str_eq(role, "assistant") && str_eq(target->api, "anthropic-messages") &&
+                       str_eq(json_get_str(msg, "api"), target->api) && is_signed(msg);
     bool changed = false;
     json_t *b;
     json_arr_foreach(content, i, b) {
         const char *type = json_get_str(b, "type");
         bool c = false;
         if (str_eq(type, "text")) {
-            c = map_value(json_get(b, "text"), map, false, apply);
+            c = signed_turn ? written_text(b, map, apply) : map_value(json_get(b, "text"), map, false, apply);
         } else if (str_eq(type, "toolCall")) {
             if (refused_call(b)) continue;
             const set_t *cm = edit_tool && str_eq(json_get_str(b, "name"), edit_tool) ? &L->edit_calls : map;
@@ -442,9 +517,9 @@ md_wire_t *md_wire_defuse(const ai_model_t *m, const ai_context_t *in, ai_contex
         }
     }
     json_arr_foreach(in->messages, i, msg) {
-        if (!defuse_message(msg, &L, w->edit_tool, &refused, false)) continue;
+        if (!defuse_message(msg, &L, m, w->edit_tool, &refused, false)) continue;
         json_t *copy = json_clone(msg);
-        defuse_message(copy, &L, w->edit_tool, &refused, true);
+        defuse_message(copy, &L, m, w->edit_tool, &refused, true);
         view_of(w, &w->msg_view, in->messages, i, copy);
     }
     strvec_free(&refused);
@@ -488,9 +563,14 @@ void md_wire_free(md_wire_t *w) {
 void md_restore_reply_text(json_t *message, const ai_model_t *m, bool edit_payload) {
     layer_t L;
     if (!m || str_eq(m->api, "cursor-agent") || !layer_for(m, edit_payload, &L)) return;
+    bool signed_turn = str_eq(m->api, "anthropic-messages") && is_signed(message);
     json_t *b;
     json_arr_foreach(json_get_arr(message, "content"), i, b) {
-        if (str_eq(json_get_str(b, "type"), "text")) map_value(json_get(b, "text"), &L.content, true, true);
+        const char *written = str_eq(json_get_str(b, "type"), "text") ? json_get_str(b, "text") : NULL;
+        char *restored = written ? pass(&L.content, written, true) : NULL;
+        if (!restored) continue;
+        if (signed_turn) json_set(b, "restoredMarkup", spaces_taken_out(written, restored));
+        json_set(b, "text", json_str_own(restored));
     }
 }
 

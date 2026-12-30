@@ -673,7 +673,12 @@ bool ai_anthropic_prepare_images(json_t *messages, const ai_model_t *m) {
     double cdv = json_is_num(cd) ? cd->u.num.d : 0, cpv = json_is_num(cp) ? cp->u.num.d : 0;
     int host_dim = cdv >= 1 ? (int)cdv : ANTHROPIC_MAX_IMAGE_DIMENSION;
     int64_t max_payload = cpv >= 1 ? (int64_t)cpv : ANTHROPIC_MAX_IMAGE_PAYLOAD_BYTES;
-    int maxdim = count > ANTHROPIC_MANY_IMAGE_THRESHOLD ? MIN(ANTHROPIC_MANY_IMAGE_MAX_DIMENSION, host_dim) : host_dim;
+    /* a model whose edge for any count is known gets it at every count, so crossing the threshold changes no image already
+     * sent (`many-image-max-edge`) */
+    int64_t many_edge = policy_int(m, "manyImageMaxEdge");
+    int maxdim = many_edge > 0                              ? (int)MIN(many_edge, (int64_t)host_dim)
+                 : count > ANTHROPIC_MANY_IMAGE_THRESHOLD ? MIN(ANTHROPIC_MANY_IMAGE_MAX_DIMENSION, host_dim)
+                                                          : host_dim;
     int64_t budget = (int64_t)floor((double)max_payload * 0.9);
     bool changed = false;
     json_t *msg, *b;

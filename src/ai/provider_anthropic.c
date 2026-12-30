@@ -884,6 +884,14 @@ static int count_head_breakpoints(const json_t *system, const json_t *tools) {
     return n;
 }
 
+/* a message a breakpoint fits on: neither a tool-control message nor a reasoning-only reply may take a tail slot */
+static bool holds_breakpoint(const json_t *msg) {
+    const json_t *c = json_get(msg, "content"), *b;
+    if (!json_is_arr(c)) return json_is_str(c);
+    json_arr_foreach(c, i, b) if (block_cacheable(b)) return true;
+    return false;
+}
+
 /* applyPromptCaching (no per-call / turn-scoped / tool-control messages exist in omc histories) */
 static void apply_prompt_caching(json_t *msgs, const json_t *system, const json_t *tools, const json_t *cc) {
     if (!cc) return;
@@ -900,7 +908,7 @@ static void apply_prompt_caching(json_t *msgs, const json_t *system, const json_
     long stable_turns = 0;
     for (long i = msg_end; i >= 0; i--) {
         json_t *mm = json_at(msgs, (size_t)i);
-        if (ncand < 2) cand[ncand++] = i;
+        if (ncand < 2 && holds_breakpoint(mm)) cand[ncand++] = i;
         if (is_conv_user(mm)) stable_turns++;
     }
     int applied = 0;
@@ -1515,6 +1523,36 @@ static bool eager_tool_streaming(const ai_model_t *m, const char *base_url) {
     return !cflag(m, "officialEndpoint");
 }
 
+/* CLAUDE_PROPERTY_NAME: /^[a-zA-Z0-9_.-]{1,64}$/, checked at the top level of `input_schema` only */
+static bool claude_property_name(const char *s) {
+    size_t n = strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-");
+    return n >= 1 && n <= 64 && !s[n];
+}
+
+/* claudeServesTool: one parameter name Claude refuses would fail the whole request, so the tool is left out; its omission
+ * is logged once. Other hosts of this API set their own name rules. */
+static bool claude_serves_tool(const char *name, const json_t *schema) {
+    const char *k;
+    json_t *v;
+    json_obj_foreach(json_get_obj(schema, "properties"), i, k, v) {
+        if (claude_property_name(k)) continue;
+        static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+        static strvec_t logged;
+        char *id = xasprintf("%s\x01%s", name ? name : "", k);
+        pthread_mutex_lock(&mu);
+        bool seen = false;
+        for (size_t n = 0; n < logged.n; n++) seen = seen || !strcmp(logged.v[n], id);
+        if (!seen) {
+            strvec_push(&logged, id);
+            LOGW("Tool left out: Claude refuses its parameter name (tool %s, refused %s)", name ? name : "", k);
+        }
+        pthread_mutex_unlock(&mu);
+        free(id);
+        return false;
+    }
+    return true;
+}
+
 static json_t *convert_tools(const ai_model_t *m, const json_t *tools, bool oauth, const char *base_url) {
     json_t *out = json_arr();
     bool eager = eager_tool_streaming(m, base_url);
@@ -1524,14 +1562,19 @@ static json_t *convert_tools(const ai_model_t *m, const json_t *tools, bool oaut
     int max_strict = uncapped ? MAX_UNCAPPED_STRICT_TOOLS : MAX_STRICT_TOOLS;
     int strict_tools = 0, optional_left = uncapped ? INT_MAX : MAX_STRICT_OPTIONAL_PARAMETERS,
         union_left = uncapped ? INT_MAX : MAX_STRICT_UNION_PARAMETERS;
+    bool claude = ai_model_is_claude(m);
     json_t *t;
     json_arr_foreach(tools, i, t) {
         const char *name = json_get_str(t, "name");
+        json_t *schema = tool_input_schema(json_get(t, "parameters"));
+        if (claude && !claude_serves_tool(name, schema)) {
+            json_free(schema);
+            continue;
+        }
         json_t *w = json_obj();
         json_set(w, "name", json_str_own(encode_tool_name(m, name, oauth)));
         const char *desc = json_get_str(t, "description");
         json_set_str(w, "description", desc ? desc : "");
-        json_t *schema = tool_input_schema(json_get(t, "parameters"));
         bool strict = false;
         bool allowed = false;
         for (size_t k = 0; k < ARRAY_LEN(STRICT_TOOL_ALLOWLIST); k++) allowed = allowed || str_eq(name, STRICT_TOOL_ALLOWLIST[k]);

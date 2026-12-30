@@ -29,7 +29,8 @@ void md_wire_restore_call(md_wire_t *w, json_t *tool_call);
 void md_wire_restore_message(md_wire_t *w, json_t *message);
 void md_wire_free(md_wire_t *w);
 
-/* restoreReplyText: `message`'s visible text restored, once every recovery that reads it has run. `edit_payload`: the
+/* restoreReplyText: `message`'s visible text restored, once every recovery that reads it has run. A signed Anthropic
+ * Messages reply records what was restored (`restoredMarkup`), to be replayed as written. `edit_payload`: the
  * request offered an edit payload tool, so its edit headers were defused too. */
 void md_restore_reply_text(json_t *message, const ai_model_t *m, bool edit_payload);
 /* restoreToolMarkup(text, model, undefined, true): text that becomes an edit payload tool's argument (a recovered inline

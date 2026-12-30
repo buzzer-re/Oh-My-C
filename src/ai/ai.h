@@ -88,6 +88,8 @@ bool ai_command_values_enabled(void);
 /* isThinkingPrefixBindingError: a 400 rejecting a signed thinking block whose conversation prefix changed
  * (`block_binding`); never a compaction error. Anthropic Messages and Bedrock resend once without the bound thinking. */
 bool ai_thinking_prefix_binding_error(const char *msg);
+/* classifyModel(...).class === "anthropic" */
+bool ai_model_is_claude(const ai_model_t *m);
 /* createInBandProviderError: an OpenAI-wire frame (`{error: {code, type, status, message}}`, a Responses `response.error`,
  * flat `{code, status, message}`) that is a throttle or overload: the message (owned; a reported 429/5xx leads it, a code
  * the text lacks follows in parentheses) with *status set to it (0 when none was reported); NULL otherwise. Transient. */
@@ -335,6 +337,8 @@ typedef struct {
     const char *session_id;      /* prompt-cache key / affinity */
     const char *prompt_cache_key; /* prompt_cache_key when it differs from session_id (side requests); NULL = session_id */
     const char *parent_session_id; /* the conversation a side request branches from (omp parentSessionId) */
+    /* prompt-cache route of an independent fork (Codex): unlike parent_session_id it inherits no request controls */
+    const char *cache_affinity_session_id;
     const char *cache_retention; /* "none" | "short" | "long" (NULL => short) */
     json_t *headers;             /* object of extra headers (borrowed) */
     json_t *tool_choice;         /* "auto" | "none" | "required" | {type:"tool",name} (borrowed) */
@@ -627,6 +631,7 @@ typedef struct {
 /* ConnectionLostBeforeResponseError's message for a failed request's upload progress (http_resp_t), e.g.
  * "connection lost after 1.2s while uploading the 32.0MB request body; no response received (EPIPE)". Owned. */
 char *ai_connection_lost_message(const http_resp_t *resp);
+char *ai_unanswered_request_message(const http_resp_t *resp);
 int ai_sse_post_ex(const char *url, http_headers_t *headers, const char *body, const ai_stream_opts_t *opts,
                    ai_sse_cb on_event, void *ud, int *status, char **err, ai_post_ex_t *ex);
 /* Raw streaming POST (for newline-delimited JSON etc.). */
