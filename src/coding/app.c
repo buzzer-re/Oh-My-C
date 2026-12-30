@@ -5384,9 +5384,11 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     senv.n--;
     strvec_free(&senv);
     if (prc != 0) return NULL;
-    /* omp executeBash without an artifact: sanitized, column-capped, head/tail elided capture */
+    /* executeBash: sanitized, column-capped, head/tail elided capture; what does not fit goes to a session log */
     out_sink_opts_t so;
     out_sink_opts_from_settings(&so);
+    so.artifact_alloc = a->env->artifacts ? artifacts_alloc_lazy : NULL;
+    so.artifact_alloc_ud = a->env->artifacts;
     out_sink_t *sink = out_sink_new(&so);
     out_sink_push(sink, r.out ? r.out : "", r.out_len);
     out_summary_t sum;
@@ -5406,7 +5408,8 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     if (meta) json_set(m, "meta", meta);
     if (exclude) json_set_bool(m, "excludeFromContext", true);
     json_set_int(m, "timestamp", now_ms());
-    /* BashResult counters for RPC callers (dropped when recorded) */
+    /* BashResult fields for RPC callers (dropped when recorded) */
+    if (sum.artifact_id) json_set_str(m, "artifactId", sum.artifact_id);
     json_set_int(m, "totalLines", sum.total_lines);
     json_set_int(m, "totalBytes", sum.total_bytes);
     json_set_int(m, "outputLines", sum.output_lines);
@@ -5429,7 +5432,7 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
 
 void app_record_bash(app_t *a, const json_t *result) {
     json_t *m = json_clone(result);
-    static const char *const counters[] = {"totalLines", "totalBytes", "outputLines", "outputBytes", "elidedBytes", "elidedLines",
+    static const char *const counters[] = {"artifactId", "totalLines", "totalBytes", "outputLines", "outputBytes", "elidedBytes", "elidedLines",
                                            "columnDroppedBytes", "columnTruncatedLines", "columnTruncatedRange", "columnMax"};
     for (size_t i = 0; i < ARRAY_LEN(counters); i++) json_del(m, counters[i]);
     if (a->session) session_append_message(a->session, m);

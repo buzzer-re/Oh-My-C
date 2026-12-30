@@ -241,7 +241,7 @@ static char *args_join(const strvec_t *args) {
     return strvec_join(args, " ");
 }
 
-int gh_run(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char **err) {
+static int gh_attempt(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char **err) {
     memset(r, 0, sizeof *r);
     char *bin = which("gh");
     if (!bin) {
@@ -300,6 +300,25 @@ int gh_run(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char *
     }
     proc_result_free(&pr);
     return 0;
+}
+
+bool gh_dropped_connection(const char *t) {
+    static const char *const ENDS[] = {"unexpected EOF", ": EOF", "TLS handshake timeout", "connection reset by peer",
+                                       "forcibly closed by the remote host.", "i/o timeout"};
+    size_t n = strlen(t);
+    while (n && isspace((unsigned char)t[n - 1])) n--;
+    for (size_t i = 0; i < ARRAY_LEN(ENDS); i++) {
+        size_t k = strlen(ENDS[i]);
+        if (n >= k && !strncmp(t + n - k, ENDS[i], k)) return true;
+    }
+    return false;
+}
+
+int gh_run(const char *cwd, const strvec_t *args, bool trim, bool read_only, gh_res_t *r, char **err) {
+    int rc = gh_attempt(cwd, args, trim, r, err);
+    if (rc != 0 || !read_only || r->exit_code == 0 || !gh_dropped_connection(r->err)) return rc;
+    gh_res_free(r);
+    return gh_attempt(cwd, args, trim, r, err);
 }
 
 static char *format_failure(const strvec_t *args, const char *out, const char *er, bool repo_provided) {
@@ -386,7 +405,7 @@ static char *format_json_failure(const strvec_t *args, const char *out, const ch
 
 json_t *gh_json(const char *cwd, const strvec_t *args, bool repo_provided, bool trim, char **err) {
     gh_res_t r;
-    if (gh_run(cwd, args, trim, &r, err) != 0) return NULL;
+    if (gh_run(cwd, args, trim, true, &r, err) != 0) return NULL;
     json_t *j = NULL;
     if (r.exit_code != 0) *err = format_json_failure(args, r.out, r.err, repo_provided);
     else if (!*r.out) *err = xstrdup("GitHub CLI returned empty output.");
@@ -395,9 +414,9 @@ json_t *gh_json(const char *cwd, const strvec_t *args, bool repo_provided, bool 
     return j;
 }
 
-char *gh_text(const char *cwd, const strvec_t *args, bool repo_provided, bool trim, char **err) {
+char *gh_text(const char *cwd, const strvec_t *args, bool repo_provided, bool trim, bool read_only, char **err) {
     gh_res_t r;
-    if (gh_run(cwd, args, trim, &r, err) != 0) return NULL;
+    if (gh_run(cwd, args, trim, read_only, &r, err) != 0) return NULL;
     char *t = NULL;
     if (r.exit_code != 0) *err = format_failure(args, r.out, r.err, repo_provided);
     else t = xstrdup(r.out);
@@ -645,7 +664,7 @@ char *gh_origin_repo(const char *cwd) {
 /* resolveRepoFromCwd */
 char *gh_repo_from_cwd(const char *cwd, char **err) {
     strvec_t a = gh_args("repo", "view", "--json", "url", "-q", ".url", NULL);
-    char *url = gh_text(cwd, &a, false, true, err);
+    char *url = gh_text(cwd, &a, false, true, true, err);
     strvec_free(&a);
     if (!url) return NULL;
     char *norm = gh_norm_opt(url);
@@ -1379,7 +1398,7 @@ char *gh_pr_diff_text(const char *cwd, const char *repo, int64_t number, char **
     char *ns = xasprintf("%lld", (long long)number);
     strvec_t a = gh_args("pr", "diff", ns, "--color", "never", NULL);
     gh_append_repo_flag(&a, repo, ns);
-    char *t = gh_text(cwd, &a, true, false, err);
+    char *t = gh_text(cwd, &a, true, false, true, err);
     strvec_free(&a);
     free(ns);
     if (!t && *err && diff_too_large(*err)) {

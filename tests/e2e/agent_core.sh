@@ -258,3 +258,10 @@ M=$(ac_mark)
 check "length stop capped" "requests=4 hint=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
 r=[r for r in main if any("thinkcut:9" in text(m) for m in r["messages"])]
 print("requests=%d hint=%s" % (len(r), "hit the 20-token output limit" in text(r[-1]["messages"][-1]) and "Attempt #3/3" in text(r[-1]["messages"][-1])))'
+# a `!` / RPC bash output too large for the message is kept whole in a session log (omp c22d6aba0f)
+check "user bash spill" "saved=True lines=20000" python3 -I -c 'import glob,json,os,subprocess,sys
+o=subprocess.run([sys.argv[1],"--model","mock/mock-1","--mode","rpc"],input=json.dumps({"id":"b","type":"bash","command":"seq 1 20000"})+"\n",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=25).stdout
+r=[json.loads(l) for l in o.splitlines() if l.startswith("{")]
+d=[m["data"] for m in r if m.get("id")=="b"][0]
+f=glob.glob(sys.argv[2]+"/**/%s.log"%d.get("artifactId"),recursive=True)
+print("saved=%s lines=%d"%(d["truncated"] and bool(f), len(open(f[0]).read().splitlines()) if f else 0))' "$B" "$T/agent/sessions"
