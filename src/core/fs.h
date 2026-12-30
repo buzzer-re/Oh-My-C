@@ -51,6 +51,14 @@ char *which(const char *prog); /* search PATH */
 /* omc dirs: ~/.omc/agent etc. (overridable by OMC_CODING_AGENT_DIR / PI_CODING_AGENT_DIR) */
 const char *omc_config_dir(void);  /* ~/.omc */
 const char *omc_agent_dir(void);   /* ~/.omc/agent */
+/* isProjectTrusted: whether files in the project may configure omc. When false (`--untrusted-project`, inherited by child
+ * processes through OMP_UNTRUSTED_PROJECT), every reader of project-level settings, prompts, commands, agents and server
+ * definitions acts as if they did not exist. */
+bool project_trusted(void);
+void project_distrust(void); /* for this process and its children; nothing grants it back */
+/* configBaseDir: what relative paths in user-level configuration resolve against: `cwd`, or the agent dir in an untrusted
+ * project, whose files such a path would otherwise name */
+const char *config_base_dir(const char *cwd);
 char *omc_agent_path(const char *rel);
 
 /* directory listing */

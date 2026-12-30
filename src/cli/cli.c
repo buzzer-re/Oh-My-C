@@ -664,6 +664,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         printf("%s\n", OMC_VERSION);
         return 0;
     }
+    if (A->untrusted_project) project_distrust();
     if (A->cwd) {
         if (chdir(A->cwd) != 0) {
             int e = errno;
@@ -783,7 +784,8 @@ static int launch_run(launch_args_t *A, bool force_acp) {
      * foreground (omp b03254abac, c1bd7059c0) */
     if (!interactive && !protocol && !settings_bool("async.printWake", true)) tools_set_timed_promotion(false);
     if (A->external_thinking) settings_set_runtime("externalThinking", json_bool(true)); /* ephemeral */
-    if (A->no_lsp) settings_set_runtime("lsp.enabled", json_bool(false));
+    /* language servers run project code themselves: build scripts, the workspace's own TypeScript */
+    if (A->no_lsp || !project_trusted()) settings_set_runtime("lsp.enabled", json_bool(false));
     /* omp 8b9b1ad22f: runtime overrides, never persisted */
     if (A->no_judge) settings_set_runtime("models.noJudge", json_bool(true));
     if (A->no_spotlight) settings_set_runtime("models.noSpotlight", json_bool(true));

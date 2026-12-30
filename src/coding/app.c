@@ -2505,7 +2505,7 @@ static void install_agent(app_t *a) {
     if (a->mcp && !a->opts.no_tools) mcp_register_tools(a->mcp, ag);
     /* subagents always get the lsp tool; task.enableLsp (off by default) only gates the formatting / diagnostics
      * writethrough on their edits (executor.ts subagentLspWritethroughSettings, omp 3312e428d0) */
-    bool lsp_ok = !a->opts.no_tools && settings_bool("lsp.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "lsp"));
+    bool lsp_ok = !a->opts.no_tools && project_trusted() && settings_bool("lsp.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "lsp"));
     if (lsp_ok) {
         if (!a->lsp && a->opts.lsp) a->lsp = a->opts.lsp;
         if (!a->lsp) {

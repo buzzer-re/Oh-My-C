@@ -641,3 +641,11 @@ char *fs_node_error(int err, const char *syscall, const char *path) {
             return path ? xasprintf("%s: %s, %s '%s'", T[i].code, T[i].desc, syscall, path) : xasprintf("%s: %s, %s", T[i].code, T[i].desc, syscall);
     return path ? xasprintf("%s, %s '%s'", strerror(err), syscall, path) : xasprintf("%s, %s", strerror(err), syscall);
 }
+
+/* ---------- project trust (pi-utils project-trust.ts) ---------- */
+
+bool project_trusted(void) { return !str_eq(env_get("OMP_UNTRUSTED_PROJECT"), "1"); }
+
+void project_distrust(void) { setenv("OMP_UNTRUSTED_PROJECT", "1", 1); }
+
+const char *config_base_dir(const char *cwd) { return project_trusted() ? cwd : omc_agent_dir(); }

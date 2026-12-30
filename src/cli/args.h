@@ -37,6 +37,7 @@ typedef struct {
     bool has_tools;
     strvec_t tools;
     bool no_tools, no_lsp;
+    bool untrusted_project; /* ignore everything the project would configure (project_trusted) */
     bool no_judge, no_spotlight, offline; /* auxiliary-model-policy: restrict auxiliary calls to the session provider */
     bool print, print_thoughts;
     const char *export_path;

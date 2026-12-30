@@ -274,6 +274,7 @@ char *find_repo_root(const char *cwd) {
 static char *cmp_path(const char *p);
 
 strvec_t discovery_project_ancestors(const char *cwd) {
+    if (!project_trusted()) return (strvec_t){0};
     strvec_t out = {0};
     /* getProjectWalkDirs: canonical comparisons, so a $HOME reached through a symlink still matches a realpath cwd
      * (omp bb95baf02d) */
@@ -384,6 +385,7 @@ static bool foreign_user_root(const char *dir) {
 }
 
 strvec_t discovery_native_ancestors(const char *cwd) {
+    if (!project_trusted()) return (strvec_t){0};
     strvec_t out = {0}, ceil = project_ceilings();
     char *root = find_repo_root(cwd);
     char *stop = cmp_path(root ? root : home_dir()), *home = cmp_path(home_dir());
@@ -414,6 +416,7 @@ strvec_t discovery_native_ancestors(const char *cwd) {
 }
 
 strvec_t discovery_standalone_dirs(const char *cwd) {
+    if (!project_trusted()) return (strvec_t){0};
     strvec_t out = {0};
     char *home = path_normalize(home_dir()), *wd = path_normalize(cwd);
     char *repo_found = find_repo_root(wd);
@@ -737,6 +740,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
      * loadSkills (.agent(s)/AGENTS.md, .claude/skills), helpers.ts loadStandaloneContextFiles (AGENTS.md, CLAUDE.md):
      * three walks with their own bounds, all closest first */
     strvec_t native_walk = discovery_native_ancestors(cwd), project_walk = discovery_project_ancestors(cwd);
+    bool trusted = project_trusted();
     char *native = nearest_native_dir(&native_walk);
     if (!no_context) {
         char *u = path_join(agent, "AGENTS.md");
@@ -794,14 +798,16 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         strvec_free(&standalone);
         /* claude.ts loadContextFiles: <cwd>/.claude/CLAUDE.md (omp 55237d7e69 dropped the Gemini and Copilot
          * providers) */
-        char *ccm = path_join(cwd, ".claude/CLAUDE.md");
-        add_file(d, ccm, 0);
-        free(ccm);
+        if (trusted) {
+            char *ccm = path_join(cwd, ".claude/CLAUDE.md");
+            add_file(d, ccm, 0);
+            free(ccm);
+        }
     }
     if (!no_rules) {
         /* builtin provider (priority 100): project rules/, user rules/, sticky RULES.md files */
         /* project rules/ come from <cwd>/.omc or <cwd>/.omp only (omp builtin getConfigDirs) */
-        if (strcmp(cwd, home) != 0) {
+        if (strcmp(cwd, home) != 0 && trusted) {
             const char *pd[] = {".omc", ".omp"};
             for (size_t k = 0; k < 2; k++) {
                 char *cd = path_join(cwd, pd[k]);
@@ -897,7 +903,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         plugin_roots_free(&roots);
         /* codex.ts (70) and opencode.ts (55): project skills only */
         const char *tool_skills[] = {".codex/skills", ".opencode/skills"};
-        for (size_t i = 0; i < ARRAY_LEN(tool_skills); i++) {
+        for (size_t i = 0; i < ARRAY_LEN(tool_skills) && trusted; i++) {
             char *p = path_join(cwd, tool_skills[i]);
             scan_skills_dir(d, p);
             free(p);
@@ -906,7 +912,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         json_t *custom = settings_get("skills.customDirectories"), *cx;
         json_arr_foreach(custom, ci, cx) {
             if (!json_is_str(cx) || !*json_sv(cx)) continue;
-            char *p = path_expand_home(json_sv(cx));
+            char *p = path_abs(json_sv(cx), config_base_dir(cwd));
             scan_skills_dir_opt(d, p, true);
             free(p);
         }
@@ -1093,7 +1099,7 @@ strvec_t internal_url_reference(void) {
 static char *load_override(const char *cwd, const char *name, bool imports) {
     const char *dirs[] = {".omc", ".omp"};
     char *found = NULL, *c = NULL;
-    for (size_t i = 0; i < 2 && !c; i++) {
+    for (size_t i = 0; i < 2 && !c && project_trusted(); i++) {
         char *p = path_join3(cwd, dirs[i], name);
         c = read_nonempty(p);
         if (c) found = p;
@@ -1210,7 +1216,7 @@ static const json_t *system_prompt_templates(void) {
 
 /* discoverSystemPromptOverride: project (.omc/.omp) then user (agent dir); a blank template is ignored */
 static void discover_system_override(const char *cwd, char **text, char **templ, char **templ_path) {
-    for (int level = 0; level < 2; level++) {
+    for (int level = project_trusted() ? 0 : 1; level < 2; level++) {
         const char *dirs[] = {".omc", ".omp"};
         for (size_t k = 0; k < (level ? 1u : 2u); k++) {
             char *tp = level ? omc_agent_path("SYSTEM.md") : path_join3(cwd, dirs[k], "SYSTEM.md");
@@ -1438,7 +1444,7 @@ json_t *discovery_model_instructions(const char *cwd, const char *provider, cons
      * is a non-empty directory. The project file of a name comes first, so it shadows the user one. */
     char *dirs[2] = {0};
     bool project[2] = {true, false};
-    if (strcmp(cwd, home_dir()) != 0) {
+    if (strcmp(cwd, home_dir()) != 0 && project_trusted()) {
         const char *pd[] = {".omc", ".omp"};
         for (size_t k = 0; k < 2 && !dirs[0]; k++) {
             char *cd = path_join(cwd, pd[k]);

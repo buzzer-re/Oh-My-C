@@ -527,7 +527,7 @@ static void load_project(const char *cwd) {
     free(g_cwd);
     g_cwd = xstrdup(c);
     const char *pdirs[] = {".omc", ".omp"};
-    for (size_t i = 0; i < ARRAY_LEN(pdirs) && !g_project_dir; i++) {
+    for (size_t i = 0; i < ARRAY_LEN(pdirs) && !g_project_dir && project_trusted(); i++) {
         char *d = path_join(c, pdirs[i]);
         if (fs_is_dir(d)) {
             g_project_dir = xstrdup(d);
@@ -599,9 +599,9 @@ void settings_init(const char *cwd, const strvec_t *overlay_files) {
     strvec_free(&g_overlay_paths);
     if (overlay_files) {
         for (size_t i = 0; i < overlay_files->n; i++) {
-            json_t *j = load_file(overlay_files->v[i]);
+            char *abs = path_abs(overlay_files->v[i], project_trusted() ? NULL : omc_agent_dir());
+            json_t *j = load_file(abs);
             if (!j) fprintf(stderr, "omc: warning: cannot load config %s\n", overlay_files->v[i]);
-            char *abs = path_abs(overlay_files->v[i], NULL);
             strvec_push(&g_overlay_paths, abs);
             free(abs);
             vec_push(&g_overlay_srcs, j);

@@ -197,7 +197,7 @@ json_t *agent_defs_load(const char *cwd) {
     scan_agents(out, ua);
     free(ua);
     const char *pd[] = {".omc/agents", ".omp/agents"};
-    for (size_t i = 0; i < ARRAY_LEN(pd); i++) {
+    for (size_t i = 0; i < ARRAY_LEN(pd) && project_trusted(); i++) {
         char *p = path_join(cwd, pd[i]);
         scan_agents(out, p);
         free(p);
