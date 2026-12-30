@@ -62,8 +62,10 @@ check "magic retry"     "Tool said: [mg.ts]"  "${MGE[@]}" --no-session -p 'call:
 check "magic retry log" $'old_string not found. Whitespace differs. Copy the exact text after \xe2\x94\x82:\n2\xe2\x94\x82\tlet sum = 0;'  "${MGQC[@]}" results
 check "magic retry out" $'\tlet sum = 2;\n\tfor (const item of items) {\n\t\tsum += item;\n\t}\n\treturn sum * 2;'  cat "$MG/work/mg.ts"
 check "magic feedback"  "At least one replacement failed. Correct the failed change in the draft before replying \`DONE\`."  "${MGQC[@]}" feedback
-# written calls (a fenced JSON block, as models without native tool calls send them) run like native ones
+# written calls (a fenced JSON block, as models without native tool calls send them) run like native ones where the user
+# allows them
 mg_src mg.ts
+printf 'tools:\n  textToolCalls: true\n' >> "$MG/agent/config.yml"
 check "magic written"   "Tool said: [mg.ts]"  "${MGE[@]}" --no-session -p 'call:edit:{"input":"# mg.ts\n- Return double. TURNS: [\"```json\\n{\\\"name\\\":\\\"replace\\\",\\\"arguments\\\":{\\\"old_string\\\":\\\"return sum;\\\",\\\"new_string\\\":\\\"return sum + sum;\\\"}}\\n```\",\"DONE\"]"}'
 check "magic written out" $'\treturn sum + sum;\n}'  cat "$MG/work/mg.ts"
 # a JSON draft that stops parsing is sent back with the replace that broke it; the repair is written
