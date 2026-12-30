@@ -128,6 +128,7 @@ static const struct {
     {"pin", NULL, false, h_pin},
     {"unpin", NULL, false, h_unpin},
     {"btw", NULL, true, NULL},
+    {"omfg", NULL, true, NULL},
     {"retry", NULL, true, h_retry},
     {"memory", "view stats diagnose queue sync clear reset enqueue rebuild", true, h_memory},
     {"rename", NULL, true, h_rename},

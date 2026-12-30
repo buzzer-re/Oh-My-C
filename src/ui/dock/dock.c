@@ -158,6 +158,7 @@ void ui_dock_mount(ui_t *u) {
     u->pending_shell = (tui_container_t *)dock_pending_shell_new(u);
     tui_component_t *shell = &u->pending_shell->base, *todo = ui_todo_hud_new(u), *agents = ui_subagent_hud_new(u);
     tui_component_t *btw = ui_btw_container_new(u), *report = ui_report_slot_new(u), *queue = ui_queue_band_new(u);
+    tui_component_t *omfg = ui_omfg_slot_new(u);
     tui_component_t *error = dock_error_banner_new(u), *cycle = dock_model_cycle_new(u), *progress = dock_progress_new(u);
     tui_component_t *ask = ui_ask_slot_new(u), *chips = ui_attach_band_new(u), *status = ui_status_row_new(u);
     tui_component_t *jobs = ui_job_lines_new(u), *gap = ui_editor_gap_new(u), *pills = dock_pills_new(u);
@@ -166,13 +167,14 @@ void ui_dock_mount(ui_t *u) {
     agents->describe = subagents_describe;
     /* TERMINAL_DOCK; the attachment chips go above the status row, so the working row stays put as cards come and go (omp
      * d9940e8351) */
-    tui_component_t *const cells[] = {shell, todo,  agents, btw,    report, queue, error,           cycle,    progress,
+    tui_component_t *const cells[] = {shell, todo, agents, btw,    report, omfg, queue,            error,     cycle, progress,
                                       ask,   chips, status, jobs, gap,    &u->editor->base, u->status, pills, tray};
     tui_container_t *root = tui_root(u->tui);
     for (size_t i = 0; i < ARRAY_LEN(cells); i++) tui_container_add(root, cells[i]);
     /* NATIVE_DOCK and NATIVE_TAIL. A report has no place in omp's: it is a sheet there. */
     const tui_slot_t native[] = {
-        {pills, TUI_SLOT_DOCK},     {btw, TUI_SLOT_DOCK},      {report, TUI_SLOT_DOCK}, {error, TUI_SLOT_DOCK},
+        {pills, TUI_SLOT_DOCK},     {btw, TUI_SLOT_DOCK},      {report, TUI_SLOT_DOCK}, {omfg, TUI_SLOT_DOCK},
+        {error, TUI_SLOT_DOCK},
         {cycle, TUI_SLOT_DOCK},     {queue, TUI_SLOT_DOCK},    {progress, TUI_SLOT_DOCK}, {status, TUI_SLOT_DOCK},
         {jobs, TUI_SLOT_DOCK},      {tray, TUI_SLOT_DOCK},     {&u->editor->base, TUI_SLOT_COMPOSER},
         {shell, TUI_SLOT_TAIL}, /* an ask rises over the composer (tui_component_t.box) */

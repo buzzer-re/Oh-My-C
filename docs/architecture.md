@@ -202,6 +202,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `coding/discovery.c` | `coding-agent/src/discovery/*`, `capability/*`, `system-prompt.ts` |
 | `coding/plugins.c` | `discovery/{claude-plugins,agent-plugins}.ts` |
 | `coding/ttsr.c` | `session/ttsr-coordinator.ts`, `ttsr-outputs.ts` |
+| `coding/omfgrule.c`, `ui/omfg.c` | `modes/controllers/omfg-rule.ts`, `omfg-controller.ts` |
 | `coding/restore.c`, `postmortem.c` | `session/exit-diagnostics.ts`, `task/restore.ts` (not subagents), `pi-utils/postmortem.ts` |
 | `coding/goal.c` | `coding-agent/src/goals/*` |
 | `coding/advisor.c` | `coding-agent/src/advisor/*` |

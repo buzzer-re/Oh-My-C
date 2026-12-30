@@ -1,6 +1,6 @@
-/* hook_dialogs.c - the multi-line text prompt of tools and commands in the composer's place (showHookEditor, hook style), in cells
- * and as omp's card in a Tern terminal (port of HookEditor of omp coding-agent/src/ui/overlays/panels/hook-dialogs.tsx). omc opens
- * no one-line prompt (HookInput) and no secret one. */
+/* hook_dialogs.c - the text prompts of tools and commands in the composer's place, the one of a line (showHookInput) and the
+ * multi-line one (showHookEditor, hook style), in cells and as omp's cards in a Tern terminal (port of omp
+ * coding-agent/src/ui/overlays/panels/hook-dialogs.tsx). omc opens no secret or timed one. */
 #include "ui/composer/view.h"
 #include "ui/overlays/common.h"
 
@@ -197,5 +197,132 @@ void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char 
     if (u->editor) snprintf(h->ed->text_fg, sizeof h->ed->text_fg, "%s", u->editor->text_fg);
     tui_editor_set_autocomplete(h->ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
     h->ed->base.tui = u->tui;
+    ui_show_selector(u, &h->base, &h->base);
+}
+
+/* ---------- one line (HookInput) ---------- */
+
+typedef struct {
+    tui_component_t base;
+    ui_t *u;
+    char *title, *placeholder;
+    ui_input_t in;
+    bool done, submit;
+    void (*cb)(void *ud, const char *text);
+    void *ud;
+} hook_input_t;
+
+static void hi_render(tui_component_t *c, int width, strvec_t *out) {
+    hook_input_t *h = (hook_input_t *)c;
+    if (width < 6) return;
+    int inner = width - 4;
+    char *send = tui_key_hint(dock_key("tui.input.submit", "enter")), *stop = tui_key_hint(dock_key("app.interrupt", "escape"));
+    char *hint = xasprintf("%s submit  %s cancel", send, stop), *dim = tui_fgs(NULL, TUI_TC_DIM, hint);
+    strvec_t body = {0};
+    strvec_push(&body, "");
+    strvec_push_own(&body, ui_input_render(&h->in, "> ", inner, c->focused));
+    strvec_push(&body, "");
+    ui_push_text(&body, dim, inner);
+    strvec_push(&body, "");
+    strvec_push_own(out, ui_box_top(width, h->title));
+    for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
+    strvec_push_own(out, ui_box_bottom(width));
+    strvec_free(&body);
+    free(dim), free(hint), free(stop), free(send);
+}
+
+static void hi_finish_posted(void *p) {
+    hook_input_t *h = p;
+    void (*cb)(void *, const char *) = h->cb;
+    void *ud = h->ud;
+    char *text = h->submit ? xstrdup(ui_input_value(&h->in)) : NULL;
+    ui_close_selector(h->u); /* destroys h */
+    cb(ud, text);
+    free(text);
+}
+
+static void hi_finish(hook_input_t *h, bool submit) {
+    if (h->done) return;
+    h->done = true;
+    h->submit = submit;
+    tui_post(h->u->tui, hi_finish_posted, h);
+}
+
+static bool hi_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
+    UNUSED(n);
+    hook_input_t *h = ud;
+    if (h->done) return true;
+    if (ev->type == TUI_EV_EDIT) ov_input_event(&h->in, ev, false);
+    else if (ev->type != TUI_EV_ACTION && ev->type != TUI_EV_FOCUS) return false;
+    ui_focus_editor_area(h->u); /* back from the composer */
+    if (dock_click(ev, "submit")) hi_finish(h, true);
+    else if (dock_click(ev, "cancel")) hi_finish(h, false);
+    tui_component_request_render(&h->base);
+    return true;
+}
+
+static tui_node_t *hi_describe(tui_component_t *c) {
+    hook_input_t *h = (hook_input_t *)c;
+    if (!tui_native_rendering()) return NULL;
+    tui_node_t *card = msg_node(NULL, "col", NULL, "omp.overlay.hook-input"), *n = msg_node(card, "col", "head", "omp.hook-input.head");
+    ov_handle(card, c, hi_event);
+    tui_node_set_str(n, "gap", "xs");
+    n = msg_node(n, "row", "line", NULL);
+    tui_node_set_str(n, "align", "baseline");
+    tui_node_set_str(n, "gap", "md");
+    n = msg_spans(n, "title", "omp.hook-input.title", msg_span(NULL, h->title, NULL));
+    tui_node_set_int(n, "grow", 1);
+    tui_node_set_str(n, "wrap", "word");
+
+    n = msg_node(msg_node(card, "col", "field", "omp.hook-input.field"), "col", NULL, "omp.form");
+    tui_node_set_str(n, "gap", "md");
+    tui_node_t *field = msg_node(n, "col", NULL, "omp.form.field"), *input = ov_input(field, NULL, &h->in, h->placeholder, false);
+    tui_node_set_str(field, "gap", "sm");
+    tui_node_set_str(input, "prompt", "> ");
+    tui_node_set_bool(input, "sendable", false);
+    tui_node_set_bool(msg_text(field, NULL, NULL, ""), "hidden", true);
+
+    n = ov_actions(card);
+    const char *stop = dock_key("app.interrupt", "escape"), *send = dock_key("tui.input.submit", "enter");
+    char *stop_tip = dock_tooltip("Cancel", stop), *send_tip = dock_tooltip("Submit", send);
+    ov_button(n, "cancel", "Cancel", &(ov_button_t){.title = stop_tip, .keycap = stop});
+    ov_button(n, "submit", "Submit", &(ov_button_t){.title = send_tip, .tone = "accent", .keycap = send});
+    free(stop_tip), free(send_tip);
+    return card;
+}
+
+static tui_node_t *hi_focus(tui_component_t *c) { /* card > field > form > form field > input */
+    return tui_node_at(tui_node_at(tui_node_at(tui_node_at(c->node, 1), 0), 0), 0);
+}
+
+static bool hi_key(tui_component_t *c, const tui_key_t *k) {
+    hook_input_t *h = (hook_input_t *)c;
+    if (h->done) return true;
+    if (tui_kb(k, "tui.input.submit") || tui_key_matches(k, "enter")) hi_finish(h, true);
+    else if (tui_kb(k, "app.interrupt") || tui_key_matches(k, "ctrl+c")) hi_finish(h, false);
+    else ui_input_key(&h->in, k);
+    tui_component_request_render(c);
+    return true;
+}
+
+static void hi_destroy(tui_component_t *c) {
+    hook_input_t *h = (hook_input_t *)c;
+    ui_input_free(&h->in);
+    free(h->title), free(h->placeholder);
+    free(h);
+}
+
+static const tui_component_vt HI_VT = {"hook-input", hi_render, hi_key, NULL, hi_destroy};
+
+void ui_hook_input(ui_t *u, const char *title, const char *placeholder, void (*cb)(void *ud, const char *text), void *ud) {
+    hook_input_t *h = xcalloc(1, sizeof *h);
+    tui_component_init(&h->base, &HI_VT);
+    h->base.describe = hi_describe;
+    h->base.focus_node = hi_focus;
+    h->u = u;
+    h->title = xstrdup(title);
+    h->placeholder = placeholder ? xstrdup(placeholder) : NULL;
+    h->cb = cb;
+    h->ud = ud;
     ui_show_selector(u, &h->base, &h->base);
 }

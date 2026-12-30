@@ -947,7 +947,7 @@ static bool async_wait_stop(ui_t *u) {
 static bool g_fork_pending; /* /fork aborted a running turn: fork once it settled */
 static char *g_fork_entry;  /* the same for a turn's Fork from here */
 static void fork_now(ui_t *u) {
-    ui_btw_dispose(u);
+    ui_side_requests_dispose(u);
     char *err = NULL;
     /* the session id before the fork is the one the hint offers to return to */
     session_t *s = u->app->session;
@@ -968,7 +968,7 @@ static void fork_now(ui_t *u) {
 
 /* #forkAt */
 static void fork_entry(ui_t *u, const char *entry_id) {
-    ui_btw_dispose(u);
+    ui_side_requests_dispose(u);
     char *err = NULL;
     session_t *s = u->app->session;
     char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
@@ -1268,7 +1268,7 @@ static void fork_into_tern(ui_t *u, tl_placement_t placement, bool bare) {
 /* bare /fork: in Tern a pane of its own, where this session goes on; else, or when Tern does not take it, this process moves on */
 static void fork_command_bare(ui_t *u) {
     if (tern_pane()) {
-        ui_btw_dispose(u);
+        ui_side_requests_dispose(u);
         fork_into_tern(u, TL_PANE, true);
     } else fork_in_place(u);
 }
@@ -1805,7 +1805,7 @@ static void reload_chat(ui_t *u) { ui_chat_rebuild(u); }
 
 /* the transcript rebuild draws the `session-folder` note app_switch_session may add (app_note_folder) */
 static bool resume_at(ui_t *u, const char *path) {
-    ui_btw_dispose(u);
+    ui_side_requests_dispose(u);
     char *err = NULL;
     bool ok = app_switch_session(u->app, path, &err) == 0;
     if (!ok) add_notice(u, "error", err);
@@ -4062,6 +4062,13 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             u->cmd_attachments = NULL;
         }
         json_free(images);
+    } else if (!strcmp(cmd, "omfg")) {
+        if (json_len(u->cmd_attachments)) { /* refuseImages */
+            tui_editor_set_text(u->editor, line);
+            ui_attach_restore(u, u->cmd_attachments);
+            u->cmd_attachments = NULL;
+            add_notice(u, "warning", "/omfg takes text only; remove the images to run it");
+        } else ui_omfg_command(u, arg);
     } else if (!strcmp(cmd, "queue")) {
         iq_queue_command(u, arg);
     } else if (!strcmp(cmd, "handoff")) {
@@ -4095,7 +4102,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "delete")) { /* handleDeleteCommand */
         if (!app_session_file(a)) add_notice(u, "error", "Nothing to delete (in-memory session)");
         else {
-            ui_btw_dispose(u);
+            ui_side_requests_dispose(u);
             char *path = xstrdup(app_session_file(a));
             app_new_session(a);
             ui_signals_session_new();
@@ -4177,7 +4184,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "schedule")) {
         schedule_command(u, arg, line);
     } else if (!strcmp(cmd, "new")) {
-        ui_btw_dispose(u);
+        ui_side_requests_dispose(u);
         app_new_session(a);
         ui_signals_session_new();
         sched_reload(u);
@@ -4589,6 +4596,7 @@ static void clear_editor_draft(ui_t *u) {
 static void on_escape(ui_t *u) {
     if (ui_mcp_escape(u)) return; /* MCP OAuth wait / running /mcp test */
     if (tc_escape(u)) return; /* abortBranchSummary */
+    if (ui_omfg_escape(u)) return;
     if (ui_report_dismiss(u)) return; /* dismissCommandReport */
     if (u->focus_id) { /* Esc never interrupts the focused agent: clear the draft, else return to main */
         if (!tui_editor_is_empty(u->editor)) {
@@ -5591,6 +5599,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
         pthread_join(u.worker, NULL);
     }
     ui_btw_free(&u);
+    ui_omfg_free(&u);
     pred_shutdown(&u);
     xc_recording_shutdown(&u); /* save a running /record */
     tc_shutdown(&u);

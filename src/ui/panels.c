@@ -362,7 +362,7 @@ static void session_delete_confirmed(void *ud, bool yes) {
     app_t *a = u->app;
     if (!yes || !app_session_file(a)) return;
     char *path = xstrdup(app_session_file(a));
-    ui_btw_dispose(u);
+    ui_side_requests_dispose(u);
     app_new_session(a); /* #detachActiveSessionBeforeDeletion */
     ui_signals_session_new();
     tui_container_clear(u->chat);
