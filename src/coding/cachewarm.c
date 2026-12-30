@@ -86,7 +86,18 @@ typedef struct {
     const char *observed_tier;
     int64_t warmed_at;
     bool refresh_missed, compacted;
+    /* the branch's newest reply, whether or not it used the cache */
+    struct {
+        char *provider, *model;
+        int64_t timestamp, read, prompt_tokens;
+        bool unreported; /* its usage names no cache reads */
+    } last;
 } observation_t;
+
+static void observation_free(observation_t *ob) {
+    free(ob->leaf), free(ob->provider), free(ob->model), free(ob->last.provider), free(ob->last.model);
+    memset(ob, 0, sizeof *ob);
+}
 
 struct cache_warmer {
     app_t *a;
@@ -1054,7 +1065,7 @@ void cachewarm_free(cache_warmer_t *w) {
     vec_free(&w->others);
     centry_free(&w->pending);
     free(w->arm_session);
-    free(w->obs.leaf), free(w->obs.provider), free(w->obs.model);
+    observation_free(&w->obs);
     strvec_free(&w->prewarm_refused);
     strvec_free(&w->replay_keys);
     vec_free(&w->replay_tokens);
@@ -1165,12 +1176,21 @@ void cache_status_free(cache_status_t *st) {
     memset(st, 0, sizeof *st);
 }
 
+/* requestedModelId: a server-side fallback retags the reply with the served model; the cache entry is the requested one's */
+static const char *requested_model(const json_t *reply) {
+    const json_t *b;
+    json_arr_foreach(json_get_arr(reply, "content"), k, b) {
+        const char *from = str_eq(json_get_str(b, "type"), "fallback") ? json_get_str(json_get_obj(b, "from"), "model") : NULL;
+        if (from) return from;
+    }
+    return json_get_str(reply, "model") ? json_get_str(reply, "model") : "";
+}
+
 /* foldBranch: the branch's newest reply that used the prompt cache, with what followed it (scanBranchPromptCache) */
 static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
     const char *leaf = s->leaf_id;
     if (ob->valid && str_eq(ob->leaf, leaf)) return;
-    free(ob->leaf), free(ob->provider), free(ob->model);
-    memset(ob, 0, sizeof *ob);
+    observation_free(ob);
     ob->valid = true;
     ob->leaf = leaf ? xstrdup(leaf) : NULL;
     if (!leaf) return;
@@ -1182,6 +1202,8 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
         } else if (str_eq(t, "reset_boundary")) {
             /* /clear starts a new transcript: nothing before the boundary is a prefix of the next request */
             ob->have = false;
+            free(ob->last.provider), free(ob->last.model);
+            memset(&ob->last, 0, sizeof ob->last);
         } else if (str_eq(t, "model_usage")) {
             const json_t *cr = json_get_obj(e, "cacheRefresh");
             if (!cr || !ob->have) continue;
@@ -1191,20 +1213,22 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
             ob->refresh_missed = !cached;
         } else if (str_eq(t, "message")) {
             const json_t *m = json_get_obj(e, "message");
-            if (!str_eq(json_get_str(m, "role"), "assistant") || str_eq(json_get_str(m, "stopReason"), "error")) continue;
+            if (!str_eq(json_get_str(m, "role"), "assistant")) continue;
             const json_t *u = json_get_obj(m, "usage");
+            const char *provider = json_get_str(m, "provider") ? json_get_str(m, "provider") : "", *mid = requested_model(m);
+            free(ob->last.provider), free(ob->last.model);
+            ob->last.provider = xstrdup(provider);
+            ob->last.model = xstrdup(mid);
+            ob->last.timestamp = json_get_int(m, "timestamp", 0);
+            ob->last.read = json_get_int(u, "cacheRead", 0);
+            ob->last.prompt_tokens = prompt_tokens_of(u);
+            ob->last.unreported = json_get_bool(u, "cacheReadMissing", false);
+            if (str_eq(json_get_str(m, "stopReason"), "error")) continue;
             if (json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0) <= 0) continue;
             free(ob->provider), free(ob->model);
             ob->have = true;
-            ob->provider = xstrdup(json_get_str(m, "provider") ? json_get_str(m, "provider") : "");
-            const char *mid = json_get_str(m, "model");
-            /* a server-side fallback retags the reply with the served model; the entry is the requested one's */
-            json_t *b;
-            json_arr_foreach(json_get_arr(m, "content"), k, b) {
-                if (str_eq(json_get_str(b, "type"), "fallback") && json_get_str(json_get_obj(b, "from"), "model"))
-                    mid = json_get_str(json_get_obj(b, "from"), "model");
-            }
-            ob->model = xstrdup(mid ? mid : "");
+            ob->provider = xstrdup(provider);
+            ob->model = xstrdup(mid);
             ob->timestamp = json_get_int(m, "timestamp", 0);
             ob->prompt_tokens = prompt_tokens_of(u);
             ob->observed_tier = observed_tier(u);
@@ -1215,6 +1239,35 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
     }
     json_free(path);
     UNUSED(w);
+}
+
+/* #lastPromptCacheReport: whether the branch's newest reply came from `m`, whose cache lifetime is not tracked; what it read goes to
+ * `out`. A failed reply's usage counts too: it is shown, it confirms nothing */
+static bool last_report(app_t *a, const ai_model_t *m, cache_status_t *out, int64_t *at) {
+    if (!m || !a->session || !prompt_cache_persistent(m)) return false;
+    cache_warmer_t *w = a->warmer;
+    pthread_mutex_lock(&w->mu);
+    scan_branch(w, a->session, &w->obs);
+    bool own = w->obs.last.prompt_tokens > 0 && str_eq(w->obs.last.provider, m->provider) && str_eq(w->obs.last.model, m->id);
+    if (own) {
+        out->reported = !w->obs.last.unreported;
+        out->read_tokens = w->obs.last.read;
+        out->prompt_tokens = w->obs.last.prompt_tokens;
+        *at = w->obs.last.timestamp;
+    }
+    pthread_mutex_unlock(&w->mu);
+    return own;
+}
+
+/* #reportedPromptCacheStatus: with no entry for the current model, its last report alone */
+static bool reported_status(app_t *a, int64_t next_tokens, cache_status_t *out) {
+    cache_status_t st = {.cold = true, .inferred = true, .next_tokens = next_tokens, .ttl_ms = -1, .expires_at = -1, .next_warm_at = -1, .stops_at = -1};
+    if (!last_report(a, a->model, &st, &st.touched_at)) return false;
+    const char *tier = cachewarm_tier(a->model, NULL, false);
+    st.tier = tier ? tier : "short";
+    cache_status_free(out);
+    *out = st;
+    return true;
 }
 
 bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t *out) {
@@ -1315,7 +1368,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
         const ai_model_t *m = have ? catalog_find(prov, mid) : NULL;
         if (!m) {
             free(prov), free(mid), free(cur_key);
-            return false;
+            return reported_status(a, next_tokens, out);
         }
         bool oauth = str_eq(m->api, "anthropic-messages") && anthropic_model_is_oauth(m, NULL);
         const char *requested = cachewarm_tier(m, str_eq(cur_retention, "auto") ? NULL : cur_retention, oauth);
@@ -1324,7 +1377,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
         const char *t = ob.observed_tier ? ob.observed_tier : requested ? requested : cachewarm_tier(m, NULL, oauth);
         if (!t) {
             free(prov), free(mid), free(cur_key);
-            return false;
+            return reported_status(a, next_tokens, out);
         }
         model = m;
         tier = t;
@@ -1344,6 +1397,13 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
         out->inferred = true;
     }
     free(cur_key);
+    /* a miss on the current model can leave the previous model's entry in place */
+    if (str_eq(change, "model") && reported_status(a, next_tokens, out)) {
+        free(from), free(to);
+        return true;
+    }
+    int64_t replied;
+    last_report(a, model, out, &replied);
     bool persistent = prompt_cache_persistent(model);
     int64_t ttl = persistent ? -1 : ttl_ms(model, tier);
     /* the entry lapses its lifetime after the last touch, or later while a keepalive renewal holds it */

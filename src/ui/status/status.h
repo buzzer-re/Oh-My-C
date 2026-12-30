@@ -186,6 +186,9 @@ const strvec_t *ui_hook_statuses(void); /* setHookStatus: the texts, in arrival 
 /* The cells' clock: draws the bar again each second while a segment shows time. */
 void status_clock_sync(ui_t *u, const status_settings_t *s);
 /* promptCacheBrief: the hover card's state and next-message lines (owned) */
+/* promptCacheLook: known invalidations and a tracked expiry first, else what the last reply read */
+typedef enum { CACHE_LOOK_CACHED, CACHE_LOOK_UNCACHED, CACHE_LOOK_UNVERIFIED } cache_look_t;
+cache_look_t ui_prompt_cache_look(const cache_status_t *st);
 void ui_prompt_cache_brief(const cache_status_t *st, int64_t now, char *out[2]);
 /* vcs.c: cached reads. `*branch` and `*label` (the worktree) are owned, either can be NULL */
 void status_git_head(const char *cwd, char **branch, char **label);

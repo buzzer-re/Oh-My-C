@@ -537,10 +537,14 @@ static bool seg_cache(const seg_t *g) {
     /* one glyph, no words: the cache icon dim while cached, struck through in the warning colour once the next message
      * re-sends the prefix */
     if (!g->f->has_cache) return false;
-    bool cold = g->f->cache.cold;
+    cache_look_t look = ui_prompt_cache_look(&g->f->cache);
+    bool cold = look == CACHE_LOOK_UNCACHED;
     const char *key = cold ? "icon.cacheCold" : "icon.cacheWarm";
     icon(g, key, cold ? "warning" : "dim")->space = STATUS_NONE;
-    span(g, tui_sym(key), cold ? "warning" : NULL);
+    if (look == CACHE_LOOK_UNVERIFIED) { /* the cached glyph with a question mark: nothing confirms a read */
+        text(g, "?", "dim");
+        spanf(g, NULL, "%s?", tui_sym(key));
+    } else span(g, tui_sym(key), cold ? "warning" : NULL);
     if (cold) g->v->tone = "warning";
     return true;
 }

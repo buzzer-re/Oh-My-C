@@ -582,6 +582,28 @@ static void test_bar(void) {
     prop_is("a cold cache", cache, "title", "\"Not cached \xe2\x80\x94 expired\\nNext message re-sends ~12K\"");
     prop_is("a cold cache", cache, "tone", "\"warning\"");
     slots_free(&s);
+    /* no tracked lifetime: the last reply's report decides, and without one nothing is claimed (omp 866fa9772d, affa00abe7) */
+    f.cache.reason = NULL, f.cache.expires_at = f.cache.ttl_ms = -1, f.cache.reported = true, f.cache.prompt_tokens = 310000;
+    s = slots(&f, -1);
+    cache = tui_node_at(s.extras, 3);
+    prop_is("a missed cache", cache, "title",
+            "\"Last reply read 0 of ~310K from cache\\nNext message sends ~12K; cache reads unknown until it replies\"");
+    prop_is("a missed cache", cache, "tone", "\"warning\"");
+    slots_free(&s);
+    f.cache.read_tokens = 300000;
+    CHECK(ui_prompt_cache_look(&f.cache) == CACHE_LOOK_CACHED, "the last reply read from the cache");
+    strvec_t rows = {0};
+    ui_prompt_cache_details(&f.cache, f.now, &rows);
+    CHECK(rows.n >= 15 && !strcmp(rows.v[1], "Cached on last reply") && !strcmp(rows.v[4], "read ~300K of ~310K from cache") &&
+              !strcmp(rows.v[7], "unknown; only replies show what the provider kept") && !strcmp(rows.v[10], "untracked"),
+          "details of an untracked cache: %s / %s", rows.n > 1 ? rows.v[1] : "", rows.n > 4 ? rows.v[4] : "");
+    strvec_free(&rows);
+    f.cache.reported = false;
+    s = slots(&f, -1);
+    char *mark = xasprintf("[{\"t\":\"%s?\"}]", tui_sym("icon.cacheWarm"));
+    prop_is("an unverified cache", tui_node_at(s.extras, 3), "spans", mark);
+    free(mark);
+    slots_free(&s);
     set("composer.bar", NULL);
     free(f.git.branch);
     strvec_free(&hooks);
