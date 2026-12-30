@@ -2913,7 +2913,13 @@ app_t *app_create(const app_opts_t *o, char **err) {
         a->model = app_resolve_model_pattern(pat, &eff, &has_eff);
         free(pat);
         if (!a->model) {
-            *err = xasprintf("Unknown model: %s (see `omc models`)", o->model);
+            bool known = !o->provider;
+            for (size_t i = 0; i < catalog_count() && !known; i++) known = !strcasecmp(catalog_at(i)->provider, o->provider);
+            size_t pl = o->provider ? strlen(o->provider) : 0;
+            bool named = !pl || (!strncasecmp(o->model, o->provider, pl) && o->model[pl] == '/');
+            *err = known ? xasprintf("Model \"%s%s%s\" not found\n\nRun `omc models find <pattern>` to search, or `omc models` to list all.",
+                                     named ? "" : o->provider, named ? "" : "/", o->model)
+                         : xasprintf("Unknown provider \"%s\". Run \"omc models\" to see available providers/models.", o->provider);
             free(model_sel);
             app_free(a);
             return NULL;

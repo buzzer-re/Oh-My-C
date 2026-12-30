@@ -1148,7 +1148,9 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     o.allow_no_model = (interactive && isatty(1)) || g_render.on; /* omp opens the TUI and lets you /login */
     app = app_create(&o, &err);
     if (!app) {
-        fprintf(stderr, "omc: %s\n", err ? err : "failed to start");
+        const char *why = err ? err : "failed to start", *next = strchr(why, '\n'); /* what to try next follows the error */
+        cli_errf("%.*s", (int)strcspn(why, "\n"), why);
+        if (next) fprintf(stderr, "%s\n", next + 1);
         free(err);
         rc = 1;
         goto out2;

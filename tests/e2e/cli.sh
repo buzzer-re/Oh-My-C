@@ -22,6 +22,8 @@ check "cli no tty"        "Error: interactive mode requires a terminal, but stdi
 check "cli rpc @file"     "Error: @file arguments are not supported in RPC mode"  "$B" --mode rpc @x
 check "cli reserved word" '`omc list` is not a top-level command. Run `omc launch list` if you meant to send "list" as a prompt.'  "$B" list
 check "cli unported cmd"  'error: `omc stats` is not available in omc'  "$B" stats
+check "cli model miss"     'Model "mock/zzqq:high" not found'  "$B" --provider mock --model zzqq:high --no-session -p hi
+check "cli provider miss"  'Unknown provider "zz". Run "omc models" to see available providers/models.'  "$B" --provider zz --model q --no-session -p hi
 check "cli -- literal"    "Tool said: --dash"    "$B" --model mock/mock-1 --no-session -p -- "bash:echo --dash"
 check "cli version"       "omc/"                 "$B" --version
 check "cli root help"     $'COMMANDS\n  acp '    "$B" --help
