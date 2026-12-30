@@ -83,6 +83,9 @@ bool oai_encrypted_reasoning_trace(const char *t);
 json_t *oaic_build_request(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o);
 json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, const json_t *compat_over);
 
+/* the message a prefix-binding 400 (`messages.N.content`) names, or 0 when it cannot be placed: the error counts Anthropic
+ * messages, where system ones are left out and tool results and user messages in a row are one */
+size_t oaic_refused_message_index(const json_t *messages, const char *error);
 typedef struct oaic_stream oaic_stream_t;
 oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud);
 /* ai_sse_cb-compatible: feed one SSE event. Returns OAI_STREAM_STOP when the response is complete. */

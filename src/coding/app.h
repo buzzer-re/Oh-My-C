@@ -67,6 +67,7 @@ struct app {
     agent_t *agent;
     struct reqmon *requests; /* the main loop's provider request in flight (reqtrace.h RequestMonitor) */
     session_t *session;
+    char *fork_key, *fork_key_session, *fork_key_shape; /* app_fork_cache_key; under mu */
     tool_env_t *env;
     discovery_t disc;
     /* the skills the committed head lists: only a fold moves it, so a skill written or rediscovered while the head is
@@ -746,6 +747,9 @@ void app_set_sampling_override(app_t *a, const char *key, double value);
 bool app_omits_demoted_reasoning(app_t *a, const struct ai_model *m);
 void app_omit_demoted_opts(app_t *a, const struct ai_model *m, ai_stream_opts_t *o);
 const json_t *app_session_metadata(app_t *a, const char *provider);
+/* the prompt-cache key a fork still shares with its parent (owned, NULL none), and the options that send it */
+char *app_fork_cache_key(app_t *a, bool commit);
+void app_apply_fork_cache_key(const ai_model_t *m, const char *key, ai_stream_opts_t *o);
 
 /* record paid cache-warm requests (cachewarm.c) as model_usage entries; call from the session's own thread */
 void app_flush_warm_usage(app_t *a);

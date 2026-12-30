@@ -12,6 +12,7 @@
 #include "ui/overlays/usage.h"
 
 #include <ctype.h>
+#include <unistd.h>
 
 static int failures;
 
@@ -429,6 +430,30 @@ static void test_claude_plan(void) {
     }
 }
 
+/* omp eb43ac06e9, 29e100c25f: an invalidation while a 429 holds the endpoint keeps the hold and the reports, which are owed a
+ * refresh; another provider's are dropped */
+static void test_invalidate_under_hold(void) {
+    char *path = omc_agent_path("usage-cache.json"), *dir = path_dirname(path);
+    fs_mkdir_p(dir, 0700);
+    long long now = (long long)now_ms();
+    char *text = xasprintf("{\"anthropic|a\":{\"provider\":\"anthropic\",\"report\":{\"fetchedAt\":%lld},\"expiresAt\":%lld,\"retryAfter\":0},"
+                           "\"zai|a\":{\"provider\":\"zai\",\"report\":{\"fetchedAt\":%lld},\"expiresAt\":%lld,\"retryAfter\":0},"
+                           "\"usage-throttle:anthropic\":{\"provider\":\"anthropic\",\"expiresAt\":0,\"retryAfter\":%lld}}",
+                           now, now + 60000, now, now + 60000, now + 3600000);
+    fs_write_atomic(path, text, strlen(text), 0600);
+    free(text);
+    usage_invalidate(NULL);
+    size_t n = 0;
+    char *after = fs_read(path, &n);
+    json_t *j = after ? json_parse(after, n, NULL) : NULL;
+    const json_t *e = json_get_obj(j, "anthropic|a");
+    CHECK(json_get_obj(e, "report") && json_get_int(e, "expiresAt", -1) == 0 && json_get_bool(e, "refreshOwed", false), "held report");
+    CHECK(json_get(j, "usage-throttle:anthropic") && !json_get(j, "zai|a"), "held endpoint");
+    json_free(j);
+    unlink(path);
+    free(after), free(dir), free(path);
+}
+
 /* omp bba269f272 / d539a7edfd: a confirmed reset spend expires the provider's reports and lifts its 429 hold; the spent
  * account's last good report keeps the limits the reset did not restore, without its reset inventory */
 static void test_reset_spend_cache(void) {
@@ -562,6 +587,7 @@ static void test_accounts_sheet(void) {
 }
 
 int main(void) {
+    test_invalidate_under_hold();
     test_reset_spend_cache();
     test_claude_plan();
     test_active_account();

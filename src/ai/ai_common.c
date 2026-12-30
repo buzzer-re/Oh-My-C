@@ -246,24 +246,13 @@ void aib_end_block(ai_builder_t *b) {
         emit(b, AI_EV_THINKING_END, idx, NULL, 0, blk, NULL);
     } else if (kind == 3) {
         json_t *args = json_get(blk, "arguments");
-        bool have_args = json_is_obj(args) && json_len(args) > 0;
         json_t *full = b->buf.len ? json_parse(b->buf.s, b->buf.len, NULL) : NULL;
+        if (!full && b->buf.len) full = json_parse_partial(b->buf.s, b->buf.len);
         if (json_is_obj(full)) {
             json_set(blk, "arguments", full);
-        } else if (b->buf.len && !have_args) {
-            json_free(full);
-            json_t *parsed = json_parse(b->buf.s, b->buf.len, NULL);
-            if (!parsed) parsed = json_parse_partial(b->buf.s, b->buf.len);
-            if (!json_is_obj(parsed)) {
-                json_free(parsed);
-                parsed = json_obj();
-            }
-            json_set(blk, "arguments", parsed);
-        } else if (!json_is_obj(args)) {
-            json_free(full);
-            json_set(blk, "arguments", json_obj());
         } else {
             json_free(full);
+            if (!json_is_obj(args)) json_set(blk, "arguments", json_obj());
         }
         sb_clear(&b->buf);
         if (b->defer_toolcall_end) vec_push(&b->deferred_tc, idx);
@@ -382,6 +371,7 @@ void aib_toolcall_start(ai_builder_t *b, const char *id, const char *name) {
     json_push(content(b), blk);
     b->cur_index = (int)json_len(content(b)) - 1;
     b->cur_kind = 3;
+    b->args_parsed = 0;
     sb_clear(&b->buf);
     emit(b, AI_EV_TOOLCALL_START, b->cur_index, NULL, 0, NULL, NULL);
 }
@@ -390,9 +380,14 @@ void aib_toolcall_delta(ai_builder_t *b, const char *s, size_t n) {
     if (b->cur_kind != 3 || !n) return;
     sb_appendn(&b->buf, s, n);
     json_t *blk = json_at(content(b), (size_t)b->cur_index);
-    json_t *partial = json_parse_partial(b->buf.s, b->buf.len);
-    if (json_is_obj(partial)) json_set(blk, "arguments", partial);
-    else json_free(partial);
+    /* appendStreamingArguments (omp 65ae39b2d5): a large buffer is parsed again only once it grew by 1/32, so a long `write`
+     * is not re-parsed whole at every delta; the end of the call parses it in full */
+    if (!b->args_parsed || b->buf.len - b->args_parsed >= b->buf.len / 32) {
+        json_t *partial = json_parse_partial(b->buf.s, b->buf.len);
+        if (json_is_obj(partial)) json_set(blk, "arguments", partial);
+        else json_free(partial);
+        b->args_parsed = b->buf.len;
+    }
     emit(b, AI_EV_TOOLCALL_DELTA, b->cur_index, s, n, NULL, NULL);
 }
 
@@ -407,6 +402,7 @@ void aib_toolcall_set_args(ai_builder_t *b, json_t *args) {
         args = json_obj();
     }
     json_set(blk, "arguments", args);
+    b->args_parsed = 0;
     sb_clear(&b->buf);
 }
 
@@ -930,9 +926,10 @@ char *ai_extract_error(int status, const char *body) {
 }
 
 const char *ai_cache_affinity_session(const ai_stream_opts_t *o) {
-    if (str_empty(o->parent_session_id)) return NULL;
+    const char *route = o->cache_affinity_session_id ? o->cache_affinity_session_id : o->parent_session_id;
+    if (str_empty(route)) return NULL;
     const char *ret = o->cache_retention ? o->cache_retention : env_get("PI_CACHE_RETENTION");
-    return str_eq(ret, "none") ? NULL : o->parent_session_id;
+    return str_eq(ret, "none") ? NULL : route;
 }
 
 void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
@@ -1215,7 +1212,7 @@ static const char *nonblank_prop(const json_t *o, const char *k) {
 }
 
 /* createOpenAIHttpError's message merged with the captured body: `<status> <detail>` carrying the core message once,
- * plus the ` (type=… param=… code=…)` suffix of the payload (numbered by what is present, as formatCapturedHttpErrorParts) */
+ * plus the ` (type=… param=… code=…)` suffix of the payload (formatCapturedHttpErrorParts) */
 static char *openai_error_text(int status, const char *raw, const char *notice, const char *content_type) {
     char *body = trimmed_copy(raw);
     if (!*body) {
@@ -1253,7 +1250,7 @@ static char *openai_error_text(int status, const char *raw, const char *notice, 
             const char *v = nonblank_prop(ep, keys[i]);
             if (!v) v = nonblank_prop(obj, keys[i]);
             if (v) {
-                sb_appendf(&suffix, "%s%s=%s", n ? " " : " (", keys[n], v);
+                sb_appendf(&suffix, "%s%s=%s", n ? " " : " (", keys[i], v);
                 n++;
             }
         }
@@ -1800,6 +1797,19 @@ char *ai_format_duration(int64_t ms) {
     return h ? xasprintf("%lldd%lldh", (long long)d, (long long)h) : xasprintf("%lldd", (long long)d);
 }
 
+/* unansweredRequestText: a transport that does not report upload progress names the elapsed time and the body's size only.
+ * Retry classification takes any 4xx or 5xx figure in the text for an HTTP status, so "503ms" is written "0.5s" and "401.0KB"
+ * "0.4MB"; a body under 0.1MB is left out (omp 9cbd061a5c, cf2b9937a1). Bun names a closed socket ECONNRESET. */
+char *ai_unanswered_request_message(const http_resp_t *resp) {
+    char *dur = resp->elapsed_ms < 1000 ? xasprintf("%.1fs", (double)resp->elapsed_ms / 1000) : ai_format_duration(resp->elapsed_ms);
+    double mb = (double)resp->body_bytes / (1024.0 * 1024.0);
+    char *size = mb < 0.1 ? xstrdup("") : xasprintf(", %.*fMB request body", mb < 100 ? 1 : 0, mb);
+    char *msg = xasprintf("connection lost after %s%s, no response received (ECONNRESET)", dur, size);
+    free(dur);
+    free(size);
+    return msg;
+}
+
 char *ai_connection_lost_message(const http_resp_t *resp) {
     char *dur = ai_format_duration(resp->elapsed_ms), *size = fmt_bytes(resp->body_bytes);
     char *code = resp->lost_code ? xasprintf(" (%s)", resp->lost_code) : xstrdup("");
@@ -1823,6 +1833,13 @@ static char *network_failure_message(const http_resp_t *resp, const char *url, i
     if (policy == AI_RETRY_ANTHROPIC && ex && ex->cowork && resp->lost_before_response && !resp->via_proxy &&
         str_starts(url, "https://")) {
         char *lost = ai_connection_lost_message(resp);
+        char *msg = xasprintf("Connection error: %s.", lost);
+        free(lost);
+        return msg;
+    }
+    if (resp->lost_before_response) {
+        char *lost = ai_unanswered_request_message(resp);
+        if (policy != AI_RETRY_ANTHROPIC) return lost;
         char *msg = xasprintf("Connection error: %s.", lost);
         free(lost);
         return msg;
@@ -2196,6 +2213,8 @@ static bool anthropic_class(const char *provider, const char *id) {
     return str_eq(idn.cls, "anthropic");
 }
 
+bool ai_model_is_claude(const ai_model_t *m) { return m && anthropic_class(m->provider, m->id); }
+
 static bool unknown_class(const char *provider, const char *id) {
     if (!model_identity_classify) return !str_istr(id, "claude");
     model_identity_t idn;
@@ -2312,6 +2331,8 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
     bool strips_foreign = json_is_bool(cot) && cot->u.b;
     bool splits_inband = target && (strips_foreign || anthropic_class("", target->id));
     bool claude_target = target && anthropic_class(target->provider, target->id);
+    bool prefix_bound = target && json_get_bool(target->thinking, "prefixBinding", false);
+    double rewrite_at = -HUGE_VAL; /* newest rewrite of the history before the message at hand */
     json_t *out = json_arr();
     json_t *msg;
     /* pending tool calls awaiting results: ids */
@@ -2320,6 +2341,20 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
     json_arr_foreach(messages, i, msg) {
         const char *role = json_get_str(msg, "role");
         if (!role) continue;
+        /* signed thinking whose conversation prefix was rewritten after the reply is dropped (Claude's, or an unclassified
+         * model's that may be Claude; another model's plain reasoning is bound to nothing). A shake can rewrite an
+         * assistant's own text or calls without changing the prefix of the thinking that leads that turn. */
+        bool drop_bound = false;
+        if (prefix_bound) {
+            if (strcmp(role, "assistant") == 0 && json_get_num(msg, "timestamp", HUGE_VAL) <= rewrite_at) {
+                const char *src = json_get_str(msg, "upstreamModel") ? json_get_str(msg, "upstreamModel") : json_get_str(msg, "model");
+                drop_bound = anthropic_class(json_get_str(msg, "provider"), src) || unknown_class(json_get_str(msg, "provider"), src);
+            }
+            static const char *const STAMPS[] = {"historyRewriteAt", "prunedAt", "compactedAt", "shakeRewriteAt"};
+            static const char *const ROLES[] = {"user", "toolResult", "toolResult", NULL};
+            for (size_t k = 0; k < ARRAY_LEN(STAMPS); k++)
+                if (!ROLES[k] || !strcmp(role, ROLES[k])) rewrite_at = MAX(rewrite_at, json_get_num(msg, STAMPS[k], -HUGE_VAL));
+        }
         if (strcmp(role, "assistant") == 0) {
             /* synthesize missing results for previous assistant's tool calls */
             for (size_t k = 0; k < pending_ids.n; k++) {
@@ -2362,6 +2397,7 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
             json_t *oc = json_get(msg, "content");
             json_arr_foreach(oc, j, blk) {
                 const char *t = json_get_str(blk, "type");
+                if (drop_bound && (str_eq(t, "thinking") || str_eq(t, "redactedThinking"))) continue;
                 if (str_eq(t, "thinking")) {
                     /* titles describe the reasoning without carrying it: only their signed block replays */
                     if (json_get_bool(blk, "titles", false) &&

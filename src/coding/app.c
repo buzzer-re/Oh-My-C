@@ -1,6 +1,7 @@
 #include "app.h"
 #include "ai/markup_defuse.h"
 #include "ai/anthropic_keepalive.h"
+#include "coding/texttools.h"
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
@@ -994,12 +995,52 @@ static void think_reconcile(app_t *a) {
     tools_finalize(a->agent, a->opts.tools);
 }
 
+/* the prompt-cache key a fork inherited (agent-session #inheritedProviderPromptCacheKey): sent until a request goes out with
+ * another model or thinking selection than the prefix it was inherited with. `commit`: a main request takes it. Owned. */
+char *app_fork_cache_key(app_t *a, bool commit) {
+    const ai_model_t *m = a->model;
+    bool drop = false;
+    pthread_mutex_lock(&a->mu);
+    if (commit && a->session && m) {
+        char *shape = xasprintf("%s/%s\n%s\n%s\n%d", m->provider, m->id, m->api, m->base_url ? m->base_url : "", (int)a->thinking);
+        if (!str_eq(a->fork_key_session, session_id(a->session))) {
+            free(a->fork_key);
+            free(a->fork_key_session);
+            a->fork_key = session_prompt_cache_key(a->session);
+            a->fork_key_session = xstrdup(session_id(a->session));
+        } else if (a->fork_key && !str_eq(a->fork_key_shape, shape)) {
+            free(a->fork_key);
+            a->fork_key = NULL;
+            drop = true;
+        }
+        free(a->fork_key_shape);
+        a->fork_key_shape = shape;
+    }
+    char *r = a->fork_key ? xstrdup(a->fork_key) : NULL;
+    pthread_mutex_unlock(&a->mu);
+    if (drop) session_drop_prompt_cache_key(a->session);
+    return r;
+}
+
+/* the Codex backend routes prompt caches by session header, so a fork's requests also name the route it inherited */
+void app_apply_fork_cache_key(const ai_model_t *m, const char *key, ai_stream_opts_t *o) {
+    if (!key) return;
+    o->prompt_cache_key = key;
+    if (str_eq(m->api, "openai-codex-responses")) o->cache_affinity_session_id = key;
+}
+
 static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     app_t *a = ud;
     app_flush_warm_usage(a);
     free(ag->api_key);
     ag->api_key = app_api_key_for(a->model);
     o->api_key = ag->api_key;
+    if (ag == a->agent) {
+        static __thread char *fork_key; /* outlives the request on the agent's thread */
+        free(fork_key);
+        fork_key = app_fork_cache_key(a, true);
+        app_apply_fork_cache_key(ag->model, fork_key, o);
+    }
     if (external_thinking_active(a)) { /* sdk.ts: forceReasoningOff while the scratchpad replaces reasoning */
         o->force_reasoning_off = true;
         o->disable_reasoning = true;
@@ -1118,14 +1159,24 @@ static void hook_finalize_error(void *ud, agent_t *ag, json_t *msg) {
 }
 
 /* a stray sloppy payload in plain text becomes a real edit tool call, so the normal pipeline executes it (omp sdk.ts);
- * only the sloppy edit tool recovers, and only for a model that writes its tool calls as text (tools.textToolCalls):
- * elsewhere a payload in text is a quote or a slip */
+ * only the sloppy edit tool recovers, and only for a model that writes its tool calls as text: elsewhere a payload in text
+ * is a quote or a slip. It runs when the user allows text tool calls for the model; allowed only just now, this payload is
+ * the one in question: it fails, and the model has to write the edit again, which tells one it meant from one it quoted */
 static void hook_transform_assistant(void *ud, agent_t *ag, json_t *assistant) {
     app_t *a = ud;
+    bool run = text_tools_allowed(ag->model);
+    const json_t *b;
+    if (!run) json_arr_foreach(json_get_arr(assistant, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) {
+            text_tools_note_native(ag->model); /* while text calls are refused, any call came through the provider's tool calling */
+            return;
+        }
     if (!settings_bool("edit.recoverInlineEdits", true)) return;
-    if (a->env && str_eq(a->env->edit_mode, "sloppy") && agent_find_tool(ag, "edit") &&
-        md_writes_tool_calls_as_text(ag->model, settings_bool("tools.textToolCalls", true)))
-        sloppy_recover_inline(assistant, restore_edit_payload, ag->model);
+    if (!a->env || !str_eq(a->env->edit_mode, "sloppy") || !agent_find_tool(ag, "edit") || !md_writes_tool_calls_as_text(ag->model))
+        return;
+    char *payload = sloppy_find_inline(assistant);
+    if (payload && (run || text_tools_ask_edit(a, ag->model, payload)))
+        sloppy_recover_inline(assistant, restore_edit_payload, ag->model, run);
+    free(payload);
 }
 
 /* transformProviderContext's date/cwd step (coding/dcr.c): one injector per conversation. Only the main loop journals its
@@ -3243,6 +3294,9 @@ void app_free(app_t *a) {
     commands_free(&a->file_cmds);
     prompt_templates_free(&a->prompt_tpls);
     free(a->cwd);
+    free(a->fork_key);
+    free(a->fork_key_session);
+    free(a->fork_key_shape);
     free(a->sys_custom);
     free(a->sys_append);
     json_free(a->prompt_files);
@@ -4008,6 +4062,8 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.provider_session_state = !per_call_message;
     o.metadata = (json_t *)app_session_metadata(a, model->provider);
     o.prompt_cache_key = main_sid;
+    char *fork_key = app_fork_cache_key(a, false);
+    app_apply_fork_cache_key(model, fork_key, &o);
     o.parent_session_id = main_sid; /* request controls and OpenCode / generic session routing follow the parent */
     o.reasoning = model_clamp_effort(model, a->thinking);
     /* budget-thinking transports can raise explicit caps to make room for their default thinking budget */
@@ -4068,6 +4124,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     json_free(tools);
     json_free(sys);
     free(key);
+    free(fork_key);
     free(sid);
     free(main_sid);
     const char *stop = json_get_str(r, "stopReason");

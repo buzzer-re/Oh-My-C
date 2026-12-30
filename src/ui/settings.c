@@ -232,7 +232,7 @@ bool sv_condition(const char *c) {
         {"contextFilesExtraNotProject", "contextFiles.extra"},        {"restrictedFoldersNotProject", "tools.restrictedFolders"},
         {"perCallModelAllowNotProject", "task.perCallModelAllow"},    {"unpausedProvidersNotProject", "auth.unpausedProviders"},
         {"lspProjectConfigNotProject", "lsp.projectConfig"},          {"lspLocalBinariesNotProject", "lsp.localBinaries"},
-        {"lspWorkspaceDiagnosticsNotProject", "lsp.workspaceDiagnostics"},
+        {"lspWorkspaceDiagnosticsNotProject", "lsp.workspaceDiagnostics"}, {"textToolCallsNotProject", "tools.textToolCalls"},
     };
     for (size_t i = 0; i < ARRAY_LEN(NOT_PROJECT); i++)
         if (!strcmp(c, NOT_PROJECT[i].condition)) return !str_eq(settings_provenance(NOT_PROJECT[i].path), "project");

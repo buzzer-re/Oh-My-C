@@ -1802,12 +1802,19 @@ static void run_tool(tool_job_t *j) {
             /* omp validateToolArguments: normalized/coerced args replace the call's; a lenient tool gets its raw
              * args when they still fail */
             char *recv = NULL;
-            char *verr = schema_validate_args(j->tool->parameters, j->args, &recv);
+            /* arguments that never parsed are never handed to a tool, a lenient one included */
+            const char *parse_error = json_get_str(j->args, "__parseError"), *raw_json = json_get_str(j->args, "__rawJson");
+            char *verr = parse_error ? NULL : schema_validate_args(j->tool->parameters, j->args, &recv);
             if (verr && j->tool->lenient_args) {
                 free(verr);
                 verr = NULL;
             }
-            if (verr) {
+            if (parse_error) {
+                tool_result_validation_error(&j->res,
+                                             "Validation failed for tool \"%s\": Tool call arguments are not valid JSON.\nParse "
+                                             "Error: %s\nRaw JSON:\n%s",
+                                             name, parse_error, raw_json ? raw_json : "");
+            } else if (verr) {
                 tool_result_validation_error(&j->res, "Validation failed for tool \"%s\":\n%s\n\nReceived arguments:\n%s", name, verr, recv);
                 free(recv);
                 free(verr);

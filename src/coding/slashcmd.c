@@ -1,4 +1,5 @@
 /* slashcmd.c - builtin slash-command registry + text-mode (RPC/ACP) handlers. See slashcmd.h. */
+#include "coding/texttools.h"
 #include "coding/slashcmd.h"
 
 #include "coding/advisor.h"
@@ -49,6 +50,7 @@ static void h_forget_approvals(const slash_parsed_t *, slash_rt_t *, slash_resul
 static void h_fast(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_slow(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_extended_context(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_text_tools(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_fresh(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_pin(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_unpin(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
@@ -90,6 +92,7 @@ static const struct {
     {"ultrafast", "*", true, h_fast},
     {"slow", "*", true, h_slow},
     {"skillful", "*", true, slash_skillful_text},
+    {"text-tools", "*", true, h_text_tools},
     {"extended-context", "*", true, h_extended_context},
     {"advisor", "on off status dump", true, h_advisor},
     {"export", NULL, true, NULL},
@@ -448,6 +451,12 @@ int slash_resolve_effort(app_t *a, const char *args, char **level, char **err) {
     for (char *p = sel; *p; p++) *p = (char)tolower((unsigned char)*p);
     bool ok = false;
     for (size_t i = 0; i < ch.n && !ok; i++) ok = !strcmp(ch.v[i], sel);
+    ai_effort_t e; /* an alias spelling is applied and shown as its served tier (omp 575bbe2640) */
+    if (!ok && effort_parse(sel, &e) == 0 && (e = model_served_effort(a->model, e)) != EFFORT_OFF) {
+        free(sel);
+        sel = xstrdup(effort_name(e));
+        ok = true;
+    }
     if (ok) *level = xstrdup(sel);
     else {
         sb_t b = SB_INIT;
@@ -819,6 +828,16 @@ static void h_slow(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
     char *m = modelctl_slow_command(rt->app, arg);
     if (m) out(rt, m);
     else usage(rt, res, SPEED_USAGE("slow"));
+    free(m);
+    free(arg);
+}
+
+static void h_text_tools(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    char *arg = lower_trim(c->args);
+    bool failed;
+    char *m = text_tools_command(rt->app->model, arg, &failed);
+    if (m && !failed) out(rt, m);
+    else usage(rt, res, m ? m : TEXT_TOOLS_USAGE);
     free(m);
     free(arg);
 }

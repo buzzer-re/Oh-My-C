@@ -285,10 +285,19 @@ DeepSeek moves the space when it copies (behind the bar of a template token, beh
 spellings are restored too, never written. A call refused for arguments that never parsed (`__parseError`) and
 its result are shown as written. A request with nothing to defuse goes out unchanged.
 
-`tools.textToolCalls` (default on, omp `writesToolCallsAsText`): inline edit recovery (`edit.recoverInlineEdits`)
-runs only for a model that writes its tool calls as text (catalog `supportsTools: false`, or a call grammar) while
-the setting is on; for every other model an edit payload in a reply stays text. omc has no in-band dialects or call
-grammars for the setting to switch off besides.
+A signed Anthropic Messages turn replayed to that API keeps its text as the model wrote it (a host may bind the
+signature to it); what the model copied is recorded at restore (`restoredMarkup`: UTF-16 offsets of the spaces taken
+out) and put back.
+
+**Tool calls written as text** (`src/coding/texttools.c`, omp `text-tool-call-consent.ts`) are refused by default: a
+file, page or image can get a model to write one out. `tools.textToolCallModels` (per `provider/model-id`) decides, else
+`tools.textToolCalls` (default off); project settings have no say, and a host known to support native calls (catalog
+`nativeToolCalls`, at its own endpoint) never runs them. omc's only text calls are edit payloads in a reply (inline edit
+recovery, `edit.recoverInlineEdits`, for a model with `supportsTools: false` or a call grammar) and a magic edit applier's
+written calls. The first attempt asks (once per process and model) unless the model made a native call before
+(`native-tool-calls.json` in the agent directory) or the user configured the setting; with no one to ask it shows a
+notice. Allowed just then, the payload in question is reported as a failed call and the next one runs. `/text-tools
+[on|off|reset|status]` changes the choice for the current model.
 
 ### Leaked reasoning markup (`leaked_thinking.c`, `think_heal.c`)
 
@@ -386,7 +395,8 @@ Points worth knowing per provider:
   cycles; `model.loopGuard.enabled` / `checkAssistantContent` / `toolCallReminder` arrive as `ai_stream_opts_t.loop_guard_*`,
   `PI_NO_THINKING_LOOP_GUARD=1` disables). A looping attempt is aborted where the repetition began and the turn continues
   in one follow-up request with the same options: the context gains the progress before the loop as the model's reply
-  and the `thinking-loop-continuation` notice. Gemini reasoning that writes 64 planning headers without a tool call is
+  and the `thinking-loop-continuation` notice. 16 identical tool calls in a row inside one reply are cut the same way at
+  every level but off, keeping the reply's answer text (never on Cursor, which already ran them). Gemini reasoning that writes 64 planning headers without a tool call is
   cut on the first attempt with all its reasoning kept and the `thinking-planning-continuation` notice; a provider's own
   repetition stop (OpenAI-compatible `finish_reason`/`stop_reason` `repetition`, `repetition_detected`: an empty error
   with the ThinkingLoop flag) continues with nothing carried over. The follow-up streams behind a second `start`, block
@@ -585,6 +595,15 @@ STS `token_url` with Basic client auth and in-memory rotated refresh tokens, imp
 metadata server). Both have process-wide caches.
 
 ## Retries and fallback
+
+A connection lost before any response names the elapsed time and the body size (`connection lost after 41.0s, 32.0MB
+request body, no response received (ECONNRESET)`), and counts as a socket close. A stated wait adds up every unit
+(`try again in 6m50.832s`).
+
+Signed Claude thinking is bound to its conversation prefix. Replies older than the newest prune, compaction or shake
+stamp in the history before them drop theirs (`ai_transform_messages`); behind an OpenAI-compatible gateway a 400 naming
+`prefix_mismatch_behavior` strips the refused thinking and what follows (`reasoning_details`), retries, and the session
+leaves it out from then on. A tool with a top-level parameter name Claude refuses (`$filter`) is left out of the request.
 
 There are two levels:
 

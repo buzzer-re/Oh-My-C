@@ -551,7 +551,11 @@ pin (`agent_model_key`, omp `wireModelKey`). Calls always execute against the li
   committed tool head too.
 - Not ported: provider tool carries (Anthropic tool controls, OpenAI Responses `additional_tools`, standby tools),
   extension prompt rewrites, security-setting and account-failover folds (omc has neither the security scan,
-  secret obfuscation nor retry account rotation), and a fork inheriting its parent's prompt-cache key.
+  secret obfuscation nor retry account rotation). A tool redefined mid-conversation breaks no cache: its pinned spec
+  stays and the `tool-roster-notice` tells the model (omp also sends the new definition inline where the API takes one).
+- A fork inherits its parent's prompt-cache key (header `providerPromptCacheKey`: the parent's own inherited key, else its
+  id) and sends it until a request goes out with another model or thinking level (`app_fork_cache_key`); on Codex it is
+  also the `session-id` route (`cache_affinity_session_id`), since the backend routes caches by that header.
 
 ### Prompt templates (`src/prompt/template.c`)
 

@@ -1,6 +1,8 @@
 /* interactive mode: TUI chat (port of omp's InteractiveMode, core feature set). */
 #include "tools/toolcmd.h"
 #include "modes.h"
+#include "coding/loginexpiry.h"
+#include "coding/texttools.h"
 #include "coding/ternfork.h"
 #include "modes/tray.h"
 #include "ui/title.h"
@@ -3876,6 +3878,14 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         free(m);
         free(low);
         tui_request_render(u->tui);
+    } else if (!strcmp(cmd, "text-tools")) {
+        char *low = str_trim(arg);
+        for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
+        bool failed;
+        char *m = text_tools_command(a->model, low, &failed);
+        add_notice(u, failed ? "warning" : "info", m ? m : TEXT_TOOLS_USAGE);
+        free(m);
+        free(low);
     } else if (!strcmp(cmd, "quiet")) {
         /* omc-only: startup.quietWarnings mutes startup warnings and status lines, the welcome banner stays
          * (omp's startup.quiet also drops the banner) */
@@ -4313,7 +4323,7 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
     else if (str_eq(name, "reload")) ok = slash_parse_reload_args(args, &(bool){false}, &(bool){false});
     else {
         static const char *const ANY[] = {"changelog", "context", "dirs", "extended-context", "rename", "sampling",
-                                          "share", "skillful", "slow", "stats", "tools", "trace", NULL};
+                                          "share", "skillful", "slow", "stats", "text-tools", "tools", "trace", NULL};
         ok = false;
         for (size_t i = 0; ANY[i] && !ok; i++) ok = str_eq(name, ANY[i]);
     }
@@ -5213,6 +5223,13 @@ static void restore_cb(void *ud) {
     json_free(branch);
 }
 
+/* watchLoginExpiry: warns daily about logins about to end, at startup and hourly while the session stays open */
+static void login_expiry_cb(void *ud) {
+    strvec_t notices = login_expiry_notices(now_ms());
+    for (size_t i = 0; i < notices.n; i++) add_notice(ud, "warning", notices.v[i]);
+    strvec_free(&notices);
+}
+
 static void whats_new_cb(void *ud) {
     ui_t *u = ud;
     if (!tui_has_rendered(u->tui)) {
@@ -5341,6 +5358,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     u.chat = ui_transcript_new(false); /* the welcome banner brings its own trailing spacer */
     ui_transcript_mount(u.tui, u.chat);
+    tui_add_timer(u.tui, 1, false, login_expiry_cb, &u);
+    tui_add_timer(u.tui, 3600000, true, login_expiry_cb, &u);
     tui_set_dock_hold(u.tui, dock_held, &u);
     u.editor = tui_editor_new();
     u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */

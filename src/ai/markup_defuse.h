@@ -13,9 +13,9 @@
 
 #include "ai/ai.h"
 
-/* writesToolCallsAsText: text `m` writes may become a call (no tool calling at all, or a catalog call grammar) and
- * `text_tool_calls` (the tools.textToolCalls setting) allows it */
-bool md_writes_tool_calls_as_text(const ai_model_t *m, bool text_tool_calls);
+/* writesToolCallsAsText: text `m` writes may become a call (no tool calling at all, or a catalog call grammar), where the
+ * user allows it (text_tools_allowed) */
+bool md_writes_tool_calls_as_text(const ai_model_t *m);
 
 /* withDefusedToolMarkup's wire copy: when anything in `in` needs defusing, fills `out` with a defused view (system
  * prompt and messages; unchanged entries are borrowed from `in`) and returns a handle for md_wire_restore_call /
@@ -29,7 +29,8 @@ void md_wire_restore_call(md_wire_t *w, json_t *tool_call);
 void md_wire_restore_message(md_wire_t *w, json_t *message);
 void md_wire_free(md_wire_t *w);
 
-/* restoreReplyText: `message`'s visible text restored, once every recovery that reads it has run. `edit_payload`: the
+/* restoreReplyText: `message`'s visible text restored, once every recovery that reads it has run. A signed Anthropic
+ * Messages reply records what was restored (`restoredMarkup`), to be replayed as written. `edit_payload`: the
  * request offered an edit payload tool, so its edit headers were defused too. */
 void md_restore_reply_text(json_t *message, const ai_model_t *m, bool edit_payload);
 /* restoreToolMarkup(text, model, undefined, true): text that becomes an edit payload tool's argument (a recovered inline

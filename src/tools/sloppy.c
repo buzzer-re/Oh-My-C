@@ -973,13 +973,48 @@ static char *mint_tool_call_id(void) {
     return sb_detach(&b);
 }
 
-int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud) {
-    json_t *content = json_get_arr(message, "content");
-    if (!content || !str_eq(json_get_str(message, "stopReason"), "stop")) return 0;
-    json_t *block;
-    json_arr_foreach(content, bi, block) {
-        if (str_eq(json_get_str(block, "type"), "toolCall")) return 0;
+/* only a clean `stop` turn without tool calls is recovered from */
+static json_t *recoverable_content(const json_t *message) {
+    json_t *content = json_get_arr(message, "content"), *block;
+    if (!content || !str_eq(json_get_str(message, "stopReason"), "stop")) return NULL;
+    json_arr_foreach(content, i, block) {
+        if (str_eq(json_get_str(block, "type"), "toolCall")) return NULL;
     }
+    return content;
+}
+
+char *sloppy_find_inline(const json_t *message) {
+    json_t *block;
+    json_arr_foreach(recoverable_content(message), i, block) {
+        const char *text = json_get_str(block, "text");
+        if (!str_eq(json_get_str(block, "type"), "text") || !text) continue;
+        sloppy_regions_t regions;
+        sloppy_inline_regions(text, &regions);
+        char *first = regions.n ? xstrdup(regions.v[0].payload) : NULL;
+        sloppy_regions_free(&regions);
+        if (first) return first;
+    }
+    return NULL;
+}
+
+/* refusedTextToolCallArguments: invalidToolCallArguments keeps at most 512 characters of what was written */
+static json_t *refused_text_call(const char *written) {
+    static const size_t LIMIT = 512;
+    json_t *args = json_obj();
+    json_set_str(args, "__parseError",
+                 "Nothing ran: this tool call was written as text, not made through the tool-calling interface. If you were "
+                 "quoting or producing text, carry on without calling anything. Only if you meant to use the tool yourself, "
+                 "call it again.");
+    size_t len = strlen(written), cut = MIN(len, LIMIT);
+    while (cut < len && cut && ((unsigned char)written[cut] & 0xC0) == 0x80) cut--;
+    json_set(args, "__rawJson", cut < len ? json_str_own(xasprintf("%.*s… [truncated %zu chars]", (int)cut, written, len - cut))
+                                          : json_str(written));
+    return args;
+}
+
+int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud, bool run) {
+    json_t *content = recoverable_content(message), *block;
+    if (!content) return 0;
     strvec_t payloads = {0};
     json_arr_foreach(content, ti, block) {
         const char *text = json_get_str(block, "text");
@@ -1024,9 +1059,13 @@ int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, c
     json_set_str(call, "id", id);
     free(id);
     json_set_str(call, "name", "edit");
-    json_t *args = json_obj();
-    json_set_str(args, "input", sb_cstr(&input));
-    json_set(call, "arguments", args);
+    if (run) {
+        json_t *args = json_obj();
+        json_set_str(args, "input", sb_cstr(&input));
+        json_set(call, "arguments", args);
+    } else {
+        json_set(call, "arguments", refused_text_call(sb_cstr(&input)));
+    }
     json_set_str(call, "rawBlock", sb_cstr(&input));
     sb_free(&input);
     json_push(content, call);

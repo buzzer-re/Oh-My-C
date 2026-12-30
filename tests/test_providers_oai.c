@@ -283,11 +283,11 @@ static void test_markup_defuse(void) {
     /* an encoder host on its official endpoint: only the encoder's tokens, ASCII ones stay */
     check_pass(&enc.m, false, "content", "<\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>",
                "<" ZW "\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>");
-    /* text written as tool calls: a call grammar, or no tool calling at all, while the setting allows it */
-    CHECK(md_writes_tool_calls_as_text(&ds.m, true) && !md_writes_tool_calls_as_text(&ds.m, false));
-    CHECK(!md_writes_tool_calls_as_text(&gateway.m, true));
+    /* text written as tool calls: a call grammar, or no tool calling at all */
+    CHECK(md_writes_tool_calls_as_text(&ds.m));
+    CHECK(!md_writes_tool_calls_as_text(&gateway.m));
     json_set_bool(gateway.raw, "supportsTools", false);
-    CHECK(md_writes_tool_calls_as_text(&gateway.m, true));
+    CHECK(md_writes_tool_calls_as_text(&gateway.m));
 
     /* the wire copy: stored history untouched, a refused call and its result shown as written, tools never defused */
     json_t *sys = J("[\"<think> is a tag\"]");
@@ -327,6 +327,28 @@ static void test_markup_defuse(void) {
     md_restore_reply_text(reply, &gateway.m, true);
     CHECK_STR(json_get_str(json_at(json_get(reply, "content"), 0), "text"), "<think> and @@:find");
     json_free(reply);
+    /* omp e052424fe5: a signed Anthropic Messages turn goes back as the model wrote it; what it copied stays defused, what it
+     * wrote itself is not touched. Offsets are omp's UTF-16 units. */
+    tmodel_t proxy;
+    model_init(&proxy, "{\"id\":\"claude-x\",\"api\":\"anthropic-messages\",\"provider\":\"proxy\",\"baseUrl\":\"https://p.example\",\"compat\":{}}");
+    json_t *turn = J("{\"role\":\"assistant\",\"api\":\"anthropic-messages\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"t\","
+                     "\"thinkingSignature\":\"sig\"},{\"type\":\"text\",\"text\":\"\xf0\x9f\x98\x80 <" ZW "think> or <think>\"}]}");
+    md_restore_reply_text(turn, &proxy.m, false);
+    json_t *tb = json_at(json_get(turn, "content"), 1);
+    CHECK_STR(json_get_str(tb, "text"), "\xf0\x9f\x98\x80 <think> or <think>");
+    char *rm = json_dump(json_get(tb, "restoredMarkup"), 0);
+    CHECK_STR(rm, "{\"length\":21,\"offsets\":[4]}");
+    free(rm);
+    json_t *hist = json_arr();
+    json_push(hist, turn);
+    ai_context_t sin = {.messages = hist}, sout;
+    md_wire_t *sw = md_wire_defuse(&proxy.m, &sin, &sout);
+    CHECK(sw != NULL);
+    CHECK_STR(json_get_str(json_at(json_get(json_at(sout.messages, 0), "content"), 1), "text"),
+              "\xf0\x9f\x98\x80 <" ZW "think> or <think>");
+    md_wire_free(sw);
+    json_free(hist);
+    json_free(proxy.raw);
     char *payload = md_restore_edit_payload("@@" ZW ":find <" ZW "think>", &gateway.m);
     CHECK_STR(payload, "@@" ZW ":find <think>");
     free(payload);
@@ -2596,6 +2618,13 @@ static void test_retry_hints(void) {
     CHECK(ai_extract_retry_hint(NULL, "Rate limited, try again in ~5 min.") == 300000);
     CHECK(ai_extract_retry_hint(NULL, "Your quota will reset after 1h2m3s") == 3723000);
     CHECK(ai_extract_retry_hint(NULL, "Resets in 2hr 15min") == 8100000);
+    /* omp 0a23d7c13d, 06509b9138: every unit of a stated wait adds up; retry advice competes with structured quota timing */
+    CHECK(ai_extract_retry_hint(NULL, "Please try again in 6m50.832s.") == 410832);
+    CHECK(ai_extract_retry_hint(NULL, "Please retry in 1h28m19s") == 5299000);
+    CHECK(ai_extract_retry_hint(NULL, "limit resets in 9d 7h") == 802800000);
+    CHECK(ai_extract_retry_hint(NULL, "try again in 1 minute, 30 seconds") == 90000);
+    CHECK(ai_extract_retry_hint(NULL, "\"quotaResetDelay\": \"5s\" Resets in 2hr 15min") == 5000);
+    CHECK(ai_extract_retry_hint(NULL, "try again in 12s") == 12000);
     /* Cloud Code Assist quota formats (omp e482002caf, 6d091aba7f): "Resets in 71h48m47s", "quotaResetDelay" (with
      * millisecond units), and the absolute "quotaResetTimeStamp" */
     CHECK(ai_extract_retry_hint(NULL, "Individual quota reached. Resets in 71h48m47s.") == 258527000);
@@ -2835,6 +2864,33 @@ static void test_codex_routing_order(void) {
 }
 
 /* applyToolSchemaFlavor (omp b0e156fe54): Copilot Gemini takes Google's dialect, Moonshot/Kimi hosts MFJS */
+/* omp e459aa5092, af60ace449: which wire message a gateway's prefix-binding 400 names */
+static void test_refused_message_index(void) {
+    json_t *m = J("[{\"role\":\"system\",\"content\":\"s\"},{\"role\":\"user\",\"content\":\"a\"},"
+                  "{\"role\":\"assistant\",\"reasoning_details\":[{\"signature\":\"s1\"}]},"
+                  "{\"role\":\"tool\",\"content\":\"r\"},{\"role\":\"user\",\"content\":\"b\"},"
+                  "{\"role\":\"assistant\",\"reasoning_details\":[{\"data\":\"d\"}]},{\"role\":\"assistant\",\"content\":\"x\"}]");
+    CHECK(oaic_refused_message_index(m, "messages.1.content.0: Invalid `signature` in `thinking` block") == 2);
+    CHECK(oaic_refused_message_index(m, "messages.3.content.0: Invalid") == 5);
+    CHECK(oaic_refused_message_index(m, "messages.2.content.0: Invalid") == 0); /* no assistant message */
+    CHECK(oaic_refused_message_index(m, "Invalid `signature`") == 0);
+    json_free(m);
+}
+
+/* a router row records the model that served the turn, a Nexus one under its public name (omp 1ebc5a9505) */
+static void test_router_upstream_model(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"auto\",\"api\":\"openai-completions\",\"provider\":\"fireworks-nexus\",\"compat\":{\"modelRouter\":true}}");
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st,
+                      "data: {\"id\":\"c\",\"model\":\"accounts/fireworks/models/kimi-k3p1-pro\",\"choices\":[{\"index\":0,\"delta\":"
+                      "{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", 4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "upstreamModel"), "kimi-k3.1-pro");
+    json_free(msg);
+    json_free(t.raw);
+}
+
 static void test_tool_schema_flavors(void) {
     const char *tool = "[{\"name\":\"t\",\"description\":\"d\",\"parameters\":{\"type\":\"object\",\"properties\":{"
                        "\"v\":{\"type\":[\"string\",\"array\"],\"items\":{\"type\":\"string\"},\"minLength\":2},"
@@ -3054,7 +3110,30 @@ static void test_in_flight_slots(void) {
     json_free(t.raw);
 }
 
+/* omp 65ae39b2d5: the preview of a long call may lag, its end holds every argument, cut or whole */
+static void test_long_arguments(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"p\",\"compat\":{}}");
+    for (int whole = 0; whole < 2; whole++) {
+        ai_builder_t b;
+        aib_init(&b, &t.m, NULL, NULL);
+        aib_toolcall_start(&b, "c", "write");
+        aib_toolcall_delta(&b, "{\"content\":\"", 12);
+        for (int i = 0; i < 20001; i++) aib_toolcall_delta(&b, "x", 1);
+        if (whole) aib_toolcall_delta(&b, "\"}", 2);
+        json_t *msg = aib_finish(&b, "stop", NULL);
+        const char *c = json_get_str(json_get(json_at(json_get(msg, "content"), 0), "arguments"), "content");
+        CHECK(c && strlen(c) == 20001);
+        json_free(msg);
+        aib_free(&b);
+    }
+    json_free(t.raw);
+}
+
 int main(void) {
+    test_long_arguments();
+    test_refused_message_index();
+    test_router_upstream_model();
     test_markup_defuse();
     test_in_flight_slots();
     test_openrouter_reasoning_replay();

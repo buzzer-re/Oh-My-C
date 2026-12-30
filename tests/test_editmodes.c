@@ -902,7 +902,7 @@ static json_t *assistant_text(const char *text, const char *stop) {
 
 static void test_recover_inline(void) {
     json_t *m = assistant_text("Fixing the constant.\n\n" SLOPPY_PAYLOAD "\n*** End Patch\n\nDone.", "stop");
-    CHECK(sloppy_recover_inline(m, NULL, NULL) == 1, "lift: not recovered");
+    CHECK(sloppy_recover_inline(m, NULL, NULL, true) == 1, "lift: not recovered");
     json_t *c = json_get_arr(m, "content");
     CHECK(json_len(c) == 2, "lift: %zu blocks", json_len(c));
     CHECK(str_eq(json_get_str(json_at(c, 0), "text"), "Fixing the constant.\n\n*** End Patch\n\nDone."), "lift: remaining text");
@@ -914,13 +914,24 @@ static void test_recover_inline(void) {
     json_free(m);
 
     m = assistant_text(SLOPPY_PAYLOAD, "stop");
-    CHECK(sloppy_recover_inline(m, NULL, NULL) == 1, "full: not recovered");
+    CHECK(sloppy_recover_inline(m, NULL, NULL, true) == 1, "full: not recovered");
     c = json_get_arr(m, "content");
     CHECK(json_len(c) == 1 && str_eq(json_get_str(json_at(c, 0), "type"), "toolCall"), "full: text block must be dropped");
     json_free(m);
 
+    /* allowed only just now: the payload in question is reported as a failed call, nothing runs */
+    m = assistant_text(SLOPPY_PAYLOAD, "stop");
+    char *found = sloppy_find_inline(m);
+    CHECK(str_eq(found, SLOPPY_PAYLOAD), "find: payload");
+    free(found);
+    CHECK(sloppy_recover_inline(m, NULL, NULL, false) == 1, "refused: not reported");
+    json_t *rargs = json_get_obj(json_at(json_get_arr(m, "content"), 0), "arguments");
+    CHECK(!json_get(rargs, "input") && str_starts(json_get_str(rargs, "__parseError"), "Nothing ran: ") &&
+              str_eq(json_get_str(rargs, "__rawJson"), SLOPPY_PAYLOAD), "refused: arguments");
+    json_free(m);
+
     m = assistant_text(SLOPPY_PAYLOAD, "length");
-    CHECK(sloppy_recover_inline(m, NULL, NULL) == 0, "a length-truncated payload must never execute");
+    CHECK(sloppy_recover_inline(m, NULL, NULL, true) == 0, "a length-truncated payload must never execute");
     CHECK(json_len(json_get_arr(m, "content")) == 1, "length: untouched");
     json_free(m);
 
@@ -929,7 +940,7 @@ static void test_recover_inline(void) {
     json_set_str(tc, "type", "toolCall");
     json_set_str(tc, "name", "read");
     json_push(json_get_arr(m, "content"), tc);
-    CHECK(sloppy_recover_inline(m, NULL, NULL) == 0, "a turn with tool calls must stay untouched");
+    CHECK(sloppy_recover_inline(m, NULL, NULL, true) == 0, "a turn with tool calls must stay untouched");
     CHECK(str_eq(json_get_str(json_at(json_get_arr(m, "content"), 0), "text"), SLOPPY_PAYLOAD), "toolCall turn: text kept");
     json_free(m);
     passed += 4;

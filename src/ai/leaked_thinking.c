@@ -129,13 +129,12 @@ static void str_append(json_t *blk, const char *key, const char *s, size_t n) {
     v->u.str.s[v->u.str.len] = '\0';
 }
 
-/* adoptThinkingState: the replay-relevant state a source thinking block has gained so far */
-static void adopt_thinking_state(json_t *target, const json_t *source) {
-    if (!source) return;
-    json_t *sig = json_get(source, "thinkingSignature");
-    if (sig && !json_is_null(sig)) json_set(target, "thinkingSignature", json_clone(sig));
-    json_t *sum = json_get(source, "summary");
-    if (sum && !json_is_null(sum)) json_set(target, "summary", json_clone(sum));
+/* syncThinking: every field the provider has set on the source block (signature, summary, narration, titles) except its
+ * text, which is projected separately */
+static void sync_thinking(json_t *target, const json_t *source) {
+    const char *k;
+    json_t *v;
+    json_obj_foreach(source, i, k, v) if (strcmp(k, "thinking") != 0) json_set(target, k, json_clone(v));
 }
 
 static proj_t *proj_new(ai_event_cb cb, void *ud, const json_t *seed) {
@@ -300,7 +299,7 @@ static void proj_text(proj_t *p, int src, const char *delta, size_t n, const cha
     heal_feed(p, delta, n, src);
 }
 
-/* forward a native thinking delta, keeping its source block identity, signature and summary state */
+/* forward a native thinking delta with its source identity and metadata */
 static void proj_thinking(proj_t *p, int src, const char *delta, size_t n, const json_t *source) {
     pair_t *e = pair_find(p->thinks.v, p->thinks.n, src);
     int idx;
@@ -315,7 +314,7 @@ static void proj_thinking(proj_t *p, int src, const char *delta, size_t n, const
     }
     json_t *blk = pblock(p, idx);
     str_append(blk, "thinking", delta ? delta : "", n);
-    adopt_thinking_state(blk, source);
+    sync_thinking(blk, source);
     emit(p, AI_EV_THINKING_DELTA, idx, delta, n, NULL);
 }
 
@@ -340,7 +339,7 @@ static void project_signed_thinking(proj_t *p, int src, const json_t *source) {
     json_t *blk = json_obj();
     json_set_str(blk, "type", "thinking");
     json_set_str(blk, "thinking", "");
-    adopt_thinking_state(blk, source);
+    sync_thinking(blk, source);
     json_push(pcontent(p), blk);
     int idx = pcount(p) - 1;
     anchor(p, idx, src);
@@ -365,7 +364,7 @@ static void proj_thinking_end(proj_t *p, int src, const json_t *source) {
     }
     int idx = e->idx;
     append_thinking_tail(p, idx, source);
-    adopt_thinking_state(pblock(p, idx), source);
+    sync_thinking(pblock(p, idx), source);
     if (!pending_delete(p, idx)) return;
     if (p->thinking == idx) p->thinking = -1;
     emit_thinking_end(p, idx);

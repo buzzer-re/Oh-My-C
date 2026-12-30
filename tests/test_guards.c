@@ -323,6 +323,7 @@ typedef struct {
     const char *script[3];          /* per attempt: "loop", "repeat-stop", "headers" or "answer" */
     json_t *seen[3];                /* each attempt's context messages (clones) */
     bool cancelled[3];              /* the attempt saw its abort flag once cut */
+    int calls;                      /* tool calls the last call script streamed */
 } fake_t;
 static fake_t g_fake;
 
@@ -353,6 +354,17 @@ static json_t *fake_dispatch(const ai_model_t *m, const ai_context_t *ctx, const
             free(t);
         }
         g_fake.cancelled[k] = *o->cancel;
+    } else if (str_eq(sc, "same-calls") || str_eq(sc, "other-calls")) {
+        aib_text_delta(&b, "Let me look.", 12);
+        int i = 0;
+        for (; i < 40 && !*o->cancel; i++) {
+            char *args = xasprintf("{\"path\":\"a%d\"}", str_eq(sc, "same-calls") ? 0 : i);
+            aib_toolcall_start(&b, NULL, "read");
+            aib_toolcall_delta(&b, args, strlen(args));
+            free(args);
+        }
+        g_fake.cancelled[k] = *o->cancel;
+        g_fake.calls = i;
     } else if (str_eq(sc, "repeat-stop")) {
         aib_text_delta(&b, "partial", 7);
         aib_set(&b, "errorId", json_int(AIE_CLASS | AIE_THINKING_LOOP));
@@ -431,6 +443,18 @@ static void request_loop_guard(void) {
     /* the follow-up streams behind a restart start, its blocks shifted past the kept reasoning */
     CHECK(ev.starts == 2 && ev.text_starts == 1 && ev.text_start_index == 1);
     CHECK(str_eq(ev.last_content, "thinking,text"));
+    free(ev.last_content);
+    json_free(r);
+
+    /* omp a88d3dd40b: 16 identical calls in a row cut the reply, keeping its answer text; different calls stand */
+    r = guarded("openai", "openai-completions", "gpt-4o", "same-calls", "answer", &ev);
+    CHECK(g_fake.attempts == 2 && g_fake.cancelled[0] && g_fake.calls == 17);
+    CHECK(str_eq(json_get_str(json_at(json_get_arr(json_at(g_fake.seen[1], 1), "content"), 0), "text"), "Let me look."));
+    CHECK(json_len(json_get_arr(r, "content")) == 1);
+    free(ev.last_content);
+    json_free(r);
+    r = guarded("openai", "openai-completions", "gpt-4o", "other-calls", "answer", &ev);
+    CHECK(g_fake.attempts == 1 && json_len(json_get_arr(r, "content")) == 41);
     free(ev.last_content);
     json_free(r);
 

@@ -695,6 +695,30 @@ static int register_models(const json_t *models) {
     return n;
 }
 
+/* readFallbackCache (omp fecd637fe8): the last roster another credential discovered on the same runtime host, which is closer
+ * to the truth than the bundled list. A list with a row for any other host is never served: it would receive this
+ * credential. Borrowed, NULL when there is none */
+static const json_t *newest_roster(const json_t *cache, const kiro_cred_t *c) {
+    if (!c->region) return NULL;
+    char *base = kiro_runtime_base_url(c->region);
+    const json_t *best = NULL;
+    double newest = 0;
+    json_t *x;
+    for (size_t i = 0; i < cache->u.obj.n; i++) {
+        const json_t *e = cache->u.obj.vals[i];
+        double at = json_get_num(e, "fetchedAt", 0);
+        if (at > newest) newest = at, best = e;
+    }
+    const json_t *models = json_get_arr(best, "models");
+    if (!json_len(models)) models = NULL;
+    json_arr_foreach(models, j, x) if (!str_eq(json_get_str(x, "baseUrl"), base)) {
+            models = NULL;
+            break;
+        }
+    free(base);
+    return models;
+}
+
 int kiro_discover(bool force) {
     char *key = auth_get_api_key ? auth_get_api_key("kiro") : ai_env_api_key("kiro");
     if (!key) return 0;
@@ -725,6 +749,9 @@ int kiro_discover(bool force) {
             n = register_models(models);
         } else if (entry) {
             n = register_models(json_get_arr(entry, "models")); /* keep the last cache */
+        } else {
+            const json_t *shared = newest_roster(cache, &c); /* stale: the next pass fetches again */
+            if (shared) n = register_models(shared);
         }
     }
     json_free(cache);

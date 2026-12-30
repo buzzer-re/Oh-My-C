@@ -2290,6 +2290,10 @@ bool magic_apply_described(const char *path, const char *change, const char *con
         json_free(ctx);
         json_push(messages, user_message(request ? request : ""));
         free(request);
+        /* calls written as text run only where the operator allows them; a repository's settings have no say */
+        json_t *allow = settings_operator_get("tools.textToolCalls");
+        bool text_calls = json_is_bool(allow) && allow->u.b;
+        json_free(allow);
         for (int turn = 1; turn <= MAX_TURNS && !finished && !widen; turn++) {
             char *cerr = NULL;
             json_t *response = io->complete(io, messages, tools, &cerr);
@@ -2317,8 +2321,8 @@ bool magic_apply_described(const char *path, const char *change, const char *con
                     text = reply_text(response);
                     bool attempted = false;
                     json_t *written = magic_parse_written_calls(text, &attempted);
-                    if (!json_len(written)) {
-                        call_format = attempted;
+                    if (!json_len(written) || !text_calls) {
+                        call_format = attempted || json_len(written) > 0;
                     } else {
                         /* withWrittenToolCalls: replayed as native calls instead of the text or its Responses items */
                         json_t *w;
@@ -2485,6 +2489,7 @@ bool magic_apply_described(const char *path, const char *change, const char *con
             if (syntax) json_set_str(fb, "syntax", syntax);
             if (failed) json_set_bool(fb, "failed", true);
             if (call_format) json_set_bool(fb, "callFormat", true);
+            json_set_bool(fb, "textToolCalls", text_calls);
             free(syntax);
             char *rendered = prompt_render("coding-agent/edit/magic-apply-feedback.md", fb);
             json_free(fb);

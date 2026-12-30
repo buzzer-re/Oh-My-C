@@ -6,9 +6,12 @@
 #include "coding/discovery.h"
 #include "config/settings.h"
 #include "core/fs.h"
+#include "tools/artifacts.h"
+#include "tools/websearch.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 static int fails;
@@ -327,6 +330,40 @@ static void test_discovery_walks(const char *root) {
     free(tq), free(tp), free(ceil), free(q), free(p), free(nx), free(a), free(b), free(home);
 }
 
+/* omp e808a907df: each range of a shortened search excerpt reads back exactly what the provider returned */
+static void test_search_excerpts(void) {
+    char *base = xasprintf("%s/excerpts.XXXXXX", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp"), *dir = mkdtemp(base);
+    artifact_store_t *store = artifacts_new(dir);
+    artifacts_set_root(store, dir);
+    char *l1 = xmalloc(301), *l2 = xmalloc(251);
+    memset(l1, 'a', 300), l1[300] = 0;
+    memset(l2, 'b', 250), l2[250] = 0;
+    json_t *d = json_parse_str("{\"response\":{\"sources\":[{\"title\":\"One\\nline\",\"url\":\"https://a\"},"
+                               "{\"title\":\"T\",\"url\":\"https://b\",\"snippet\":\"short\"},{\"title\":\"U\",\"url\":\"https://c\"}]}}");
+    json_t *srcs = json_get_arr(json_get_obj(d, "response"), "sources");
+    char *s1 = xasprintf("%s\n\ntail", l1);
+    json_set_str(json_at(srcs, 0), "snippet", s1);
+    json_set_str(json_at(srcs, 2), "snippet", l2);
+    char *t = ws_link_full_excerpts(xstrdup("found"), d, store);
+    const char *id = strstr(t, "local://");
+    CHECK(id && str_starts(t, "found\n\nFull excerpts, no fetch needed:\n[1] local://"));
+    char *path = artifacts_find(store, "0");
+    if (!path) path = artifacts_find(store, "1");
+    size_t n = 0;
+    char *body = path ? fs_read(path, &n) : NULL;
+    char *want = xasprintf("[1] One line https://a\n%s\n\n[3] U https://c\n%s\n", s1, l2);
+    CHECK(str_eq(body, want));
+    CHECK(strstr(t, ".log:2-4:raw\n[3] ") && str_ends(t, ".log:7-7:raw"));
+    free(t);
+    json_del(json_at(srcs, 0), "snippet");
+    json_del(json_at(srcs, 2), "snippet");
+    t = ws_link_full_excerpts(xstrdup("found"), d, store);
+    CHECK(str_eq(t, "found"));
+    free(t), free(want), free(body), free(path), free(s1), free(l1), free(l2), free(base);
+    json_free(d);
+    artifacts_unref(store);
+}
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     char *root = xasprintf("%s/omc-test-commands-%d", tmp && *tmp ? tmp : "/tmp", (int)getpid());
@@ -337,6 +374,7 @@ int main(void) {
     char *agent = path_join(home, ".omc/agent");
     setenv("OMC_CODING_AGENT_DIR", agent, 1);
     settings_init(root, NULL);
+    test_search_excerpts();
     test_args();
     test_skill_parse();
     test_discovery(root);

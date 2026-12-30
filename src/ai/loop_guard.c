@@ -768,6 +768,56 @@ static bool header_push(header_run_t *h, const char *delta, size_t n) {
     }
 }
 
+/* RepeatedToolCallDetector (omp a88d3dd40b, f0d15c3aba, 5d37b650b1): identical tool calls that follow each other inside one
+ * reply, in two runs. The first compares streamed arguments when the next call starts: chat-completions streams end every
+ * call after the last one, and waiting for those ends would let the flood reach the output limit. The second compares
+ * parsed arguments when a call ends, for calls that streamed no arguments or streamed them late. */
+#define TOOL_CALL_REPEAT_LIMIT 16
+
+typedef struct {
+    char *key; /* NULL breaks the run */
+    int count;
+} call_run_t;
+
+typedef struct {
+    int index; /* content index of the call streaming, -1 before the first */
+    sb_t args;
+    call_run_t streamed, ended;
+    bool interleaved; /* arguments arrived for a call after the next one started: streamed ones are incomplete */
+} repeat_det_t;
+
+static int extend_run(call_run_t *run, char *key) {
+    run->count = key && str_eq(key, run->key) ? run->count + 1 : 1;
+    free(run->key);
+    run->key = key;
+    return run->count;
+}
+
+static char *repeat_push(repeat_det_t *d, const ai_event_t *ev) {
+    if (ev->type == AI_EV_TOOLCALL_DELTA) {
+        if (ev->content_index == d->index) sb_appendn(&d->args, ev->delta, ev->delta_len);
+        else d->interleaved = true;
+        return NULL;
+    }
+    const json_t *content = json_get_arr(ev->partial, "content");
+    int count;
+    if (ev->type == AI_EV_TOOLCALL_START) {
+        const json_t *b = d->index >= 0 ? json_at(content, (size_t)d->index) : NULL;
+        const char *name = json_get_str(b, "name");
+        bool complete = str_eq(json_get_str(b, "type"), "toolCall") && d->args.len && !d->interleaved;
+        count = extend_run(&d->streamed, complete ? xasprintf("%s\x01%s", name ? name : "", d->args.s) : NULL);
+        d->index = ev->content_index;
+        sb_truncate(&d->args, 0);
+    } else {
+        const json_t *b = json_at(content, (size_t)ev->content_index);
+        const char *name = json_get_str(b, "name");
+        char *args = json_dump(json_get(b, "arguments"), 0);
+        count = extend_run(&d->ended, xasprintf("%s\x01%s", name ? name : "", args));
+        free(args);
+    }
+    return count < TOOL_CALL_REPEAT_LIMIT ? NULL : xasprintf("%d identical tool calls in a row", count);
+}
+
 /* ---------- messages ---------- */
 
 static json_t *zero_usage(void) { return ai_usage_new(); }
@@ -909,6 +959,8 @@ typedef struct {
     /* detectors */
     tl_detector_t *thinking_det, *text_det;
     header_run_t hdr;
+    repeat_det_t calls;
+    bool use_calls; /* never for Cursor, whose output of calls it already ran a cut would strand */
     bool use_hdr, thinking_armed, text_armed, text_started;
     sb_t thinking, text; /* what each detector was fed: its loop start indexes into it */
     int64_t attempt_start, first_delta_at;
@@ -1019,7 +1071,7 @@ static void pump_cb(void *ud, const ai_event_t *ev) {
         }
     }
     char *detail = NULL;
-    bool in_thinking = true;
+    bool in_thinking = true, repeated_call = false;
     switch (ev->type) {
     case AI_EV_THINKING_DELTA:
         /* re-armed after thinking_end / toolcall_start unless visible answer text latched it off: Grok keeps reasoning
@@ -1038,14 +1090,19 @@ static void pump_cb(void *ud, const ai_event_t *ev) {
             p->thinking_armed = false;
             p->text_started = true;
         }
+        sb_appendn(&p->text, ev->delta, ev->delta_len);
         if (p->text_armed) {
-            sb_appendn(&p->text, ev->delta, ev->delta_len);
             detail = tl_detector_push(p->text_det, ev->delta, ev->delta_len);
             in_thinking = false;
         }
         break;
     case AI_EV_TOOLCALL_START:
-    case AI_EV_TOOLCALL_DELTA: p->text_armed = false; break;
+    case AI_EV_TOOLCALL_DELTA:
+    case AI_EV_TOOLCALL_END:
+        p->text_armed = false;
+        if (p->use_calls) detail = repeat_push(&p->calls, ev);
+        repeated_call = detail != NULL;
+        break;
     case AI_EV_DONE:
         if (p->thinking_armed) detail = tl_detector_flush(p->thinking_det);
         if (!detail && p->text_armed) {
@@ -1056,8 +1113,19 @@ static void pump_cb(void *ud, const ai_event_t *ev) {
     default: break;
     }
     if (detail) {
-        char *progress = in_thinking ? progress_before(&p->thinking, tl_detector_loop_start(p->thinking_det))
-                                     : progress_before(&p->text, tl_detector_loop_start(p->text_det));
+        char *progress;
+        if (repeated_call) {
+            /* the flood repeats none of the model's words: all of its answer text stays, or its reasoning when it wrote none */
+            progress = progress_before(&p->text, p->text.len);
+            in_thinking = !*progress;
+            if (in_thinking) {
+                free(progress);
+                progress = progress_before(&p->thinking, p->thinking.len);
+            }
+        } else {
+            progress = in_thinking ? progress_before(&p->thinking, tl_detector_loop_start(p->thinking_det))
+                                   : progress_before(&p->text, tl_detector_loop_start(p->text_det));
+        }
         cut(p, detail, progress, in_thinking, render_notice("ai/prompts/thinking-loop-continuation.md", 0, *progress != 0), snap);
         return;
     }
@@ -1068,6 +1136,9 @@ static void pump_free(pump_t *p) {
     tl_detector_free(p->thinking_det);
     tl_detector_free(p->text_det);
     sb_free(&p->hdr.pending);
+    sb_free(&p->calls.args);
+    free(p->calls.streamed.key);
+    free(p->calls.ended.key);
     sb_free(&p->thinking);
     sb_free(&p->text);
     free(p->detail);
@@ -1110,6 +1181,8 @@ static json_t *run_attempt(pump_t *p, const ai_context_t *ctx, const ai_stream_o
     p->text_det = tl_detector_new(p->semantic);
     /* a continuation is already the reminder: tripping again would only restart a long reasoning pass */
     p->use_hdr = p->header_runaway && !p->prior;
+    p->use_calls = !str_eq(p->m->api, "cursor-agent");
+    p->calls.index = -1;
     p->thinking_armed = true;
     p->text_armed = p->check_text;
     p->attempt_start = INT64_MIN;
@@ -1207,7 +1280,7 @@ json_t *ai_loop_guard_stream(const ai_model_t *m, const ai_context_t *ctx, const
             r = prior.failed;
             prior.failed = NULL;
         } else {
-            LOGW("Loop guard cut the reasoning; continuing from the progress before it. model=%s provider=%s detail=%s", m->id,
+            LOGW("Loop guard cut the reply; continuing from the progress before it. model=%s provider=%s detail=%s", m->id,
                  m->provider, first.detail);
             json_t *added[2];
             json_t *msgs = continuation_messages(m, ctx, &first, added);
@@ -1219,7 +1292,7 @@ json_t *ai_loop_guard_stream(const ai_model_t *m, const ai_context_t *ctx, const
                            .header_runaway = first.header_runaway, .cb = cb, .ud = ud, .prior = &prior, .cancel = flag};
             r = run_attempt(&next, &cctx, o, dispatch);
             if (!r) {
-                LOGW("Thinking loop detected again after continuing; failing the stream for retry. model=%s provider=%s detail=%s",
+                LOGW("Loop detected again after continuing; failing the stream for retry. model=%s provider=%s detail=%s",
                      m->id, m->provider, next.detail);
                 r = next.failed;
                 next.failed = NULL;

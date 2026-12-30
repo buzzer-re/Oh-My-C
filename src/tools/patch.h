@@ -132,6 +132,8 @@ void sloppy_regions_free(sloppy_regions_t *r);
  * call, in place; returns the number of regions recovered (0 = message untouched). `restore` (may be NULL) undoes the
  * request's markup defusing in the joined payload (restoreToolMarkup; owned result, NULL when unchanged): an edit header
  * the model copied reached it defused, so the copy is no payload, and stays defused in the call. */
-int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud);
+int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud, bool run);
+/* findInlineSloppyEdit: the first payload it would recover, the message left as it is (owned, NULL none) */
+char *sloppy_find_inline(const json_t *message);
 
 #endif

@@ -203,6 +203,10 @@ bool session_fork_trigger_automatic(const char *trigger);
 /* the header's forkBaseline {own, subagents}: the spend the fork's copy already holds (plus `tree_cost`, the subagent
  * tree it carries); the status line's cost counts above it (omp 7ec130f963) */
 void session_set_fork_baseline(session_t *s, double tree_cost);
+/* header providerPromptCacheKey: the prompt-cache key a fork inherits (its parent's own inherited one, else the parent's
+ * id), so its first requests read the parent's cached prefix. Owned, NULL when none; the drop rewrites the file. */
+char *session_prompt_cache_key(const session_t *s);
+void session_drop_prompt_cache_key(session_t *s);
 
 /* multi-root workspace: header.additionalDirectories, the roots beyond cwd (session-workspace.ts) */
 char *session_normalize_workspace_dir(const char *dir, const char *base); /* ~ expanded, resolved (owned) */

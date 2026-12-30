@@ -1563,6 +1563,9 @@ static void apply_usage(oair_stream_t *s, const json_t *u) {
     oai_usage_accounting(&s->b, jint(u, "input_tokens", 0), jint(u, "output_tokens", 0), cached,
                          jint(od, "reasoning_tokens", 0), cache_write_tokens(u, d), miss, hit >= 0 && miss >= 0);
     aib_provider_reported_cost(&s->b, u, false);
+    /* the provider omitted its cache counter: zero is for accounting, not an observed miss (omp affa00abe7) */
+    if (variant_of(s->m) == V_CODEX && jint(u, "input_tokens", 0) && jint(d, "cached_tokens", -1) < 0 && hit < 0)
+        json_set_bool(json_get_obj(s->b.msg, "usage"), "cacheReadMissing", true);
 }
 
 static void set_stop(oair_stream_t *s, const char *stop) {
@@ -1612,14 +1615,14 @@ static void in_band_error(oair_stream_t *s, char *msg, int status) {
 }
 
 /* CODEX_RETRYABLE_EVENT_CODES: Codex failure codes a replay can fix. The native-lane steer rejection is replayable (the
- * session stops steering first); `upstream_stream_truncated` is a gateway's in-band stand-in for a cut upstream stream,
- * the same failure as an EOF before the terminal event (omp 21e3e5a033) */
+ * session stops steering first); `upstream_stream_truncated` and `upstream_stream_break` are gateways' in-band stand-ins for a
+ * cut upstream stream, the same failure as an EOF before the terminal event (omp 21e3e5a033, 09a6bc9ac8) */
 static void codex_mark_retryable(oair_stream_t *s, const json_t *err, const json_t *ev) {
     if (variant_of(s->m) != V_CODEX) return;
     const char *code = json_get_str(err, "code");
     if (!code) code = json_get_str(err, "type");
     if (!code) code = json_get_str(ev, "code");
-    static const char *const CODES[] = {"model_error", "server_error", "internal_error", "upstream_stream_truncated",
+    static const char *const CODES[] = {"model_error", "server_error", "internal_error", "upstream_stream_break", "upstream_stream_truncated",
                                         "unsupported_native_inflight_message"};
     for (size_t i = 0; code && i < ARRAY_LEN(CODES); i++)
         if (str_ieq(code, CODES[i])) s->error_retryable = true;
@@ -1631,7 +1634,8 @@ static bool calls_complete(oair_stream_t *s) {
         ritem_t *it = s->items.v[i];
         if (it->kind != K_CALL) continue;
         any = true;
-        if (it->args_done) continue;
+        /* arguments-done proves nothing by itself: an encoder sends a cut call's streamed text as its arguments-done, and
+         * force-closes calls before forwarding an upstream `length` stop (omp 994b3c50cb, 7236b5a472) */
         json_t *j = it->buf.len ? json_parse(it->buf.s, it->buf.len, NULL) : NULL;
         bool ok = j != NULL;
         json_free(j);

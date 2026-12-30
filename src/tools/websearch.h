@@ -37,5 +37,9 @@ char *ws_truncate(const char *s, size_t max);       /* truncate(s, max): UTF-16 
  * Returns the tool text (owned) and sets *details ({response, error?}); *is_error for failures. */
 char *ws_execute(const json_t *args, const char *model, const ai_model_t *session_model, const char *session_id,
                  volatile sig_atomic_t *cancel, json_t **details, bool *is_error);
+/* linkFullExcerpts: `text` (taken) with a raw `local://` line range per source whose excerpt it shortened, the full excerpts
+ * saved once as a session spill in `store`; unchanged when none was shortened or the save failed. Owned. */
+struct artifact_store;
+char *ws_link_full_excerpts(char *text, const json_t *details, struct artifact_store *store);
 
 #endif

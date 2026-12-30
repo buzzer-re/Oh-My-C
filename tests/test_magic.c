@@ -1,6 +1,7 @@
 /* test_magic.c - `edit.mode: magic` (tools/magic.c): initial file views, the draft tools, written tool calls, the
  * described-change loop against the real replace engine, JSON parse status and payload sections. Cases from omp's
  * edit-magic.test.ts (v19.1.1); the syntax case uses a JSON file, the language omc parses (omp checks TypeScript too). */
+#include "config/settings.h"
 #include "core/core.h"
 #include "core/fs.h"
 #include "core/json.h"
@@ -966,6 +967,22 @@ static void test_sections(void) {
     json_free(tools);
 }
 
+/* omp 7d1befff38: by default a call written as text does not run; the model is told to use the tools */
+static void test_written_calls_off(const char *dir) {
+    settings_set_runtime("tools.textToolCalls", json_bool(false));
+    json_t *turns[] = {text_msg("replace(old_string=\"return sum;\", new_string=\"return sum + 1;\")"),
+                       tool_msg("[[\"replace\",{\"old_string\":\"return sum;\",\"new_string\":\"return sum + 2;\"}]]"), text_msg("DONE"), NULL};
+    outcome_t o = run(dir, turns);
+    char *r = last_text(&o, 1);
+    CHECK_STR(r, "Calls written as text do not run. Use native tool calls.");
+    free(r);
+    char *w = replace_first(SOURCE, "return sum;", "return sum + 2;");
+    CHECK_STR(o.after, w);
+    free(w);
+    outcome_free(&o);
+    settings_set_runtime("tools.textToolCalls", json_bool(true));
+}
+
 int main(void) {
     /* throwaway HOME / agent dir first: prompts may be overridden from the agent dir */
     char tmpl[] = "/tmp/omc-test-magic.XXXXXX";
@@ -980,7 +997,9 @@ int main(void) {
     test_file_views();
     test_tools();
     test_written_calls();
+    settings_set_runtime("tools.textToolCalls", json_bool(true));
     test_apply(dir);
+    test_written_calls_off(dir);
     test_intake(dir);
     test_parse_status();
     test_sections();

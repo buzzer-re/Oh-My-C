@@ -48,6 +48,9 @@ check "usage venice" $'      \xe2\x97\x8f DIEM balance (Epoch)  \xc2\xb7\xc2\xb7
     env HOME="$T/usgwork" OMC_CODING_AGENT_DIR="$T/venagent" VENICE_API_KEY=venice-mock "$B" usage -p venice
 check "usage redact"     $'  \xe2\x97\x8f co* \xc2\xb7 plan: plus' "${USGENV[@]}" "$B" usage -p openai-codex -r
 check "usage json"       '"availableCount": 2' "${USGENV[@]}" "$B" usage -p openai-codex --json
+# purchased Codex credits (omp 66c1a79ea8)
+check "usage json credits" $'"credits": {\n        "balance": "0",\n        "unit": "credits",\n        "hasCredits": false,\n        "unlimited": false,\n        "includedUsageAllowed": true,\n        "funding": "included"' \
+    "${USGENV[@]}" "$B" usage -p openai-codex --json
 check "usage json raw"   "no raw" bash -c "${USGENV[*]} '$B' usage --json | grep -c '\"raw\"' | sed 's/^0$/no raw/'"
 check "usage no provider" 'No credentials stored for provider "nope". Providers with stored credentials: anthropic, github-copilot, openai-codex, zai.' \
     "${USGENV[@]}" "$B" usage -p nope

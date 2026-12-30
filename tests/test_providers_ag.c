@@ -1820,7 +1820,71 @@ static void test_claude_drops_demoted(void) {
     json_free(msgs);
 }
 
+/* omp 9cbd061a5c: a transport that reports no upload progress names elapsed time and body size, never as a 4xx/5xx figure */
+static void test_unanswered_message(void) {
+    http_resp_t r = {.lost_before_response = true, .body_bytes = 32u << 20, .elapsed_ms = 41000};
+    char *m = ai_unanswered_request_message(&r);
+    CHECK_STR(m, "connection lost after 41.0s, 32.0MB request body, no response received (ECONNRESET)");
+    CHECK(ai_provider_retryable_error(m, 0));
+    free(m);
+    r.elapsed_ms = 503;
+    r.body_bytes = 401 * 1024;
+    m = ai_unanswered_request_message(&r);
+    CHECK_STR(m, "connection lost after 0.5s, 0.4MB request body, no response received (ECONNRESET)");
+    free(m);
+    r.body_bytes = 900;
+    m = ai_unanswered_request_message(&r);
+    CHECK_STR(m, "connection lost after 0.5s, no response received (ECONNRESET)");
+    free(m);
+}
+
+/* omp 2ba9a883c7: Claude refuses the whole request over one parameter name, so only that tool is left out */
+static void test_claude_refused_parameter_names(void) {
+    json_t *raw = J(SONNET45);
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    json_t *tools = J("[{\"name\":\"odata\",\"parameters\":{\"type\":\"object\",\"properties\":{\"$filter\":{\"type\":\"string\"}}}},"
+                      "{\"name\":\"ok\",\"parameters\":{\"type\":\"object\",\"properties\":{\"a.b-c\":{\"type\":\"object\","
+                      "\"properties\":{\"$nested\":{\"type\":\"string\"}}}}}}]");
+    ai_context_t ctx = {.messages = msgs, .tools = tools};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK(json_len(json_get(p, "tools")) == 1);
+    CHECK_STR(P(p, "tools.0.name"), "ok");
+    json_free(p);
+    json_free(tools);
+    json_free(msgs);
+    json_free(raw);
+}
+
+/* thinking signed before a tool result was pruned is bound to a prefix that no longer exists (omp transformMessages) */
+static void test_bound_thinking_after_rewrite(void) {
+    json_t *thinking = J("{\"prefixBinding\":true}");
+    ai_model_t claude = {.id = "claude-opus-5-5", .provider = "anthropic", .api = "anthropic-messages", .thinking = thinking};
+    json_t *msgs = J("[{\"role\":\"assistant\",\"provider\":\"anthropic\",\"api\":\"anthropic-messages\",\"model\":\"claude-opus-5-5\","
+                     "\"stopReason\":\"toolUse\",\"timestamp\":1,\"content\":[{\"type\":\"thinking\",\"thinking\":\"a\",\"thinkingSignature\":\"s\"},"
+                     "{\"type\":\"toolCall\",\"id\":\"c\",\"name\":\"ls\",\"arguments\":{}}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c\",\"content\":[],\"timestamp\":2,\"prunedAt\":10},"
+                     "{\"role\":\"assistant\",\"provider\":\"anthropic\",\"api\":\"anthropic-messages\",\"model\":\"claude-opus-5-5\","
+                     "\"stopReason\":\"stop\",\"timestamp\":3,\"content\":[{\"type\":\"thinking\",\"thinking\":\"b\",\"thinkingSignature\":\"s\"},"
+                     "{\"type\":\"text\",\"text\":\"x\"}]},"
+                     "{\"role\":\"assistant\",\"provider\":\"anthropic\",\"api\":\"anthropic-messages\",\"model\":\"claude-opus-5-5\","
+                     "\"stopReason\":\"stop\",\"timestamp\":11,\"content\":[{\"type\":\"thinking\",\"thinking\":\"c\",\"thinkingSignature\":\"s\"},"
+                     "{\"type\":\"text\",\"text\":\"y\"}]}]");
+    json_t *out = ai_transform_messages(msgs, &claude);
+    CHECK_STR(P(out, "0.content.0.type"), "thinking");
+    CHECK_STR(P(out, "2.content.0.type"), "text");
+    CHECK_STR(P(out, "3.content.0.type"), "thinking");
+    json_free(out);
+    json_free(msgs);
+    json_free(thinking);
+}
+
 int main(void) {
+    test_unanswered_message();
+    test_claude_refused_parameter_names();
+    test_bound_thinking_after_rewrite();
     /* isolate the OAuth install-id file */
     const char *tmp = getenv("TMPDIR");
     char *home = xasprintf("%s/omc-test-home-%d", tmp && *tmp ? tmp : "/tmp", (int)getpid());
