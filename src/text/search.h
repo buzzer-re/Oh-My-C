@@ -69,6 +69,7 @@ typedef struct {
                                     their content matches (an explicitly named file is searched as text) */
     bool limit_reached;
     char *error;                 /* set when search_run returns -1 */
+    char *literal_reason;        /* why the pattern is no valid regex, when it was searched as literal text (owned) */
 } search_result_t;
 
 int search_run(const search_opts_t *opts, search_result_t *out); /* 0 ok, -1 error (out->error) */

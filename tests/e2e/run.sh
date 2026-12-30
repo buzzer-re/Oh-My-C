@@ -514,7 +514,7 @@ check "todo append ''" $'  - a [in_progress] (A)\n  - x [pending] (A)\n  - b [pe
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","tasks":["a"]}' >/dev/null 2>&1 </dev/null
 check "todo unknown field" 'Invalid todo arguments: unknown field "tasks"; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","items":["{\"phase\":\"A\",\"items\":[\"x\"]}"]}' >/dev/null 2>&1 </dev/null
-check "todo object entry" 'Errors: Task entries must be plain strings, got {"phase":"A","items":["x"]}; group tasks into phases with list: [{phase, items: [...]}]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "todo object entry" 'Errors: Task entries must be plain strings, got {"phase":"A","items":["x"]}; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # launch.persist (omp 5bc2903877): a print-mode run starts its services persistent, so they outlive the process
 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 3","name":"e2e-persist"}' </dev/null >/dev/null 2>&1
 check "service persists" '"persist": true'  bash -c "cat \$(find '$T/agent' -name '*.json' -path '*e2e-persist*' | head -1)"
@@ -606,7 +606,7 @@ check "history view complete" $'Detail: user full, assistant full, thinking omit
 check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
 # a global detail level and a budget leave thinking out; only a per-kind request quotes it (omp 2eafa38324)
 check "history view brief" $'Detail: user brief, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
-check "history view budget" $'Detail: user full, assistant full, thinking omit, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
+check "history view budget" $'Detail: user full, assistant full, thinking omit, call full, result full · 9 records dropped to fit 500 chars\n[… 1 record dropped, turn 1]\ncall read ✓20: {"path":"a.txt"}'  cat "$T/hist.out"
 check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
 check "history view bad detail" 'history:// detail takes one level (auto, omit, brief, normal, full), kind:level pairs with kinds user, assistant, thinking, call, result, or both, like brief,user:full; got "bogus"'  cat "$T/hist.out"
 # a global level combines with per-kind overrides; a second global level is refused (omp bbd292745c)
@@ -1735,7 +1735,7 @@ if command -v clangd >/dev/null; then
     check "lsp status"      "Language servers: clangd (configured, not started)" "$B" --model mock/mock-1 -p "$(lsp '{"action":"status"}')"
     check "lsp definition"  $'Found 1 definition(s):\n  l.c:1:12\n    1: static int add'  "$B" --model mock/mock-1 -p "$(lsp '{"action":"definition","file":"l.c","line":2,"symbol":"add"}')"
     check "lsp symbols"     $'Symbols in l.c:\n\xe2\x9f\xb2 add int (int, int) @ line 1'  "$B" --model mock/mock-1 -p "$(lsp '{"action":"symbols","file":"l.c"}')"
-    check "lsp no symbol"   'LSP error: Symbol "nope" not found on line 2'  "$B" --model mock/mock-1 -p "$(lsp '{"action":"hover","file":"l.c","line":2,"symbol":"nope"}')"
+    check "lsp no symbol"   'LSP error: Symbol "nope" not found on line 2; occurs nowhere in the file'  "$B" --model mock/mock-1 -p "$(lsp '{"action":"hover","file":"l.c","line":2,"symbol":"nope"}')"
     printf 'int main(void) { return nope; }\n' > bad.c
     check "lsp diagnostics" $'1 error(s):\n# bad.c\n  1:25 [error] [clang] Use of undeclared identifier \'nope\' (undeclared_var_use)' \
         "$B" --model mock/mock-1 -p "$(lsp '{"action":"diagnostics","file":"bad.c"}')"
@@ -1744,6 +1744,7 @@ if command -v clangd >/dev/null; then
 fi
 # credential shapes from logins -> provider request URL/headers (mock_providers.py)
 source "$ROOT/tests/e2e/providers_transport.sh"
+source "$ROOT/tests/e2e/tools_1990.sh"
 source "$ROOT/tests/e2e/providers_devin.sh"
 source "$ROOT/tests/e2e/providers_gitlab.sh"
 source "$ROOT/tests/e2e/providers_kiro.sh"
@@ -1808,6 +1809,13 @@ check "pr:// view"       "Review Comments (2)"   "${GENV[@]}" "$B" --model mock/
 check "pr:// diff list"  "3. new.txt  +0 -0  [renamed]  (renamed from old.txt)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets/12/diff"
 check "issue:// list"    "# Issues in acme/widgets (open, up to 30)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:issue://acme/widgets"
 check "issue:// error"   "issue:// resolution failed: GraphQL: Could not resolve"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:issue://acme/widgets/999"
+# a read is tried once more when its connection dropped; a write is not (omp bbda4e5b6f); search IDs are blob SHAs (f836dcc4e8)
+mkdir -p "$T/ghdrop" && printf '#!/bin/sh\necho "$*" >> "%s/log"\nif [ ! -e "%s/dropped" ]; then : > "%s/dropped"; echo "Get https://api.github.com: unexpected EOF" >&2; exit 1; fi\nexec "%s/tests/e2e/bin-gh/gh" "$@"\n' "$T/ghdrop" "$T/ghdrop" "$T/ghdrop" "$ROOT" > "$T/ghdrop/gh" && chmod +x "$T/ghdrop/gh"
+check "gh read retried"  "Default branch: main"  "${GENV[@]}" PATH="$T/ghdrop:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"repo_view","repo":"acme/widgets"}')"
+rm -f "$T/ghdrop/dropped" "$T/ghdrop/log"
+check "gh write not retried"  "unexpected EOF"  "${GENV[@]}" PATH="$T/ghdrop:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"12","title":"Renamed"}')"
+check "gh blob sha"  "  Blob SHA: "  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_code","query":"frob","repo":"acme/widgets"}')"
+check "pr:// encoded slash"  "Invalid pr:// URL: malformed repository"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets%2F..%2Fother/12"
 # gh's default repo pick: origin over an upstream it is no fork of; a fork's upstream stays (fake gh logs its argv)
 mkdir -p "$T/ghorigin/bin" "$T/ghorigin/w" && cat > "$T/ghorigin/bin/gh" <<'SH'
 #!/bin/sh

@@ -233,12 +233,21 @@ static void restore_jobs(void) {
         "{\"type\":\"custom_message\",\"customType\":\"async-result\",\"content\":\"x\",\"details\":{\"jobs\":[{\"jobId\":\"bg_2\","
         "\"status\":\"running\"}]}},"
         "{\"type\":\"message\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"w1\",\"toolName\":\"wait\",\"content\":[],"
-        "\"details\":{\"jobs\":[{\"id\":\"bg_3\",\"status\":\"completed\"},{\"id\":\"bg_1\",\"status\":\"running\"}]}}}"
+        "\"details\":{\"jobs\":[{\"id\":\"bg_3\",\"status\":\"completed\"},{\"id\":\"bg_1\",\"status\":\"running\"}]}}},"
+        /* shell children of a bash call, one killed since; a job an eval cell started */
+        "{\"type\":\"message\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"b1\",\"toolName\":\"bash\",\"content\":[],"
+        "\"details\":{\"backgroundJobs\":[{\"id\":\"sleep-1\",\"label\":\"sleep 9\"},{\"id\":\"sleep-2\",\"label\":\"sleep 8\"}]}}},"
+        "{\"type\":\"message\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"k1\",\"toolName\":\"write\",\"content\":[],"
+        "\"details\":{\"proc\":{\"op\":\"cancel\",\"jobs\":[{\"id\":\"sleep-1\",\"status\":\"cancelled\"}]}}}},"
+        "{\"type\":\"message\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"e1\",\"toolName\":\"eval\",\"content\":[],"
+        "\"details\":{\"backgroundJobs\":[{\"id\":\"make-1\",\"label\":\"\"}]}}}"
         "]");
     json_t *jobs = restore_unsettled_bash_jobs(b);
     char *s = json_dump(jobs, 0);
-    CHECK(!strcmp(s, "[{\"id\":\"bg_1\",\"label\":\"sleep 30; echo done\"},{\"id\":\"bg_4\",\"label\":\"bg_4\"}]"));
-    if (strcmp(s, "[{\"id\":\"bg_1\",\"label\":\"sleep 30; echo done\"},{\"id\":\"bg_4\",\"label\":\"bg_4\"}]")) fprintf(stderr, "jobs: %s\n", s);
+    CHECK(!strcmp(s, "[{\"id\":\"bg_1\",\"label\":\"sleep 30; echo done\"},{\"id\":\"bg_4\",\"label\":\"bg_4\"},"
+                     "{\"id\":\"sleep-2\",\"label\":\"sleep 8\"},{\"id\":\"make-1\",\"label\":\"make-1\"}]"));
+    if (strcmp(s, "[{\"id\":\"bg_1\",\"label\":\"sleep 30; echo done\"},{\"id\":\"bg_4\",\"label\":\"bg_4\"},"
+                     "{\"id\":\"sleep-2\",\"label\":\"sleep 8\"},{\"id\":\"make-1\",\"label\":\"make-1\"}]")) fprintf(stderr, "jobs: %s\n", s);
     free(s);
     json_free(jobs);
     json_free(b);

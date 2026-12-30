@@ -42,7 +42,9 @@ for m in r["messages"]:
 check "shell jobs notice" $'fg-done\n\n\nStill running:\n- `proc://sh-2` — ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 ) (pid N); no deadline; output: `proc://sh-2/streams`\n- `proc://sleep-1` — sleep 9 > sj.log 2>&1 (pid N); no deadline; output: `proc://sleep-1/streams`'  echo "$SJ"
 check "shell jobs wait" $'### sh-2 [bash] — failed\nLabel: ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 )\nDelivery: delivered by this wait — it finished while you were waiting.\nError: exit 3\nline1\nline2\nline3\nOutput: local://0.log\n\n## Still Running (1)\n\n- `sleep-1` [bash] — sleep 9 > sj.log 2>&1 — up T; no deadline; last output time unavailable'  echo "$SJ"
 check "shell jobs streams" $'proc://sleep-1/streams/0 file open 0 lines, 0B — W/sj.log\n--\nline1\nline2\nline3\n--'  echo "$SJ"
-check "shell jobs kill" $'### sleep-1 [bash] — cancelled\nLabel: sleep 9 > sj.log 2>&1'  echo "$SJ"
+# the kill reports how the job ended, once: no later delivery (omp e7390714f7)
+check "shell jobs kill" $'## Cancelled (1)\n\n- Cancelled background job sleep-1.\nLabel: sleep 9 > sj.log 2>&1\nError: cancelled\n--\n'  echo "$SJ"
+check "shell jobs kill once" "1 0"  echo "$(grep -c 'Label: sleep 9' <<<"$SJ") $(grep -c 'sleep-1 \[bash\] — cancelled' <<<"$SJ")"
 rm -f sj.log
 # a settled job's whole output is saved as a session spill its result names, so it outlives the job row; the result
 # shows only the last 20 lines (omp 6cc982530c, f41c01863a)

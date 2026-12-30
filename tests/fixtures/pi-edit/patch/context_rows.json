@@ -1,0 +1,44 @@
+{
+ "cases": [
+  {
+   "name": "loose context 0",
+   "files": {
+    "a.txt": "heading  \n        pass\n"
+   },
+   "args": {
+    "path": "a.txt",
+    "edits": [
+     {
+      "op": "update",
+      "diff": "@@\n heading\n-        pass\n+    pass"
+     }
+    ]
+   },
+   "expect": {
+    "files": {
+     "a.txt": "heading  \n    pass\n"
+    }
+   }
+  },
+  {
+   "name": "loose context 1",
+   "files": {
+    "a.txt": "one\n    keep  \ntwo\n"
+   },
+   "args": {
+    "path": "a.txt",
+    "edits": [
+     {
+      "op": "update",
+      "diff": "@@\n a row of some other file\n-one\n+1\n     keep\n-two\n+2"
+     }
+    ]
+   },
+   "expect": {
+    "files": {
+     "a.txt": "1\n    keep  \n2\n"
+    }
+   }
+  }
+ ]
+}

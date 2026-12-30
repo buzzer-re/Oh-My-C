@@ -1,0 +1,462 @@
+{
+ "cases": [
+  {
+   "name": "apply 0: '@@\\n SELECT 1;\\n--- old comment\\n'",
+   "files": {
+    "fixture.txt": "SELECT 1;\n-- old comment\nSELECT 2;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n SELECT 1;\n--- old comment\n+-- new comment\n SELECT 2;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "SELECT 1;\n-- new comment\nSELECT 2;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 1: ' SELECT 1;\\n--- old comment\\n+--'",
+   "files": {
+    "fixture.txt": "SELECT 1;\n-- old comment\nSELECT 2;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n SELECT 1;\n--- old comment\n+-- new comment\n SELECT 2;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "SELECT 1;\n-- new comment\nSELECT 2;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 2: '--- old comment\\n+-- new commen'",
+   "files": {
+    "fixture.txt": "SELECT 1;\n-- old comment\nSELECT 2;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- old comment\n+-- new comment\n SELECT 2;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "SELECT 1;\n-- new comment\nSELECT 2;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 3: '@@\\n int i;\\n+++ i;\\n i++;'",
+   "files": {
+    "fixture.txt": "int i;\ni++;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n int i;\n+++ i;\n i++;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "int i;\n++ i;\ni++;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 4: '@@\\n head\\n--- old\\n-++ old\\n+-- n'",
+   "files": {
+    "fixture.txt": "head\n-- old\n++ old\nend\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n head\n--- old\n-++ old\n+-- new\n+++ new\n end\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "head\n-- new\n++ new\nend\n"
+    }
+   }
+  },
+  {
+   "name": "apply 5: '--- drop me\\n@@\\n SELECT 1;\\n-x\\n+'",
+   "files": {
+    "fixture.txt": "-- drop me\nSELECT 1;\nx\nSELECT 2;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- drop me\n@@\n SELECT 1;\n-x\n+y\n SELECT 2;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "SELECT 1;\ny\nSELECT 2;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 6: '--- drop me\\n+++ added\\n@@ SELEC'",
+   "files": {
+    "fixture.txt": "-- drop me\nSELECT 1;\nx\nSELECT 2;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- drop me\n+++ added\n@@ SELECT 1;\n-x\n+y\n SELECT 2;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "++ added\nSELECT 1;\ny\nSELECT 2;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 7: '--- fixture.txt\\n@@\\n SELECT 1;\\n'",
+   "files": {
+    "fixture.txt": "-- fixture.txt\nSELECT 1;\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- fixture.txt\n@@\n SELECT 1;\n+SELECT 2;\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "SELECT 1;\nSELECT 2;\n"
+    }
+   }
+  },
+  {
+   "name": "apply 8: '@@\\n-    return 1\\n+    return 3'",
+   "files": {
+    "fixture.txt": "def one():\n    return 1\n\ndef two():\n    return 2\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-    return 1\n+    return 3\n@@\n     def two():\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "def one():\n    return 3\n\ndef two():\n    return 2\n"
+    }
+   }
+  },
+  {
+   "name": "apply 9: '@@\\n     def record():\\n-       '",
+   "files": {
+    "fixture.txt": "def record():\n        pass\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n     def record():\n-        pass\n+    pass\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "def record():\n    pass\n"
+    }
+   }
+  },
+  {
+   "name": "apply 10: '@@\\n-old\\n+new\\n+extra\\n head - on'",
+   "files": {
+    "fixture.txt": "old\nhead – one\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-old\n+new\n+extra\n head - one\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "new\nextra\nhead – one\n"
+    }
+   }
+  },
+  {
+   "name": "apply 11: '@@\\n label \"a\" and \\'b\\'\\n-old\\n+ne'",
+   "files": {
+    "fixture.txt": "label “a” and ‘b’\nold\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n label \"a\" and 'b'\n-old\n+new\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "label “a” and ‘b’\nnew\n"
+    }
+   }
+  },
+  {
+   "name": "apply 12: '@@\\n-old\\n+new\\n part name'",
+   "files": {
+    "fixture.txt": "old\npart name\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-old\n+new\n part name\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "new\npart name\n"
+    }
+   }
+  },
+  {
+   "name": "apply 13: '@@\\n x\\n x\\n-old\\n+new'",
+   "files": {
+    "fixture.txt": "x\n    x\nold\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n x\n x\n-old\n+new\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "x\n    x\nnew\n"
+    }
+   }
+  },
+  {
+   "name": "apply 14: '@@\\n-x\\n x'",
+   "files": {
+    "fixture.txt": "    x\nx\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-x\n x\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "x\n"
+    }
+   }
+  },
+  {
+   "name": "apply 15: '--- a/fixture.txt\\n+++ b/fixtur'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- a/fixture.txt\n+++ b/fixture.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 16: '--- a/fixture.txt\\n+++ b/fixtur'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- a/fixture.txt\n+++ b/fixture.txt\n@@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 17: '--- a/sub/fixture.txt\\n+++ b/su'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- a/sub/fixture.txt\n+++ b/sub/fixture.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 18: '--- a/sub/fixture.txt\\n+++ b/su'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- a/sub/fixture.txt\n+++ b/sub/fixture.txt\n@@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 19: 'diff --git a/fixture.txt b/fix'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\ndiff --git a/fixture.txt b/fixture.txt\nindex 1234567..89abcde 100644\n--- a/fixture.txt\n+++ b/fixture.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 20: 'diff --git a/fixture.txt b/fix'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\ndiff --git a/fixture.txt b/fixture.txt\nindex 1234567..89abcde 100644\n--- a/fixture.txt\n+++ b/fixture.txt\n@@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 21: '--- a/fixture.txt\\n@@ -1,3 +1,3'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- a/fixture.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 22: '--- a/fixture.txt\\n@@\\n a\\n-b\\n+B\\n'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n--- a/fixture.txt\n@@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 23: '+++ b/fixture.txt\\n@@ -1,3 +1,3'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n+++ b/fixture.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 24: '+++ b/fixture.txt\\n@@\\n a\\n-b\\n+B\\n'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n+++ b/fixture.txt\n@@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 25: '\\n--- a/fixture.txt\\n+++ b/fixtu'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n\n--- a/fixture.txt\n+++ b/fixture.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "apply 26: '\\n--- a/fixture.txt\\n+++ b/fixtu'",
+   "files": {
+    "fixture.txt": "a\nb\nc\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n\n--- a/fixture.txt\n+++ b/fixture.txt\n@@\n a\n-b\n+B\n c\n*** End Patch"
+   },
+   "expect": {
+    "files": {
+     "fixture.txt": "a\nB\nc\n"
+    }
+   }
+  },
+  {
+   "name": "near miss",
+   "files": {
+    "fixture.txt": "header\nrecord 1\nrecord 2\nrecord 3\nrecord 4\nrecord 5\nrecord 6\nrecord 7\nrecord 8\nrecord 9\nrecord 10\nrecord 11\nrecord 12\nrecord 13\nrecord 14\nrecord 15\nrecord 16\nrecord 17\nrecord 18\nrecord 19\nrecord 20\nrecord 21\nrecord 22\nrecord 23\nrecord 24\nrecord 25\nrecord 26\nrecord 27\nrecord 28\nrecord 29\nrecord 30\nrecord 31\nrecord 32\nrecord 33\nrecord 34\nrecord 35\nrecord 36\nrecord 37\nrecord 38\nrecord 39\nrecord 40\nrecord 41\nrecord 42\nrecord 43\nrecord 44\nrecord 45\nrecord 46\nrecord 47\nrecord 48\nrecord 49\nrecord 50\nrecord 51\nrecord 52\nrecord 53\nrecord 54\nrecord 55\nrecord 56\nrecord 57\nrecord 58\nrecord 59\nrecord 60\nrecord 61\nrecord 62\nrecord 63\nrecord 64\nrecord 65\nrecord 66\nrecord 67\nrecord 68\nrecord 69\nrecord 70\nrecord 71\nrecord 72\nrecord 73\nrecord 74\nrecord 75\nrecord 76\nrecord 77\nrecord 78\nrecord 79\nrecord 80\nrecord 81\nrecord 82\nrecord 83\nrecord 84\nrecord 85\nrecord 86\nrecord 87\nrecord 88\nrecord 89\nrecord 90\nrecord 91\nrecord 92\nrecord 93\nrecord 94\nrecord 95\nrecord 96\nrecord 97\nrecord 98\nrecord 99\nrecord 100\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-record 1\n-record 2\n-record 3\n-record 4\n-record 5\n-record 6\n-record 7\n-record 8\n-record 9\n-record 10\n-record 11\n-record 12\n-record 13\n-record 14\n-record 15\n-record 16\n-record 17\n-record 18\n-record 19\n-record 20\n-record 21\n-record 22\n-record 23\n-record 24\n-record 25\n-record 26\n-record 27\n-record 28\n-record 29\n-record 30\n-record 31\n-record 32\n-record 33\n-record 34\n-record 35\n-record 36\n-record 37\n-record 38\n-record 39\n-record 40\n-record 41\n-record 42\n-record 43\n-record 44\n-record 45\n-record 46\n-record 47\n-record 48\n-record 49\n-record 50\n-record 51\n-record 52\n-record 53\n-record 54\n-record 55\n-record 56\n-record 57\n-record 58\n-record 59\n-record 60\n-record 61\n-record 62\n-record 63\n-record 64\n-record 65\n-record 66\n-record 67\n-record 68\n-record 69\n-record 70\n-record 71\n-record 72\n-record 73\n-record 74\n-record 75\n-record 76\n-record 77\n-record 78\n-record 79\n-record 80\n-record 81\n-record 82\n-record 83\n-record 84\n-record 85\n-record 86\n-record 87\n-record 88\n-record 89\n-record 90\n-record 9l\n-record 92\n-record 93\n-record 94\n-record 95\n-record 96\n-record 97\n-record 98\n-record 99\n-record 100\n+replacement\n*** End Patch"
+   },
+   "expect": {
+    "error": "Failed to find expected lines in fixture.txt:\nClosest match near line 2, 1 of 100 lines differ:\n  line 92:\n    expected: record 9l\n    actual:   record 91",
+    "writes": 0,
+    "files": {
+     "fixture.txt": "header\nrecord 1\nrecord 2\nrecord 3\nrecord 4\nrecord 5\nrecord 6\nrecord 7\nrecord 8\nrecord 9\nrecord 10\nrecord 11\nrecord 12\nrecord 13\nrecord 14\nrecord 15\nrecord 16\nrecord 17\nrecord 18\nrecord 19\nrecord 20\nrecord 21\nrecord 22\nrecord 23\nrecord 24\nrecord 25\nrecord 26\nrecord 27\nrecord 28\nrecord 29\nrecord 30\nrecord 31\nrecord 32\nrecord 33\nrecord 34\nrecord 35\nrecord 36\nrecord 37\nrecord 38\nrecord 39\nrecord 40\nrecord 41\nrecord 42\nrecord 43\nrecord 44\nrecord 45\nrecord 46\nrecord 47\nrecord 48\nrecord 49\nrecord 50\nrecord 51\nrecord 52\nrecord 53\nrecord 54\nrecord 55\nrecord 56\nrecord 57\nrecord 58\nrecord 59\nrecord 60\nrecord 61\nrecord 62\nrecord 63\nrecord 64\nrecord 65\nrecord 66\nrecord 67\nrecord 68\nrecord 69\nrecord 70\nrecord 71\nrecord 72\nrecord 73\nrecord 74\nrecord 75\nrecord 76\nrecord 77\nrecord 78\nrecord 79\nrecord 80\nrecord 81\nrecord 82\nrecord 83\nrecord 84\nrecord 85\nrecord 86\nrecord 87\nrecord 88\nrecord 89\nrecord 90\nrecord 91\nrecord 92\nrecord 93\nrecord 94\nrecord 95\nrecord 96\nrecord 97\nrecord 98\nrecord 99\nrecord 100\n"
+    }
+   }
+  },
+  {
+   "name": "near miss, many rows",
+   "files": {
+    "fixture.txt": "header\nrecord 1\nrecord 2\nrecord 3\nrecord 4\nrecord 5\nrecord 6\nrecord 7\nrecord 8\nrecord 9\nrecord 10\nrecord 11\nrecord 12\nrecord 13\nrecord 14\nrecord 15\nrecord 16\nrecord 17\nrecord 18\nrecord 19\nrecord 20\nrecord 21\nrecord 22\nrecord 23\nrecord 24\nrecord 25\nrecord 26\nrecord 27\nrecord 28\nrecord 29\nrecord 30\nrecord 31\nrecord 32\nrecord 33\nrecord 34\nrecord 35\nrecord 36\nrecord 37\nrecord 38\nrecord 39\nrecord 40\nrecord 41\nrecord 42\nrecord 43\nrecord 44\nrecord 45\nrecord 46\nrecord 47\nrecord 48\nrecord 49\nrecord 50\nrecord 51\nrecord 52\nrecord 53\nrecord 54\nrecord 55\nrecord 56\nrecord 57\nrecord 58\nrecord 59\nrecord 60\nrecord 61\nrecord 62\nrecord 63\nrecord 64\nrecord 65\nrecord 66\nrecord 67\nrecord 68\nrecord 69\nrecord 70\nrecord 71\nrecord 72\nrecord 73\nrecord 74\nrecord 75\nrecord 76\nrecord 77\nrecord 78\nrecord 79\nrecord 80\nrecord 81\nrecord 82\nrecord 83\nrecord 84\nrecord 85\nrecord 86\nrecord 87\nrecord 88\nrecord 89\nrecord 90\nrecord 91\nrecord 92\nrecord 93\nrecord 94\nrecord 95\nrecord 96\nrecord 97\nrecord 98\nrecord 99\nrecord 100\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-record 1\n-record 2\n-record 3\n-record 4\n-record 5\n-record 6\n-record 7\n-record 8\n-record 9\n-record 10\n-record 11\n-record 12\n-record 13\n-record 14\n-record 15\n-record 16\n-record 17\n-record 18\n-record 19\n-record 20\n-record 21\n-record 22\n-record 23\n-record 24\n-record 25\n-record 26 changed\n-record 27 changed\n-record 28 changed\n-record 29 changed\n-record 30 changed\n-record 31 changed\n-record 32 changed\n-record 33 changed\n-record 34 changed\n-record 35 changed\n-record 36\n-record 37\n-record 38\n-record 39\n-record 40\n-record 41\n-record 42\n-record 43\n-record 44\n-record 45\n-record 46\n-record 47\n-record 48\n-record 49\n-record 50\n-record 51\n-record 52\n-record 53\n-record 54\n-record 55\n-record 56\n-record 57\n-record 58\n-record 59\n-record 60\n-record 61\n-record 62\n-record 63\n-record 64\n-record 65\n-record 66\n-record 67\n-record 68\n-record 69\n-record 70\n-record 71\n-record 72\n-record 73\n-record 74\n-record 75\n-record 76\n-record 77\n-record 78\n-record 79\n-record 80\n-record 81\n-record 82\n-record 83\n-record 84\n-record 85\n-record 86\n-record 87\n-record 88\n-record 89\n-record 90\n-record 9l\n-record 92\n-record 93\n-record 94\n-record 95\n-record 96\n-record 97\n-record 98\n-record 99\n-record 100\n+replacement\n*** End Patch"
+   },
+   "expect": {
+    "error": "    actual:   record 28\n  … 8 more; re-read lines 2-101",
+    "writes": 0,
+    "files": {
+     "fixture.txt": "header\nrecord 1\nrecord 2\nrecord 3\nrecord 4\nrecord 5\nrecord 6\nrecord 7\nrecord 8\nrecord 9\nrecord 10\nrecord 11\nrecord 12\nrecord 13\nrecord 14\nrecord 15\nrecord 16\nrecord 17\nrecord 18\nrecord 19\nrecord 20\nrecord 21\nrecord 22\nrecord 23\nrecord 24\nrecord 25\nrecord 26\nrecord 27\nrecord 28\nrecord 29\nrecord 30\nrecord 31\nrecord 32\nrecord 33\nrecord 34\nrecord 35\nrecord 36\nrecord 37\nrecord 38\nrecord 39\nrecord 40\nrecord 41\nrecord 42\nrecord 43\nrecord 44\nrecord 45\nrecord 46\nrecord 47\nrecord 48\nrecord 49\nrecord 50\nrecord 51\nrecord 52\nrecord 53\nrecord 54\nrecord 55\nrecord 56\nrecord 57\nrecord 58\nrecord 59\nrecord 60\nrecord 61\nrecord 62\nrecord 63\nrecord 64\nrecord 65\nrecord 66\nrecord 67\nrecord 68\nrecord 69\nrecord 70\nrecord 71\nrecord 72\nrecord 73\nrecord 74\nrecord 75\nrecord 76\nrecord 77\nrecord 78\nrecord 79\nrecord 80\nrecord 81\nrecord 82\nrecord 83\nrecord 84\nrecord 85\nrecord 86\nrecord 87\nrecord 88\nrecord 89\nrecord 90\nrecord 91\nrecord 92\nrecord 93\nrecord 94\nrecord 95\nrecord 96\nrecord 97\nrecord 98\nrecord 99\nrecord 100\n"
+    }
+   }
+  },
+  {
+   "name": "long row",
+   "files": {
+    "fixture.txt": "header\n界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界;語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界.語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語\n+replacement\n*** End Patch"
+   },
+   "expect": {
+    "error": "    expected: …界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界.語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語…\n    actual:   …界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界;語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語…",
+    "writes": 0,
+    "files": {
+     "fixture.txt": "header\n界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界;語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語語\n"
+    }
+   }
+  },
+  {
+   "name": "matches above the search start",
+   "files": {
+    "fixture.txt": "header\nfirst item\nsecond item\nfirst items\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-second item\n+second\n@@\n-first item\n+first\n*** End Patch"
+   },
+   "expect": {
+    "error": "(hunk 2 of 2):\nThey match at line 2, before this hunk's search starts (line 4).",
+    "writes": 0,
+    "files": {
+     "fixture.txt": "header\nfirst item\nsecond item\nfirst items\n"
+    }
+   }
+  },
+  {
+   "name": "unrelated file",
+   "files": {
+    "fixture.txt": "unrelated\n"
+   },
+   "args": {
+    "input": "*** Begin Patch\n*** Update File: fixture.txt\n@@\n-const limit = 1200;\n+const limit = 800;\n*** End Patch"
+   },
+   "expect": {
+    "error": "Failed to find expected lines in fixture.txt:\nconst limit = 1200;",
+    "writes": 0,
+    "files": {
+     "fixture.txt": "unrelated\n"
+    }
+   }
+  }
+ ]
+}

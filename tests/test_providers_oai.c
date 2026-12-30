@@ -2494,7 +2494,7 @@ static void test_responses_tool_schemas(void) {
 }
 
 /* a tool's own `strict` across routes on a strict-capable model: `true` and unset go strict where the route allows
- * (Codex only for `true`), `false` never does and is kept on the wire (omp MCPTool / TaskTool / generate_image) */
+ * (Codex only for `true`), `false` never does and is kept on the wire (omp MCPTool / TaskTool) */
 static void test_tool_strict_flags(void) {
     char *qt = q2("[{'name':'a','description':'','parameters':{'type':'object','properties':{'x':{'type':'string','description':"
                   "'d','default':'v'}},'required':['x']},'strict':true},{'name':'b','description':'','parameters':{'type':"

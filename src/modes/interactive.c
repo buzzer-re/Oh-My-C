@@ -56,6 +56,7 @@
 #include "coding/title.h"
 #include "coding/agents.h"
 #include "coding/modelpreset.h"
+#include "coding/media.h"
 #include "coding/slashcmd.h"
 #include "coding/modelctl.h"
 #include "session/export_html.h"
@@ -4425,6 +4426,25 @@ static char *expand_key_label(void) {
     return k;
 }
 
+/* #switchOnMentionedPrelude: a sent mention of the `media` prelude switches it on for this session */
+static void switch_on_media(ui_t *u, const char *text) {
+    if (!strstr(text, MENTION_MEDIA_URL) || media_availability(u->app)) return;
+    mention_chips_t chips;
+    mention_url_chips(text, ui_mention_chip_host(), NULL, NULL, &chips);
+    bool named = false;
+    for (size_t i = 0; i < chips.n; i++) named = named || !strcmp(chips.v[i].url, MENTION_MEDIA_URL);
+    mention_chips_free(&chips);
+    if (!named) return;
+    bool was = settings_bool("media.enabled", true);
+    settings_set_runtime("media.enabled", json_bool(true));
+    if (media_availability(u->app)) {
+        add_notice(u, "info", MENTION_MEDIA_LABEL " enabled for this session.");
+        return;
+    }
+    settings_set_runtime("media.enabled", json_bool(was));
+    add_notice(u, "warning", MENTION_MEDIA_LABEL " is unavailable in this session.");
+}
+
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
@@ -4494,6 +4514,7 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
         json_free(images);
         json_free(attachments);
     } else {
+        switch_on_media(u, t);
         iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
     }
     free(t);

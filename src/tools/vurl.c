@@ -396,19 +396,19 @@ static int proc_write(tool_env_t *env, const char *url, const char *content, too
     } else if (injob) {
         const char *jid = job ? id : agent_job;
         json_t *cur = jobs_get(jobs, jid);
-        if (cur && !str_eq(json_get_str(cur, "status"), "running")) {
-            tool_result_textf(out, "%s already %s; nothing to cancel.", jid, json_get_str(cur, "status"));
-            set_proc_details(out, cancel_details(jid, "already_completed", cur));
-        } else {
-            bool cancelled = jobs_cancel(jobs, jid);
-            tool_result_textf(out, "Cancelled %s.", jid);
-            /* the manager marks a cancelled job at once; the row here settles when its worker stops */
-            if (cur && cancelled) json_set_str(cur, "status", "cancelled");
-            set_proc_details(out, cancel_details(jid, cancelled ? "cancelled" : "already_completed", cur));
-        }
+        /* cancelling a task job alone leaves its agent live: the next message queued for it would start it again */
+        const char *of = str_eq(json_get_str(cur, "type"), "task") && str_eq(json_get_str(cur, "status"), "running")
+                             ? json_get_str(cur, "agentId") : NULL;
+        char *text = NULL;
+        bool killed = job_kill_report(jobs, jid, of && agents_kill_child(of), &text);
+        tool_result_text(out, text);
+        free(text);
+        /* the manager marks a cancelled job at once; the row here settles when its worker stops */
+        if (cur && killed) json_set_str(cur, "status", "cancelled");
+        set_proc_details(out, cancel_details(jid, killed ? "cancelled" : "already_completed", cur));
     } else if (agent) {
-        if (agents_cancel(id)) {
-            tool_result_textf(out, "Cancelled %s.", id);
+        if (agents_kill_child(id)) {
+            tool_result_textf(out, "## Cancelled (1)\n\n- Killed agent %s; its transcript stays at history://%s.", id, id);
             set_proc_details(out, cancel_details(id, "cancelled", NULL));
         } else tool_result_error(out, "%s is not running.", id);
     } else {

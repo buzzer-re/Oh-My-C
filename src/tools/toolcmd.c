@@ -104,7 +104,7 @@ agent_tool_t *toolcmd_resolve_tool(agent_t *a, const char *name) {
 
 /* built-ins are first-party; MCP and extension/custom tools carry third-party metadata (`dynamic`) */
 static bool tool_is_builtin(const agent_tool_t *t) {
-    return !str_starts(t->name, "mcp__") && !str_eq(t->name, "generate_image") && !str_eq(t->name, "tts");
+    return !str_starts(t->name, "mcp__");
 }
 
 /* summary, else first non-empty description line, else label/name */
@@ -1130,9 +1130,12 @@ char *toolcmd_resolve_reminder(agent_t *a, const char *tool_name) {
 
 /* ---------- command-line analysis ---------- */
 
+/* `literal`: false when the word holds a `$` or backtick the shell may expand, or a `<`/`>` it reads as a redirection;
+ * quoting or escaping that makes the character plain text keeps it true */
 typedef struct {
     bool word;
     char *raw, *value;
+    bool literal;
 } shtok_t;
 
 typedef VEC(shtok_t) shtoks_t;
@@ -1149,7 +1152,7 @@ static void shtoks_free(shtoks_t *v) {
 static void lex_shell(const char *cmd, shtoks_t *out) {
     sb_t value = SB_INIT;
     ssize_t word_start = -1, sep_start = -1;
-    bool in_single = false, in_double = false;
+    bool in_single = false, in_double = false, literal = true;
     size_t n = strlen(cmd);
     for (size_t i = 0; i < n; i++) {
         char ch = cmd[i];
@@ -1168,12 +1171,16 @@ static void lex_shell(const char *cmd, shtoks_t *out) {
                 }
             }
             if (ch == '"') in_double = false;
-            else sb_putc(&value, ch);
+            else {
+                if (ch == '$' || ch == '`') literal = false;
+                sb_putc(&value, ch);
+            }
             continue;
         }
         if (ch == ' ' || ch == '\t' || ch == '\n' || ch == ';' || ch == '&' || ch == '|' || ch == '(' || ch == ')') {
             if (word_start >= 0) {
-                shtok_t t = {true, xstrndup(cmd + word_start, i - (size_t)word_start), xstrdup(sb_cstr(&value))};
+                shtok_t t = {true, xstrndup(cmd + word_start, i - (size_t)word_start), xstrdup(sb_cstr(&value)), literal};
+                literal = true;
                 vec_push(out, t);
                 sb_truncate(&value, 0);
                 word_start = -1;
@@ -1183,7 +1190,7 @@ static void lex_shell(const char *cmd, shtoks_t *out) {
         }
         if (word_start < 0) {
             if (sep_start >= 0) {
-                shtok_t t = {false, xstrndup(cmd + sep_start, i - (size_t)sep_start), NULL};
+                shtok_t t = {false, xstrndup(cmd + sep_start, i - (size_t)sep_start), NULL, true};
                 vec_push(out, t);
                 sep_start = -1;
             }
@@ -1192,14 +1199,17 @@ static void lex_shell(const char *cmd, shtoks_t *out) {
         if (ch == '\'') in_single = true;
         else if (ch == '"') in_double = true;
         else if (ch == '\\' && i + 1 < n) sb_putc(&value, cmd[++i]);
-        else sb_putc(&value, ch);
+        else {
+            if (strchr("$`<>", ch)) literal = false;
+            sb_putc(&value, ch);
+        }
     }
     if (word_start >= 0) {
-        shtok_t t = {true, xstrdup(cmd + word_start), xstrdup(sb_cstr(&value))};
+        shtok_t t = {true, xstrdup(cmd + word_start), xstrdup(sb_cstr(&value)), literal};
         vec_push(out, t);
     }
     if (sep_start >= 0) {
-        shtok_t t = {false, xstrdup(cmd + sep_start), NULL};
+        shtok_t t = {false, xstrdup(cmd + sep_start), NULL, true};
         vec_push(out, t);
     }
     sb_free(&value);
@@ -1296,7 +1306,11 @@ bool toolcmd_is_line(const char *cmd, const strvec_t *names) {
             if (strpbrk(t->raw, "\n;&|")) start = true;
             continue;
         }
-        if (strpbrk(t->raw, "<>`$\r") || t->raw[0] == '#') {
+        /* bash drops backslash-newlines before it looks for a comment, and a quote inside a comment would hide the lines
+         * after it from the lexer */
+        const char *lead = t->raw;
+        while (str_starts(lead, "\\\n")) lead += 2;
+        if (!t->literal || strchr(t->raw, '\r') || *lead == '#') {
             ok = false;
             break;
         }

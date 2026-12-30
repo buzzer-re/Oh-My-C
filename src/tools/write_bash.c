@@ -631,6 +631,8 @@ typedef struct {
     pthread_mutex_t mu;    /* output (reader thread) and dispatch changes (command threads) both emit frames */
 } bash_stream_t;
 
+#define CARD_TOOL_COMMANDS 10 /* tool command calls a live frame carries */
+
 /* one live frame of the card: the output preview, details.toolCommands while the run dispatched any (bash.ts
  * withReplies). Called with s->mu held. */
 static void bash_emit_frame(bash_stream_t *s) {
@@ -640,7 +642,16 @@ static void bash_emit_frame(bash_stream_t *s) {
     json_t *recs = s->tc_run ? toolcmd_run_records(s->tc_run) : NULL;
     if (json_len(recs)) {
         partial.details = json_obj();
+        /* a loop can make thousands of calls: a frame carries the latest and counts the rest, the result has them all */
+        size_t n = json_len(recs), omitted = n > CARD_TOOL_COMMANDS ? n - CARD_TOOL_COMMANDS : 0;
+        if (omitted) {
+            json_t *latest = json_arr();
+            for (size_t i = omitted; i < n; i++) json_push(latest, json_clone(json_at(recs, i)));
+            json_free(recs);
+            recs = latest;
+        }
         json_set(partial.details, "toolCommands", recs);
+        if (omitted) json_set_int(partial.details, "toolCommandsOmitted", (int64_t)omitted);
         recs = NULL;
     }
     json_free(recs);
@@ -972,7 +983,7 @@ static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, con
     json_set_bool(sv, "timedOut", timed_out);
     if (json_get(snap, "pid")) json_set_int(sv, "pid", json_get_int(snap, "pid", 0));
     json_set(out->details, "service", sv);
-    out->is_error = str_eq(st, "failed");
+    out->is_error = has_ready && str_eq(st, "failed") && !json_get(snap, "readyAt");
     json_free(snap);
 }
 
@@ -1355,6 +1366,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     strvec_t senv = {0}; /* BashTool #sessionEnv */
     if (!ps) tool_session_env(env, ctx ? ctx->tool_call_id : NULL, &senv);
     toolcmd_run_t *tc_run = NULL;
+    bool in_copy = false; /* the session shell was busy: the run had a copy of it */
     shjobs_launch_t *launch_jobs = NULL; /* the run's shell children become jobs (ShellJobLaunch) */
     json_t *published = NULL;
     bool auto_bg_run = false;
@@ -1608,6 +1620,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             goto done;
         }
         bash_reset_notice(&r, env->cwd, &notices);
+        in_copy = notice != NULL;
         if (notice) strvec_push_own(&notices, notice);
         free(fid);
     } else {
@@ -1653,9 +1666,11 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(pre);
         free(envv);
         bash_reset_notice(&r, env->cwd, &notices);
+        in_copy = forked;
         if (forked) strvec_push(&notices, "[shell busy; state not kept]");
     }
     if (json_len(published)) strvec_push_own(&notices, shjobs_notice(published, tools_interactive_lifecycle()));
+    if (in_copy && json_len(published)) strvec_push(&notices, "[jobs invisible to later bash calls' wait, jobs and %N]");
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
         toolcmd_run_on_change(tc_run, NULL, NULL); /* bs goes away with this call */
@@ -1816,11 +1831,9 @@ json_t *bash_tool_schema(bool pty_ok) {
                       "\"description\":\"starts a long-lived supervised service under this name; omit for finite commands. "
                       "1-48 of [A-Za-z0-9._-]\"},"
                       "\"ready\":{\"type\":\"object\",\"properties\":{"
-                      "\"log\":{\"type\":\"string\",\"description\":\"regex an output line matches once the service is ready\"},"
-                      "\"port\":{\"type\":\"number\",\"description\":\"TCP port the service accepts connections on once ready\"},"
+                      "\"log\":{\"type\":\"string\"},\"port\":{\"type\":\"number\"},"
                       "\"host\":{\"type\":\"string\",\"description\":\"host for the port probe; default localhost (127.0.0.1 and ::1)\"},"
-                      "\"timeout\":{\"type\":\"number\",\"description\":\"seconds to wait for readiness; default 30\"}},"
-                      "\"description\":\"service readiness; needs log or port\",\"additionalProperties\":false}");
+                      "\"timeout\":{\"type\":\"number\"}},\"additionalProperties\":false}");
     sb_append(&b, "},\"required\":[\"command\"],\"additionalProperties\":false}");
     json_t *s = json_parse_str(sb_cstr(&b));
     sb_free(&b);
@@ -1896,7 +1909,7 @@ char *jobs_render_results(const json_t *jobs) {
 #define WAIT_SHORT_MS 5000
 #define WAIT_TOP_MS 240000
 #define WAIT_AGENT_CACHE_MARGIN_MS 60000    /* how long before its cache entry expires a reply wait's top window returns */
-#define WAIT_AGENT_TOP_MAX_MS (30 * 60000) /* longest top window of a reply wait, whatever the cache lifetime */
+#define WAIT_AGENT_TOP_MAX_MS (10 * 60000) /* longest top window, whatever the cache lifetime: how long a stuck job can go unnoticed */
 #define WAIT_LADDER_RESET_MS 60000 /* a gap this long since the last idle wait means the agent worked in between */
 #define WAIT_SETTLE_WINDOW_MS 1500 /* after one watched job settles, near-simultaneous completions share the result */
 #define WAIT_PROGRESS_INTERVAL_MS 500
@@ -1928,6 +1941,121 @@ static void describe_delivery(sb_t *b, const json_t *job, const wait_entry_t *en
     free(age);
 }
 
+typedef struct {
+    size_t lines, bytes;
+} tail_left_t;
+
+/* one "Still Running" row; `left`: an elapsed wait's budget for its new output lines (NULL: none shown) */
+static void running_row(sb_t *b, jobs_t *jobs, const json_t *x, tail_left_t *left, bool *has_new) {
+    const char *intent = json_get_str(x, "intent"), *id = json_get_str(x, "id");
+    sb_appendf(b, "- `%s` [%s] \xE2\x80\x94 %s%s%s", id, json_get_str(x, "type"), intent ? intent : "",
+               intent ? " \xE2\x80\x94 " : "", json_get_str(x, "label") ? json_get_str(x, "label") : "");
+    char *block = NULL, *quiet = NULL, *also = NULL;
+    if (str_eq(json_get_str(x, "type"), "bash")) {
+        /* a terminal result beats an elapsed snapshot: no uncommitted tails beside it */
+        int64_t last = 0, now = now_ms();
+        if (left) jobs_elapsed_tail(jobs, id, &left->lines, &left->bytes, &block, &quiet, &also, &last);
+        int64_t mod = last ? last : json_get_int(x, "outputModified", 0), at = json_get_int(x, "deadlineAt", 0);
+        char *up = usage_fmt_duration((double)json_get_int(x, "durationMs", 0));
+        char *dl = at ? usage_fmt_duration((double)MAX(0, at - now)) : NULL;
+        sb_appendf(b, " \xE2\x80\x94 up %s; %s%s", up, dl ? "deadline in " : "no deadline", dl ? dl : "");
+        free(up);
+        free(dl);
+        if (!quiet) {
+            if (mod) {
+                char *ago = usage_fmt_duration((double)MAX(0, now - mod));
+                sb_appendf(b, "; last output %s ago", ago);
+                free(ago);
+            } else if (!block) {
+                sb_append(b, json_get_bool(x, "hasOutputs", false) ? "; last output time unavailable" : "; no output since launch");
+            }
+        }
+        if (block && has_new) *has_new = true;
+    }
+    sb_putc(b, '\n');
+    if (block) sb_appendf(b, "%s\n", block);
+    if (quiet) sb_appendf(b, "%s\n", quiet);
+    if (also) sb_appendf(b, "%s\n", also);
+    free(block);
+    free(quiet);
+    free(also);
+}
+
+/* describeSettled: what a settled job was, then (after its delivery line) what it left */
+static void describe_settled(sb_t *b, const json_t *x) {
+    const char *id = json_get_str(x, "jobId"), *status = json_get_str(x, "status");
+    const char *intent = json_get_str(x, "intent"), *agent = json_get_str(x, "agentId");
+    if (intent) sb_appendf(b, "Intent: %s\n", intent);
+    sb_appendf(b, "Label: %s\n", json_get_str(x, "label") ? json_get_str(x, "label") : "");
+    if (str_eq(json_get_str(x, "type"), "task") && agent && !str_eq(agent, id)) { /* taskAgentHandles */
+        if (str_eq(status, "completed")) sb_appendf(b, "Agent: agent://%s, history://%s\n", agent, agent);
+        else sb_appendf(b, "Agent: history://%s\n", agent);
+    }
+}
+
+static void describe_output(sb_t *b, const json_t *x) {
+    const char *res = json_get_str(x, "result");
+    if (res && *res) {
+        if (json_get_bool(x, "failed", false)) sb_appendf(b, "Error: %s\n", res);
+        else sb_appendf(b, "```\n%s\n```\n", res);
+    }
+    if (json_get_str(x, "terminal")) sb_appendf(b, "%s\n", json_get_str(x, "terminal"));
+}
+
+/* Longest a kill waits for a shell child to end: its tree gets SIGTERM at once and SIGKILL a second later, so one still alive
+ * now outlived both */
+#define KILL_SETTLE_MS 2000
+
+/* executeCancel (omp e7390714f7, 55cd73e606): stops job `id` and reports how it ended, which takes its delivery over; one that
+ * outlives the kill is reported as running and delivered later. `agent_killed`: its agent was killed first */
+bool job_kill_report(jobs_t *jobs, const char *id, bool agent_killed, char **text) {
+    json_t *cur = jobs_get(jobs, id), *row = NULL;
+    const char *agent = json_get_str(cur, "agentId"), *status = json_get_str(cur, "status");
+    bool child = str_eq(json_get_str(cur, "origin"), "shellChild"), again = jobs_kill_sent(jobs, id), consumed = false;
+    bool kill = str_eq(status, "running") && (child || !again);
+    sb_t b = SB_INIT;
+    if (!kill) { /* already over: the report hands its result over */
+        row = jobs_take_settled(jobs, id, 0, &consumed);
+        status = row ? json_get_str(row, "status") : "cancelled";
+        sb_appendf(&b, "Background job %s is already %s.", id, status);
+        if (row) {
+            wait_entry_t entry = {.started = now_ms()};
+            strvec_push(&entry.settled, id);
+            sb_appendf(&b, "\n\n## Completed (1)\n\n### %s [%s] \xE2\x80\x94 %s\n", id, json_get_str(row, "type"), status);
+            describe_settled(&b, row);
+            if (consumed && !str_eq(status, "cancelled")) sb_append(&b, "Delivery: already delivered or recovered.\n");
+            else if (!str_eq(status, "cancelled")) describe_delivery(&b, row, &entry);
+            describe_output(&b, row);
+            strvec_free(&entry.settled);
+        }
+    } else {
+        jobs_cancel(jobs, id);
+        /* anything but a shell child is over for the agent at once; its worker unwinds on its own and delivers nothing */
+        if (child) row = jobs_take_settled(jobs, id, KILL_SETTLE_MS, &consumed);
+        if (child && !row) {
+            sb_appendf(&b, again ? "An earlier kill of background job %s is still in progress; its end will be delivered.\n\n"
+                                 : "Kill sent to background job %s, but it is still running; its end will be delivered.\n\n", id);
+            sb_append(&b, "## Still Running (1)\n\n");
+            running_row(&b, jobs, cur, NULL, NULL);
+        } else {
+            sb_appendf(&b, "## Cancelled (1)\n\n- Cancelled background job %s.", id);
+            if (agent_killed) sb_appendf(&b, " Killed agent %s; its transcript stays at history://%s.", agent, agent);
+            sb_putc(&b, '\n');
+            if (!row) {
+                json_set_str(cur, "jobId", id);
+                json_set_str(cur, "status", "cancelled");
+            }
+            describe_settled(&b, row ? row : cur);
+            if (row) describe_output(&b, row);
+        }
+    }
+    json_free(row);
+    json_free(cur);
+    while (b.len && isspace((unsigned char)b.s[b.len - 1])) sb_truncate(&b, b.len - 1);
+    *text = sb_detach(&b);
+    return kill;
+}
+
 /* buildJobResult("wait"): the settled jobs, each led by what it was for, then what still runs (a member its wave still
  * holds is neither). `tails`: an elapsed wait, whose running bash jobs show their new complete output lines (*has_new
  * when one did). */
@@ -1937,22 +2065,11 @@ static char *job_result_text(jobs_t *jobs, const json_t *done, const wait_entry_
     const json_t *x;
     if (json_len(done)) sb_appendf(&b, "## Completed (%zu)\n\n", json_len(done));
     json_arr_foreach(done, i, x) {
-        const char *id = json_get_str(x, "jobId"), *status = json_get_str(x, "status");
-        const char *intent = json_get_str(x, "intent"), *agent = json_get_str(x, "agentId"), *type = json_get_str(x, "type");
-        sb_appendf(&b, "### %s [%s] \xE2\x80\x94 %s\n", id, type ? type : "bash", status ? status : "completed");
-        if (intent) sb_appendf(&b, "Intent: %s\n", intent);
-        sb_appendf(&b, "Label: %s\n", json_get_str(x, "label") ? json_get_str(x, "label") : "");
-        if (str_eq(type, "task") && agent && !str_eq(agent, id)) { /* taskAgentHandles */
-            if (str_eq(status, "completed")) sb_appendf(&b, "Agent: agent://%s, history://%s\n", agent, agent);
-            else sb_appendf(&b, "Agent: history://%s\n", agent);
-        }
+        const char *type = json_get_str(x, "type"), *status = json_get_str(x, "status");
+        sb_appendf(&b, "### %s [%s] \xE2\x80\x94 %s\n", json_get_str(x, "jobId"), type ? type : "bash", status ? status : "completed");
+        describe_settled(&b, x);
         if (!str_eq(status, "cancelled")) describe_delivery(&b, x, entry);
-        const char *res = json_get_str(x, "result");
-        if (res && *res) {
-            if (json_get_bool(x, "failed", false)) sb_appendf(&b, "Error: %s\n", res);
-            else sb_appendf(&b, "```\n%s\n```\n", res);
-        }
-        if (json_get_str(x, "terminal")) sb_appendf(&b, "%s\n", json_get_str(x, "terminal"));
+        describe_output(&b, x);
         sb_putc(&b, '\n');
     }
     json_t *snap = jobs ? jobs_snapshot(jobs) : json_arr();
@@ -1961,42 +2078,10 @@ static char *job_result_text(jobs_t *jobs, const json_t *done, const wait_entry_
     if (running) {
         sb_appendf(&b, "## Still Running (%zu)\n\n", running);
         /* TAIL_LIMITS: an elapsed wait's new output lines, per job and in all */
-        size_t lines_left = 110, bytes_left = 32 * 1024;
-        int64_t now = now_ms();
+        tail_left_t left = {110, 32 * 1024};
         json_arr_foreach(snap, i, x) {
             if (!str_eq(json_get_str(x, "status"), "running") || json_get_bool(x, "quiet", false)) continue;
-            const char *intent = json_get_str(x, "intent"), *id = json_get_str(x, "id");
-            sb_appendf(&b, "- `%s` [%s] \xE2\x80\x94 %s%s%s", id, json_get_str(x, "type"), intent ? intent : "",
-                       intent ? " \xE2\x80\x94 " : "", json_get_str(x, "label") ? json_get_str(x, "label") : "");
-            char *block = NULL, *quiet = NULL, *also = NULL;
-            if (str_eq(json_get_str(x, "type"), "bash")) {
-                /* a terminal result beats an elapsed snapshot: no uncommitted tails beside it */
-                int64_t last = 0;
-                if (tails && !json_len(done)) jobs_elapsed_tail(jobs, id, &lines_left, &bytes_left, &block, &quiet, &also, &last);
-                int64_t mod = last ? last : json_get_int(x, "outputModified", 0), at = json_get_int(x, "deadlineAt", 0);
-                char *up = usage_fmt_duration((double)json_get_int(x, "durationMs", 0));
-                char *dl = at ? usage_fmt_duration((double)MAX(0, at - now)) : NULL;
-                sb_appendf(&b, " \xE2\x80\x94 up %s; %s%s", up, dl ? "deadline in " : "no deadline", dl ? dl : "");
-                free(up);
-                free(dl);
-                if (!quiet) {
-                    if (mod) {
-                        char *ago = usage_fmt_duration((double)MAX(0, now - mod));
-                        sb_appendf(&b, "; last output %s ago", ago);
-                        free(ago);
-                    } else if (!block) {
-                        sb_append(&b, json_get_bool(x, "hasOutputs", false) ? "; last output time unavailable" : "; no output since launch");
-                    }
-                }
-                if (block && has_new) *has_new = true;
-            }
-            sb_putc(&b, '\n');
-            if (block) sb_appendf(&b, "%s\n", block);
-            if (quiet) sb_appendf(&b, "%s\n", quiet);
-            if (also) sb_appendf(&b, "%s\n", also);
-            free(block);
-            free(quiet);
-            free(also);
+            running_row(&b, jobs, x, tails && !json_len(done) ? &left : NULL, has_new);
         }
     }
     json_free(snap);

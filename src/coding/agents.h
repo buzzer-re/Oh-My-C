@@ -97,7 +97,7 @@ char *agents_locate_output(const char *id);
 char *agents_history(const char *id, bool reader_drops_thinking, char **err);
 /* running subagents for proc:// listings: [{id, agent, ageMs, activity}] (owned) */
 json_t *agents_running(void);
-bool agents_cancel(const char *id); /* proc://<id>/kill for an agent */
+bool agents_kill_child(const char *id); /* proc://<id>/kill: the parent kills agent `id`; false when it does not run */
 
 /* ---------- Agent Hub, session focus, status badge, RPC subagent frames ---------- */
 /* Roster in registration order (Main and agents released with their session left out), each an omp AgentRecordLike:

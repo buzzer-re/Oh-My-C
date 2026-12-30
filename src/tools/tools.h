@@ -39,6 +39,9 @@ const char *edit_store_record(edit_store_t *s, const char *abs_path, const char 
 const char *edit_store_record_spans(edit_store_t *s, const char *abs_path, const char *content, const line_span_t *spans,
                                     size_t n);
 snapshot_t *edit_store_find(edit_store_t *s, const char *abs_path, const char *tag); /* borrowed */
+/* a result was shortened after its tool recorded its rows as seen: take back the numbered rows of `full` (under their
+ * `[path#TAG]` headers) between its first `head` and last `tail` lines, so that no edit anchors on what the model never got */
+void edit_store_forget_cut_rows(edit_store_t *s, const char *full, size_t head, size_t tail);
 
 /* ---------- todo state ---------- */
 typedef struct {
@@ -181,6 +184,9 @@ typedef struct tool_env {
      * owned value or NULL with *err (owned). cell = calling cell serial, cancel = this call's abort flag. */
     json_t *(*eval_bridge)(struct tool_env *env, const char *name, const json_t *args, int64_t cell,
                            volatile sig_atomic_t *cancel, char **err);
+    /* eval's `media` namespace: "default" (an image model is ready), "explicit" (only when the call names one) or NULL
+     * (not offered; NULL callback too) */
+    const char *(*media_availability)(struct tool_env *env);
     hmap_t read_repeats;       /* read repeat tracker: selector -> identical-output count (read.c) */
     /* wait's IdleStreak: back-to-back waits that each elapsed with nothing new (write_bash.c) */
     bool wait_idle;
@@ -261,6 +267,8 @@ const char *tool_edit_mode_setting(void); /* edit.mode / PI_EDIT_VARIANT: an edi
 const char *tool_edit_mode_resolve(const char *model);
 /* render settled background jobs ([{jobId,label,result}]) as the async-result notice (owned) */
 char *jobs_render_results(const json_t *jobs);
+/* kills background job `id` and reports how it ended (owned *text); false when it was already over */
+bool job_kill_report(struct jobs *jobs, const char *id, bool agent_killed, char **text);
 agent_tool_t *tool_grep_new(tool_env_t *env);
 agent_tool_t *tool_glob_new(tool_env_t *env);
 /* globSearchPath: glob's `path` with a `pattern` argument scoped under it (owned, NULL without either) */

@@ -369,7 +369,7 @@ static const char *service_state_icon(const char *state) {
 /* a footer fact of the look: an icon (symbol key), what separates it, the text and its color (dim without one) */
 static void add_stat(json_t *stats, const char *icon, const char *sep, char *text, const char *color) {
     json_t *s = json_obj();
-    json_set_str(s, "icon", icon);
+    if (icon) json_set_str(s, "icon", icon);
     if (sep) json_set_str(s, "sep", sep);
     json_set(s, "text", json_str_own(text));
     if (color) json_set_str(s, "color", color);
@@ -404,9 +404,17 @@ static void add_timing(const json_t *d, json_t *stats) {
 }
 
 /* footerStats: the chips under the output (`⏱ 1.2s/5m`, `✘ 1`, …) */
+/* formatToolCommandsOmitted: the calls a live frame left out (owned), NULL when none */
+static char *earlier_commands(const json_t *d) {
+    int64_t n = json_get_int(d, "toolCommandsOmitted", 0);
+    return n > 0 ? xasprintf("+%lld earlier tool command%s", (long long)n, n == 1 ? "" : "s") : NULL;
+}
+
 static json_t *footer_stats(const json_t *d, bool is_error) {
     json_t *stats = json_arr();
     const json_t *svc = json_get_obj(d, "service");
+    char *earlier = earlier_commands(d);
+    if (earlier) add_stat(stats, NULL, NULL, earlier, NULL);
     if (async_running(d)) add_stat(stats, "icon.job", NULL, str_of(json_get_obj(d, "async"), "jobId"), NULL);
     if (svc) {
         add_stat(stats, "icon.server", NULL, str_of(svc, "name"), NULL);
@@ -440,6 +448,8 @@ static void foot_facts(const json_t *d, bool live, strvec_t *facts) {
         if (json_is_num(json_get(svc, "pid"))) strvec_push_own(facts, xasprintf("PID %lld", (long long)json_get_int(svc, "pid", 0)));
     }
     if (json_get_str(d, "artifactId")) strvec_push_own(facts, xasprintf("Artifact %s", json_get_str(d, "artifactId")));
+    char *earlier = earlier_commands(d);
+    if (earlier) strvec_push_own(facts, earlier);
 }
 
 static tc_run_state_t run_state(const tc_call_t *c) {
@@ -516,8 +526,10 @@ static bool bash_present(const tc_call_t *c, tc_view_t *v) {
     char *raw = tc_text_of(c->content), *stripped = strip_bash_notices(raw, d), *output = tc_trim_end(stripped);
     const json_t *dispatches = json_get_arr(d, "toolCommands"), *dispatch;
     bool sole = sole_command(c, dispatches);
+    /* keys count from the run's first call, so a row keeps its node as older ones drop out */
+    size_t first = (size_t)json_get_int(d, "toolCommandsOmitted", 0);
     json_arr_foreach(dispatches, i, dispatch) {
-        tui_node_t *n = tc_dispatch_node(c, dispatch, sole ? output : NULL, c->partial && i + 1 == json_len(dispatches), i);
+        tui_node_t *n = tc_dispatch_node(c, dispatch, sole ? output : NULL, c->partial && i + 1 == json_len(dispatches), first + i);
         if (n) tui_node_add(run, n);
     }
     if (!sole && output[strspn(output, " \t\r\n\v\f")]) tui_node_add(run, tc_run_output(output, "omp.tool.bash.output", OUTPUT_ROWS, "output"));

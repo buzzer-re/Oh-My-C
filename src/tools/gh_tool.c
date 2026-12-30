@@ -966,7 +966,7 @@ static char *format_code_search(const char *query, const char *repo, const json_
         free(ps);
         gh_push(&L, "  Repo", gh_oc(gh_nn(json_get(it, "repository")), "full_name"));
         char *sha = gh_short_sha(json_get_str(it, "sha"));
-        gh_push_s(&L, "  Commit", sha);
+        gh_push_s(&L, "  Blob SHA", sha);
         free(sha);
         gh_push(&L, "  URL", json_get(it, "html_url"));
         const json_t *tm = json_get(it, "text_matches");
@@ -1904,7 +1904,7 @@ static void op_pr_create(tool_env_t *env, const json_t *args, tool_result_t *out
             strvec_push(&a, "");
         }
     }
-    output = gh_text(env->cwd, &a, repo != NULL, true, &err);
+    output = gh_text(env->cwd, &a, repo != NULL, true, false, &err);
     strvec_free(&a);
     if (!output) {
         /* a head pushed to a user-owned fork needs `<owner>:<branch>` when `origin` is not the target repository */
@@ -2019,7 +2019,7 @@ static bool positive_decimal(const char *s, int64_t *out) {
 /* one pr_update step: true when it ran; otherwise *err names the steps already applied */
 static bool pr_step(tool_env_t *env, const char *label, strvec_t *a, bool repo_provided, strvec_t *done, char **err) {
     char *e = NULL;
-    char *o = gh_text(env->cwd, a, repo_provided, true, &e);
+    char *o = gh_text(env->cwd, a, repo_provided, true, false, &e);
     strvec_free(a);
     if (!o) {
         if (done->n) {
@@ -2873,12 +2873,12 @@ static json_t *fetch_failed_logs(const char *cwd, const char *repo, json_t *pair
         strvec_t ae = {0};
         for (size_t k = 0; k < a.n; k++) strvec_push(&ae, a.v[k]);
         strvec_push(&ae, "--allow-escape-sequences");
-        int rc = gh_run(cwd, &ae, true, &r, &err);
+        int rc = gh_run(cwd, &ae, true, true, &r, &err);
         strvec_free(&ae);
         if (rc == 0 && r.exit_code != 0 && r.err && str_starts(r.err, "unknown flag: --allow-escape-sequences") &&
             (r.err[38] == 0 || r.err[38] == '\n' || (r.err[38] == '\r' && r.err[39] == '\n'))) {
             gh_res_free(&r);
-            rc = gh_run(cwd, &a, true, &r, &err);
+            rc = gh_run(cwd, &a, true, true, &r, &err);
         }
         if (rc == 0) {
             char *full = r.exit_code == 0 ? gh_norm_block(r.out) : NULL;

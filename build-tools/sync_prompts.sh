@@ -18,7 +18,10 @@ LOCAL=(
     prompts/coding-agent/prompts/system/system-prompt.md # no `agent://<id>` / `proc://<id>` live-status-chip line (omp 3165828793): omc draws no fleet chips in replies
     prompts/coding-agent/prompts/system/project-prompt.md # ends with omc's own paragraph for the main agent ("Treat my request as a goal")
     prompts/coding-agent/prompts/internal-urls/git-reference.md # no "JSON selectors also apply to files" on git://show (omp 470c0210ea): omc has no JSON query reads
-    prompts/coding-agent/prompts/tools/read-sources.md # no "also applies to archive members, located internal files, SSH files, and git://show files" (omp 470c0210ea): omc has no JSON query reads
+    prompts/coding-agent/prompts/tools/media.md # images and Python only: no hosted jobs, speech, audio, video, meshes or JS
+    prompts/coding-agent/prompts/tools/media-image.md # the same: gen and edit through role-based image models
+    prompts/coding-agent/prompts/tools/read-sources.md # no JSON queries (jq), no executable metadata, no audio or clips: omc has none of them
+    prompts/coding-agent/prompts/tools/read.md # the same
 )
 is_local() { local l; for l in "${LOCAL[@]}"; do [ "$l" = "$1" ] && return 0; done; return 1; }
 # existing prompts: changed or removed upstream

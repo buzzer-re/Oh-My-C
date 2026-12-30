@@ -217,10 +217,13 @@ static void test_regex_misc(void) {
     CHECK(rx && rx_matches(rx, "x = fetchProvider(a)"), "grep compile escapes stray paren");
     rx_free(rx);
     rx = rx_compile_grep("foo(bar|baz", 0, &err);
-    CHECK(rx && rx_matches(rx, "foo(bar|baz"), "grep compile literal fallback");
+    CHECK(rx && rx_matches(rx, "foo(bar|baz") && !rx_literal_reason(rx), "grep compile escapes a paren before an alternation");
     rx_free(rx);
     rx = rx_compile_grep("[unclosed", 0, &err);
-    CHECK(rx && rx_matches(rx, "a[unclosed"), "grep compile literal fallback for class");
+    CHECK(rx && rx_matches(rx, "a[unclosed") && str_eq(rx_literal_reason(rx), "unclosed character class"), "grep compile literal fallback for class");
+    rx_free(rx);
+    rx = rx_compile_grep("+++", 0, &err);
+    CHECK(rx && rx_matches(rx, "a+++b") && str_eq(rx_literal_reason(rx), "repetition operator missing expression"), "literal fallback names the error");
     rx_free(rx);
     rx = rx_compile_grep("(?<=a)b", 0, &err);
     CHECK(rx && rx_matches(rx, "ab") && !rx_matches(rx, "cb"), "look-behind via backtracking fallback");

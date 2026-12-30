@@ -54,6 +54,8 @@ rx_t *rx_compile(const char *pattern, int flags, char **err);
  * parens escaped, then falls back to a fixed-string search. Unsupported features (look-around,
  * backreferences) still return an error. */
 rx_t *rx_compile_grep(const char *pattern, int flags, char **err);
+/* the regex error behind that fixed-string search (borrowed), NULL for a pattern matched as a regex */
+const char *rx_literal_reason(const rx_t *rx);
 void rx_free(rx_t *rx);
 /* membership in the engine's approximate Unicode tables (the \p{L} / \p{Nd} / \p{M} / \p{Pc} classes) */
 enum { RX_UC_LETTER = 1, RX_UC_DIGIT = 2, RX_UC_MARK = 4, RX_UC_CONNECT = 8 };

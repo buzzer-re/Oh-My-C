@@ -69,7 +69,8 @@ static const char *image_blob(json_t *entry) {
 /* a mention's structured form ({type, url, category, label, agent?}); its style in *style (owned) */
 static json_t *mention_atom(const char *url, char **style) {
     static const char *const CATEGORY[][2] = {{"agent://", "chat"}, {"session://", "chat"}, {"git://", "vcs"}, {"pr://", "vcs"},
-                                              {"issue://", "vcs"},  {"mcp://", "integrations"}, {"ssh://", "ssh"}};
+                                              {"issue://", "vcs"},  {"mcp://", "integrations"}, {"ssh://", "ssh"},
+                                              {"help://", "integrations"}};
     json_t *a = json_obj();
     json_set_str(a, "type", "mention");
     json_set_str(a, "url", url);

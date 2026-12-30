@@ -106,6 +106,7 @@ typedef struct magic_io {
      * was read */
     void (*apply)(struct magic_io *io, const char *old_s, const char *new_s, pe_result_t *r);
     void *ud;
+    bool text_tool_calls; /* calls the model writes as text run (tools.textToolCalls); off, it is told to use the tools */
 } magic_io_t;
 
 /* true with *res (the applied result, owned) or false with *err (owned ToolError text); the file is untouched on

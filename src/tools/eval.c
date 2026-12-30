@@ -13,6 +13,7 @@
  * returns. */
 #define _GNU_SOURCE
 #include "tools.h"
+#include "jobs.h"
 #include "artifacts.h"
 #include "outsink.h"
 #include "shell.h"
@@ -94,6 +95,7 @@ struct eval_state {
     agent_t *agent;
     void *app;
     char *tool_call_id;
+    strvec_t bash_jobs; /* bash jobs the cell's tool calls left running */
     /* outstanding worker threads */
     int workers;
     pthread_cond_t wcv;
@@ -184,7 +186,7 @@ static bool bridge_callable(const char *name) {
 }
 
 static bool call_pauses(eval_state_t *st, const char *name, const json_t *args) {
-    if (str_eq(name, "__wait__") || str_eq(name, "__judge__")) return true;
+    if (str_eq(name, "__wait__") || str_eq(name, "__judge__") || str_eq(name, "__prelude__")) return true;
     if (str_eq(name, "__judge_batch__")) return str_eq(json_get_str(args, "op"), "drain");
     if (str_starts(name, "__") && str_ends(name, "__")) return false;
     /* an omc session tool bounds its own work (bash/task/wait carry timeouts), so it pauses the cell watchdog; an
@@ -196,7 +198,65 @@ static bool call_pauses(eval_state_t *st, const char *name, const json_t *args) 
     return t && !t->mcp_server;
 }
 
+/* runSessionTool's checks, as the loop makes them for a direct call: plan mode, the schema, the tool's own approval. The
+ * arguments are normalized in place; false with *err when the call may not run */
+static bool bridge_admit(bcall_t *c, agent_t *ag, agent_tool_t *t, const char *call_id, json_t *args, char **err) {
+    json_t *call = json_obj();
+    json_set_str(call, "type", "toolCall");
+    json_set_str(call, "id", call_id);
+    json_set_str(call, "parentToolCallId", c->tool_call_id);
+    json_set_str(call, "name", t->name);
+    json_set(call, "arguments", json_clone(args));
+    char *reason = NULL, *recv = NULL;
+    bool blocked = ag->hooks.before_tool && ag->hooks.before_tool(ag->hooks.ud, ag, call, &reason) == TOOL_BLOCK;
+    if (!blocked) {
+        char *verr = schema_validate_args(t->parameters, args, &recv);
+        if (verr && !t->lenient_args) {
+            *err = xasprintf("Validation failed for tool \"%s\":\n%s\n\nReceived arguments:\n%s", t->name, verr, recv ? recv : "{}");
+        } else {
+            json_set(call, "arguments", json_clone(args));
+            blocked = ag->hooks.approve_tool && ag->hooks.approve_tool(ag->hooks.ud, ag, call, args, &c->cancel, &reason) == TOOL_BLOCK;
+        }
+        free(verr);
+        free(recv);
+    }
+    if (blocked) *err = reason ? reason : xstrdup("Tool call was blocked");
+    else free(reason);
+    json_free(call);
+    return !*err;
+}
+
 /* run one session tool for the kernel: {text, images?} or *err (tool error text) */
+/* summarizeToolResult backgroundJobIds: the bash jobs a call left running, recorded with the cell */
+static void note_bash_jobs(eval_state_t *st, const json_t *d) {
+    const json_t *x, *async = json_get_obj(d, "async");
+    pthread_mutex_lock(&st->cmu);
+    json_arr_foreach(json_get_arr(d, "backgroundJobs"), i, x)
+        if (json_get_str(x, "id")) strvec_push(&st->bash_jobs, json_get_str(x, "id"));
+    if (str_eq(json_get_str(async, "type"), "bash") && str_eq(json_get_str(async, "state"), "running") && json_get_str(async, "jobId"))
+        strvec_push(&st->bash_jobs, json_get_str(async, "jobId"));
+    pthread_mutex_unlock(&st->cmu);
+}
+
+/* the rows [{id, label}] of those still running (owned; NULL when none), so a resumed session knows of them (omp 5248027098) */
+static json_t *running_bash_jobs(eval_state_t *st) {
+    json_t *rows = NULL;
+    pthread_mutex_lock(&st->cmu);
+    for (size_t i = 0; i < st->bash_jobs.n && st->env->jobs; i++) {
+        json_t *j = jobs_get(st->env->jobs, st->bash_jobs.v[i]);
+        if (str_eq(json_get_str(j, "status"), "running")) {
+            json_t *o = json_obj();
+            json_set_str(o, "id", st->bash_jobs.v[i]);
+            json_set_str(o, "label", json_get_str(j, "label") ? json_get_str(j, "label") : "");
+            if (!rows) rows = json_arr();
+            json_push(rows, o);
+        }
+        json_free(j);
+    }
+    pthread_mutex_unlock(&st->cmu);
+    return rows;
+}
+
 static json_t *run_tool(bcall_t *c, char **err) {
     eval_state_t *st = c->st;
     pthread_mutex_lock(&st->cmu);
@@ -222,12 +282,21 @@ static json_t *run_tool(bcall_t *c, char **err) {
     } else {
         targs = json_is_obj(c->args) ? json_clone(c->args) : json_obj();
     }
+    char *uuid = uuid_v4(), *call_id = xasprintf("js-%s-%s", t->name, uuid);
+    free(uuid);
+    if (!bridge_admit(c, ag, t, call_id, targs, err)) {
+        free(call_id);
+        json_free(targs);
+        return NULL;
+    }
     /* the script parses the result, so it gets the whole result, not the model's display of it */
-    tool_ctx_t sub = {.agent = ag, .tool_call_id = c->tool_call_id, .tool_name = t->name, .cancel = &c->cancel, .app = app,
+    tool_ctx_t sub = {.agent = ag, .tool_call_id = call_id, .tool_name = t->name, .cancel = &c->cancel, .app = app,
                       .programmatic = true};
     tool_result_t tr = {0};
     t->execute(t, &sub, targs, &tr);
+    note_bash_jobs(st, tr.details);
     json_free(targs);
+    free(call_id);
     char *txt = tool_result_joined_text(&tr);
     json_t *v = NULL;
     if (tr.is_error) {
@@ -344,6 +413,7 @@ static void *call_main(void *p) {
     if (str_eq(c->name, "__shell__")) {
         value = eval_shell(st, c->args, &c->cancel, &err);
     } else if (str_starts(c->name, "__") && str_ends(c->name, "__")) {
+        if (str_eq(c->name, "__prelude__") && c->tool_call_id) json_set_str(c->args, "toolCallId", c->tool_call_id);
         if (st->env->eval_bridge) value = st->env->eval_bridge(st->env, c->name, c->args, c->cell, &c->cancel, &err);
         else err = xasprintf("%s is unavailable in this session", c->name);
     } else {
@@ -760,6 +830,12 @@ static void interrupt_cell(eval_state_t *st, kernel_t *k, int64_t cell) {
     }
 }
 
+/* the methods of each `media` group this session can run, null when it has none */
+static json_t *media_actions(tool_env_t *env) {
+    const char *image = env->media_availability ? env->media_availability(env) : NULL;
+    return image ? schema_lit("{\"image\":[\"gen\",\"edit\"]}") : json_null();
+}
+
 /* TOOL_TIMEOUTS.eval: default 30 s, 1-3600 s; tools.maxTimeout (seconds, <= 0: none) caps the resolved value */
 #define EVAL_TIMEOUT_DEFAULT 30
 #define EVAL_TIMEOUT_MIN 1
@@ -844,6 +920,7 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     st->app = ctx->app;
     free(st->tool_call_id);
     st->tool_call_id = ctx->tool_call_id ? xstrdup(ctx->tool_call_id) : NULL;
+    strvec_free(&st->bash_jobs);
     pthread_mutex_unlock(&st->cmu);
     int64_t cell = __atomic_add_fetch(&g_cell_serial, 1, __ATOMIC_SEQ_CST);
     pthread_mutex_lock(&k->ch->mu);
@@ -858,6 +935,7 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_set_str(req, "type", "exec");
     json_set_int(req, "id", cell);
     json_set_str(req, "code", code);
+    json_set(req, "media", media_actions(st->env)); /* the kernel adds or removes `media` before the cell runs */
     chan_send(k->ch, req);
     json_free(req);
 
@@ -998,6 +1076,8 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_push_str(langs, "python");
     json_set(out->details, "languages", langs);
     if (out->is_error) json_set_bool(out->details, "isError", true);
+    json_t *left = running_bash_jobs(st);
+    if (left) json_set(out->details, "backgroundJobs", left);
     if (tnotice) json_set_str(out->details, "notice", tnotice);
     free(tnotice);
     /* summarizeFinal: shown = the trimmed cell output; totals add what the raw capture lost */
@@ -1025,6 +1105,7 @@ static void eval_destroy(agent_tool_t *t) {
     pthread_mutex_lock(&st->mu);
     kernel_stop(st);
     strvec_free(&st->served);
+    strvec_free(&st->bash_jobs);
     pthread_mutex_unlock(&st->mu);
     /* bridge workers reference the session: wait for the (cancelled) calls to return */
     pthread_mutex_lock(&st->cmu);
@@ -1058,8 +1139,8 @@ static bool names_have(const json_t *names, const char *n) {
 }
 
 /* template context (tools/eval.ts evalTemplateContext): Python only (no JS runtime); `spawns` (agent()/workpool()),
- * `evalTools` (@tool / tool(fn)), `timedPromotion` (omc's cells never move to the background) and the browser/archive
- * preludes stay off because omc's kernel does not offer them, so the description never advertises a helper that is
+ * `evalTools` (@tool / tool(fn)), `timedPromotion` (omc's cells never move to the background) and every prelude but
+ * `media` stay off because omc's kernel does not offer them, so the description never advertises a helper that is
  * missing. */
 static json_t *template_ctx(const json_t *tool_names) {
     json_t *ctx = json_obj();
@@ -1079,31 +1160,46 @@ static json_t *template_ctx(const json_t *tool_names) {
     return ctx;
 }
 
-/* help://eval/<topic> docs: judge (incl. completion) and helpers */
-static json_t *topics_for(const json_t *tool_names) {
+/* help://eval/<topic> docs: judge (incl. completion), helpers, and the `media` index and its topics */
+static json_t *topics_for(tool_env_t *env, const json_t *tool_names) {
     json_t *ctx = template_ctx(tool_names);
     json_t *t = json_obj();
     json_set(t, "judge", json_str_own(tool_prompt("eval-judge", ctx)));
     json_set(t, "helpers", json_str_own(tool_prompt("eval-helpers", ctx)));
     json_free(ctx);
+    const char *image = env && env->media_availability ? env->media_availability(env) : NULL;
+    if (image) {
+        json_t *mc = json_obj();
+        json_set_bool(mc, "image_model_required", str_eq(image, "explicit"));
+        json_set(t, "media", json_str_own(tool_prompt("media", mc)));
+        json_set(t, "media.image", json_str_own(tool_prompt("media-image", mc)));
+        json_free(mc);
+    }
     return t;
 }
 
-json_t *eval_default_doc_topics(void) { return topics_for(NULL); }
+json_t *eval_default_doc_topics(void) { return topics_for(NULL, NULL); }
 
 static json_t *eval_doc_topics(agent_tool_t *self) {
     eval_state_t *st = self->ud;
-    return topics_for(st->tool_names);
+    return topics_for(st->env, st->tool_names);
 }
 
-static char *eval_description(const json_t *tool_names) {
+static char *eval_description(tool_env_t *env, const json_t *tool_names) {
     json_t *ctx = template_ctx(tool_names);
     if (json_len(tool_names)) json_set(ctx, "toolNames", json_clone(tool_names));
     /* a session without `read` cannot open help://eval/<topic>: inline every topic */
-    /* getEvalToolDescription: omc has no eval preludes (browser/computer/dsm/commit/archive) */
-    json_set(ctx, "preludes", json_arr());
+    /* getEvalToolDescription: `media` is omc's only eval prelude */
+    json_t *preludes = json_arr();
+    if (env->media_availability && env->media_availability(env)) {
+        json_t *m = json_obj();
+        json_set_str(m, "name", "media");
+        json_set_str(m, "summary", "Generate and edit images.");
+        json_push(preludes, m);
+    }
+    json_set(ctx, "preludes", preludes);
     json_set(ctx, "inlinePreludes", json_arr());
-    json_t *topics = tool_names && !names_have(tool_names, "read") ? topics_for(tool_names) : NULL;
+    json_t *topics = tool_names && !names_have(tool_names, "read") ? topics_for(env, tool_names) : NULL;
     json_set_bool(ctx, "inlineTopics", json_len(topics) > 0);
     tpl_doc_t *d = prompt_doc("coding-agent/prompts/tools/eval.md", ctx);
     const char *k;
@@ -1120,7 +1216,7 @@ void eval_set_tool_names(agent_tool_t *t, const json_t *names) {
     eval_state_t *st = t->ud;
     json_free(st->tool_names);
     st->tool_names = json_clone(names);
-    char *d = eval_description(names);
+    char *d = eval_description(st->env, names);
     free(t->description);
     t->description = d;
     /* the timeout default follows tools.maxTimeout (EvalTool.parameters reads the session settings) */
@@ -1163,7 +1259,7 @@ static json_t *eval_schema(void) {
     json_t *s = schema_lit("{\"type\":\"object\",\"properties\":{\"language\":{\"const\":\"py\",\"description\":"
                            "\"\\\"py\\\": Python\"},\"code\":{\"type\":\"string\","
                            "\"description\":\"Code or standalone % command.\"},\"title\":{\"type\":"
-                           "\"string\",\"description\":\"Short transcript label.\"},\"timeout\":{\"type\":\"number\"},"
+                           "\"string\"},\"timeout\":{\"type\":\"number\"},"
                            "\"reset\":{\"type\":\"boolean\",\"description\":\"Wipe only this kernel.\"}},\"required\":["
                            "\"language\",\"code\"],\"additionalProperties\":false}");
     json_set(json_get_obj(json_get_obj(s, "properties"), "timeout"), "description", json_str_own(eval_timeout_description()));
@@ -1174,14 +1270,12 @@ agent_tool_t *tool_eval_new(tool_env_t *env) {
     char *py = find_python();
     if (!py) return NULL; /* runtime unavailable: tool not offered */
     free(py);
-    char *desc = eval_description(NULL);
+    char *desc = eval_description(env, NULL);
     json_t *s = eval_schema();
     agent_tool_t *t = agent_tool_new("eval", "Eval", desc, s, eval_execute);
     t->strict = TOOL_STRICT;
     free(desc);
     t->intent_mode = INTENT_OMIT; /* eval.ts derives the intent from the cell (function intent) */
-    t->examples = schema_lit("[{\"caption\":\"Load a script with spaces without echoing its source\",\"call\":{"
-                             "\"language\":\"py\",\"code\":\"%load \\\"scripts/my setup.py\\\"\"}}]");
     eval_state_t *st = xcalloc(1, sizeof(*st));
     st->env = env;
     st->self = t;

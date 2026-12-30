@@ -253,6 +253,13 @@ static void spill_large(tool_env_t *env, const char *tool_name, tool_result_t *r
     out_trunc_t tr;
     if (head_b > 0) out_truncate_middle(full.s, full.len, head_b + tail_b, tail_l * 2, head_b, tail_l, &tr);
     else out_truncate_tail(full.s, full.len, tail_b, tail_l, &tr);
+    /* a byte window can shorten the line on either side of the gap: only the lines equal to the full text's stayed whole */
+    size_t head = 0, tail = 0, lim = MIN(full.len, tr.content_len), at = 0, end;
+    while (at < lim && full.s[at] == tr.content[at])
+        if (full.s[at++] == '\n') head++;
+    for (end = 0; end < lim && full.s[full.len - 1 - end] == tr.content[tr.content_len - 1 - end]; end++)
+        if (full.s[full.len - 1 - end] == '\n') tail++;
+    edit_store_forget_cut_rows(&env->store, full.s, head, tail);
     json_t *nc = json_arr();
     json_arr_foreach(res->content, i, blk) if (!str_eq(json_get_str(blk, "type"), "text")) json_push(nc, json_clone(blk));
     json_t *tb = json_obj();

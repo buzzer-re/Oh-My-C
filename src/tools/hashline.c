@@ -3939,6 +3939,62 @@ snapshot_t *edit_store_find(edit_store_t *s, const char *abs_path, const char *t
     return r;
 }
 
+static bool hl_header_row(const char *line);
+
+/* the store's newest snapshot of `[name#TAG]` (a header may name the file relative to a directory row above it) */
+static snapshot_t *snap_for_header(edit_store_t *s, const char *line) {
+    const char *open = strchr(line, '['), *hash = strrchr(line, '#');
+    if (!open || !hash || hash < open || strlen(hash) != 6 || hash[5] != ']') return NULL;
+    size_t nl = (size_t)(hash - open - 1);
+    for (size_t i = s->snaps.n; i-- > 0;) {
+        snapshot_t *x = s->snaps.v[i];
+        size_t pl = strlen(x->path);
+        if (!strncmp(x->tag, hash + 1, 4) && pl >= nl && !strncmp(x->path + pl - nl, open + 1, nl)) return x;
+    }
+    return NULL;
+}
+
+/* `line` leaves the seen spans; an unrestricted snapshot first becomes one of all its lines */
+static void snap_forget(snapshot_t *sn, int64_t line) {
+    if (!snap_restricted(sn)) {
+        sn->seen.n = 0;
+        line_span_t all = {1, (int64_t)str_count(sn->content, "\n") + 1};
+        vec_push(&sn->seen, all);
+    }
+    size_t n = sn->seen.n;
+    for (size_t i = 0; i < n; i++) {
+        line_span_t *r = &sn->seen.v[i];
+        if (line < r->lo || line > r->hi) continue;
+        line_span_t rest = {line + 1, r->hi};
+        r->hi = line - 1;
+        if (r->hi < r->lo) *r = (line_span_t){0, 0}; /* provenance that anchors no line (omp NO_FULL_LINE) */
+        if (rest.lo <= rest.hi) vec_push(&sn->seen, rest);
+    }
+}
+
+void edit_store_forget_cut_rows(edit_store_t *s, const char *full, size_t head, size_t tail) {
+    strvec_t rows = split_nl(full);
+    snapshot_t *sn = NULL;
+    pthread_mutex_lock(&s->mu);
+    for (size_t i = 0; i < rows.n; i++) {
+        const char *p = rows.v[i];
+        if (hl_header_row(p)) {
+            sn = snap_for_header(s, p);
+            continue;
+        }
+        if (!sn || i < head || i + tail >= rows.n) continue;
+        if (*p == ' ' || *p == '*') p++;
+        char *e;
+        long long a = isdigit((unsigned char)*p) ? strtoll(p, &e, 10) : 0, b = a;
+        if (a && *e == '-' && isdigit((unsigned char)e[1])) b = strtoll(e + 1, &e, 10);
+        if (!a || *e != ':') continue;
+        snap_forget(sn, a);
+        if (b != a) snap_forget(sn, b);
+    }
+    pthread_mutex_unlock(&s->mu);
+    strvec_free(&rows);
+}
+
 
 /* ---------- write-content prefix stripping (prefixes.rs strip_hashline_prefixes + write-content.ts) ---------- */
 

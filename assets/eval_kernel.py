@@ -1,10 +1,10 @@
 # omc eval kernel: persistent Python namespace driven by the host over a private JSON-lines channel.
 # The host spawns this with stdin/stdout pipes; we keep private duplicates of both for the protocol and point fd 0 at
 # /dev/null and fd 1 at fd 2 (captured by the host as raw cell output), so nothing user code writes can corrupt framing.
-#   host -> kernel  {"type":"exec","id":N,"code":"..."} | {"type":"reply","id":M,"ok":bool,"value"|"error":...}
+#   host -> kernel  {"type":"exec","id":N,"code":"...","media":{group:[method]}|null} | {"type":"reply","id":M,"ok":bool,"value"|"error":...}
 #   kernel -> host  {"type":"ready"} | {"type":"call","id":M,"name":"read"|"__judge__"|...,"args":{...}}
 #                   {"type":"cancel","id":M} | {"type":"result","id":N,"stdout":"...","error":null|"...","images":[...]}
-import ast, asyncio, base64, builtins, io, itertools, json, linecache, math, os, queue, re, shlex, subprocess, sys, threading, time, traceback
+import ast, asyncio, base64, builtins, io, itertools, json, linecache, math, os, queue, re, shlex, subprocess, sys, threading, time, traceback, types
 from pathlib import Path
 
 _PIN = os.dup(0)
@@ -373,6 +373,50 @@ def output(*ids, format="raw", query=None, offset=None, limit=None):
     return results
 
 
+# ---------------------------------------------------------------------------
+# media: the host names the methods this session can run with every cell, and interprets their arguments
+# ---------------------------------------------------------------------------
+
+def _paths(value):
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, (list, tuple)):
+        return [_paths(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _paths(item) for key, item in value.items()}
+    return value
+
+
+def _media_method(group, method):
+    async def call(*args, **kwargs):
+        params = {"op": f"{group}.{method}", "args": _paths(args), "kwargs": _paths(kwargs)}
+        response = await asyncio.to_thread(_bridge_call, "__prelude__", {"name": "media", "parameters": params})
+        text = _tool_text(response)
+        if text:
+            print(text)
+        return response["details"]
+
+    call.__name__ = method
+    call.__qualname__ = f"media.{group}.{method}"
+    return call
+
+
+_media = {"groups": None, "installed": None}
+
+
+def _sync_media(groups):
+    """Add or remove the `media` global when what the session can run changed; a cell's own `media` stays."""
+    if groups == _media["groups"]:
+        return
+    if _media["installed"] is not None and _ns.get("media") is _media["installed"]:
+        del _ns["media"]
+    _media["groups"], _media["installed"] = groups, None
+    if groups:
+        _media["installed"] = _ns["media"] = types.SimpleNamespace(**{
+            group: types.SimpleNamespace(**{m: _media_method(group, m) for m in methods}) for group, methods in groups.items()
+        })
+
+
 def _tool_text(value):
     if isinstance(value, dict):
         for img in value.get("images") or []:
@@ -428,13 +472,14 @@ _UNSET = object()
 class CompletionHandle:
     """Background one-shot completion handle returned by ``completion()``."""
 
-    __slots__ = ("id", "_schema", "_result")
+    __slots__ = ("id", "_schema", "_result", "_error")
     kind = "completion"
 
     def __init__(self, id, schema=None):
         self.id = id
         self._schema = schema
         self._result = _UNSET
+        self._error = None
 
     @property
     def status(self):
@@ -450,6 +495,8 @@ class CompletionHandle:
         return self.status != "running"
 
     def wait(self, timeout=None):
+        if self._error is not None:
+            raise self._error
         if self._result is not _UNSET:
             return self._result
         return wait([self], timeout=timeout)[0]
@@ -470,13 +517,20 @@ def _handle_value(handle, snap):
     if status == "running":
         raise TimeoutError(f"{handle.kind} handle {handle.id} is still running")
     if status in ("failed", "cancelled"):
-        msg = snap.get("error") if isinstance(snap, dict) else None
-        raise RuntimeError(msg or f"{handle.kind} handle {handle.id} failed")
+        is_dict = isinstance(snap, dict)
+        error = RuntimeError((snap.get("error") if is_dict else None) or f"{handle.kind} handle {handle.id} failed")
+        if is_dict and not snap.get("unresolved"):
+            handle._error = error  # settled: a later wait answers without the host, which forgets old handles
+        raise error
     if "data" in snap:
         value = snap["data"]
     else:
         text = snap.get("text", "")
-        value = json.loads(text) if handle._schema is not None else text
+        try:
+            value = json.loads(text) if handle._schema is not None else text
+        except ValueError as e:
+            handle._error = e
+            raise
     handle._result = value
     return value
 
@@ -495,27 +549,36 @@ def wait(handles, timeout=None, *, raise_errors=True):
     results = [None] * len(items)
     pending, idx = [], []
     for i, h in enumerate(items):
-        if h._result is _UNSET:
+        if h._error is not None:
+            results[i] = h._error
+        elif h._result is not _UNSET:
+            results[i] = h._result
+        else:
             pending.append({"kind": h.kind, "id": h.id})
             idx.append(i)
-        else:
-            results[i] = h._result
     if pending:
         args = {"items": pending}
         if timeout is not None:
             args["timeoutMs"] = max(0, float(timeout) * 1000)
+        if not raise_errors:
+            args["raiseErrors"] = False
         resp = _bridge_call("__wait__", args)
         snaps = resp.get("items", []) if isinstance(resp, dict) else []
         if len(snaps) != len(pending):
             raise RuntimeError("wait() returned an incomplete handle result")
+        late = None
         for i, snap in zip(idx, snaps):
             try:
                 results[i] = _handle_value(items[i], snap)
+            except TimeoutError as e:
+                late = late or e  # the settled ones keep their results for the next wait
             except (RuntimeError, ValueError) as e:
-                results[i] = e if isinstance(e, RuntimeError) else RuntimeError(str(e))
+                results[i] = e
+        if late is not None:
+            raise late
     if raise_errors:
         for r in results:
-            if isinstance(r, RuntimeError):
+            if isinstance(r, (RuntimeError, ValueError)):
                 raise r
     return results
 
@@ -924,6 +987,7 @@ def _do_cell(msg):
     err = None
     _cell_count[0] += 1
     filename = f"<cell-{_cell_count[0]}>"
+    _sync_media(msg.get("media"))
     try:
         try:
             _run(msg.get("code", ""), filename)

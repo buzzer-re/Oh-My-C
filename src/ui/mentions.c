@@ -1749,7 +1749,7 @@ static void git_free(mention_source_t *s) {
     free(s);
 }
 
-/* ======================= MCP (sources/mcp.ts) ======================= */
+/* ======================= integrations (sources/integrations.ts): eval preludes and MCP resources ======================= */
 
 static mention_item_t *mcp_item(const char *server, const char *uri, const char *label, const char *desc, int tier) {
     char *url = xasprintf("mcp://%s", uri);
@@ -1774,13 +1774,31 @@ typedef struct {
 } mcp_ent_t;
 typedef VEC(mcp_ent_t) mcp_ents_t;
 
+/* a resource's row, or an entry without a server: the `media` prelude, which a mention switches on */
+static mention_item_t *integration_item(const mcp_ent_t *e, int tier) {
+    if (e->server) return mcp_item(e->server, e->uri, e->label, e->desc, tier);
+    mention_item_t *it = mention_item_new(MCAT_MCP, tier);
+    it->value = xstrdup(MENTION_MEDIA_URL);
+    it->insert = xstrdup(MENTION_MEDIA_URL);
+    it->label = xstrdup(e->label);
+    it->description = xstrdup(e->desc);
+    it->glyph = xstrdup(tui_sym("icon.camera"));
+    it->icon = "eye";
+    it->id = xasprintf("prelude:%s", e->uri);
+    it->plabel = xstrdup(e->label);
+    it->pdetail = xstrdup(e->desc);
+    return it;
+}
+
 static void mcp_sync(mention_source_t *s, const mention_query_t *q, mention_result_t *out) {
     ui_t *u = s->ud;
     mcp_manager_t *m = u && u->app ? u->app->mcp : NULL;
     bool expl = q->lock == MCAT_MCP;
-    if (!m) return;
-    json_t *names = mcp_connected_names(m), *nm;
+    json_t *names = m ? mcp_connected_names(m) : json_arr(), *nm;
     mcp_ents_t ents = {0};
+    /* preludes lead every listing, ahead of MCP resources at equal match strength */
+    mcp_ent_t media = {NULL, xstrdup("media"), xstrdup(MENTION_MEDIA_LABEL), xstrdup("Generate and edit images")};
+    vec_push(&ents, media);
     json_arr_foreach(names, i, nm) {
         json_t *cat = mcp_server_resources(m, json_sv(nm)), *r;
         json_arr_foreach(json_get(cat, "resources"), k, r) {
@@ -1799,10 +1817,9 @@ static void mcp_sync(mention_source_t *s, const mention_query_t *q, mention_resu
     }
     json_free(names);
     char *trimmed = str_trim(q->query);
-    if (!ents.n) out->available = expl;
-    else if (!*trimmed) {
+    if (!*trimmed) {
         for (size_t i = 0; i < ents.n && i < MAX_ITEMS; i++)
-            vec_push(&out->items, mcp_item(ents.v[i].server, ents.v[i].uri, ents.v[i].label, ents.v[i].desc, MTIER_MEDIUM));
+            vec_push(&out->items, integration_item(&ents.v[i], MTIER_MEDIUM));
         out->best_tier = MTIER_MEDIUM;
         out->total = ents.n;
         out->available = true;
@@ -1810,7 +1827,7 @@ static void mcp_sync(mention_source_t *s, const mention_query_t *q, mention_resu
         char *lq = lower(trimmed), *sp = xasprintf(" %s", lq);
         scoredv_t sc = {0};
         for (size_t i = 0; i < ents.n; i++) {
-            char *ll = lower(ents.v[i].label), *ul = lower(ents.v[i].uri), *sl = lower(ents.v[i].server);
+            char *ll = lower(ents.v[i].label), *ul = lower(ents.v[i].uri), *sl = lower(ents.v[i].server ? ents.v[i].server : "");
             int tier = -1;
             double score = 0;
             if (!strcmp(ll, lq) || !strcmp(ul, lq)) tier = MTIER_EXACT;
@@ -1824,7 +1841,7 @@ static void mcp_sync(mention_source_t *s, const mention_query_t *q, mention_resu
             }
             free(ll), free(ul), free(sl);
             if (tier < 0) continue;
-            scored_t e = {mcp_item(ents.v[i].server, ents.v[i].uri, ents.v[i].label, ents.v[i].desc, tier), 0, score, 0};
+            scored_t e = {integration_item(&ents.v[i], tier), 0, score, 0};
             vec_push(&sc, e);
         }
         scored_sort(&sc, false, false);
@@ -1995,7 +2012,7 @@ mention_engine_t *ui_mentions_new(ui_t *u) {
     git->warm = git_warm;
     git->free = git_free;
     mention_engine_add(e, git);
-    mention_source_t *mcp = source_new(MCAT_MCP, "MCP", u);
+    mention_source_t *mcp = source_new(MCAT_MCP, "Integrations", u);
     mcp->query_sync = mcp_sync;
     mention_engine_add(e, mcp);
     ssh_src_t *ss = xcalloc(1, sizeof *ss);

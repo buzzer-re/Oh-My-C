@@ -71,6 +71,10 @@ cell("completion schema",
 cell("completion status", "h = completion('x')\nh.wait()\nprint(h.status, h.done())", "completed True")
 cell("completion attempts", "h = completion('x')\nh.wait()\na = h.attempts\nprint(len(a), a[0]['outcome'], a[0]['model'], 'error' in a[0])",
      "1 succeeded mock/mock-1 False")
+cell("wait keeps settled results", "h = completion('hi')\ng = CompletionHandle('gone-1')\nr = wait([h, g], raise_errors=False)\n"
+     "print(type(r[0]).__name__, r[1])\ntry: wait([h, g])\nexcept RuntimeError as e: print('raised', e)",
+     ["str unknown completion handle gone-1; result expired", "raised unknown completion handle gone-1"])
+cell("bridged call is validated", "try: await tool.read({'offset': 1})\nexcept RuntimeError as e: print(e)", 'Validation failed for tool "read"')
 cell("wait bad handle", "wait(['x'])", "TypeError", error=True)
 cell("judge", "r = await judge('a ripe pear, yes 2', " + repr(Q) + ")\n"
      "print(r['verdict']['choice'], r['nice']['bool'], r['level']['score'])", "pear 1 2")

@@ -205,14 +205,14 @@ static const char *const CAT_COLOR[MCAT_N] = {"statusLinePath",     "statusLineM
 static const char *const CAT_ID[MCAT_N] = {"files", "models", "chat", "vcs", "integrations", "ssh"};
 static const char *const SCOPE_LABEL[MCAT_N] = {"Files", "Models", "Chat", "Git", "Integrations", "SSH"};
 /* the `@<namespace>:` token of each scope (Files has none); `@int:` Integrations (omp dbcf02bc87) holds the MCP
- * resources (omp's eval preludes, computer use and the browser, are not in omc) */
+ * resources and the `media` eval prelude (omp's other two, computer use and the browser, are not in omc) */
 static const char *const SCOPE_NS[MCAT_N] = {NULL, "m", "chat", "git", "int", "ssh"};
 /* NAMESPACE_DETAILS */
 static const char *const NS_DETAIL[MCAT_N] = {NULL,
                                               "Tag a model + thinking effort (or ^)",
                                               "Tag a live peer or a past conversation",
                                               "Tag a diff, branch, commit, tag, PR, or issue (or #123)",
-                                              "Tag an MCP resource",
+                                              "Tag an MCP resource, or bring in media",
                                               "Tag an SSH host"};
 
 const char *mention_category_color(int cat) { return cat >= 0 && cat < MCAT_N ? CAT_COLOR[cat] : NULL; }
@@ -1892,6 +1892,11 @@ static bool format_chip(const char *url, const mention_chip_host_t *h, char **la
         free(u);
         return true;
     }
+    if (!strcmp(url, MENTION_MEDIA_URL)) {
+        *label = xasprintf("%s %s", tui_sym("icon.camera"), MENTION_MEDIA_LABEL);
+        *style = xstrdup("syntaxType strong");
+        return true;
+    }
     if (str_starts(url, "ssh://")) {
         const char *rest = url + 6;
         const char *slash = strchr(rest, '/');
@@ -1932,7 +1937,7 @@ static bool format_chip(const char *url, const mention_chip_host_t *h, char **la
     return false;
 }
 
-static const char *const CHIP_SCHEMES[] = {"agent://", "session://", "git://", "pr://", "issue://", "mcp://", "ssh://"};
+static const char *const CHIP_SCHEMES[] = {"agent://", "session://", "git://", "pr://", "issue://", "mcp://", "ssh://", "help://"};
 
 void mention_chips_free(mention_chips_t *c) {
     for (size_t i = 0; i < c->n; i++) free(c->v[i].label), free(c->v[i].url), free(c->v[i].style);

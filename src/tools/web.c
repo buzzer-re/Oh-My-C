@@ -866,7 +866,7 @@ static int fetch_page(const char *url, const char *agent, bool raw, volatile sig
     return rc;
 }
 
-int web_read_url(tool_env_t *env, const char *url_in, volatile sig_atomic_t *cancel, tool_result_t *out) {
+int web_read_url(tool_env_t *env, const char *url_in, bool programmatic, volatile sig_atomic_t *cancel, tool_result_t *out) {
     UNUSED(env);
     /* selector after the last '/' segment: https://x/y:raw or :10-20 */
     char *url = xstrdup(url_in);
@@ -962,14 +962,14 @@ int web_read_url(tool_env_t *env, const char *url_in, volatile sig_atomic_t *can
     sb_appendf(&b, "Source: %s\n\n", r.final_url ? r.final_url : url);
     if (lo > 0) {
         strvec_t lines = str_split(text, "\n");
-        long end = hi > 0 ? MIN(hi, (long)lines.n) : MIN((long)lines.n, lo + 299);
+        long end = hi > 0 ? MIN(hi, (long)lines.n) : programmatic ? (long)lines.n : MIN((long)lines.n, lo + 299);
         for (long i = lo; i <= end; i++) sb_appendf(&b, "%s\n", lines.v[i - 1]);
-        if (end < (long)lines.n) sb_appendf(&b, "\n[%ld more lines. Use :%ld to continue]", (long)lines.n - end, end + 1);
+        if (end < (long)lines.n && !programmatic) sb_appendf(&b, "\n[%ld more lines. Use :%ld to continue]", (long)lines.n - end, end + 1);
         strvec_free(&lines);
     } else {
         size_t n = strlen(text);
         size_t cap = 100000;
-        if (n > cap) {
+        if (n > cap && !programmatic) {
             size_t k = cap;
             while (k && ((unsigned char)text[k] & 0xC0) == 0x80) k--;
             sb_appendn(&b, text, k);

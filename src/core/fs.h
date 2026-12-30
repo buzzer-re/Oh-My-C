@@ -68,5 +68,6 @@ void dirlist_free(dirlist_t *l);
 /* temp */
 char *fs_mktemp(const char *prefix, const char *suffix); /* creates empty file, returns path */
 char *fs_mktempdir(const char *prefix);
+const char *fs_tmp_root(void); /* $TMPDIR, else /tmp (borrowed) */
 
 #endif

@@ -40,6 +40,7 @@ typedef struct {
      * time ("The file changed while the edit was being prepared; re-read and retry."). NULL = no check. */
     const char *raw_snapshot;
     size_t raw_snapshot_len;
+    const char *sandbox_root; /* the local:// folder, whose files editedPaths leaves out (NULL: none) */
 } pe_opts_t;
 
 typedef struct {
@@ -135,5 +136,10 @@ void sloppy_regions_free(sloppy_regions_t *r);
 int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud, bool run);
 /* findInlineSloppyEdit: the first payload it would recover, the message left as it is (owned, NULL none) */
 char *sloppy_find_inline(const json_t *message);
+
+/* requireOnePlace: a payload mixes its file headers with file text, so a header copied out of a file could open another file;
+ * every target must be in the repository of the first. The refusal (owned) naming those outside, else NULL. `header` is what
+ * opens a file in the payload, `escape` how to write one as text */
+char *pe_outside_first(const pe_opts_t *o, const strvec_t *targets, const char *header, const char *escape);
 
 #endif

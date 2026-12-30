@@ -497,6 +497,9 @@ void app_sync_queue_modes(app_t *a);
  * client dialog opens, one tool_approval_resolved on every exit (approved, rejected, cancelled) */
 void app_approval_record_requested(app_t *a, const char *call_id, const char *name, const char *mode, const char *why);
 void app_approval_record_resolved(app_t *a, const char *call_id, const char *name, bool approved, const char *why);
+/* the approval of an eval prelude's host call (`name` as in tools.approval.<name>); false with *err (owned) when refused */
+bool app_approve_prelude(app_t *a, const char *name, const json_t *args, const char *call_id, const char *parent_id,
+                         volatile sig_atomic_t *cancel, char **err);
 int app_switch_session(app_t *a, const char *path, char **err);
 /* entry NULL: the whole branch; "": an empty fork. `trigger`: the new header's forkTrigger (session_fork) */
 int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err);

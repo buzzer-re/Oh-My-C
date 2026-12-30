@@ -2648,21 +2648,6 @@ json_t *agents_running(void) {
     return arr;
 }
 
-bool agents_cancel(const char *id) {
-    bool ok = false;
-    pthread_mutex_lock(&g_mu);
-    aref_t *r = find_locked(id);
-    if (r && !r->is_main && r->running && r->cancel) {
-        *r->cancel = 1;
-        ok = true;
-    } else if (r && !r->is_main && r->running && r->app) {
-        agent_abort_kill(r->app->agent);
-        ok = true;
-    }
-    pthread_mutex_unlock(&g_mu);
-    return ok;
-}
-
 /* ---------- Agent Hub / session focus / RPC (omp AgentRegistry + AgentLifecycleManager subset) ---------- */
 
 static const char *ref_status_locked(const aref_t *r) {
@@ -2876,20 +2861,20 @@ static char *unknown_agent(const char *id) {
                      id ? id : "", id ? id : "");
 }
 
-bool agents_kill(const char *id, char **err) {
-    *err = NULL;
+/* user: a person's stop (the hub, RPC cancel_subagent), labelled USER_INTERRUPT_LABEL; else the parent's kill, which reaches
+ * only a running agent */
+static bool kill_agent(const char *id, bool user) {
     pthread_mutex_lock(&g_mu);
     aref_t *r = id ? find_locked(id) : NULL;
-    if (!r || r->is_main) {
+    if (!r || r->is_main || (!user && !r->running)) {
         pthread_mutex_unlock(&g_mu);
-        *err = unknown_agent(id);
         return false;
     }
     bool was = r->killed;
     r->killed = true;
     r->last_activity = now_ms();
-    if (r->running) { /* a person's stop (the hub, RPC cancel_subagent): USER_INTERRUPT_LABEL, not the parent's kill */
-        if (r->app) agent_abort_user(r->app->agent);
+    if (r->running) {
+        if (r->app) (user ? agent_abort_user : agent_abort_kill)(r->app->agent);
         if (r->cancel) *r->cancel = 1;
     }
     app_t *app = r->app;
@@ -2901,6 +2886,14 @@ bool agents_kill(const char *id, char **err) {
     }
     if (!was) notify_change();
     return true;
+}
+
+bool agents_kill_child(const char *id) { return kill_agent(id, false); }
+
+bool agents_kill(const char *id, char **err) {
+    bool ok = kill_agent(id, true);
+    *err = ok ? NULL : unknown_agent(id);
+    return ok;
 }
 
 /* ensureLive: a killed agent reopens, a parked one (session released) is rebuilt from its transcript */

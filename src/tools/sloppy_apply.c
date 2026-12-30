@@ -1070,6 +1070,104 @@ static closest_t closest_fragment(const char *content, const char *pattern) {
     return best;
 }
 
+/* one normalized line as code points */
+typedef struct {
+    ntext_t n;
+    uint32_t *cp;
+    size_t ncp;
+} cline_t;
+
+static cline_t cline_new(const char *line) {
+    cline_t c;
+    ntext_init(&c.n, line, strlen(line));
+    c.cp = decode_n(c.n.text, c.n.n, &c.ncp);
+    return c;
+}
+
+static void cline_free(cline_t *c) {
+    ntext_free(&c->n);
+    free(c->cp);
+}
+
+/* byte length of the first `count` code points of a normalized line */
+static size_t cline_bytes(const cline_t *c, size_t count) {
+    size_t i = 0;
+    uint32_t cp;
+    while (count-- && i < c->n.n) i += (size_t)utf8_decode(c->n.text + i, c->n.n - i, &cp);
+    return i;
+}
+
+/* closest_fragment for text spanning lines: the run of lines each close to its counterpart, with their mean score. Text may
+ * start or end inside a line, so the outer lines give only the part it covers. Without one such run, or with two equally
+ * close, only the offset nearest the first line is useful (empty text, score 1) */
+static closest_t closest_lines(const char *content, const char *pattern) {
+    strvec_t want = sl_split(pattern), lines = sl_split(content);
+    size_t nw = want.n, last = nw - 1;
+    cline_t *w = xcalloc(nw, sizeof *w), *c = xcalloc(lines.n, sizeof *c);
+    pdist_t *d = xcalloc(nw, sizeof *d);
+    size_t *at = xcalloc(lines.n + 1, sizeof *at);
+    for (size_t i = 0; i < nw; i++) {
+        w[i] = cline_new(want.v[i]);
+        pdist_init(&d[i], w[i].cp, w[i].ncp);
+    }
+    for (size_t i = 0; i < lines.n; i++) {
+        c[i] = cline_new(lines.v[i]);
+        at[i + 1] = at[i] + strlen(lines.v[i]) + 1;
+    }
+#define LINE_SCORE(i, cps, n) ((double)pdist_distance(&d[i], cps, n) / (double)MAX(MAX(w[i].ncp, (size_t)(n)), (size_t)1))
+    bool have = false, tied = false;
+    size_t bs = 0, be = 0;
+    double bt = 0;
+    for (size_t r = 0; r + nw <= lines.n; r++) {
+        double total = 0;
+        size_t start = at[r], end = at[r + last] + strlen(lines.v[r + last]);
+        bool close = true;
+        for (size_t i = 0; i < nw && close; i++) {
+            cline_t *l = &c[r + i];
+            double score = LINE_SCORE(i, l->cp, l->ncp);
+            size_t extra = l->ncp > w[i].ncp ? l->ncp - w[i].ncp : 0;
+            if (extra && i == 0) {
+                double part = LINE_SCORE(i, l->cp + extra, l->ncp - extra);
+                if (part < score) {
+                    score = part;
+                    start = at[r] + src_start(&l->n, cline_bytes(l, extra), 0);
+                }
+            } else if (extra && i == last) {
+                double part = LINE_SCORE(i, l->cp, w[i].ncp);
+                if (part < score) {
+                    score = part;
+                    end = at[r + i] + src_end(&l->n, cline_bytes(l, w[i].ncp), strlen(lines.v[r + i]));
+                }
+            }
+            close = score < 0.35;
+            total += score;
+        }
+        if (!close || (have && total > bt)) continue;
+        tied = have && total == bt;
+        if (!tied) have = true, bs = start, be = end, bt = total;
+    }
+#undef LINE_SCORE
+    closest_t best;
+    if (have && !tied) best = (closest_t){substr(content, bs, be), bs, bt / (double)nw};
+    else {
+        size_t first = 0;
+        while (first < last && !w[first].n.n) first++;
+        best = closest_fragment(content, w[first].n.text);
+        free(best.text);
+        best.text = xstrdup("");
+        best.score = 1;
+    }
+    for (size_t i = 0; i < nw; i++) {
+        cline_free(&w[i]);
+        pdist_free(&d[i]);
+    }
+    for (size_t i = 0; i < lines.n; i++) cline_free(&c[i]);
+    free(w), free(c), free(d), free(at);
+    strvec_free(&want);
+    strvec_free(&lines);
+    return best;
+}
+
 static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t number, const char *path) {
     const char *content = h->content;
     const ntext_t *n = hay_norm(h);
@@ -1131,7 +1229,7 @@ static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t 
                              "describes (a " SL_GAP " inside a line never crosses lines)");
         }
     }
-    const char *literal = texts[index], *needle = needles[index];
+    const char *literal = texts[index];
     const occs_t *occ = found[index].n ? &found[0] : &found[index];
     char *frag = shown_fragment(literal);
     char *reason = xasprintf("Failed fragment: %s %s.", frag, failed);
@@ -1140,15 +1238,27 @@ static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t 
     char *first = op->all ? xasprintf("Operation %zu (@@:repn) found 0 matches in %s. %s", number, path, reason)
                           : xasprintf("Operation %zu did not match %s. %s", number, path, reason);
     free(reason);
-    closest_t closest = closest_fragment(content, needle);
+    /* the newline joining a fragment to a `…` stays out of the comparison */
+    size_t cl = strlen(literal), cs = 0;
+    while (cs < cl && literal[cs] == '\n') cs++;
+    while (cl > cs && literal[cl - 1] == '\n') cl--;
+    char *core = xstrndup(literal + cs, cl - cs);
+    closest_t closest;
+    if (strchr(core, '\n')) closest = closest_lines(content, core);
+    else {
+        ntext_t cn;
+        ntext_init(&cn, core, strlen(core));
+        closest = closest_fragment(content, cn.text);
+        ntext_free(&cn);
+    }
     size_t offset = occ->n ? src_start(n, occ->v[0].start, 0) : closest.offset;
     char *correction;
     if (!occ->n && closest.score < 0.35 && *closest.text) {
-        /* replacen(literal, closest, 1) */
-        const char *hit = strstr(op->pattern, literal);
-        char *corrected = !*literal ? xasprintf("%s%s", closest.text, op->pattern)
+        /* replacen(core, closest, 1) */
+        const char *hit = strstr(op->pattern, core);
+        char *corrected = !*core ? xasprintf("%s%s", closest.text, op->pattern)
                           : hit     ? xasprintf("%.*s%s%s", (int)(hit - op->pattern), op->pattern, closest.text,
-                                                hit + strlen(literal))
+                                                hit + strlen(core))
                                     : xstrdup(op->pattern);
         char *payload = sl_operation_payload(op, path, op->all, corrected);
         correction = xasprintf("Copy-ready corrected operation:\n%s", payload);
@@ -1164,6 +1274,7 @@ static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t 
     free(correction);
     free(first);
     free(closest.text);
+    free(core);
     for (size_t i = 0; i < nl; i++) vec_free(&found[i]);
     free(found);
     free(texts);
@@ -2046,6 +2157,14 @@ static char *overlap_note(size_t later, size_t earlier) {
                      later, earlier, earlier);
 }
 
+/* `e` led by the note that its operation was located in what `earlier` (0: none) left */
+static serr_t with_overlap_note(serr_t e, size_t number, size_t earlier) {
+    if (!earlier) return e;
+    char *on = overlap_note(number, earlier), *m = xasprintf("%s\n%s", on, e.msg);
+    free(on);
+    return sl_remessage(e, m);
+}
+
 /* locate every operation and splice the edits of those that apply. An operation whose edits overlap an earlier
  * operation's without reconciling is withheld and located again in that pass's result; a failing operation is
  * rejected alone and, once others changed the text, located again in the final text so its failure quotes the file
@@ -2059,6 +2178,7 @@ static int apply_operations(const char *content, const char *input, const char *
     char *text = xstrdup(content);
     onotes_t notes = {0};
     serr_t *rejected = xcalloc(nops + 1, sizeof *rejected); /* by operation number */
+    size_t *overlaps = xcalloc(nops + 1, sizeof *overlaps); /* the earlier operation a rejected one overlapped, 0: none */
     char **already = xcalloc(nops + 1, sizeof *already);
     bool have_last = false;
     size_t last_match = 0;
@@ -2071,16 +2191,9 @@ static int apply_operations(const char *content, const char *input, const char *
         plan_operations(text, &ops, pending.v, pending.n, path, &noop, written.v, written.n, &plan);
         for (size_t i = 0; i < plan.rejected.n; i++) {
             size_t number = plan.rejected.v[i].op;
-            serr_t e = plan.rejected.v[i].err;
-            size_t earlier = deferred_earlier(&overlapped, number);
-            if (earlier) {
-                char *on = overlap_note(number, earlier);
-                char *m = xasprintf("%s\n%s", on, e.msg);
-                free(on);
-                e = sl_remessage(e, m);
-            }
             sl_err_free(&rejected[number]);
-            rejected[number] = e;
+            rejected[number] = plan.rejected.v[i].err;
+            overlaps[number] = deferred_earlier(&overlapped, number);
             plan.rejected.v[i].err.msg = NULL;
         }
         for (size_t i = 0; i < plan.applied.n; i++) {
@@ -2140,12 +2253,12 @@ static int apply_operations(const char *content, const char *input, const char *
             text = sb_detach(&b);
         }
         for (size_t i = 0; i < plan.notes.n; i++)
-            if (!deferred_earlier(&deferred, plan.notes.v[i].op)) {
+            if (!deferred_earlier(&deferred, plan.notes.v[i].op) && !rejected[plan.notes.v[i].op].msg) {
                 note(&notes, plan.notes.v[i].op, plan.notes.v[i].text);
                 plan.notes.v[i].text = NULL;
             }
         for (size_t i = 0; i < overlapped.n; i++)
-            if (!deferred_earlier(&deferred, overlapped.v[i].later))
+            if (!deferred_earlier(&deferred, overlapped.v[i].later) && !rejected[overlapped.v[i].later].msg)
                 note(&notes, overlapped.v[i].later, overlap_note(overlapped.v[i].later, overlapped.v[i].earlier));
         pending.n = 0;
         for (size_t i = 0; i < deferred.n; i++) vec_push(&pending, deferred.v[i].later - 1);
@@ -2165,10 +2278,11 @@ static int apply_operations(const char *content, const char *input, const char *
             if (already[num]) {
                 sl_err_free(&rejected[num]);
                 rejected[num] = sl_err(SL_K_NOCHANGE, already[num]);
+                overlaps[num] = 0;
                 already[num] = NULL;
             }
             if (rejected[num].msg) {
-                list[n++] = rejected[num];
+                list[n++] = with_overlap_note(rejected[num], num, overlaps[num]);
                 rejected[num].msg = NULL;
             }
         }
@@ -2192,7 +2306,7 @@ static int apply_operations(const char *content, const char *input, const char *
                 again.rejected.v[again.rejected.n - 1].err.msg = NULL;
             }
             plan_free(&again);
-            list[n++] = rejected[num];
+            list[n++] = with_overlap_note(rejected[num], num, overlaps[num]);
             rejected[num].msg = NULL;
         }
         if (!join_failures(list, n, err)) err->msg = NULL;
@@ -2216,6 +2330,7 @@ static int apply_operations(const char *content, const char *input, const char *
         free(already[num]);
     }
     free(rejected);
+    free(overlaps);
     free(already);
     onotes_free(&notes);
     sl_ops_free(&ops);

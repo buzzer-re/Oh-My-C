@@ -434,6 +434,14 @@ int main(void) {
     CHECK(!toolcmd_is_line("lsp status; rm -rf x", &names));
     CHECK(!toolcmd_is_line("lsp status > out.txt", &names));
     CHECK(!toolcmd_is_line("lsp $(whoami)", &names));
+    /* quoted or escaped shell characters are plain arguments (omp f4b0660b2d) */
+    CHECK(toolcmd_is_line("resolve 'costs $5 `now` > before <b>'", &names));
+    CHECK(toolcmd_is_line("resolve \"a > b <c>\" && lsp x\\$y", &names));
+    CHECK(toolcmd_is_line("resolve \"\\$HOME\"", &names));
+    CHECK(!toolcmd_is_line("resolve \"$HOME\"", &names));
+    CHECK(!toolcmd_is_line("resolve \"`id`\"", &names));
+    CHECK(!toolcmd_is_line("lsp status <(id)", &names));
+    CHECK(!toolcmd_is_line("lsp status \\\n# it's\nrm -rf x", &names));
     CHECK(!toolcmd_is_line("", &names));
     char *inv = toolcmd_invoked("cd x && FOO=1 lsp status", &names);
     CHECK(inv && !strcmp(inv, "lsp"));
