@@ -113,7 +113,7 @@ static void test_store(void) {
     free(tpath);
 }
 
-static char *inject_of(const char *a) { return btw_inject_of(a); }
+static char *inject_of(const char *a) { return btw_inject_of(a, "Use *tabs*, please"); }
 
 static void check_inject(const char *answer, const char *want) {
     char *got = inject_of(answer);
@@ -130,17 +130,21 @@ static void test_inject(void) {
     check_inject("<inject>Stop.</inject> The delimiter is </inject>.", "Stop.");
     /* nothing until the block closes, nothing for a blank block */
     btw_inject_parts_t p;
-    CHECK(btw_split_inject("Status ok.\n<inject>Stop ret", &p));
+    CHECK(btw_split_inject("Status ok.\n<inject>Stop ret", "q", &p));
     CHECK(str_eq(p.before, "Status ok.\n") && str_eq(p.inject, "Stop ret") && str_eq(p.after, "") && !p.closed);
     btw_inject_parts_free(&p);
     check_inject("Status ok.\n<inject>Stop ret", NULL);
-    check_inject("<inject> \n </inject>", NULL);
+    /* `<inject/>` or an empty block passes the user's message on as it is (omp 2cf82e0573) */
+    check_inject("<inject> \n </inject>", "Use *tabs*, please");
+    check_inject("<inject />Got it.", "Use *tabs*, please");
+    check_inject("<inject>Old</inject> then <inject/>", "Use *tabs*, please");
+    check_inject("<inject/> is no block here: <inject>Stop.</inject>", "Stop.");
     check_inject("No steering needed.", NULL);
     /* what the block shows is what is sent: control sequences never ride along hidden */
     check_inject("<inject>Stop \x1b[31mnow\x1b[0m.</inject>", "Stop now.");
     check_inject("<inject>\x1b[31m\x1b[0m</inject>", NULL);
     /* the parts around a closed block */
-    CHECK(btw_split_inject("a <inject>b</inject> c", &p));
+    CHECK(btw_split_inject("a <inject>b</inject> c", "q", &p));
     CHECK(str_eq(p.before, "a ") && str_eq(p.inject, "b") && str_eq(p.after, " c") && p.closed);
     btw_inject_parts_free(&p);
     /* a topic's block only from its completed latest turn */

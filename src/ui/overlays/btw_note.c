@@ -72,7 +72,7 @@ static void prose(tui_node_t *parent, const char *role, const char *text, bool s
     if (*t) {
         tui_node_t *md = msg_md(parent, NULL, t);
         if (role) tui_node_set_str(md, "role", role);
-        tui_node_set_bool(md, "stream", stream);
+        if (stream) tui_node_set_bool(md, "stream", true);
     }
     free(clean), free(t);
 }
@@ -107,7 +107,7 @@ void btw_answer(tui_node_t *parent, const char *role, const json_t *turn, const 
     const char *answer = json_get_str(turn, "answer");
     bool stream = str_eq(json_get_str(turn, "status"), "running");
     btw_inject_parts_t parts;
-    if (state && btw_split_inject(answer, &parts)) {
+    if (state && btw_split_inject(answer, json_get_str(turn, "question"), &parts)) {
         bool apart = parts.closed || stream;
         if (apart) inject_card(parent, role, &parts, str_eq(state, "sent"), stream, send, send_key);
         btw_inject_parts_free(&parts);
@@ -270,7 +270,7 @@ tui_node_t *btw_note(const btw_note_view_t *v) {
         tui_node_t *tools = msg_node(row, "row", "tools", "omp.btw.aside.tools");
         tui_node_set_str(tools, "align", "center");
         tui_node_set_str(tools, "gap", "xs");
-        if (!v->active && !running) tool(tools, "reply", "corner-down-right", "Follow up in this note");
+        if (!v->active && !running) tool(tools, "reply", "corner-down-right", "Follow up in this thread");
         if (copy) tool(tools, "copy", "copy", "Copy answer");
         tool(tools, "fold", "minus", "Minimize");
         size_t n = btw_turns(rec, turns, ARRAY_LEN(turns));
