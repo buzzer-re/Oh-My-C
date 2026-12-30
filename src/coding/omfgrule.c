@@ -2,7 +2,6 @@
 #include "coding/omfgrule.h"
 
 #include "core/fs.h"
-#include "text/regex.h"
 #include "tools/fuzzy.h"
 #include "tui/term/painters.h"
 
@@ -191,9 +190,9 @@ static char *rule_file(const char *name, const char *description, const strvec_t
 }
 
 static bool compiles(const char *condition, char **err) {
-    rx_t *rx = rx_compile(condition, 0, err);
-    rx_free(rx);
-    return rx != NULL;
+    ttsr_cond_t *c = ttsr_cond_new(condition, err);
+    ttsr_cond_free(c);
+    return c != NULL;
 }
 
 /* unescapeRegexConditionOnce */
@@ -219,10 +218,12 @@ bool omfg_rule_parse(const char *reply, omfg_rule_t *out, char **err) {
     for (size_t i = 0; i < f.condition.n; i++) {
         char *why = NULL, *c = xstrdup(f.condition.v[i]);
         if (!compiles(c, &why)) {
-            char *once = unescaped(c);
-            if (!compiles(once, NULL)) {
+            char *once = unescaped(c), *again = NULL;
+            bool good = compiles(once, &again);
+            free(again);
+            if (!good) {
                 char *q = quoted(c);
-                *err = xasprintf("Invalid condition regex %s: %s", q, why ? why : "invalid pattern");
+                *err = xasprintf("Invalid condition regex %s: %s", q, why);
                 free(q), free(once), free(c), free(why);
                 goto out;
             }

@@ -17,7 +17,6 @@
 #include <math.h>
 #include <pthread.h>
 
-#define JUDGED_RULE_THRESHOLD 0.7
 /* jevPrefix(.., JUDGED_CONTENT_MAX_TOKENS = 32000): omc has no Jev tokenizer, so the judged content is cut at
  * 4 bytes a token */
 #define JUDGED_CONTENT_MAX_BYTES (32000 * 4)
@@ -138,7 +137,7 @@ static bool pattern_matches(const rxbt_t *rx, const strvec_t *cands) {
     return false;
 }
 
-static char *jev_prefix(const char *s) {
+char *judged_content(const char *s) {
     size_t n = strlen(s);
     if (n <= JUDGED_CONTENT_MAX_BYTES) return xstrdup(s);
     n = JUDGED_CONTENT_MAX_BYTES;
@@ -152,11 +151,11 @@ static json_t *judgment_state(const char *tool, const json_t *args) {
     json_set_str(st, "tool", tool);
     if (json_is_obj(args) && str_eq(tool, "eval") && json_get_str(args, "code")) {
         if (json_get_str(args, "language")) json_set_str(st, "language", json_get_str(args, "language"));
-        json_set(st, "code", json_str_own(jev_prefix(json_get_str(args, "code"))));
+        json_set(st, "code", json_str_own(judged_content(json_get_str(args, "code"))));
         return st;
     }
     char *ser = json_is_obj(args) ? json_dump(args, 2) : json_is_str(args) ? xstrdup(json_sv(args)) : xstrdup("");
-    json_set(st, "arguments", json_str_own(jev_prefix(ser)));
+    json_set(st, "arguments", json_str_own(judged_content(ser)));
     free(ser);
     return st;
 }

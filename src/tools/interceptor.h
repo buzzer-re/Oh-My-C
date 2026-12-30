@@ -20,4 +20,9 @@ typedef struct {
  * request (the call is aborted, not allowed). */
 char *tool_interceptor_check(tool_env_t *env, const tool_interceptor_call_t *call, bool *aborted);
 
+/* the yes-probability at which a judged rule counts as violated */
+#define JUDGED_RULE_THRESHOLD 0.7
+/* jevPrefix: `text` cut to what one judgment takes (owned) */
+char *judged_content(const char *text);
+
 #endif

@@ -14,6 +14,8 @@ for d in (home, work, agent, tmp, os.path.join(work, ".git")):
 os.chdir(work)
 with open(os.path.join(os.environ["OMC_CODING_AGENT_DIR"], "models.yml")) as a, open(os.path.join(agent, "models.yml"), "w") as b:
     b.write(a.read())
+with open(os.path.join(agent, "config.yml"), "w") as f:
+    f.write('ttsr:\n  judge: "on"\n')
 env = dict(os.environ, TERM="xterm-256color", OMC_SKIP_SETUP="1", PI_NO_DESKTOP_NOTIFY="1", TMPDIR=tmp, HOME=home,
            OMC_CODING_AGENT_DIR=agent)
 for k in ("TMUX", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "TERM_PROGRAM"):
@@ -219,6 +221,16 @@ if prompt.count("failed validation:\nNo assistant output matched condition \"tea
     fail("no match feedback", prompt)
 keys("\r")
 expect("saved anyway", "Save TTSR rule where?")
+keys("\x1b")
+pump(0.5)
+
+# a question the judge says yes to (the mock does where the output has a yes in it)
+command("say:Oh yes, all of it is done")
+expect("claim", "Oh yes, all of it is done")
+omfg("claims", {"name": "claims", "description": "D", "question": "Is it unproven?", "scope": "text", "body": "Prove it."})
+expect("judged", "Save TTSR rule where?")
+if len(omfg_prompts()) != len([p for p in omfg_prompts() if not p.startswith("claims")]) + 1:
+    fail("judged at the first attempt")
 keys("\x1b")
 pump(0.5)
 

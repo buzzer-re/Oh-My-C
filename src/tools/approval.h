@@ -153,6 +153,15 @@ bool approval_bash_has_allow_rule(void);
 
 /* getEditInputPaths: the files an edit call names in `mode` (tool_env_t.edit_mode), rename targets after their file */
 void edit_input_paths(const char *mode, const json_t *args, strvec_t *out);
+/* the source text an edit call writes, one entry per file (omp matcherEntries): replacements, added rows, created bodies;
+ * never what it removes or its anchors. Tolerates arguments still streaming. Empty for `magic`, whose payload only
+ * describes the change. */
+typedef struct {
+    char *path, *text;
+} edit_entry_t;
+typedef VEC(edit_entry_t) edit_entries_t;
+void edit_written_text(const char *mode, const json_t *args, edit_entries_t *out);
+void edit_entries_free(edit_entries_t *v);
 
 /* ---------- ACP permission gate (session/acp-permission-gate.ts) ---------- */
 

@@ -482,8 +482,7 @@ static void add_gallery(tui_node_t *col, const msgview_t *v) {
  * verbatim; a bare abort (no reason, or the generic "Request was aborted") reads "Operation aborted" */
 static const char *abort_label(const json_t *msg) {
     const char *err = json_get_str(msg, "errorMessage");
-    if (err && (!strcmp(err, "Interrupted by user") || !strcmp(err, "Stopped by parent agent") || !strcmp(err, "__omp.silent_abort__")))
-        return NULL;
+    if (agent_silent_abort(msg) || (err && (!strcmp(err, "Interrupted by user") || !strcmp(err, "Stopped by parent agent")))) return NULL;
     return !err || !*err || !strcmp(err, "Request was aborted") ? "Operation aborted" : err;
 }
 
@@ -647,7 +646,7 @@ tui_node_t *msg_assistant(msgview_t *v) {
     int64_t at = json_d2i(json_get_num(v->msg, "timestamp", 0));
     if (native) {
         if (at) tui_node_set_int(col, "at", at);
-        if (str_eq(stop, "aborted") && !str_eq(json_get_str(v->msg, "errorMessage"), "__omp.silent_abort__"))
+        if (str_eq(stop, "aborted") && !agent_silent_abort(v->msg))
             tui_node_set_bool(col, "interrupted", true);
         if (v->ends_turn && answered && at) msg_hold_menu(col, false, v->copy_only);
         tui_node_set_handlers(col, &(tui_handlers_t){.on_event = on_reply, .ud = v});

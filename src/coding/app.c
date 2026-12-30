@@ -517,7 +517,8 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
     title_on_event(a, ev);
     if (a->advisor) advisor_on_event(a->advisor, ev);
     autolearn_on_event(a->autolearn, ev);
-    if (ev->type == AGENT_EV_TURN_END) ttsr_turn_end(a->ttsr);
+    if (ev->type == AGENT_EV_AGENT_START) ttsr_release(a->ttsr); /* a notice an earlier run's end discarded */
+    if (ev->type == AGENT_EV_TURN_END) ttsr_session_turn_end(a);
     if (ev->type == AGENT_EV_TURN_START || ev->type == AGENT_EV_MESSAGE_START) {
         if (ev->type == AGENT_EV_TURN_START || str_eq(json_get_str(ev->message, "role"), "assistant")) ttsr_reset(a->ttsr);
     }
@@ -566,21 +567,13 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             }
         }
         /* TTSR discard mode: the interrupted partial response is dropped, never persisted */
-        if (a->ttsr_interrupting && str_eq(role, "assistant") && str_eq(json_get_str(ev->message, "stopReason"), "aborted"))
-            return;
-        if (str_eq(role, "assistant") && (str_eq(json_get_str(ev->message, "stopReason"), "error") ||
-                                          str_eq(json_get_str(ev->message, "stopReason"), "aborted")))
-            ttsr_drop_tool_buckets(a->ttsr);
-        if (str_eq(role, "assistant") && !str_eq(json_get_str(ev->message, "stopReason"), "error")) {
-            char *def = ttsr_take_deferred(a->ttsr);
-            if (def) {
-                json_t *m = msg_user_text(def);
-                json_set_bool(m, "synthetic", true);
-                agent_follow_up(a->agent, m);
-                free(def);
-            }
+        if (a->ttsr_interrupting && str_eq(role, "assistant")) {
+            if (!str_eq(settings_str("ttsr.contextMode", "discard"), "keep")) return;
+        } else if (str_eq(role, "assistant")) {
+            ttsr_session_message_end(a, ev->message);
         }
         const char *ctype = json_get_str(ev->message, "customType");
+        if (str_eq(ctype, "ttsr-injection")) ttsr_session_delivered(a, json_get(ev->message, "details"));
         const char *sdt = json_get_str(json_get_obj(ev->message, "stopDetails"), "type");
         bool refused = str_eq(role, "assistant") && str_eq(json_get_str(ev->message, "stopReason"), "error") &&
                        (str_eq(sdt, "refusal") || str_eq(sdt, "sensitive"));
@@ -1310,11 +1303,25 @@ static bool is_overflow(const json_t *assistant) {
 
 /* AIError.retriable over an error text (RPC prompt_result error.retryable) */
 static int hook_stream(void *ud, agent_t *ag, const ai_event_t *ev) {
-    (void)ag;
     app_t *a = ud;
-    if (!ttsr_on_event(a->ttsr, ev)) return AGENT_STREAM_CONTINUE;
-    a->ttsr_interrupting = true;
-    return AGENT_STREAM_INTERRUPT;
+    return ttsr_session_stream(a, ag, ev);
+}
+
+static bool hook_message_ready(void *ud, agent_t *ag, json_t *assistant) { return ttsr_session_ready(ud, ag, assistant); }
+
+static void hook_before_yield(void *ud, agent_t *ag) {
+    UNUSED(ag);
+    ttsr_session_settle(ud);
+}
+
+static bool hook_bridged_call(void *ud, agent_t *ag, const json_t *call, char **reason) {
+    UNUSED(ag);
+    return ttsr_session_bridged_call(ud, call, reason);
+}
+
+static char *hook_bridged_result(void *ud, agent_t *ag, const char *tool_call_id) {
+    UNUSED(ag);
+    return ttsr_session_bridged_reminder(ud, tool_call_id);
 }
 
 static bool cmd_mutates(const char *cmd) {
@@ -1437,7 +1444,6 @@ static void app_bind_artifacts(app_t *a, const char *copy_from_dir) {
 
 static void hook_after_tool(void *ud, agent_t *ag, const json_t *call, tool_result_t *res) {
     app_t *a = ud;
-    UNUSED(ag);
     tool_postprocess_result(a->env, json_get_str(call, "name"), res);
     if (a->result_filter)
         for (size_t i = 0; i < json_len(res->content); i++) {
@@ -1450,12 +1456,7 @@ static void hook_after_tool(void *ud, agent_t *ag, const json_t *call, tool_resu
             if (a->result_filter_release) a->result_filter_release(a->result_filter_ud, f);
             else free(f);
         }
-    char *rem = ttsr_take_tool_reminder(a->ttsr, json_get_str(call, "id"));
-    if (rem) {
-        tool_result_text(res, rem);
-        notice(a, "info", "Rule reminder attached to %s result", json_get_str(call, "name"));
-        free(rem);
-    }
+    ttsr_session_after_tool(a, ag, json_get_str(call, "id"));
 }
 
 /* ---------- retry model fallback (session/turn-recovery.ts) ---------- */
@@ -1903,42 +1904,7 @@ static ai_effort_t refusal_effort_floor(app_t *a, const json_t *assistant) {
 
 static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int attempt, json_t **append) {
     app_t *a = ud;
-    if (attempt < 0) {
-        json_t *names = NULL;
-        char *inj = ttsr_take_interrupt(a->ttsr, &names);
-        a->ttsr_interrupting = false;
-        if (!inj) return false;
-        sb_t nl = SB_INIT;
-        json_t *x;
-        json_arr_foreach(names, i, x) sb_appendf(&nl, "%s%s", i ? ", " : "", json_sv(x));
-        notice(a, "warning", "Injecting rule: %s", sb_cstr(&nl));
-        sb_free(&nl);
-        json_t *m = json_obj();
-        json_set_str(m, "role", "custom");
-        json_set_str(m, "customType", "ttsr-injection");
-        json_set_str(m, "content", inj);
-        json_set_bool(m, "display", false);
-        json_t *det = json_obj();
-        json_set(det, "rules", names);
-        json_set(m, "details", det);
-        json_set_int(m, "timestamp", now_ms());
-        /* the agent sends custom messages as user content (see session to_llm) */
-        json_t *llm = msg_user_text(inj);
-        json_set_bool(llm, "synthetic", true);
-        agent_append_message(ag, llm);
-        if (a->session) {
-            json_t *e = json_obj();
-            json_set_str(e, "type", "custom_message");
-            json_set_str(e, "customType", "ttsr-injection");
-            json_set_str(e, "content", inj);
-            json_set_bool(e, "display", false);
-            json_set(e, "details", json_clone(det));
-            session_append_entry(a->session, e);
-        }
-        json_free(m);
-        free(inj);
-        return true;
-    }
+    if (attempt < 0) return ttsr_session_interrupted(a, ag, append);
     const char *stop = json_get_str(assistant, "stopReason");
     if (str_eq(stop, "aborted") || ag->cancel) return false;
     /* a signed-content rejection replays identically: no retry, fallback, usage-limit marking or compaction */
@@ -2611,6 +2577,10 @@ static void install_agent(app_t *a) {
     ag->hooks.finalize_error = hook_finalize_error;
     ag->hooks.transform_assistant = hook_transform_assistant;
     ag->hooks.on_stream_delta = hook_stream;
+    ag->hooks.message_ready = hook_message_ready;
+    ag->hooks.before_yield = hook_before_yield;
+    ag->hooks.bridged_call = hook_bridged_call;
+    ag->hooks.bridged_result = hook_bridged_result;
     ag->hooks.after_tool = hook_after_tool;
     ag->hooks.before_tool = hook_before_tool;
     ag->hooks.approve_tool = hook_approve_tool;
@@ -3180,7 +3150,9 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->media_availability = app_media_availability;
     if (o->skill_paths)
         for (size_t i = 0; i < o->skill_paths->n; i++) strvec_push(&a->skill_paths, o->skill_paths->v[i]);
+    a->rule_agent = xstrdup(!o->subagent ? "main" : o->agent_name ? o->agent_name : "sub");
     discover_all(a->cwd, &a->disc, o->no_context_files, o->no_skills, o->no_rules);
+    discovery_scope_rules(&a->disc, a->rule_agent);
     discovery_add_explicit_skills(&a->disc, &a->skill_paths); /* --skill loads under --no-skills too */
     if (!o->subagent) { /* discoverSlashCommands / discoverPromptTemplates (top-level sessions take user input) */
         commands_load(a->cwd, &a->file_cmds);
@@ -3189,7 +3161,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->disc = &a->disc;
     discovery_copy_skills(&a->prompt_skills, &a->disc);
     if (!o->subagent) a->env->rediscover_skills = autolearn_rediscover_skills; /* a subagent's list is fixed */
-    a->ttsr = ttsr_new(&a->disc);
+    ttsr_session_init(a);
     app_mcp_elicit_install();
     if (o->mcp) {
         a->mcp = o->mcp;
@@ -3304,6 +3276,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (resumed) app_recover_exited_turn(a);
     if (resumed) load_session_into_agent(a);
+    if (resumed) ttsr_session_restore(a);
     if (resumed && !o->subagent) app_note_folder(a);
     /* sdk.ts recordInitialModelChange: an explicit model (or role) on a resumed session is recorded as the default
      * entry, then its role's own entry so retry chain lookup prefers that role's chain while resume still restores
@@ -3384,6 +3357,7 @@ void app_free(app_t *a) {
     prewalk_close(a);
     memory_rt_free(a->memory);   /* cancel + join the memory startup pipeline */
     a->memory = NULL;
+    ttsr_session_free(a);
     evalhost_shutdown(a->evalhost); /* cancel completions / judge batches before their jobs are joined */
     /* the `&` processes the session's bash calls left behind, while running jobs still own theirs (omp db0979e973) */
     leftovers_reap(a);
@@ -3412,6 +3386,7 @@ void app_free(app_t *a) {
     commands_free(&a->file_cmds);
     prompt_templates_free(&a->prompt_tpls);
     free(a->cwd);
+    free(a->rule_agent);
     free(a->fork_key);
     free(a->fork_key_session);
     free(a->fork_key_shape);
@@ -3835,12 +3810,13 @@ char *app_job_results_text(app_t *a) {
     json_free(a->job_batch);
     a->job_batch = json_len(done) ? job_batch_details(done) : NULL;
     json_free(done);
-    /* peer messages that arrived while this session was idle */
-    char *irc = agents_take_pending_for(a);
-    if (irc) {
-        char *both = txt ? xasprintf("%s\n\n%s", txt, irc) : xstrdup(irc);
+    /* peer messages and rule warnings that arrived while this session was idle */
+    char *idle[] = {agents_take_pending_for(a), ttsr_session_take_idle(a)};
+    for (int i = 0; i < 2; i++) {
+        if (!idle[i]) continue;
+        char *both = txt ? xasprintf("%s\n\n%s", txt, idle[i]) : xstrdup(idle[i]);
         free(txt);
-        free(irc);
+        free(idle[i]);
         txt = both;
     }
     return txt;
@@ -5763,7 +5739,7 @@ int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     a->plan_reference_path = NULL;
     a->plan_reference_approved = false;
     agent_replace_messages(a->agent, json_arr());
-    ttsr_reset_session(a->ttsr); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
+    ttsr_session_replaced(a); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
     xdnotice_reset_announced(a);
     head_restart(a);
     app_set_agent_session_id(a, xstrdup(session_id(ns)));
@@ -5797,6 +5773,8 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     app_bind_local(a);
     app_set_agent_session_id(a, xstrdup(session_id(s)));
     load_session_into_agent_as(a, true);
+    ttsr_session_replaced(a);
+    ttsr_session_restore(a);
     head_restart(a);
     app_note_folder(a);
     a->title_done = s->title != NULL;
@@ -6030,6 +6008,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     o.no_tools = parent->opts.no_tools; /* restrictToolNames: subagents inherit the restriction */
     o.no_session = true;
     o.subagent = true;
+    o.agent_name = an;
     o.auto_approve = parent->opts.auto_approve;
     o.subagent_depth = parent->env->subagent_depth + 1;
     o.no_context_files = false;
@@ -6194,10 +6173,10 @@ static void app_apply_cwd(app_t *a, const char *cwd) {
     a->env->settings = settings_effective();
     discovery_free(&a->disc);
     discover_all(cwd, &a->disc, a->opts.no_context_files, a->opts.no_skills, a->opts.no_rules);
+    discovery_scope_rules(&a->disc, a->rule_agent);
     discovery_add_explicit_skills(&a->disc, &a->skill_paths);
     a->env->disc = &a->disc;
-    ttsr_free(a->ttsr);
-    a->ttsr = ttsr_new(&a->disc);
+    ttsr_set_rules(a->ttsr, &a->disc);
     if (!a->opts.subagent) {
         commands_free(&a->file_cmds);
         commands_load(cwd, &a->file_cmds);

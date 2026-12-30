@@ -82,7 +82,7 @@ static void test_parse(void) {
     PARSE_ERROR("{\"name\": \"***\", \"description\": \"d\", \"condition\": \"x\", \"scope\": \"text\", \"body\": \"b\"}",
                 "Rule name must contain at least one letter or digit");
     PARSE_ERROR("{\"name\": \"a\", \"description\": \"d\", \"condition\": \"[\", \"scope\": \"text\", \"body\": \"b\"}", "Invalid condition regex \"[\": ");
-    PARSE_ERROR("{\"name\": \"a\", \"description\": \"d\", \"condition\": \"x\", \"scope\": \"nowhere\", \"body\": \"b\"}",
+    PARSE_ERROR("{\"name\": \"a\", \"description\": \"d\", \"condition\": \"x\", \"scope\": \"not a scope\", \"body\": \"b\"}",
                 "Rule has no valid trigger or reachable scope");
 }
 

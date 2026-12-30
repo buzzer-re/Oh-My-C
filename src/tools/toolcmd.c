@@ -1978,6 +1978,7 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         __atomic_add_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         blocked = a->hooks.approve_tool(a->hooks.ud, a, call, validated, &r->settled, &reason) == TOOL_BLOCK;
         __atomic_sub_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
+        if (!blocked && a->hooks.bridged_call) blocked = a->hooks.bridged_call(a->hooks.ud, a, call, &reason);
         json_free(call);
     }
     if (!blocked && r->settled) blocked = true; /* a late answer runs nothing */
@@ -1998,6 +1999,10 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         if (verdict) __atomic_add_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST), __atomic_add_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         t->execute(t, &d->ctx, validated, &out);
         if (verdict) __atomic_sub_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST), __atomic_sub_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
+        /* the command's stdout may be parsed: a reminder joins what the model reads after the bash result instead */
+        char *beside = a->hooks.bridged_result ? a->hooks.bridged_result(a->hooks.ud, a, d->invocation_id) : NULL;
+        if (beside) agent_add_tool_context(a, r->tool_call_id, beside);
+        free(beside);
         if (!out.content) out.content = json_arr();
         json_set_int(d->dispatch, "exitCode", out.is_error ? 1 : 0);
         if (out.details) json_set(d->dispatch, "inner", json_clone(out.details));
