@@ -71,7 +71,7 @@ static int group_rank(const sv_def_t *d) {
 /* omp settings that cannot mean anything in omc and are not offered: omc's GitHub releases have one channel, so
  * update.channel (stable / canary) stays inert in config; steeringTarget's `aside` side conversation is not built,
  * so messages sent mid-run always steer */
-static bool omc_inert(const char *path) { return str_eq(path, "update.channel") || str_eq(path, "steeringTarget"); }
+static bool omc_inert(const char *path) { return str_eq(path, "update.channel") || str_eq(path, "steeringTarget") || str_eq(path, "btw.ternActions"); }
 
 /* enum values omc does not build and does not offer: modelRoleStorage `session` (omp 7faa96135b..d9f3f6f530) sits on
  * per-session presets, which omc lacks; a configured `session` stores roles like `global` */
@@ -1846,6 +1846,7 @@ static const tui_component_vt SETTINGS_VT = {"settings-selector", settings_rende
 /* live effects of a changed setting (omp's settings subscribers) */
 void sv_applied(sv_view_t *v, const char *path) {
     ui_t *u = v->u;
+    settings_unset_runtime(path); /* a session override (`/extended-context`, a launch flag) would shadow the saved value */
     if (!strcmp(path, "theme.dark") || !strcmp(path, "theme.light") || !strcmp(path, "symbolPreset") ||
         !strcmp(path, "colorBlindMode") || !strcmp(path, "statusLine.contextIcon")) {
         ui_apply_appearance();

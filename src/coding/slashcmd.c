@@ -195,13 +195,14 @@ static void registry_init(void) {
             c->subs[c->nsubs++] = (slash_sub_t){json_get_str(s, "name"), json_get_str(s, "description"), json_get_str(s, "usage"),
                                                 json_get_bool(s, "inline", false)};
         }
-        /* a hint the extractor left as a template literal (/compact's `[${MODES}] [focus]`): the alternatives are the subcommands */
-        const char *tmpl_end = c->acp_input_hint && str_starts(c->acp_input_hint, "[${") ? strstr(c->acp_input_hint, "}]") : NULL;
-        if (tmpl_end) {
+        if (!strcmp(name, "reload")) { /* omc has no extensions to restart */
+            c->description = str_replace(c->description, "Reload extensions and everything", "Reload everything");
+            c->acp_description = str_replace(c->acp_description, "Reload extensions and context", "Reload context");
+        }
+        if (!strcmp(name, "compact")) { /* compactInputHint: the alternatives are its modes */
             sb_t h = SB_INIT;
-            sb_putc(&h, '[');
-            for (size_t j = 0; j < c->nsubs; j++) sb_appendf(&h, "%s%s", j ? "|" : "", c->subs[j].name);
-            sb_append(&h, tmpl_end + 1);
+            for (size_t j = 0; j < c->nsubs; j++) sb_appendf(&h, "%s%s", j ? "|" : "[", c->subs[j].name);
+            sb_append(&h, "] [focus]");
             c->acp_input_hint = sb_detach(&h);
         } else if (c->acp_input_hint && *c->acp_input_hint == '[' && json_len(subs) != c->nsubs && c->nsubs) {
             /* an ACP hint naming every upstream subcommand: keep the alternatives omc implements */
@@ -1132,9 +1133,8 @@ static void h_reload(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *re
     sb_t b = SB_INIT;
     sb_append(&b, keep ? head_held(a) ? "Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now."
                                       : "Reloaded; the model already has the current context."
-                  : changed ? "Applied the held context changes. The next request rewrites the cached prompt (one cache break)."
-                            : "Nothing to apply; the model already has the current context.");
-    /* omp's "Extension hooks and tools are unchanged; restart omp …" line is left out: omc has no extensions */
+                  : changed ? "Reloaded. The next request rewrites the cached prompt (one cache break)."
+                            : "Reloaded; the model already has the current context.");
     if (tree) {
         app_reload_tree_t r;
         app_reload_subagents(a, keep, &r);

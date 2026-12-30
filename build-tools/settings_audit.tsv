@@ -281,7 +281,7 @@ dev.perfPush.endpoint	oos	JS CPU sampling (added in omp v19.9.0)
 dev.perfPush.token	oos	JS CPU sampling (added in omp v19.9.0)
 spotlight.experiment.find	oos	omp-hosted spotlight service
 task.agentSpotlightOverrides	oos	omp-hosted spotlight service
-btw.ternActions	inert	stream ce (added in omp v19.9.0)
+btw.ternActions	oos	omc's asides run no Tern commands, so nothing to allow; not offered in /settings
 compaction.snapcompactReminder	inert	stream d (added in omp v19.9.0)
 tools.textToolCallModels	inert	stream a (added in omp v19.9.0)
 features.yieldToAsk	inert	stream d (added in omp v19.9.0)

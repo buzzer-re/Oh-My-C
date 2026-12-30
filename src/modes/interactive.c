@@ -1292,6 +1292,7 @@ static void fork_terminal(ui_t *u, tl_placement_t placement) {
     else fork_term_continue(f);
 }
 static void move_settled(ui_t *u);
+static void reload_settled(ui_t *u);
 
 static void plan_exec_resume(ui_t *u);
 static void wt_hook_turn_end(ui_t *u);
@@ -1315,6 +1316,7 @@ static void worker_done(void *ud) {
         free(entry);
     }
     move_settled(u);
+    reload_settled(u);
     tc_rewind_settled(u);
     iq_flush_deferred(u);
     plan_exec_resume(u);
@@ -3801,6 +3803,13 @@ static void reload_run(void *p) {
     free(j);
 }
 
+static VEC(reload_job_t *) g_queued_reloads; /* given while the agent worked */
+
+static void reload_settled(ui_t *u) {
+    for (size_t i = 0; i < g_queued_reloads.n; i++) ui_mcp_reload_then(u, reload_run, g_queued_reloads.v[i]);
+    vec_free(&g_queued_reloads);
+}
+
 /* the pictures of a draft's attachments (owned), NULL without any */
 static json_t *draft_images(const json_t *attachments) {
     json_t *images = NULL, *e;
@@ -4184,7 +4193,10 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         bool tree, keep;
         /* a usage error reloads nothing; a focused subagent view reloads only its own skills */
         if (!slash_parse_reload_args(arg, &tree, &keep) || u->app->opts.subagent) reload_run(j);
-        else ui_mcp_reload_then(u, reload_run, j);
+        else if (u->worker_running) { /* reloadWouldWait: once the agent yields */
+            add_notice(u, "info", "Reload queued; it runs once the agent yields.");
+            vec_push(&g_queued_reloads, j);
+        } else ui_mcp_reload_then(u, reload_run, j);
     } else if (!strcmp(cmd, "compact")) { /* builtin-lifecycle.ts compact handleTui + handleCompactCommand */
         const char *mode;
         char *focus, *err = NULL;

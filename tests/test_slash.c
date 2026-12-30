@@ -50,6 +50,8 @@ static void test_registry(void) {
           str_eq(c->subs[3].name, "soft"));
     CHECK(str_eq(c->acp_input_hint, "[remote|handoff|shake|soft] [focus]"));
     CHECK(str_eq(slash_lookup("resume")->inline_hint, "[session id]"));
+    CHECK(!slash_lookup("dose")); /* what omc cannot run is not offered */
+    CHECK(!strstr(slash_lookup("reload")->description, "xtension") && !strstr(slash_lookup("reload")->acp_description, "xtension"));
     slash_parsed_t p;
     CHECK(!slash_match("/new now", &p));     /* no allowArgs: goes to the model */
     CHECK(slash_match("/model gpt", &p) == slash_lookup("model")); /* omp 19.4.2: /model [model] */

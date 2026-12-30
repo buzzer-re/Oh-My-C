@@ -22,5 +22,5 @@ Check status with /session info.
 /slow on -> command_output: Slow mode on: requests use the flex tier (lower cost, higher latency).
 /slow -> command_output: Slow mode off.
 /extended-context status -> command_output: Extended context is off.
-/extended-context on -> command_output: Extended context enabled.
-/extended-context off -> command_output: Extended context disabled.
+/extended-context on -> command_output: Extended context enabled for this session.
+/extended-context off -> command_output: Extended context disabled for this session.

@@ -580,18 +580,18 @@ char *modelctl_extended_context_command(const char *args) {
     int set = -1;
     if (!*arg || str_eq(arg, "toggle")) {
         set = !cur;
-        r = xasprintf("Extended context %s.", set ? "enabled" : "disabled");
+        r = xasprintf("Extended context %s for this session.", set ? "enabled" : "disabled");
     } else if (str_eq(arg, "on")) {
         set = 1;
-        r = xstrdup("Extended context enabled.");
+        r = xstrdup("Extended context enabled for this session.");
     } else if (str_eq(arg, "off")) {
         set = 0;
-        r = xstrdup("Extended context disabled.");
+        r = xstrdup("Extended context disabled for this session.");
     } else if (str_eq(arg, "status")) {
         r = xasprintf("Extended context is %s.", cur ? "on" : "off");
     }
     if (set >= 0) {
-        settings_set_global("extendedContext", json_bool(set));
+        settings_set_runtime("extendedContext", json_bool(set)); /* a saved write would resize every running session's window */
         modelctl_apply_context_policy();
     }
     free(arg);

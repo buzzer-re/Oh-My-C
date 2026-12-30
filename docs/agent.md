@@ -530,15 +530,15 @@ pin (`agent_model_key`, omp `wireModelKey`). Calls always execute against the li
   session runs the host's reload first (the TUI reconnects its MCP servers; the TUI and ACP republish the task agents
   in the `task` description; skills and file commands everywhere, re-advertised to RPC/ACP clients), a subagent (its
   focused view) reloads only its own skills; then context files and rules are read again and the head folds when the
-  live head differs ("Applied the held context changes. The next request rewrites the cached prompt (one cache
-  break)."), else "Nothing to apply; the model already has the current context.". `keep` only proposes the new head,
+  live head differs ("Reloaded. The next request rewrites the cached prompt (one cache
+  break)."), else "Reloaded; the model already has the current context.". `keep` only proposes the new head,
   held while the cache is warm ("Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now." or
   "Reloaded; the model already has the current context."). `tree` repeats it on every live subagent below the session
   (`agents_each_descendant`): "Reloaded N subagent(s) (M changed)." (no count with `keep`) or "No live subagents to
   reload.". Another word: "Usage: /reload [tree] [keep]". The TUI completion reads "Reload: changes held to fold;
   /reload applies them now" / "Reload: nothing held to fold; picks up disk edits" for the focused session, and the
-  option rows add "(changes held to fold)" / "(nothing held to fold)". omp's "Extension hooks and tools are unchanged"
-  line is left out (omc has no extensions).
+  option rows add "(changes held to fold)" / "(nothing held to fold)". While the main session works, the TUI says "Reload
+  queued; it runs once the agent yields." and runs it then.
 - **Persistence.** The first request that sends a fold writes a `committed-head` custom entry
   (`{version, modelKey, systemPrompt, wire: {modelKey, tools, standby: [], intentTracing, pruned: false},
   parameterHashes}`; parameter hashes are `Bun.hash(JSON.stringify(schema))` in base 36, so omp reads them), placed
