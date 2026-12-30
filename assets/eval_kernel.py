@@ -472,13 +472,14 @@ _UNSET = object()
 class CompletionHandle:
     """Background one-shot completion handle returned by ``completion()``."""
 
-    __slots__ = ("id", "_schema", "_result")
+    __slots__ = ("id", "_schema", "_result", "_error")
     kind = "completion"
 
     def __init__(self, id, schema=None):
         self.id = id
         self._schema = schema
         self._result = _UNSET
+        self._error = None
 
     @property
     def status(self):
@@ -494,6 +495,8 @@ class CompletionHandle:
         return self.status != "running"
 
     def wait(self, timeout=None):
+        if self._error is not None:
+            raise self._error
         if self._result is not _UNSET:
             return self._result
         return wait([self], timeout=timeout)[0]
@@ -514,13 +517,20 @@ def _handle_value(handle, snap):
     if status == "running":
         raise TimeoutError(f"{handle.kind} handle {handle.id} is still running")
     if status in ("failed", "cancelled"):
-        msg = snap.get("error") if isinstance(snap, dict) else None
-        raise RuntimeError(msg or f"{handle.kind} handle {handle.id} failed")
+        is_dict = isinstance(snap, dict)
+        error = RuntimeError((snap.get("error") if is_dict else None) or f"{handle.kind} handle {handle.id} failed")
+        if is_dict and not snap.get("unresolved"):
+            handle._error = error  # settled: a later wait answers without the host, which forgets old handles
+        raise error
     if "data" in snap:
         value = snap["data"]
     else:
         text = snap.get("text", "")
-        value = json.loads(text) if handle._schema is not None else text
+        try:
+            value = json.loads(text) if handle._schema is not None else text
+        except ValueError as e:
+            handle._error = e
+            raise
     handle._result = value
     return value
 
@@ -539,27 +549,36 @@ def wait(handles, timeout=None, *, raise_errors=True):
     results = [None] * len(items)
     pending, idx = [], []
     for i, h in enumerate(items):
-        if h._result is _UNSET:
+        if h._error is not None:
+            results[i] = h._error
+        elif h._result is not _UNSET:
+            results[i] = h._result
+        else:
             pending.append({"kind": h.kind, "id": h.id})
             idx.append(i)
-        else:
-            results[i] = h._result
     if pending:
         args = {"items": pending}
         if timeout is not None:
             args["timeoutMs"] = max(0, float(timeout) * 1000)
+        if not raise_errors:
+            args["raiseErrors"] = False
         resp = _bridge_call("__wait__", args)
         snaps = resp.get("items", []) if isinstance(resp, dict) else []
         if len(snaps) != len(pending):
             raise RuntimeError("wait() returned an incomplete handle result")
+        late = None
         for i, snap in zip(idx, snaps):
             try:
                 results[i] = _handle_value(items[i], snap)
+            except TimeoutError as e:
+                late = late or e  # the settled ones keep their results for the next wait
             except (RuntimeError, ValueError) as e:
-                results[i] = e if isinstance(e, RuntimeError) else RuntimeError(str(e))
+                results[i] = e
+        if late is not None:
+            raise late
     if raise_errors:
         for r in results:
-            if isinstance(r, RuntimeError):
+            if isinstance(r, (RuntimeError, ValueError)):
                 raise r
     return results
 

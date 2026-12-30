@@ -46,3 +46,10 @@ http.server.HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' $((POR
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$((PORT + 90))) 2>/dev/null && break; sleep 0.1; done
 check "eval read page whole"  "Tool said: True False 2900"  "${O90[@]}" 'call:eval:{"language":"py","code":"u = \"http://127.0.0.1:'$((PORT + 90))'/a.txt\"\np = read(u)\nprint(\"line 3000\" in p, \"truncated;\" in p, read(u, 101).count(\"line \"))"}'
 kill $W90 2>/dev/null
+# a tool a cell calls passes its own approval and plan mode's rules, like the model's own call
+printf 'tools:\n  approval:\n    bash: deny\n' > "$T/agent/config.yml"
+check "eval bridge denied"  'ERR Tool "bash" is blocked by user policy.'  "${O90[@]}" 'call:eval:{"language":"py","code":"try: await tool.bash({\"command\":\"echo hi\"})\nexcept RuntimeError as e: print(\"ERR\", e)"}'
+printf 'tools:\n  approval:\n    write: prompt\n' > "$T/agent/config.yml"
+check "eval bridge prompt"  'ERR Tool "write" requires approval but no interactive UI available.'  "${O90[@]}" 'call:eval:{"language":"py","code":"try: await tool.write({\"path\":\"nope90.txt\",\"content\":\"x\"})\nexcept RuntimeError as e: print(\"ERR\", e)"}'
+check "eval bridge wrote nothing"  "absent"  bash -c '[ -e "$1" ] || echo absent' _ "$T/work/nope90.txt"
+rm -f "$T/agent/config.yml"

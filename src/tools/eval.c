@@ -196,6 +196,34 @@ static bool call_pauses(eval_state_t *st, const char *name, const json_t *args) 
     return t && !t->mcp_server;
 }
 
+/* runSessionTool's checks, as the loop makes them for a direct call: plan mode, the schema, the tool's own approval. The
+ * arguments are normalized in place; false with *err when the call may not run */
+static bool bridge_admit(bcall_t *c, agent_t *ag, agent_tool_t *t, const char *call_id, json_t *args, char **err) {
+    json_t *call = json_obj();
+    json_set_str(call, "type", "toolCall");
+    json_set_str(call, "id", call_id);
+    json_set_str(call, "parentToolCallId", c->tool_call_id);
+    json_set_str(call, "name", t->name);
+    json_set(call, "arguments", json_clone(args));
+    char *reason = NULL, *recv = NULL;
+    bool blocked = ag->hooks.before_tool && ag->hooks.before_tool(ag->hooks.ud, ag, call, &reason) == TOOL_BLOCK;
+    if (!blocked) {
+        char *verr = schema_validate_args(t->parameters, args, &recv);
+        if (verr && !t->lenient_args) {
+            *err = xasprintf("Validation failed for tool \"%s\":\n%s\n\nReceived arguments:\n%s", t->name, verr, recv ? recv : "{}");
+        } else {
+            json_set(call, "arguments", json_clone(args));
+            blocked = ag->hooks.approve_tool && ag->hooks.approve_tool(ag->hooks.ud, ag, call, args, &c->cancel, &reason) == TOOL_BLOCK;
+        }
+        free(verr);
+        free(recv);
+    }
+    if (blocked) *err = reason ? reason : xstrdup("Tool call was blocked");
+    else free(reason);
+    json_free(call);
+    return !*err;
+}
+
 /* run one session tool for the kernel: {text, images?} or *err (tool error text) */
 static json_t *run_tool(bcall_t *c, char **err) {
     eval_state_t *st = c->st;
@@ -222,12 +250,20 @@ static json_t *run_tool(bcall_t *c, char **err) {
     } else {
         targs = json_is_obj(c->args) ? json_clone(c->args) : json_obj();
     }
+    char *uuid = uuid_v4(), *call_id = xasprintf("js-%s-%s", t->name, uuid);
+    free(uuid);
+    if (!bridge_admit(c, ag, t, call_id, targs, err)) {
+        free(call_id);
+        json_free(targs);
+        return NULL;
+    }
     /* the script parses the result, so it gets the whole result, not the model's display of it */
-    tool_ctx_t sub = {.agent = ag, .tool_call_id = c->tool_call_id, .tool_name = t->name, .cancel = &c->cancel, .app = app,
+    tool_ctx_t sub = {.agent = ag, .tool_call_id = call_id, .tool_name = t->name, .cancel = &c->cancel, .app = app,
                       .programmatic = true};
     tool_result_t tr = {0};
     t->execute(t, &sub, targs, &tr);
     json_free(targs);
+    free(call_id);
     char *txt = tool_result_joined_text(&tr);
     json_t *v = NULL;
     if (tr.is_error) {

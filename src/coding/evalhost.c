@@ -467,16 +467,31 @@ static json_t *op_wait(evalhost_t *h, const json_t *args, volatile sig_atomic_t 
     pthread_mutex_lock(&h->mu);
     VEC(chandle_t *) hs = {0};
     json_t *ref;
+    /* raiseErrors: false: a handle that is gone settles as its own failed snapshot instead of failing the wait */
+    bool raise = json_get_bool(args, "raiseErrors", true);
+    json_t *snaps = json_arr();
     json_arr_foreach(items, i, ref) {
-        chandle_t *c = resolve_ref_locked(h, ref, err);
-        if (!c) break;
-        c->pins++;
+        char *gone = NULL;
+        chandle_t *c = resolve_ref_locked(h, ref, &gone);
+        if (!c && (raise || !json_get_str(ref, "id"))) {
+            *err = gone;
+            break;
+        }
+        json_t *failed = json_null();
+        if (c) c->pins++;
+        else {
+            failed = json_clone(ref);
+            json_set_str(failed, "status", "failed");
+            json_set(failed, "error", json_str_own(gone));
+            json_set_bool(failed, "unresolved", true);
+        }
         vec_push(&hs, c);
+        json_push(snaps, failed);
     }
     bool aborted = false;
     while (!*err) {
         bool all = true;
-        for (size_t i = 0; i < hs.n; i++) all = all && hs.v[i]->settled;
+        for (size_t i = 0; i < hs.n; i++) all = all && (!hs.v[i] || hs.v[i]->settled);
         if (all) break;
         if (cancel && *cancel) {
             aborted = true;
@@ -488,15 +503,18 @@ static json_t *op_wait(evalhost_t *h, const json_t *args, volatile sig_atomic_t 
     json_t *res = NULL;
     if (aborted) {
         /* an aborted wait cancels what it waited on */
-        for (size_t i = 0; i < hs.n; i++) hs.v[i]->cancel = 1;
+        for (size_t i = 0; i < hs.n; i++)
+            if (hs.v[i]) hs.v[i]->cancel = 1;
         *err = xstrdup("wait() aborted");
     } else if (!*err) {
         res = json_obj();
-        json_t *snaps = json_arr();
-        for (size_t i = 0; i < hs.n; i++) json_push(snaps, snapshot_locked(hs.v[i]));
-        json_set(res, "items", snaps);
+        json_t *all = json_arr();
+        for (size_t i = 0; i < hs.n; i++) json_push(all, hs.v[i] ? snapshot_locked(hs.v[i]) : json_clone(json_at(snaps, i)));
+        json_set(res, "items", all);
     }
-    for (size_t i = 0; i < hs.n; i++) hs.v[i]->pins--;
+    json_free(snaps);
+    for (size_t i = 0; i < hs.n; i++)
+        if (hs.v[i]) hs.v[i]->pins--;
     pthread_mutex_unlock(&h->mu);
     vec_free(&hs);
     return res;
