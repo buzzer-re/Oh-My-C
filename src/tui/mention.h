@@ -92,6 +92,10 @@ int mention_best_tier(const mention_items_t *items);
 /* rankedSourceResult: show the first `limit` of `ranked` (taken references), count them all */
 void mention_result_ranked(mention_result_t *r, mention_items_t *ranked, size_t limit, bool loading, bool available);
 
+/* the `media` eval prelude as a mention: its docs; submitting it switches media on for the session */
+#define MENTION_MEDIA_URL "help://eval/media"
+#define MENTION_MEDIA_LABEL "Media generation"
+
 typedef struct mention_source mention_source_t;
 struct mention_source {
     int id;

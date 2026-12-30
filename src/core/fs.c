@@ -585,7 +585,7 @@ void dirlist_free(dirlist_t *l) {
     vec_free(l);
 }
 
-static const char *tmp_root(void) {
+const char *fs_tmp_root(void) {
     const char *t = env_get("TMPDIR");
     return t ? t : "/tmp";
 }
@@ -593,7 +593,7 @@ static const char *tmp_root(void) {
 char *fs_mktemp(const char *prefix, const char *suffix) {
     for (int tries = 0; tries < 100; tries++) {
         char *id = rand_hex(8);
-        char *p = xasprintf("%s/%s%s%s", tmp_root(), prefix ? prefix : "omc-", id, suffix ? suffix : "");
+        char *p = xasprintf("%s/%s%s%s", fs_tmp_root(), prefix ? prefix : "omc-", id, suffix ? suffix : "");
         free(id);
         int fd = open(p, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd >= 0) {
@@ -606,7 +606,7 @@ char *fs_mktemp(const char *prefix, const char *suffix) {
 }
 
 char *fs_mktempdir(const char *prefix) {
-    char *tmpl = xasprintf("%s/%sXXXXXX", tmp_root(), prefix ? prefix : "omc-");
+    char *tmpl = xasprintf("%s/%sXXXXXX", fs_tmp_root(), prefix ? prefix : "omc-");
     if (!mkdtemp(tmpl)) {
         free(tmpl);
         return NULL;

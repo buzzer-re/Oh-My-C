@@ -265,9 +265,15 @@ class H(BaseHTTPRequestHandler):
             self.chunk(b"data: [DONE]\n\n")
             return self.end()
         if path.endswith("/responses") and any(t.get("type") == "image_generation" for t in body.get("tools") or []):
-            # hosted image generation over a Responses carrier: a non-streaming image_generation_call
+            # hosted image generation over a Responses carrier: a non-streaming image_generation_call (SSE when asked to stream)
             png = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGP4z8AARww4OQD1MQv1NXv7ggAAAABJRU5ErkJggg=="
             tool = body["tools"][0]
+            if body.get("stream"):  # the Codex backend streams: the finished items, then a response without them
+                self.sse_start()
+                self.ev({"type": "response.output_item.done", "item": {"type": "image_generation_call", "result": png, "size": "1024x1024"}})
+                self.ev({"type": "response.completed", "response": {"id": "resp_img", "output": [],
+                         "tools": [{"type": "image_generation", "model": "gpt-image-codex"}], "usage": {"input_tokens": 7, "output_tokens": 9}}})
+                return self.end()
             return self.reply(200, {"id": "resp_img", "output": [
                 {"type": "image_generation_call", "result": png, "size": tool.get("size", "1024x1024"), "quality": "high"},
                 {"type": "message", "content": [{"type": "output_text", "text": "Here is the image."}]}],

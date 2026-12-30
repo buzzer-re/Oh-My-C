@@ -285,4 +285,4 @@ btw.ternActions	inert	stream ce (added in omp v19.9.0)
 compaction.snapcompactReminder	inert	stream d (added in omp v19.9.0)
 tools.textToolCallModels	inert	stream a (added in omp v19.9.0)
 features.yieldToAsk	inert	stream d (added in omp v19.9.0)
-media.enabled	inert	stream b (added in omp v19.9.0)
+media.enabled	partial	images only (media.image.gen / edit): omp's speech, audio, video, meshes and hosted jobs are not in omc; the description says so

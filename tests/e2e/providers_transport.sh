@@ -128,24 +128,63 @@ check "think continue"  "None ------"  "${XL[@]}" /think/ 'b.get("tool_choice"),
 check "think responses" "{'effort': 'none'} {'type': 'function', 'name': 'think'}"  bash -c "env OMC_CODING_AGENT_DIR='$T/thagent' TK=x OMC_NO_TITLE=1 '$B' --model thr/thr-1 --no-session -p hi >/dev/null; ${XL[*]} /thinkr/ 'b.get(\"reasoning\"), b.get(\"tool_choice\")'"
 mkdir -p "$T/thagent2" && cp "$T/agent/models.yml" "$T/thagent2/" && cp "$T/thagent/config.yml" "$T/thagent2/"
 check "think off"       "False"  bash -c "env OMC_CODING_AGENT_DIR='$T/thagent2' '$B' --model mock/mock-1 --no-session -p hi >/dev/null 2>&1; python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; r=[x for x in r if x.get(\"tools\")]; print(any(t[\"function\"][\"name\"]==\"think\" for t in r[-1][\"tools\"]))' '$T/req.jsonl'"
-# generate_image (WP-27): the image role over xAI (openai-images) and an OpenAI hosted Responses carrier
+# eval's `media.image` (omp f28e4e371a): the image role over xAI (openai-images) and an OpenAI hosted Responses carrier
 mkdir -p "$T/igagent" && cp "$T/agent/models.yml" "$T/igagent/"
 printf '  xai:\n    baseUrl: %s/img/v1\n    apiKey: XK\n  openai:\n    baseUrl: %s/imgo/v1\n    apiKey: XK\n' "$XB" "$XB" >> "$T/igagent/models.yml"
-printf 'modelRoles:\n  image: xai/grok-imagine-image\ngenerate_image:\n  enabled: true\n' > "$T/igagent/config.yml"
-IGC='call:bash:{"command":"generate_image --subject \"a red cube.\" --aspect-ratio 3:2"}'
-check "image gen"       "Tool said: Provider: xai"  env OMC_CODING_AGENT_DIR="$T/igagent" XK=x TMPDIR="$T" "$B" --model mock/mock-1 --no-session -p "$IGC"
-check "image gen wire"  "/img/v1/images/generations grok-imagine-image a red cube. 3:2 1k b64_json"  "${XL[@]}" /img/ 'x["path"], b.get("model"), b.get("prompt"), b.get("aspect_ratio"), b.get("resolution"), b.get("response_format")'
+printf 'modelRoles:\n  image: xai/grok-imagine-image\n' > "$T/igagent/config.yml"
+cp "$ROOT/assets/image.png" "$T/work/ref.png"
+IG() { python3 -I -c 'import json,sys; print("call:eval:"+json.dumps({"language":"py","code":sys.argv[1]}))' "$1"; }
+IGRUN=(env XK=x TMPDIR="$T")
+check "media gen"       "Tool said: Provider: xai"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("a red cube.", aspect_ratio="3 x 2")')"
+check "media gen wire"  "/img/v1/images/generations grok-imagine-image a red cube. 3:2 1k b64_json 1"  "${XL[@]}" /img/ 'x["path"], b.get("model"), b.get("prompt"), b.get("aspect_ratio"), b.get("resolution"), b.get("response_format"), b.get("n")'
+# the result names the files it wrote; an output file keeps its name and takes the format its extension asks for; what the
+# role models cannot do is dropped and reported
+check "media result"    "red/cube.webp image/webp images[0] True xai ['ignored seed: not supported by role-based image models', 'ignored bogus: unknown option'] silent" "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p "$(IG 'import os
+r = await media.image.gen("a red cube", output_path="red/cube.webp", seed=4, bogus=1, silent=True)
+f = r["files"][0]
+print(os.path.relpath(f["path"]), f["contentType"], f["field"], os.path.getsize(f["path"]) == f["size"] and f["width"] > 0, r["provider"], sorted(r["adjustments"], reverse=True), "silent")')"
+check "media edit"      "red/cube-blue.png /img/v1/images/edits"  bash -c "env XK=x TMPDIR='$T' OMC_CODING_AGENT_DIR='$T/igagent' '$B' --model mock/mock-1 --no-session -p \"\$1\" </dev/null | grep -o 'red/cube-blue.png' | head -1 | tr '\n' ' '; ${XL[*]} /img/ 'x[\"path\"], len(b.get(\"images\"))'" _ "$(IG 'from pathlib import Path
+await media.image.edit([Path("ref.png"), {"path": "ref.png"}], "make it blue", output_path="red/cube-blue.png")')"
+check "media errors"    "media.image.gen requires a non-empty prompt. | media.image.edit requires an input image. | Image file not found: nope.png | media.image.gen takes prompt and an optional options object. | media.image.gen: prompt supplied twice."  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p "$(IG 'out = []
+for a, k in ((media.image.gen, dict()), (media.image.edit, dict(prompt="x")), (media.image.edit, dict(images="nope.png", prompt="x"))):
+    try: await a(**k)
+    except RuntimeError as e: out.append(str(e))
+for args, k in ((("a", "b"), {}), (("a",), {"prompt": "b"})):
+    try: await media.image.gen(*args, **k)
+    except RuntimeError as e: out.append(str(e))
+print(" | ".join(out))')"
+# offered in the eval description and as help topics only while an image model can run and media.enabled is on
+MEDIAD='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; d=[t["function"]["description"] for t in [x for x in r if x.get("tools")][-1]["tools"] if t["function"]["name"]=="eval"][0]; print("listed" if "- `media`: Generate and edit images. \u2192 help://eval/media" in d else "absent")'
+"${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p 'say:x' </dev/null >/dev/null 2>&1
+check "media listed"    "listed"  python3 -I -c "$MEDIAD" "$T/req.jsonl"
+check "media help"      "media.image.edit(images, prompt, **options)"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p 'read:help://eval/media.image'
+mkdir -p "$T/igagent2" && cp "$T/igagent/models.yml" "$T/igagent2/" && printf 'modelRoles:\n  image: xai/grok-imagine-image\nmedia:\n  enabled: false\n' > "$T/igagent2/config.yml"
+"${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent2" "$B" --model mock/mock-1 --no-session -p 'say:x' </dev/null >/dev/null 2>&1
+check "media off"       "absent"  python3 -I -c "$MEDIAD" "$T/req.jsonl"
+check "media off cell"  "NameError: name 'media' is not defined"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent2" "$B" --model mock/mock-1 --no-session -p "$(IG 'media.image')"
+# approval: a `write` call of its own, under tools.approval.media
+mkdir -p "$T/igagent4" && cp "$T/igagent/models.yml" "$T/igagent4/" && printf 'modelRoles:\n  image: xai/grok-imagine-image\ntools:\n  approval:\n    media: prompt\n' > "$T/igagent4/config.yml"
+check "media approval"  'Eval prelude "media" requires approval but no interactive UI is available.'  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent4" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("x")')"
+printf 'modelRoles:\n  image: xai/grok-imagine-image\ntools:\n  approval:\n    media: deny\n' > "$T/igagent4/config.yml"
+check "media denied"    'Tool "media" is blocked by user policy.'  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent4" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("x")')"
+# models.offline: only the session's own provider may be asked, so an image model elsewhere is no `media`
+check "media offline"   "NameError: name 'media' is not defined"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --offline --model mock/mock-1 --no-session -p "$(IG 'media.image')"
 # openai-images merges compat.extraBody into the body (SenseNova's watermark: false, omp d820e9f73b)
 mkdir -p "$T/igagent5" && cp "$T/agent/models.yml" "$T/igagent5/"
 printf '  sen:\n    baseUrl: %s/sen/v1\n    apiKey: XK\n    api: openai-images\n    models:\n      - id: sen-img\n        compat:\n          extraBody:\n            watermark: false\n' "$XB" >> "$T/igagent5/models.yml"
-printf 'modelRoles:\n  image: sen/sen-img\ngenerate_image:\n  enabled: true\n' > "$T/igagent5/config.yml"
-check "image gen extraBody" "Tool said: Provider: sen"  env OMC_CODING_AGENT_DIR="$T/igagent5" XK=x TMPDIR="$T" "$B" --model mock/mock-1 --no-session -p "$IGC"
-check "image gen extraBody wire" "/sen/v1/images/generations sen-img False"  "${XL[@]}" /sen/ 'x["path"], b.get("model"), b.get("watermark")'
+printf 'modelRoles:\n  image: sen/sen-img\n' > "$T/igagent5/config.yml"
+check "media extraBody" "Tool said: Provider: sen"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent5" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("a red cube", count=2)')"
+check "media extraBody wire" "/sen/v1/images/generations sen-img False 2"  "${XL[@]}" /sen/ 'x["path"], b.get("model"), b.get("watermark"), b.get("n")'
 # an exhausted chain names each provider failure, whitespace collapsed and its period dropped (omp a874c10430, f597096732)
 mkdir -p "$T/igagent3" && cp "$T/agent/models.yml" "$T/igagent3/" && cp "$T/igagent/config.yml" "$T/igagent3/"
 printf '  xai:\n    baseUrl: %s/img/v1\n    apiKey: XK\n' "$XB" >> "$T/igagent3/models.yml"
-check "image gen fail"  "Image generation exhausted the resolved image chain: xai/grok-imagine-image. Failures: "  env OMC_CODING_AGENT_DIR="$T/igagent3" XK=x TMPDIR="$T" "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"generate_image \"fail now\""}'
-printf 'modelRoles:\n  image: openai/gpt-image-2\ngenerate_image:\n  enabled: true\n' > "$T/igagent/config.yml"
-check "image hosted"    "Model: gpt-image-2-2026 (catalog entry openai/gpt-image-2)"  env OMC_CODING_AGENT_DIR="$T/igagent" XK=x TMPDIR="$T" "$B" --model mock/mock-1 --no-session -p "$IGC"
-check "image hosted wire" "/imgo/v1/responses gpt-5-nano {'type': 'image_generation'}"  "${XL[@]}" /imgo/ 'x["path"], b.get("model"), b.get("tool_choice")'
+check "media fail"      "Image generation exhausted the resolved image chain: xai/grok-imagine-image. Failures: "  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent3" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("fail now")')"
+printf 'modelRoles:\n  image: openai/gpt-image-2\n' > "$T/igagent/config.yml"
+check "media hosted"    "Model: gpt-image-2-2026 (catalog entry openai/gpt-image-2)"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("a red cube")')"
+check "media hosted wire" "/imgo/v1/responses gpt-5-nano {'type': 'image_generation'}"  "${XL[@]}" /imgo/ 'x["path"], b.get("model"), b.get("tool_choice")'
+# the Codex carrier streams, takes the shape in the prompt and names the account
+printf '  openai-codex:\n    baseUrl: %s/imgc/backend-api\n    apiKey: h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjdC0xIn19.s\n' "$XB" >> "$T/igagent/models.yml"
+printf 'modelRoles:\n  image: openai-codex/gpt-image-2\n' > "$T/igagent/config.yml"
+check "media codex"     "Model: gpt-image-codex (catalog entry openai-codex/gpt-image-2)"  "${IGRUN[@]}" OMC_CODING_AGENT_DIR="$T/igagent" "$B" --model mock/mock-1 --no-session -p "$(IG 'await media.image.gen("a red cube", aspect_ratio="16:9")')"
+check "media codex wire" "/imgc/backend-api/codex/responses acct-1 True 'a red cube.\n\nOutput format: landscape image, 16:9 aspect ratio.'"  "${XL[@]}" /imgc/ 'x["path"], h.get("chatgpt-account-id"), b["stream"], repr(b["input"][0]["content"][0]["text"])'
 kill $XPID $XAPID 2>/dev/null

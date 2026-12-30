@@ -1,10 +1,10 @@
 # omc eval kernel: persistent Python namespace driven by the host over a private JSON-lines channel.
 # The host spawns this with stdin/stdout pipes; we keep private duplicates of both for the protocol and point fd 0 at
 # /dev/null and fd 1 at fd 2 (captured by the host as raw cell output), so nothing user code writes can corrupt framing.
-#   host -> kernel  {"type":"exec","id":N,"code":"..."} | {"type":"reply","id":M,"ok":bool,"value"|"error":...}
+#   host -> kernel  {"type":"exec","id":N,"code":"...","media":{group:[method]}|null} | {"type":"reply","id":M,"ok":bool,"value"|"error":...}
 #   kernel -> host  {"type":"ready"} | {"type":"call","id":M,"name":"read"|"__judge__"|...,"args":{...}}
 #                   {"type":"cancel","id":M} | {"type":"result","id":N,"stdout":"...","error":null|"...","images":[...]}
-import ast, asyncio, base64, builtins, io, itertools, json, linecache, math, os, queue, re, shlex, subprocess, sys, threading, time, traceback
+import ast, asyncio, base64, builtins, io, itertools, json, linecache, math, os, queue, re, shlex, subprocess, sys, threading, time, traceback, types
 from pathlib import Path
 
 _PIN = os.dup(0)
@@ -371,6 +371,50 @@ def output(*ids, format="raw", query=None, offset=None, limit=None):
     if len(ids) == 1:
         return results[0] if format == "json" else results[0]["content"]
     return results
+
+
+# ---------------------------------------------------------------------------
+# media: the host names the methods this session can run with every cell, and interprets their arguments
+# ---------------------------------------------------------------------------
+
+def _paths(value):
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, (list, tuple)):
+        return [_paths(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _paths(item) for key, item in value.items()}
+    return value
+
+
+def _media_method(group, method):
+    async def call(*args, **kwargs):
+        params = {"op": f"{group}.{method}", "args": _paths(args), "kwargs": _paths(kwargs)}
+        response = await asyncio.to_thread(_bridge_call, "__prelude__", {"name": "media", "parameters": params})
+        text = _tool_text(response)
+        if text:
+            print(text)
+        return response["details"]
+
+    call.__name__ = method
+    call.__qualname__ = f"media.{group}.{method}"
+    return call
+
+
+_media = {"groups": None, "installed": None}
+
+
+def _sync_media(groups):
+    """Add or remove the `media` global when what the session can run changed; a cell's own `media` stays."""
+    if groups == _media["groups"]:
+        return
+    if _media["installed"] is not None and _ns.get("media") is _media["installed"]:
+        del _ns["media"]
+    _media["groups"], _media["installed"] = groups, None
+    if groups:
+        _media["installed"] = _ns["media"] = types.SimpleNamespace(**{
+            group: types.SimpleNamespace(**{m: _media_method(group, m) for m in methods}) for group, methods in groups.items()
+        })
 
 
 def _tool_text(value):
@@ -924,6 +968,7 @@ def _do_cell(msg):
     err = None
     _cell_count[0] += 1
     filename = f"<cell-{_cell_count[0]}>"
+    _sync_media(msg.get("media"))
     try:
         try:
             _run(msg.get("code", ""), filename)

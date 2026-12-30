@@ -22,7 +22,7 @@
 #include "coding/autolearn.h"
 #include "coding/memory.h"
 #include "coding/xdnotice.h"
-#include "coding/imagegen.h"
+#include "coding/media.h"
 #include "tools/approval.h"
 #include "tools/interceptor.h"
 #include "tools/artifacts.h"
@@ -2198,8 +2198,11 @@ static json_t *app_eval_bridge(tool_env_t *env, const char *name, const json_t *
         *err = xstrdup("eval helpers are unavailable in this session");
         return NULL;
     }
+    if (str_eq(name, "__prelude__")) return media_call(a, json_get(args, "parameters"), json_get_str(args, "toolCallId"), cancel, err);
     return evalhost_call(a->evalhost, name, args, cell, cancel, err);
 }
+
+static const char *app_media_availability(tool_env_t *env) { return env->session ? media_availability(env->session) : NULL; }
 
 /* AgentSession.promptCacheEntry ttlMs (wait.ts agentWaitTopMs): the lifetime of the entry the latest request wrote */
 static int64_t app_prompt_cache_ttl(tool_env_t *env) {
@@ -2389,6 +2392,45 @@ done:
     return gate;
 }
 
+/* approvePreludeInvocation: a prelude's host call resolves like a tool of its name, but a prompt covers this call only */
+bool app_approve_prelude(app_t *a, const char *name, const json_t *args, const char *call_id, const char *parent_id,
+                         volatile sig_atomic_t *cancel, char **err) {
+    approval_ctx_t ctx;
+    approval_ctx_from_settings(&ctx, a->opts.auto_approve, a->session ? session_id(a->session) : NULL, a->cwd);
+    approval_call_t c = {a->env, a->agent, name, args};
+    approval_resolved_t r;
+    approval_resolve(&c, &ctx, &r);
+    if (r.policy == APOL_DENY) *err = approval_deny_error(&r, name);
+    else if (r.policy == APOL_PROMPT) {
+        app_approval_record_requested(a, call_id, name, approval_mode_name(ctx.mode), r.reason);
+        const char *why = NULL;
+        if (!a->env->ui.approve) {
+            *err = xasprintf("Eval prelude \"%s\" requires approval but no interactive UI is available.\n"
+                             "Set tools.approval.%s: allow or use an interactive UI to approve the call.",
+                             name, name);
+            why = "no interactive UI available";
+        } else {
+            approval_prompt_t p;
+            approval_prompt_build(&c, r.reason, NULL, false, &p);
+            char *status = approval_format_prompt(&c, r.reason);
+            int grant = 0;
+            bool always = false;
+            agents_user_wait(a->env, true);
+            int answer = a->env->ui.approve(a->env->ui.ud, call_id, parent_id, name, status, &p, &grant, &always, cancel);
+            agents_user_wait(a->env, false);
+            free(status);
+            approval_prompt_free(&p);
+            if (answer != APPROVE_ONCE) {
+                *err = xasprintf("Eval prelude call denied by user: %s", name);
+                why = cancel && *cancel ? "approval aborted" : "denied by user";
+            }
+        }
+        approval_record_resolved(a, call_id, name, !why, why);
+    }
+    approval_resolved_free(&r);
+    return !*err;
+}
+
 /* resolveToolEffect's approval step: the tool's tier asked with the call's arguments and no context */
 static tool_effect_t hook_tool_effect(void *ud, agent_t *ag, agent_tool_t *tool, const json_t *args) {
     app_t *a = ud;
@@ -2522,10 +2564,6 @@ static void install_agent(app_t *a) {
     if (!a->opts.no_tools) autolearn_register_tools(a, ag);
     if (!a->opts.no_tools && settings_bool("externalThinking", false) && think_supported(a->model))
         agent_add_tool(ag, tool_think_new());
-    /* settings-gated custom tools: generate_image (honors an explicit tool list) */
-    if (!a->opts.no_tools && !a->opts.subagent && settings_bool("generate_image.enabled", false) &&
-        (!a->opts.tools || strvec_contains(a->opts.tools, "generate_image")))
-        agent_add_tool(ag, imagegen_tool_new(a));
     /* discoverable (command-mountable) tools added outside tools_register_builtin; MCP tools too */
     for (size_t i = 0; i < ag->all_tools.n; i++) {
         agent_tool_t *t = ag->all_tools.v[i];
@@ -3009,6 +3047,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->session_ident = app_tool_session_ident;
     a->evalhost = evalhost_new(a);
     a->env->eval_bridge = app_eval_bridge;
+    a->env->media_availability = app_media_availability;
     if (o->skill_paths)
         for (size_t i = 0; i < o->skill_paths->n; i++) strvec_push(&a->skill_paths, o->skill_paths->v[i]);
     discover_all(a->cwd, &a->disc, o->no_context_files, o->no_skills, o->no_rules);

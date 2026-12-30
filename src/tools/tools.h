@@ -181,6 +181,9 @@ typedef struct tool_env {
      * owned value or NULL with *err (owned). cell = calling cell serial, cancel = this call's abort flag. */
     json_t *(*eval_bridge)(struct tool_env *env, const char *name, const json_t *args, int64_t cell,
                            volatile sig_atomic_t *cancel, char **err);
+    /* eval's `media` namespace: "default" (an image model is ready), "explicit" (only when the call names one) or NULL
+     * (not offered; NULL callback too) */
+    const char *(*media_availability)(struct tool_env *env);
     hmap_t read_repeats;       /* read repeat tracker: selector -> identical-output count (read.c) */
     /* wait's IdleStreak: back-to-back waits that each elapsed with nothing new (write_bash.c) */
     bool wait_idle;

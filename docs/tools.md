@@ -15,13 +15,13 @@ plan proposals, UI `ask`). Per-tool completeness is tracked in [status.md](statu
   (needs a UI), `find.enabled` (`auto` follows the judge role: on when it resolves first to a native judgment backend),
   `wait` (needs jobs), and `task` (depth below `task.maxRecursionDepth`). `--tools a,b` restricts
   the set. `--no-tools` makes a restricted session (omp's `restrictToolNames`): exactly the built-ins `--tools`
-  names (none without it), no MCP, LSP, memory, auto-learn, think or generate_image tools, no tool commands or special
+  names (none without it), no MCP, LSP, memory, auto-learn or think tools, no tool commands or special
   tools, no memory instructions or consolidation, no goal or plan mode, and subagents inherit the restriction.
 - `install_agent()` (`coding/app.c`) adds the session-level tools: `lsp`, `debug`,
   `checkpoint`/`rewind`, `goal`, `learn`/`manage_skill`, MCP tools, and host tools.
 - `tools_finalize()` sorts tools into omp's canonical `BUILTIN_TOOLS` order, then the other host-native tools
   (`think`, `goal`, ...) in registration order, then every non-built-in tool (`agent_tool_t.external`: MCP,
-  RPC/library host tools, `generate_image`) sorted by name (omp's `presentationOrder`), then the special tools
+  RPC/library host tools) sorted by name (omp's `presentationOrder`), then the special tools
   (`resolve`, `reject`, `propose`, `report_issue`; SessionTools appends them after the selection), and mounts discoverable tools as bash tool commands. RPC `set_host_tools` and the library's
   tool registration re-run it. The model therefore sees the same tool list, order and
   descriptions as omp.
@@ -57,7 +57,6 @@ plan proposals, UI `ask`). Per-tool completeness is tracked in [status.md](statu
 | `learn`, `manage_skill` | `coding/autolearn.c` | `tools/learn.ts`, `manage-skill.ts` | `autolearn.enabled` |
 | `advise` | `coding/advisor.c` | `advisor/*` | Only inside the advisor's own agent |
 | `think` | `tools/think.c`, `coding/app.c` | `tools/think.ts` | `externalThinking` on a model that can suppress reasoning: forced on the first request of each user turn, every request sends forceReasoningOff |
-| `generate_image` | `coding/imagegen.c` | `tools/image-gen.ts`, `ai/images/*` | `generate_image.enabled`; a dynamic tool command; `image` role chain over openai-images, openrouter-images, google-generative-ai and the OpenAI hosted carrier |
 | `mcp__<server>_<tool>` | `mcp/mcp.c` | `mcp/*` | One per MCP server tool |
 | host tools | `modes/rpc.c` (`set_host_tools`), `lib/omc.c` (`omc_register_tool`) | `modes/rpc/host-tools.ts` | Executed by the embedding program |
 
@@ -105,7 +104,7 @@ available`. Approval: a line made only of tool commands is read tier; each comma
 (`hooks.approve_tool`) when it runs.
 
 The default mounts are `ast_grep`, `ast_edit`, `debug`, `lsp`, `checkpoint`, `rewind`, `github`, `gitlab` (with
-`gitlab.enabled`), `generate_image` and MCP tools. `todo`, `ask`, `grep`, `web_search` and `yield` stay top-level (omp's `TOOL_COMMAND_KEEP_TOP_LEVEL`), as do
+`gitlab.enabled`) and MCP tools. `todo`, `ask`, `grep`, `web_search` and `yield` stay top-level (omp's `TOOL_COMMAND_KEEP_TOP_LEVEL`), as do
 `bash` itself and any tool named explicitly in `--tools`. The system prompt carries inline help sections and a
 catalog (`tools.commandDocs`: `inline`/`builtins`/`catalog`, `tools.commandInline` globs; 48,000-character budget,
 10,000 per tool, 200-character descriptions for third-party tools); mounted MCP tools are listed once, in the
@@ -319,6 +318,22 @@ session's provider) for a one-line caption of each running command that
 ran 15 s and needs explaining (`job_caption_needed`), at most two requests at once and once per job; the caption shows on a
 later listing, under the intent, while `async.widgets` is on. omp also requests it when a job's widget is shown; omc has no
 job widgets, so `/jobs full` is the only trigger. Requests are off-transcript `model_usage` entries, purpose `job-caption`.
+
+## Images in eval (`coding/media.c`, `coding/imagegen.c`)
+
+`media.image.gen(prompt, …)` and `media.image.edit(images, prompt, …)` are globals of the Python kernel while `media.enabled` is on (the
+default) and some image model can run: `media_availability()` asks the `image` role chain (explicit entries, the session model's
+`imageModel`, the session model itself when it carries the hosted image tool, then the role defaults) for one with a login, on the
+session's own provider only under `models.offline`. `default` means a call may leave `model` out, `explicit` that it must name one.
+Then the eval description lists `media`, and `help://eval/media` and `help://eval/media.image` document it.
+
+The host sends the methods of each group with every cell and the kernel adds or removes `media`; it passes the arguments on as written
+(`__prelude__`), and `media.c` binds them, heals aliases and spellings, and reports what it changed or dropped in `adjustments`. A
+call is approved as `media` (write tier, `tools.approval.media`), once per call. Images are saved under `$TMPDIR/omc-media/<call>/` or at
+`output_path`, whose extension picks PNG, JPEG or WebP, and up to four are shown to the model. Transports: openai-images, openrouter-images,
+google-generative-ai, and the Responses `image_generation` tool of OpenAI and Codex. omp's hosted fal models, speech, audio, video, meshes
+and jobs are not in omc. In the composer `@int:media` inserts the `help://eval/media` mention; sending it turns `media.enabled` on for the
+session.
 
 ## Eval kernel protocol (`tools/eval.c`, `assets/eval_kernel.py`)
 

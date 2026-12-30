@@ -132,6 +132,20 @@ if "main" not in plain() or "first commit" not in plain():
 keys(["\x1b"])
 stop()
 
+launch("")
+if not wait_plain("mock-1", 15):
+    fail("media start", out)
+# the media prelude leads the integrations; sending its mention switches it on, or says that no image model can run
+keys("@int:medi", 1.0)
+if "Media generation" not in plain() or "Generate and edit images" not in plain():
+    fail("media prelude", out)
+keys(["\r"])
+keys("please")
+keys(["\r"], 1.0)
+if not wait_plain("Media generation is unavailable in this session."):
+    fail("media mention", out)
+stop()
+
 launch("tui:\n  screen: fullscreen\n")
 if not wait_plain("mock-1", 15):
     fail("fullscreen start", out)

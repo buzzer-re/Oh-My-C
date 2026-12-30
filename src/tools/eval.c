@@ -184,7 +184,7 @@ static bool bridge_callable(const char *name) {
 }
 
 static bool call_pauses(eval_state_t *st, const char *name, const json_t *args) {
-    if (str_eq(name, "__wait__") || str_eq(name, "__judge__")) return true;
+    if (str_eq(name, "__wait__") || str_eq(name, "__judge__") || str_eq(name, "__prelude__")) return true;
     if (str_eq(name, "__judge_batch__")) return str_eq(json_get_str(args, "op"), "drain");
     if (str_starts(name, "__") && str_ends(name, "__")) return false;
     /* an omc session tool bounds its own work (bash/task/wait carry timeouts), so it pauses the cell watchdog; an
@@ -344,6 +344,7 @@ static void *call_main(void *p) {
     if (str_eq(c->name, "__shell__")) {
         value = eval_shell(st, c->args, &c->cancel, &err);
     } else if (str_starts(c->name, "__") && str_ends(c->name, "__")) {
+        if (str_eq(c->name, "__prelude__") && c->tool_call_id) json_set_str(c->args, "toolCallId", c->tool_call_id);
         if (st->env->eval_bridge) value = st->env->eval_bridge(st->env, c->name, c->args, c->cell, &c->cancel, &err);
         else err = xasprintf("%s is unavailable in this session", c->name);
     } else {
@@ -760,6 +761,12 @@ static void interrupt_cell(eval_state_t *st, kernel_t *k, int64_t cell) {
     }
 }
 
+/* the methods of each `media` group this session can run, null when it has none */
+static json_t *media_actions(tool_env_t *env) {
+    const char *image = env->media_availability ? env->media_availability(env) : NULL;
+    return image ? schema_lit("{\"image\":[\"gen\",\"edit\"]}") : json_null();
+}
+
 /* TOOL_TIMEOUTS.eval: default 30 s, 1-3600 s; tools.maxTimeout (seconds, <= 0: none) caps the resolved value */
 #define EVAL_TIMEOUT_DEFAULT 30
 #define EVAL_TIMEOUT_MIN 1
@@ -858,6 +865,7 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_set_str(req, "type", "exec");
     json_set_int(req, "id", cell);
     json_set_str(req, "code", code);
+    json_set(req, "media", media_actions(st->env)); /* the kernel adds or removes `media` before the cell runs */
     chan_send(k->ch, req);
     json_free(req);
 
@@ -1058,8 +1066,8 @@ static bool names_have(const json_t *names, const char *n) {
 }
 
 /* template context (tools/eval.ts evalTemplateContext): Python only (no JS runtime); `spawns` (agent()/workpool()),
- * `evalTools` (@tool / tool(fn)), `timedPromotion` (omc's cells never move to the background) and the browser/archive
- * preludes stay off because omc's kernel does not offer them, so the description never advertises a helper that is
+ * `evalTools` (@tool / tool(fn)), `timedPromotion` (omc's cells never move to the background) and every prelude but
+ * `media` stay off because omc's kernel does not offer them, so the description never advertises a helper that is
  * missing. */
 static json_t *template_ctx(const json_t *tool_names) {
     json_t *ctx = json_obj();
@@ -1079,31 +1087,46 @@ static json_t *template_ctx(const json_t *tool_names) {
     return ctx;
 }
 
-/* help://eval/<topic> docs: judge (incl. completion) and helpers */
-static json_t *topics_for(const json_t *tool_names) {
+/* help://eval/<topic> docs: judge (incl. completion), helpers, and the `media` index and its topics */
+static json_t *topics_for(tool_env_t *env, const json_t *tool_names) {
     json_t *ctx = template_ctx(tool_names);
     json_t *t = json_obj();
     json_set(t, "judge", json_str_own(tool_prompt("eval-judge", ctx)));
     json_set(t, "helpers", json_str_own(tool_prompt("eval-helpers", ctx)));
     json_free(ctx);
+    const char *image = env && env->media_availability ? env->media_availability(env) : NULL;
+    if (image) {
+        json_t *mc = json_obj();
+        json_set_bool(mc, "image_model_required", str_eq(image, "explicit"));
+        json_set(t, "media", json_str_own(tool_prompt("media", mc)));
+        json_set(t, "media.image", json_str_own(tool_prompt("media-image", mc)));
+        json_free(mc);
+    }
     return t;
 }
 
-json_t *eval_default_doc_topics(void) { return topics_for(NULL); }
+json_t *eval_default_doc_topics(void) { return topics_for(NULL, NULL); }
 
 static json_t *eval_doc_topics(agent_tool_t *self) {
     eval_state_t *st = self->ud;
-    return topics_for(st->tool_names);
+    return topics_for(st->env, st->tool_names);
 }
 
-static char *eval_description(const json_t *tool_names) {
+static char *eval_description(tool_env_t *env, const json_t *tool_names) {
     json_t *ctx = template_ctx(tool_names);
     if (json_len(tool_names)) json_set(ctx, "toolNames", json_clone(tool_names));
     /* a session without `read` cannot open help://eval/<topic>: inline every topic */
-    /* getEvalToolDescription: omc has no eval preludes (browser/computer/dsm/commit/archive) */
-    json_set(ctx, "preludes", json_arr());
+    /* getEvalToolDescription: `media` is omc's only eval prelude */
+    json_t *preludes = json_arr();
+    if (env->media_availability && env->media_availability(env)) {
+        json_t *m = json_obj();
+        json_set_str(m, "name", "media");
+        json_set_str(m, "summary", "Generate and edit images.");
+        json_push(preludes, m);
+    }
+    json_set(ctx, "preludes", preludes);
     json_set(ctx, "inlinePreludes", json_arr());
-    json_t *topics = tool_names && !names_have(tool_names, "read") ? topics_for(tool_names) : NULL;
+    json_t *topics = tool_names && !names_have(tool_names, "read") ? topics_for(env, tool_names) : NULL;
     json_set_bool(ctx, "inlineTopics", json_len(topics) > 0);
     tpl_doc_t *d = prompt_doc("coding-agent/prompts/tools/eval.md", ctx);
     const char *k;
@@ -1120,7 +1143,7 @@ void eval_set_tool_names(agent_tool_t *t, const json_t *names) {
     eval_state_t *st = t->ud;
     json_free(st->tool_names);
     st->tool_names = json_clone(names);
-    char *d = eval_description(names);
+    char *d = eval_description(st->env, names);
     free(t->description);
     t->description = d;
     /* the timeout default follows tools.maxTimeout (EvalTool.parameters reads the session settings) */
@@ -1174,7 +1197,7 @@ agent_tool_t *tool_eval_new(tool_env_t *env) {
     char *py = find_python();
     if (!py) return NULL; /* runtime unavailable: tool not offered */
     free(py);
-    char *desc = eval_description(NULL);
+    char *desc = eval_description(env, NULL);
     json_t *s = eval_schema();
     agent_tool_t *t = agent_tool_new("eval", "Eval", desc, s, eval_execute);
     t->strict = TOOL_STRICT;

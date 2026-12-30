@@ -104,7 +104,7 @@ agent_tool_t *toolcmd_resolve_tool(agent_t *a, const char *name) {
 
 /* built-ins are first-party; MCP and extension/custom tools carry third-party metadata (`dynamic`) */
 static bool tool_is_builtin(const agent_tool_t *t) {
-    return !str_starts(t->name, "mcp__") && !str_eq(t->name, "generate_image") && !str_eq(t->name, "tts");
+    return !str_starts(t->name, "mcp__");
 }
 
 /* summary, else first non-empty description line, else label/name */

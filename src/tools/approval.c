@@ -1360,7 +1360,7 @@ static void tool_decision_depth(const approval_call_t *c, approval_decision_t *o
         bool w = autolearn_requested_skill(json_get(args, "skill")) || str_eq(json_get_str(args, "scope"), "global") ||
                  str_eq(settings_str("memory.backend", "off"), "local");
         dec_tier(out, w ? TIER_WRITE : TIER_READ);
-    } else if (!strcmp(t, "manage_skill") || !strcmp(t, "report_issue")) {
+    } else if (!strcmp(t, "manage_skill") || !strcmp(t, "report_issue") || !strcmp(t, "media")) {
         dec_tier(out, TIER_WRITE);
     } else if (!strcmp(t, "resolve") || !strcmp(t, "reject") || !strcmp(t, "propose")) {
         dec_tier(out, TIER_READ);
