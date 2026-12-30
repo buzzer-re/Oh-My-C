@@ -55,8 +55,13 @@ task = "call:task:" + json.dumps({"context": "ctx", "tasks": [{"task": "say:firs
 send({"id": "p1", "type": "prompt", "message": task})
 if not wait(lambda f: f.get("type") == "prompt_result" and f.get("id") == "p1", 60):
     fail("task run did not finish")
-with lock:
-    ids = sorted({f["payload"]["id"] for f in frames if f.get("type") == "subagent_lifecycle"})
+end = time.time() + 20
+while True:  # they run in the background: the reply can end before they report
+    with lock:
+        ids = sorted({f["payload"]["id"] for f in frames if f.get("type") == "subagent_lifecycle"})
+    if len(ids) == 2 or time.time() > end:
+        break
+    time.sleep(0.05)
 if len(ids) != 2:
     fail("ids " + json.dumps(ids))
 # one of the two was parked past the cap of 1: messaging either reaches a live session again
