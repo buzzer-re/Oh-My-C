@@ -96,7 +96,8 @@ int main(void) {
     /* a job's record; an id the grammar rejects gets a stable hashed segment */
     CHECK(eq_free(ui_program_status_job("bash_1", "Run it"), "\x1b]7501;state=working:id=jobs/bash_1:app=omc:title=UnVuIGl0\x1b\\"));
     char *odd = ui_program_status_job("a b:c/é", NULL);
-    CHECK(!strncmp(odd, "\x1b]7501;state=working:id=jobs/a-b-c--.", 39) && strcspn(odd + 39, ":") >= 6 && strcspn(odd + 39, ":") <= 9);
+    static const char SEGMENT[] = "\x1b]7501;state=working:id=jobs/a-b-c--.";
+    CHECK(!strncmp(odd, SEGMENT, sizeof SEGMENT - 1) && strcspn(odd + sizeof SEGMENT - 1, ":") >= 6 && strcspn(odd + sizeof SEGMENT - 1, ":") <= 9);
     free(odd);
     /* the answer to the `?` query */
     static const struct {
