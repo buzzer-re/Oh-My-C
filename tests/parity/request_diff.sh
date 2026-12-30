@@ -61,6 +61,10 @@ def main(name):
     rs = [r for r in rs if r.get("tools")]
     return rs[0] if rs else None
 a, b = main("omp"), main("omc")
+# omc's own closing paragraph of the main agent's prompt
+OWN = "\n\nTreat my request as a goal, not a literal spec."
+for m in (b or {}).get("messages", []):
+    if m["role"] == "system" and isinstance(m["content"], str): m["content"] = m["content"].split(OWN)[0]
 def prod(s):  # product name only: omp's -> omc's, omp:// -> omc://, `cfg://`: omp settings -> omc settings
     return s.replace("omp's", "omc's").replace("omp://", "omc://").replace("`cfg://`: omp settings", "`cfg://`: omc settings") if isinstance(s, str) else s
 if not a or not b: sys.exit(f"missing request: omp={bool(a)} omc={bool(b)}")

@@ -66,12 +66,12 @@ static void test_entries(void) {
     size_t shown = 0;
     char *md = changelog_markdown(&v, &shown);
     CHECK(md && shown == 1 && !strncmp(md, "## [19.9.0]", 10)); /* [Unreleased] has no version: skipped */
-    CHECK(md && !strstr(md, "## [19.8.10]"));
+    CHECK(md && !strstr(md, "## [19.8.16]"));
     free(md);
     v = (changelog_view_t){CHANGELOG_LAST, 2};
     md = changelog_markdown(&v, &shown);
     CHECK(shown == 2 && md && !strncmp(md, "## [19.9.0]", 10)); /* newest first (omp 38523878d4) */
-    CHECK(md && strstr(md, "\n\n## [19.8.10]") != NULL);
+    CHECK(md && strstr(md, "\n\n## [19.8.16]") != NULL);
     free(md);
     v = (changelog_view_t){CHANGELOG_FULL, 0};
     md = changelog_markdown(&v, &shown);
@@ -314,7 +314,7 @@ static void test_startup_changelog(void) {
     CHECK(s.selected == 3 && s.total_unseen == 30 && str_eq(s.latest, "19.9.0") && s.change_count == 119);
     CHECK(s.markdown && !strncmp(s.markdown, "## [19.9.0]", 10) && !s.truncated);
     char *sum = changelog_startup_summary(&s);
-    CHECK(str_eq(sum, "Updated to v19.9.0 \xc2\xb7 119 changes across 3 releases\n3 breaking \xc2\xb7 16 added \xc2\xb7 20 changed \xc2\xb7 80 fixed \xc2\xb7 "
+    CHECK(str_eq(sum, "Updated to v19.9.0 \xc2\xb7 119 changes across 3 releases\n3 breaking changes \xc2\xb7 16 added \xc2\xb7 20 changed \xc2\xb7 80 fixed \xc2\xb7 "
                       "+27 earlier releases \xc2\xb7 Use /changelog full for history."));
     free(sum);
     size_t *order = changelog_startup_order(&s);

@@ -24,9 +24,9 @@
 #include "core/compat.h"
 
 /* release tags are v<OMC_VERSION>: the omp release this build matches, or a later number when omc releases twice on one */
-#define OMC_VERSION "19.8.12"
+#define OMC_VERSION "19.9.0"
 /* the omp release whose behaviour it matches (UPDATE.md pin) */
-#define OMC_OMP_VERSION "19.8.11"
+#define OMC_OMP_VERSION "19.9.0"
 #define OMC_VERSION_LABEL "v" OMC_VERSION " (OMP v" OMC_OMP_VERSION " equivalent)"
 #define OMC_NAME "omc"
 

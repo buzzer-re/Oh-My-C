@@ -7,10 +7,10 @@ commit omc currently matches and how to bring later upstream changes over.
 
 | | |
 |---|---|
-| **Upstream commit** | `6259f6795b7c0f28665ff973957047270044e850` |
-| **Tag / version** | `v19.8.11` (`omp --version` → `omp/19.8.11`) |
-| **Upstream date** | 2026-12-23 |
-| **Pinned on** | 2026-12-23 |
+| **Upstream commit** | `b07ddb6ca52430f54152e66b4212a3b8d524171b` |
+| **Tag / version** | `v19.9.0` (`omp --version` → `omp/19.9.0`) |
+| **Upstream date** | 2026-12-29 |
+| **Pinned on** | 2026-12-30 |
 
 Everything model-facing (prompts, tool schemas/descriptions, system prompt, output formatting), the TUI
 (verified side by side against `omp/18.17.0`; the v18.18, v18.22, v19.1, v19.1.1, v19.2.1, v19.4.0, v19.4.8, v19.4.11, v19.7.0 and v19.8.11 changes were then checked side by side against `omp/18.18.7`, `omp/18.22.0`, `omp/19.1.0`, `omp/19.1.1`, `omp/19.2.1`, `omp/19.4.0`, `omp/19.4.8`, `omp/19.4.11`, `omp/19.7.0` and `omp/19.8.11`, see docs/status.md's update section) and the embedded data (catalog, themes,
@@ -25,7 +25,7 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    UP=/path/to/scratch/omp
    git clone https://github.com/can1357/oh-my-pi.git "$UP"
    cd "$UP"
-   PIN=6259f6795b7c0f28665ff973957047270044e850   # from the table above
+   PIN=b07ddb6ca52430f54152e66b4212a3b8d524171b   # from the table above
    git fetch --tags origin
    TARGET=origin/main                               # or the newest release tag: git tag --sort=-v:refname | head -1
    git log --oneline --no-merges "$PIN..$TARGET" | wc -l

@@ -474,7 +474,8 @@ templates with the result. The system prompt is a list of parts:
    since `free` and `nproc` inside a container show the host's; context files, cwd), a prompt document whose `{% slot append %}` anchor gets the
    append prompt (`--append-system-prompt` or `APPEND_SYSTEM.md`) as a verbatim block. Generated memory, auto-learn and
    MCP blocks come first; with user text as well, `user-append.md` places them in its `{% slot generated %}` anchor
-   and the user text under `## User Instructions`.
+   and the user text under `## User Instructions`. omc ends the document with a paragraph of its own for the main agent ("Treat my
+   request as a goal, not a literal spec…"); subagents don't get it.
 
 Each context file is closed (`prompt_close_code_fence`: a fence it leaves open) and formatted (`prompt_format`) on
 its own before it is placed, since rendering no longer formats the prompt. A user template renders leniently (a

@@ -3,7 +3,7 @@
 omc is a from-scratch C11 rewrite of [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp) that must
 behave 1:1 like omp: same TUI, same model-facing prompts/tools/output, same sessions and config.
 
-**Upstream pin — last omp commit ported:** `6259f6795b7c0f28665ff973957047270044e850` (`v19.8.11`, 2026-12-23).
+**Upstream pin — last omp commit ported:** `b07ddb6ca52430f54152e66b4212a3b8d524171b` (`v19.9.0`, 2026-12-29).
 To pull later upstream fixes in, follow [UPDATE.md](UPDATE.md) and move this pin (and the one in
 UPDATE.md) when done.
 

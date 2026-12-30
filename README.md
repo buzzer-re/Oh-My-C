@@ -6,7 +6,7 @@ A from-scratch C rewrite of [oh-my-pi (omp)](https://github.com/can1357/oh-my-pi
 $ ldd build/omc
     libssl.so.3  libcrypto.so.3  libz.so.1  libm.so.6  libc.so.6
 ```
-Current equivalent OMP release: v19.8.11
+Current equivalent OMP release: v19.9.0
 
 ## Why
 
@@ -16,7 +16,7 @@ It also solved another problem for me: I don't have to install Bun or any other 
 
 ## Installing
 
-omc's version is normally the omp release it matches. `omc v19.8.12` is an exception: it is a second release on omp v19.8.11, the one that adds [Tern](https://stencil.so/tern) support. The welcome screen and `omc --help` name the omp release.
+omc's version is the omp release it matches. If omc releases twice on one omp release, the number goes up anyway; the welcome screen and `omc --help` always name the omp release.
 
 The quick way picks the right binary for your system, checks it against `SHA256SUMS` and installs it into `~/.local/bin`:
 
