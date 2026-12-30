@@ -756,8 +756,22 @@ void add_notice(ui_t *u, const char *level, const char *text) {
         return;
     }
     if (!strcmp(level, "warning") && str_starts(text, "Injecting rule: ")) {
+        const char *names = text + strlen("Injecting rule: ");
+        msgview_t *last = last_view(u);
+        if (last && last->kind == MV_TTSR) { /* #handleTtsrTriggered: matches of one response share the block they end in */
+            strvec_t rules = str_split(last->text, ", "), more = str_split(names, ", ");
+            for (size_t i = 0; i < more.n; i++)
+                if (!strvec_contains(&rules, more.v[i])) strvec_push(&rules, more.v[i]);
+            free(last->text);
+            last->text = strvec_join(&rules, ", ");
+            last->dirty = true;
+            strvec_free(&rules);
+            strvec_free(&more);
+            tui_request_render(u->tui);
+            return;
+        }
         msgview_t *v = mv_new(MV_TTSR);
-        v->text = xstrdup(text + strlen("Injecting rule: "));
+        v->text = xstrdup(names);
         add_view(u, v);
         return;
     }

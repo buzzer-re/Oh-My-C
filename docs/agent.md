@@ -182,9 +182,11 @@ in `app.c`:
 | `prepare_request` | resolve the API key per request (OAuth refresh), cache retention (`providers.cacheRetention` / `PI_CACHE_RETENTION`), thinking budgets, temperature, text verbosity, OpenAI service tier |
 | `prepare_context` | Persistent-mode controls over the prepared request (below) |
 | `on_stream_delta` | TTSR matching: sees deltas and block starts/ends; `AGENT_STREAM_INTERRUPT` aborts the stream and runs `should_retry(-1)` |
+| `message_ready` | TTSR `astCondition` rules over a complete response before its calls run; true interrupts it the same way |
+| `before_yield` | waits (bounded) for the judge's answers to `question` rules before a run ends |
 | `before_tool` | plan-mode gating (read-only working tree) |
 | `after_tool` | central output post-processing and artifact spill (`tool_postprocess_result`, [tools.md](tools.md)), TTSR tool reminders |
-| `should_retry` | TTSR injection (`attempt == -1`), overflow → compaction, turn recovery and transient error backoff ([ai.md](ai.md#retries-and-fallback)); returns `AGENT_RETRY_NONE`, `_REPLAY` (drop the failed turn), `_PRESERVE` (keep it with its synthetic tool results, spends a retry attempt) or `_CONTINUE` (keep it and add `*append`, the stream-stall reminder); a retried `Thinking loop detected` turn re-runs unchanged (the request loop guard, [ai.md](ai.md), already continued once) |
+| `should_retry` | TTSR injection (`attempt == -1`; `_REPLAY` or, with `ttsr.contextMode: keep`, `_CONTINUE`), overflow → compaction, turn recovery and transient error backoff ([ai.md](ai.md#retries-and-fallback)); returns `AGENT_RETRY_NONE`, `_REPLAY` (drop the failed turn), `_PRESERVE` (keep it with its synthetic tool results, spends a retry attempt) or `_CONTINUE` (keep it and add `*append`, the stream-stall reminder); a retried `Thinking loop detected` turn re-runs unchanged (the request loop guard, [ai.md](ai.md), already continued once) |
 
 omp's user-facing extension system (TypeScript hooks, custom tools and commands under
 `extensibility/`) is not ported. Host programs add tools through the RPC `set_host_tools` command or
@@ -660,9 +662,11 @@ through a hidden `skill-notice` message (`prompts/system/skill-notice.md`) that 
 skills added, skills whose description changed, and skills removed, compared with the prompt's list plus the notices
 still in context. It is sent only while `skillful` is on and `read` is active (session-tools.ts `takeSkillNotice`).
 
-**Rules** (markdown with `description`, `globs`, `alwaysApply`, `condition`, `scope`, ...).
-Sources: `.omc|.omp/rules`, `<agent dir>/rules`, `RULES.md`, and omp's built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR rules. The others are
-listed in the prompt and readable as `rule://<name>`.
+**Rules** (`*.md` or `*.mdc` with `description`, `globs`, `alwaysApply`, `condition`, `scope`, `agents`, ... frontmatter).
+Sources, the first rule of a name wins: `.omc|.omp/rules`, `<agent dir>/rules`, `RULES.md`, `.agent/rules` and `.agents/rules` up to
+the repository root and in home, and omp's built-in rules (`ttsr.builtinRules`). `ttsr.disabledRules` drops rules by name, and
+`agents` keeps a rule to the agents it names. Rules with a stream trigger become [TTSR](#ttsr-time-traveling-stream-rules-codingttsrc-codingttsr_sessionc)
+rules. The others are listed in the prompt; all are readable as `rule://<name>`.
 
 **Plugins** (`coding/plugins.c`): installed Claude Code plugins and omc's own registry are read for
 their skills and slash commands (`coding/commands.c`). `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in a Claude
@@ -713,23 +717,67 @@ steers, and a message the loop took into the turn it aborted runs again. A promp
 back to the editor, never over a draft typed meanwhile. With `retry.fallbackChains` set the prompt goes out instead, so
 the retry path can fall back. Background results that settle during a manual compaction wait for it to replace history.
 
-## TTSR: time-traveling stream rules (`coding/ttsr.c`)
+## TTSR: time-traveling stream rules (`coding/ttsr.c`, `coding/ttsr_session.c`)
 
-This ports `session/ttsr-coordinator.ts`. Rules with a regex `condition` watch the streaming output
-of the scope they name (`text`, `thinking`, `tool`, `tool:edit(*.rs)`). On a match, the interrupt
-mode decides what happens (`always`, `prose-only`, `tool-only`, `never`):
+This ports `export/ttsr.ts`, `session/ttsr-coordinator.ts`, `session/ttsr-outputs.ts` and `cli/ttsr-cli.ts`. A rule with a
+trigger in its frontmatter leaves the prompt's rule list and reacts to what the assistant writes:
 
-- **interrupt**: abort the stream, drop the partial message, inject `ttsr-interrupt.md` as a
-  hidden `ttsr-injection` custom message, and retry the turn;
-- **tool reminder**: append `ttsr-tool-reminder.md` to that tool call's result;
-- **deferred**: queue the reminder as a follow-up after the message.
+| Key | Trigger |
+|---|---|
+| `condition` | regexes (JS syntax, a leading `(?ims)`, look-around allowed) against the stream while it arrives. A file glob (`*.rs`) means any edit or write of such a file |
+| `astCondition` | structural patterns against the source an edit or write is about to land, once per call, before it runs |
+| `question` | a yes/no question for the judge about completed output; the rule's other triggers then only decide whether it is asked |
 
-The repeat policy is `ttsr.repeatMode` (`once`, the default, or `after-gap`: again after `ttsr.repeatGap`
-completed turns), overridden per rule by a `repeatMode` frontmatter key (`once`, `after-gap`, or `always`, a
-one-turn gap). A rule's record is the turn its reminder lands in: an interrupt's retry, a deferred reminder's
-continuation, or a tool reminder's own turn, so a reminder can never re-fire its rule. Records are in memory
-only (not restored on resume). AST conditions (`astCondition`) and judged `question` triggers
-are recognized but not evaluated.
+`scope` names the streams: `text`, `thinking`, `tool`, `tool:edit(*.rs)`, `bash` (default: text and every tool). `globs` further
+require a matching file, `agents` the agent (`main`, an agent definition's name, `sub`; globs allowed). Path globs match the
+path as written, its absolute and project-relative forms, and its base name.
+
+**What a call is checked as.** `edit` and `write` are read as the text they write, one check per file, whatever `edit.mode`
+is: replacement bodies, added rows, created files. What an edit removes, its anchors and its headers are never matched. A
+`magic` payload only describes its changes, so like any other tool it is matched as its JSON arguments.
+
+**What a match does** (`interruptMode`, else `ttsr.interruptMode`: `always`, `prose-only`, `tool-only`, `never`):
+
+- **interrupt**: the stream is aborted, or the call does not run. The response is dropped (`ttsr.contextMode: discard`) or
+  stays with "aborted" results for its calls (`keep`), a hidden `ttsr-injection` developer message (`ttsr-interrupt.md`,
+  quoting what matched) follows, and the turn runs again. Rules that do not interrupt but matched the same output ride along;
+- **a quiet match on a tool call**: the call runs and its result stays as it is. One developer message after the batch's
+  results carries the reminders (`ttsr-tool-reminder.md`), in call order; a rule is attached to one call of a response;
+- **a quiet match in prose**: `ttsr-prose-notice.md` follows once the run would end;
+- **calls outside the loop**: a match refuses an `eval` bridge call or a bash tool command with the rule as its error. A quiet
+  one leads the bridge call's result; a tool command's joins the developer message.
+
+Every match an interrupt or a call announces is a `ttsr_triggered` event with the whole rules (RPC, `--mode json`), and the
+TUI's rule notice.
+
+**Judged rules.** After a response that neither failed nor was aborted, each output (reply, reasoning, each call's files) that
+reaches a question gets one judge request, in the background, with all its questions. A yes-probability of 0.7 or more
+delivers `ttsr-warning.md` at the next step. A run about to end waits up to 5 seconds for the verdicts; a later one starts a
+turn of its own. A failed request delivers nothing. `ttsr.judge`: `auto` asks only when the `judge` role resolves to a native
+judgment model, `on` whatever it resolves to, `off` never.
+
+**Repeats.** `ttsr.repeatMode` (`once`, or `after-gap`: again after `ttsr.repeatGap` completed turns), overridden per rule by
+`repeatMode` (also `always`, a one-turn gap). The record is the turn the reminder lands in, so a reminder never re-fires its
+rule. A match whose response failed leaves no record. Records are saved as `ttsr_injection` entries: a resumed session does
+not repeat a `once` rule, `/new` starts over, `/reload` and `/move` keep the records of rules that remain.
+
+**Structural patterns.** omp matches these with ast-grep. omc has no parsers: it compares token trees (`tools/astgrep.c`,
+strict mode in `tools/astpat.h`), where `$X` must read as one expression, type or name, repeated metavariables must be equal,
+and a match must stand where the pattern's node could stand (`foo($X)` is neither `a.foo(1)` nor `function foo(x) {`). When
+that is unclear it does not match, so it misses some code ast-grep would find:
+
+- the language only decides comments, strings and statement ends; node kinds (`kind`, `inside`, `has`) cannot be asked for;
+- `$X` stands for a run of tokens within one statement, not for a whole statement, except as the only content of a block;
+- optional parts that ast-grep skips are part of the text: type arguments (`foo<T>(x)` is not `foo($X)`), type annotations,
+  parentheses, and quotes (`'a'` is not `"a"`);
+- nested generics that close with `>>`, JSX text with an apostrophe, and nested template literals can hide code after them.
+
+A pattern the token tree cannot express rejects the whole rule with a logged reason (`omc ttsr test -r <file>` prints it): a
+metavariable inside a string or in lower case, unbalanced brackets, comments, a fragment such as `.unwrap()` or `$A +`, or a
+lone metavariable. A rejected rule with a description is listed in the prompt like one without triggers.
+
+**`omc ttsr`**: `list` shows the rules the project loads, `test` runs a snippet, file or stdin through them (or through one rule
+file with `-r`), `scan` looks for matches in a directory. Judged rules are shown but never asked.
 
 ## Goal mode (`coding/goal.c`)
 

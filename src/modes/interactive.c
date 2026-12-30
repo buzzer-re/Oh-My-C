@@ -377,6 +377,8 @@ static void ui_apply_event(void *ud) {
             ui_assistant_end(u, u->cur_assistant);
             toolcard_note_message(u, u->cur_assistant->msg, true);
             toolcard_args_complete(u, u->cur_assistant->msg);
+            /* a stream rule stopped the reply: its calls never run, and the turn streams them again */
+            if (agent_rule_abort(u->cur_assistant->msg)) toolcard_retract_abandoned(u, NULL);
             ui_usage_row_live(u, u->cur_assistant->msg);
             u->cur_assistant = NULL;
         }

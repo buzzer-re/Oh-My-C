@@ -263,7 +263,7 @@ check "user bash spill" "saved=True lines=20000" python3 -I -c 'import glob,json
 o=subprocess.run([sys.argv[1],"--model","mock/mock-1","--mode","rpc"],input=json.dumps({"id":"b","type":"bash","command":"seq 1 20000"})+"\n",stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=25).stdout
 r=[json.loads(l) for l in o.splitlines() if l.startswith("{")]
 d=[m["data"] for m in r if m.get("id")=="b"][0]
-f=glob.glob(sys.argv[2]+"/**/%s.log"%d.get("artifactId"),recursive=True)
+f=sorted(glob.glob(sys.argv[2]+"/**/%s.log"%d.get("artifactId"),recursive=True),key=os.path.getmtime)[-1:]  # each session numbers its own
 print("saved=%s lines=%d"%(d["truncated"] and bool(f), len(open(f[0]).read().splitlines()) if f else 0))' "$B" "$T/agent/sessions"
 # a usage-limit wait ends within seconds of a sign-in, here one from another omc process (omp 57dd21b915)
 mkdir -p "$T/uwagent"; cp "$T/agent/models.yml" "$T/uwagent/models.yml"

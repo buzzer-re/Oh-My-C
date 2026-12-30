@@ -1015,7 +1015,6 @@
       {"control":{"k":"switch","on":true},"hint":"Enable the glob tool for glob-based file lookup","id":"glob.enabled","label":"Glob"}
       {"control":{"k":"switch","on":true},"hint":"Enable the grep tool for regex content search","id":"grep.enabled","label":"Grep"}
       {"control":{"k":"switch","on":true},"hint":"Enable named bash services and proc:// supervision for shared long-running project processes","id":"launch.enabled","label":"Services"}
-      {"control":{"k":"switch","on":true},"hint":"Enable media in eval: images, speech and transcription, audio, video, 3D meshes, and hosted jobs. Available actions depend on local models and provider logins","id":"media.enabled","label":"Media"}
       {"control":{"k":"switch","on":false},"hint":"Enable the ratchet eval/hillclimb prelude; /ratchet turns it on for the current session","id":"ratchet.enabled","label":"Ratchet"}
       {"control":{"k":"switch","on":false},"hint":"Enable OMP-native security scan planning, execution, and the read-only security:// resource namespace","id":"security.enabled","label":"Security"}
       {"control":{"k":"switch","on":true},"hint":"Enable the todo tool for task tracking","id":"todo.enabled","label":"Todos"}

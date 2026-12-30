@@ -323,7 +323,6 @@ static const char *const USAGE_EXAMPLES[] = {
     "# Invalidate cached usage reports for a specific provider\n  omc usage invalidate --provider anthropic",
     NULL};
 
-#ifdef OMC_CLI_TTSR
 static const char *const TTSR_ACTIONS[] = {"test", "list", "scan", NULL};
 static const char *const TTSR_SOURCES[] = {"text", "thinking", "tool", NULL};
 static const carg_t TTSR_ARGS[] = {
@@ -356,7 +355,6 @@ static const char *const TTSR_EXAMPLES[] = {
     "omc ttsr scan src/",
     "omc ttsr scan -r .omc/rules/no-any.md src/",
     NULL};
-#endif
 
 #ifdef OMC_CLI_WORKTREE
 static const char *const WT_ACTIONS[] = {"list", "clear", "add", NULL};
@@ -422,10 +420,8 @@ static const cli_cmd_t COMMANDS[] = {
      .args = USAGE_ARGS, .examples = USAGE_EXAMPLES, .run = cmd_usage},
     {.name = "token", .desc = "Get the API key or OAuth token for a provider", .aliases = NULL, .hidden = false, .flags = TOKEN_FLAGS, .args = TOKEN_ARGS, .examples = TOKEN_EXAMPLES,
      .run = cmd_token},
-#ifdef OMC_CLI_TTSR
     {.name = "ttsr", .desc = "Inspect and test Time-Traveling Stream Rules (TTSR)", .aliases = NULL, .hidden = false, .flags = TTSR_FLAGS, .args = TTSR_ARGS, .examples = TTSR_EXAMPLES,
      .run = cmd_ttsr},
-#endif
 #ifdef OMC_CLI_WORKTREE
     {.name = "worktree", .desc = "Add, list, or clear git worktrees (clone-first when enabled)", .aliases = WT_ALIASES, .hidden = false, .flags = WT_FLAGS, .args = WT_ARGS,
      .examples = WT_EXAMPLES, .run = cmd_worktree},

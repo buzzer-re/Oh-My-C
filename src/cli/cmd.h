@@ -89,6 +89,8 @@ char *cli_bold(const char *s);
 char *cli_green(const char *s);
 char *cli_cyan(const char *s);
 char *cli_blue(const char *s);
+char *cli_magenta(const char *s);
+char *cli_underline(const char *s);
 
 /* extra root-help text (help-extra.ts) */
 char *cli_extra_help(void); /* owned */

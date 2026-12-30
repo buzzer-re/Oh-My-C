@@ -201,7 +201,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `coding/app.c` | `coding-agent/src/session/agent-session.ts`, `sdk.ts`, `session/date-cwd-reminder.ts`, compaction in `agent/src/compaction` |
 | `coding/discovery.c` | `coding-agent/src/discovery/*`, `capability/*`, `system-prompt.ts` |
 | `coding/plugins.c` | `discovery/{claude-plugins,agent-plugins}.ts` |
-| `coding/ttsr.c` | `session/ttsr-coordinator.ts`, `ttsr-outputs.ts` |
+| `coding/ttsr.c`, `coding/ttsr_session.c` | `export/ttsr.ts`, `session/ttsr-coordinator.ts`, `ttsr-outputs.ts` |
 | `coding/omfgrule.c`, `ui/omfg.c` | `modes/controllers/omfg-rule.ts`, `omfg-controller.ts` |
 | `coding/restore.c`, `postmortem.c` | `session/exit-diagnostics.ts`, `task/restore.ts` (not subagents), `pi-utils/postmortem.ts` |
 | `coding/goal.c` | `coding-agent/src/goals/*` |

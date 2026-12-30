@@ -81,8 +81,8 @@ def joined(spans):
 
 
 # settings, choices and pages only one has (omc has no plugins, release channels, side conversations, Tern acts of theirs or per-session
-# presets, but a choice of the context icon and no live calls), one with a default of its own (textVerbosity), and rows worded otherwise
-OWN_SETTINGS = {"update.channel", "steeringTarget", "btw.ternActions", "textVerbosity", "statusLine.contextIcon",
+# presets, but a choice of the context icon and no live calls), one with a default of its own (textVerbosity), one that does less (media.enabled: images), and rows worded otherwise
+OWN_SETTINGS = {"update.channel", "steeringTarget", "btw.ternActions", "textVerbosity", "media.enabled", "statusLine.contextIcon",
                 "speech.speed", "speech.voice", "tts.localSpeed", "tts.localVoice", "tools.textToolCalls", "edit.recoverInlineEdits", "isolation.backend"}
 OWN_CHOICES = {"modelRoleStorage": {"session"}}
 LAST_SECTIONS = {}
