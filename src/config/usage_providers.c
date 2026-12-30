@@ -1482,6 +1482,58 @@ static bool daybreak_access(const json_t *payload) {
     return false;
 }
 
+/* DECIMAL_BALANCE: /^-?\d+(?:\.\d+)?$/ */
+static bool decimal_balance(const char *s) {
+    if (*s == '-') s++;
+    size_t n = strspn(s, "0123456789");
+    if (!n) return false;
+    s += n;
+    if (*s == '.') {
+        n = strspn(++s, "0123456789");
+        if (!n) return false;
+        s += n;
+    }
+    return !*s;
+}
+
+/* parseCredits (omp 66c1a79ea8): the purchased credits with the verdicts that decide whether they pay. Flags the provider
+ * did not decide are left out. `has_cap` with `cap_full`: a spend cap whose counters show no headroom. Owned or NULL. */
+static json_t *codex_credits(const json_t *payload, const json_t *rl, bool has_cap, bool cap_full, bool *overage) {
+    *overage = false;
+    const json_t *block = json_get_obj(payload, "credits");
+    if (!block) return NULL;
+    json_t *o = json_obj();
+    const json_t *bal = json_get(block, "balance");
+    char *num = json_is_num(bal) ? json_dump(bal, 0) : NULL;
+    const char *text = num ? num : json_sv(bal);
+    json_set(o, "balance", text && decimal_balance(text) ? json_str(text) : json_null());
+    free(num);
+    json_set_str(o, "unit", "credits");
+    /* the backend's `reached` flag wins in both directions; without one, exhausted counters prove it */
+    int cap = tri(json_get_obj(payload, "spend_control"), "reached");
+    if (!cap && has_cap && cap_full) cap = 2;
+    int allowed = tri(rl, "allowed"), reached = tri(rl, "limit_reached");
+    int has = tri(block, "has_credits"), unlimited = tri(block, "unlimited"), over = tri(block, "overage_limit_reached");
+    int included = allowed ? allowed : reached == 2 ? 1 : 0;
+    const struct {
+        const char *key;
+        int v;
+    } flags[] = {{"hasCredits", has}, {"unlimited", unlimited}, {"overageLimitReached", over}, {"spendCapReached", cap},
+                 {"includedUsageAllowed", included}};
+    for (size_t i = 0; i < ARRAY_LEN(flags); i++)
+        if (flags[i].v) json_set_bool(o, flags[i].key, flags[i].v == 2);
+    /* only allowance exhaustion is something credits pay for; credit-billed seats have no included allowance, so their
+     * spend cap decides */
+    *overage = reached == 2 && (unlimited == 2 || has == 2) && over != 2 && cap != 2;
+    const char *funding = "unknown";
+    if (*overage) funding = "credits";
+    else if (!rl) funding = cap == 2 ? "blocked" : has_cap && cap == 1 ? "credits" : "unknown";
+    else if (allowed == 2 && reached != 2) funding = "included";
+    else if (allowed == 1 || reached == 2) funding = "blocked";
+    json_set_str(o, "funding", funding);
+    return o;
+}
+
 static json_t *codex_fetch(const usage_params_t *p, bool *rejected) {
     const char *token = cstr(p->cred, "accessToken");
     if (!token) return NULL;
@@ -1543,16 +1595,10 @@ static json_t *codex_fetch(const usage_params_t *p, bool *rejected) {
             if (!ha && !hb && !tri(xr, "allowed") && !tri(xr, "limit_reached")) continue;
             json_push(extras, json_clone(x));
         }
+        bool overage;
+        json_t *credits_block = codex_credits(payload, rl, has_cap, cf_h && cf >= 1, &overage);
         if (rl || json_len(extras) > 0 || has_cap) {
             if (!rl && has_cap && cap_reached) allowed = cap_reached == 1 ? 2 : 1, reached = cap_reached;
-            bool overage = false;
-            if (rl && tri(rl, "limit_reached") == 2) {
-                const json_t *cr = json_get_obj(payload, "credits");
-                if (cr && (json_get_bool(cr, "unlimited", false) || json_get_bool(cr, "has_credits", false)) &&
-                    !json_get_bool(cr, "overage_limit_reached", false) && !(sc && json_get_bool(sc, "reached", false)) &&
-                    !(has_cap && cap_reached == 0 && cf_h && cf >= 1))
-                    overage = true;
-            }
             report = report_new("openai-codex", (int64_t)now);
             json_t *limits = json_get_arr(report, "limits");
             json_t *meters = json_obj(), *chat = json_obj();
@@ -1618,6 +1664,7 @@ static json_t *codex_fetch(const usage_params_t *p, bool *rejected) {
             json_set(report, "metadata", md);
         }
         json_free(extras);
+        json_t *report_md = json_take(report, "metadata"); /* resetCredits and credits sit between limits and metadata */
         /* saved resets */
         const json_t *rcb = json_get_obj(payload, "rate_limit_reset_credits");
         double ac;
@@ -1643,11 +1690,10 @@ static json_t *codex_fetch(const usage_params_t *p, bool *rejected) {
                     json_free(list);
                 }
             }
-            /* resetCredits sits between limits and metadata */
-            json_t *md = json_take(report, "metadata");
             json_set(report, "resetCredits", rcj);
-            json_set(report, "metadata", md);
         }
+        if (credits_block) json_set(report, "credits", credits_block);
+        json_set(report, "metadata", report_md);
         /* daybreak badge (accounts/verified_access) */
         char *vurl = xasprintf("%s/accounts/verified_access", base);
         http_resp_t vr;

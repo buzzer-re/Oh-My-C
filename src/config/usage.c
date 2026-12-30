@@ -266,6 +266,7 @@ typedef struct {
     json_t *report;      /* last good (may be NULL) */
     int64_t expires_at;  /* report valid until */
     int64_t retry_after; /* failure backoff */
+    bool owed;           /* a refresh was asked while a 429 held the endpoint: the report stands in during the hold only */
 } centry_t;
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -296,7 +297,8 @@ static void cache_load(void) {
             if (!json_is_obj(v) || !json_get_str(v, "provider")) continue;
             centry_t c = {.key = xstrdup(k), .provider = xstrdup(json_get_str(v, "provider")),
                           .report = json_is_obj(json_get(v, "report")) ? json_clone(json_get(v, "report")) : NULL,
-                          .expires_at = json_get_int(v, "expiresAt", 0), .retry_after = json_get_int(v, "retryAfter", 0)};
+                          .expires_at = json_get_int(v, "expiresAt", 0), .retry_after = json_get_int(v, "retryAfter", 0),
+                          .owed = json_get_bool(v, "refreshOwed", false)};
             vec_push(&g_cache, c);
         }
     json_free(j);
@@ -315,6 +317,7 @@ static void cache_save(void) {
         if (c->report) json_set(e, "report", json_clone(c->report));
         json_set_int(e, "expiresAt", c->expires_at);
         json_set_int(e, "retryAfter", c->retry_after);
+        if (c->owed) json_set_bool(e, "refreshOwed", true);
         json_set(j, c->key, e);
     }
     char *path = omc_agent_path("usage-cache.json"), *s = json_dump(j, 0);
@@ -421,8 +424,10 @@ json_t *usage_fetch_reports(const char *provider) {
             c->report = json_clone(r->report);
             c->expires_at = now + USAGE_REPORT_TTL_MS;
             c->retry_after = 0;
+            c->owed = false;
         } else {
-            if (r->rejected) { /* definitive auth failure: never replay the last good report */
+            /* definitive auth failure: never replay the last good report; nor one owed a refresh once no hold excuses it */
+            if (r->rejected || (c->owed && !throttled(r->provider, now))) {
                 json_free(c->report);
                 c->report = NULL;
             }
@@ -502,12 +507,20 @@ json_t *usage_request_reports(void) {
     return usage_fetch_reports(NULL);
 }
 
+/* a provider whose usage endpoint a 429 holds keeps its hold and its reports: nothing can probe it before the hold ends, so
+ * dropping them would only leave its accounts without a report. The first read after the hold probes (omp eb43ac06e9) */
 void usage_invalidate(const char *provider) {
     pthread_mutex_lock(&g_mu);
     cache_load();
+    int64_t now = now_ms();
     for (size_t i = 0; i < g_cache.n;) {
         centry_t *c = &g_cache.v[i];
         if (!provider || !strcasecmp(c->provider, provider)) {
+            if (throttled(c->provider, now)) {
+                if (c->report) c->owed = true, c->expires_at = 0;
+                i++;
+                continue;
+            }
             free(c->key);
             free(c->provider);
             json_free(c->report);
