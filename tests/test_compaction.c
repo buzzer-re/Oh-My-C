@@ -230,6 +230,11 @@ static void test_shake_delta(void) {
     CHECK_EQ(json_get_str(json_at(json_get_arr(json_get(json_at(path, 0), "message"), "content"), 0), "text"), "q"); /* stale */
     CHECK_EQ(json_get_str(json_at(path, 4), "customType"), SHAKE_DELTA_TYPE ":applied");
     CHECK(!json_get(json_at(path, 4), "data"));
+    /* every message the shake rewrote carries its time, so that replays drop the signed thinking of later turns
+     * (omp c3932ec35b); one it did not touch carries none */
+    CHECK(json_get_int(a1, "shakeRewriteAt", 0) == 7 && json_get_int(r1, "shakeRewriteAt", 0) == 7);
+    CHECK(json_get_int(json_get(json_at(path, 3), "message"), "shakeRewriteAt", 0) == 7);
+    CHECK(!json_get(json_get(json_at(path, 0), "message"), "shakeRewriteAt"));
     CHECK(!shake_project_branch(path)); /* projecting the view again is inert */
     free(bd);
     json_free(path);
@@ -245,7 +250,25 @@ static void test_excluded_tokens(void) {
     json_free(m);
 }
 
+/* the summary marks when it rewrote the history; an Anthropic-native one leaves its exact tail's thinking valid */
+static void test_rewrite_marker(void) {
+    static const char *const PRESERVE[] = {"", ",\"preserveData\":{\"anthropicCompaction\":{\"provider\":\"anthropic\",\"content\":\"x\",\"exactTail\":true}}"};
+    for (int k = 0; k < 2; k++) {
+        char *txt = xasprintf("[{\"type\":\"message\",\"id\":\"u1\",\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"message\":{\"role\":\"user\",\"content\":\"q\",\"timestamp\":900}},"
+                              "{\"type\":\"compaction\",\"id\":\"c1\",\"timestamp\":\"1970-01-01T00:00:05.000Z\",\"summary\":\"s\",\"firstKeptEntryId\":\"u1\"%s}]", PRESERVE[k]);
+        json_t *path = json_parse_str(txt);
+        free(txt);
+        session_context_t sc;
+        session_build_context_for(path, &sc);
+        CHECK(json_get_int(json_at(sc.messages, 0), "historyRewriteAt", 0) == (k ? 899 : 5000));
+        CHECK(json_get_int(json_at(sc.messages, 0), "timestamp", 0) == 5000);
+        session_context_free(&sc);
+        json_free(path);
+    }
+}
+
 int main(void) {
+    test_rewrite_marker();
     test_file_targets();
     test_shake_delta();
     test_handoff_goal();
