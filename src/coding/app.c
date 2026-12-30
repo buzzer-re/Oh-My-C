@@ -526,6 +526,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         if (!a->rewind_graveyard) a->rewind_graveyard = json_arr();
         while ((int64_t)json_len(msgs) > a->checkpoint_index) json_push(a->rewind_graveyard, json_arr_remove(msgs, json_len(msgs) - 1));
         pthread_mutex_unlock(&a->agent->mu);
+        cmp_clear_failure(a);
         json_t *ctx = json_obj();
         json_set_str(ctx, "report", a->pending_rewind);
         char *txt = prompt_render("coding-agent/prompts/system/rewind-report.md", ctx);
@@ -3254,7 +3255,8 @@ void app_free(app_t *a) {
     strvec_free(&a->demoted_refused_models);
     strvec_free(&a->fit_rejections);
     free(a->fixed_dead_end_session);
-    free(a->failed_remote_spec);
+    free(a->failed_spec_key);
+    free(a->failed_compaction_key);
     free(a->plan_file);
     free(a->plan_prev_identity);
     free(a->plan_reference_path);
@@ -3738,7 +3740,7 @@ char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type,
         }
         free(t);
     }
-    if (a->goal_held) return NULL; /* continuationBlocked: an RPC loop owns the next turn */
+    if (a->goal_held || cmp_blocks_follow_up(a)) return NULL; /* continuationBlocked: an RPC loop owns the next turn */
     char *g = app_goal_after_run(a, run_messages, str_eq(prev_type, "goal-continuation"), mode);
     if (g) *custom_type = "goal-continuation";
     return g;
@@ -4866,7 +4868,7 @@ static int run_guarded_inner(app_t *a, json_t *msgs) {
         size_t before = json_len(a->agent->messages);
         rc = app_plan_settle(a, rc);
         if (rc != 0 || json_len(a->agent->messages) != before) continue; /* the plan reminder ran a turn */
-        if (!guards_todo_reminder(a) && !(leftover_yield_ok(a) && leftovers_remind(a))) break;
+        if (cmp_blocks_follow_up(a) || (!guards_todo_reminder(a) && !(leftover_yield_ok(a) && leftovers_remind(a)))) break;
         rc = agent_continue(a->agent);
     }
     return rc;

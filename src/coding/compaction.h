@@ -38,11 +38,22 @@ void cmp_mid_turn(app_t *a, const json_t *assistant);
 
 /* runPrePromptCompactionIfNeeded: the pending prompt (`pending` messages) pushes the context over the trigger */
 void cmp_before_prompt(app_t *a, const json_t *pending);
-/* cancelSpeculation: cancel and join a background speculation (session transitions, app teardown) */
+/* cancelSpeculation + resetColdCompactionState: cancel and join a background speculation and forget a failed pass (session
+ * transitions, app teardown) */
 void cmp_cancel_speculation(app_t *a);
 /* compactionSpeculation: 0 idle, 1 a summary is being written, 2 one is ready. Never waits: while a pass holds the state, what
  * was last seen. UI thread. */
 int cmp_speculation(app_t *a);
+/* clearCompactionFailure: forget that automatic compaction could not get the context under the ceiling (the session or
+ * branch changed, the user made room) */
+void cmp_clear_failure(app_t *a);
+/* automatic follow-up turns (goal continuation, todo reminder) wait until a threshold pass gets under the ceiling again */
+bool cmp_blocks_follow_up(app_t *a);
+/* SessionMaintenance.compactionBoundaries: where a threshold pass runs on the live model and where its summary is
+ * prepared in the background, in percent of the context window, by the checks those passes apply themselves. Owned
+ * `{thresholdPercent, speculationPercent}` (speculationPercent null when nothing is prepared ahead), or a JSON null when no
+ * threshold pass would compact or the window is unknown. Any thread. */
+json_t *cmp_boundaries(app_t *a);
 /* cache-warming bridge compaction (CacheBridgeCompactor): cost inputs for compacting a prompt_tokens prompt, false when
  * no bridge-capable method (remote or handoff, async and mid-turn compaction on) can run now */
 bool cmp_bridge_estimate(app_t *a, int64_t prompt_tokens, int64_t *summary_tokens, int64_t *kept_tokens);

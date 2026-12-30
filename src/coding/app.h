@@ -96,7 +96,13 @@ struct app {
     int64_t last_context_tokens;
     bool compacting;
     struct cmp_spec *cmp_spec; /* background speculative compaction run (compaction.c), NULL when idle */
-    char *failed_remote_spec;  /* #failedRemoteSpeculation: "<session>/<provider>/<id>" until a compaction commits */
+    /* #failedSpeculations: methods (CMP_FAILED_* bits) whose background request failed for good, and the
+     * "<session>/<provider>/<id>" they failed on; kept until a compaction commits */
+    char *failed_spec_key;
+    unsigned failed_spec_methods;
+    /* #failedCompactionKey: what the last threshold pass that left the context over the ceiling measured against (owned) */
+    char *failed_compaction_key;
+    unsigned compaction_epoch;
     struct cmp_bg *cmp_bg;     /* background (handoff) compaction in flight (compaction.c), NULL when idle */
     bool title_done;
     int retry_count;
