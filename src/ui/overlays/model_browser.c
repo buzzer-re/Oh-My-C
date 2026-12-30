@@ -38,17 +38,20 @@ static char *lowered(double n) { /* tokenCount */
 /* the model comes with a plan: what its rate card says is the list price, struck through */
 static bool plan_includes(const ai_model_t *m) { return str_eq(json_get_str(m->raw, "pricingStatus"), "included"); }
 
-/* listPrice: U+0336 after every character (takes `text`) */
-static char *list_price(const ai_model_t *m, char *text) {
-    if (!plan_includes(m) || text[0] != '$') return text;
-    sb_t b = SB_INIT;
-    for (const char *p = text; *p;) {
-        sb_putc(&b, *p++);
-        while (((unsigned char)*p & 0xc0) == 0x80) sb_putc(&b, *p++);
-        sb_append(&b, "\xcc\xb6");
-    }
-    free(text);
-    return sb_detach(&b);
+/* joinText: neighbouring runs of one style are one span */
+static json_t *run(json_t *spans, const char *text, const char *style) {
+    json_t *last = json_at(spans, json_len(spans) - 1);
+    if (!json_len(spans) || !str_eq(json_get_str(last, "s"), style)) return msg_span(spans, text, style);
+    json_set(last, "t", json_str_own(xasprintf("%s%s", json_get_str(last, "t"), text)));
+    return spans;
+}
+
+/* listPrice: struck through while the plan includes the model (appended to `spans`; `strike` joins `style`, may be NULL) */
+static json_t *list_price(json_t *spans, const ai_model_t *m, const char *text, const char *style) {
+    char *struck = style ? xasprintf("%s strike", style) : xstrdup("strike");
+    spans = run(spans, text, plan_includes(m) && text[0] == '$' ? struck : style);
+    free(struck);
+    return spans;
 }
 
 /* #displayName: rows of the switcher, and of a provider whose ids say little, show the model's name */
@@ -136,7 +139,9 @@ static void row(json_t *items, const ui_model_browser_t *b, const ui_model_item_
     if (*speed) json_set_str(facts, "speed", speed);
     int64_t window = limit(m, "contextWindow", m->context_window);
     if (window > 0) json_set_int(facts, "ctx", window);
-    json_set(facts, "price", json_str_own(list_price(m, ui_model_price(m, "\xc2\xb7"))));
+    char *price = ui_model_price(m, "\xc2\xb7");
+    json_set(facts, "price", plan_includes(m) && price[0] == '$' ? list_price(NULL, m, price, NULL) : json_str(price));
+    free(price);
     json_set(o, "facts", facts);
     set_unless_empty(o, "badges", row_badges(b, it));
     set_unless_empty(o, "chips", row_chips(b, m));
@@ -378,25 +383,26 @@ static void add_badge(tui_node_t **row, tui_node_t *parent, const char *text, co
 }
 
 /* previewPrice: `$3 in · $15 out · $0.3 cache per M`, or the pricing state in words */
-static char *preview_price(const ai_model_t *m) {
-    char *pair = ui_model_price(m, "/");
-    if (pair[0] != '$') {
-        const char *words = !strcmp(pair, "varies") ? "price varies" : !strcmp(pair, "unknown") ? "pricing unknown" : pair;
-        char *r = xstrdup(words);
-        free(pair);
-        return r;
+static json_t *preview_price(const ai_model_t *m) {
+    char *pair = ui_model_price(m, "/"), *slash = pair[0] == '$' ? strchr(pair, '/') : NULL;
+    json_t *spans;
+    if (slash) {
+        char *in = xstrndup(pair, (size_t)(slash - pair)), *out = xasprintf("$%s", slash + 1), *leg = NULL;
+        spans = list_price(run(list_price(NULL, m, in, "mono"), " in \xc2\xb7 ", "mono"), m, out, "mono");
+        if (m->cost_cache_read > 0) {
+            char *n = ui_model_cost_leg(m->cost_cache_read);
+            leg = xasprintf("$%s", n);
+            free(n);
+            spans = list_price(run(spans, " out \xc2\xb7 ", "mono"), m, leg, "mono");
+        }
+        char *unit = xasprintf("%s per M%s", leg ? " cache" : " out", plan_includes(m) ? " (included)" : "");
+        spans = run(spans, unit, "mono");
+        free(in), free(out), free(leg), free(unit);
+    } else {
+        spans = msg_span(NULL, !strcmp(pair, "varies") ? "price varies" : !strcmp(pair, "unknown") ? "pricing unknown" : pair, "mono");
     }
-    char *slash = strchr(pair, '/');
-    char *in = list_price(m, xstrndup(pair, (size_t)(slash - pair))), *out = list_price(m, xasprintf("$%s", slash + 1)), *cache = NULL;
-    if (m->cost_cache_read > 0) {
-        char *leg = ui_model_cost_leg(m->cost_cache_read);
-        cache = list_price(m, xasprintf("$%s", leg));
-        free(leg);
-    }
-    char *r = xasprintf("%s in \xc2\xb7 %s out%s%s%s per M%s", in, out, cache ? " \xc2\xb7 " : "", cache ? cache : "", cache ? " cache" : "",
-                        plan_includes(m) ? " (included)" : "");
-    free(pair), free(in), free(out), free(cache);
-    return r;
+    free(pair);
+    return spans;
 }
 
 /* measured output speed, first token and samples, else the catalog's speed */
@@ -479,7 +485,7 @@ void model_preview(tui_node_t *parent, const ui_model_browser_t *b, const ui_mod
     mono_fact(facts, "Context", context > 0 ? msg_grouped(context) : NULL);
     compaction_fact(facts, m);
     mono_fact(facts, "Max output", output > 0 ? msg_grouped(output) : NULL);
-    mono_fact(facts, "Price", preview_price(m));
+    fact(facts, "Price", preview_price(m));
     mono_fact(facts, "Speed", preview_speed(m));
     mono_fact(facts, "Intelligence", intelligence(m, score) ? xstrdup(score) : NULL);
     mono_fact(facts, "Input", xstrdup(m->input_image ? "text \xc2\xb7 image" : "text"));

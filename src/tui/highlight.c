@@ -124,6 +124,18 @@ static const lang_t LANGS[] = {
      " i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f16 f32 f64 f80 f128 bool void noreturn type anyerror "
      "anyopaque anytype comptime_int comptime_float c_int c_uint c_long c_ulong c_char ",
      "", " null undefined true false ", "", " fn ", " struct enum union ", true, false, false},
+    {" glsl vert frag comp ", F_C, /* omp 20655452ee */
+     " if else for while do switch case default break continue return discard struct const in out inout uniform varying "
+     "attribute buffer shared layout centroid flat smooth noperspective patch sample invariant precise precision lowp "
+     "mediump highp coherent volatile restrict readonly writeonly subroutine ",
+     " void bool int uint float double vec2 vec3 vec4 dvec2 dvec3 dvec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 "
+     "bvec4 mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 sampler1D sampler2D sampler3D "
+     "samplerCube sampler2DArray sampler2DShadow samplerCubeShadow isampler2D usampler2D image2D image3D ",
+     "", " true false ",
+     " radians degrees sin cos tan asin acos atan pow exp log exp2 log2 sqrt inversesqrt abs sign floor ceil fract mod min "
+     "max clamp mix step smoothstep length distance dot cross normalize reflect refract texture texture2D textureLod "
+     "texelFetch dFdx dFdy fwidth transpose inverse determinant ",
+     "", " struct ", false, false, false},
     {" java kotlin kt kts scala swift cs csharp c# dart groovy ", F_C,
      " if else for while do switch case default break continue return class interface extends implements new this "
      "super throw throws try catch finally import package public private protected static final abstract "

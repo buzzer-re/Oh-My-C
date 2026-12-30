@@ -230,7 +230,7 @@ static void block_section(tui_node_t *parent, const copy_block_t *b, size_t i, b
 }
 
 static void preview(tui_node_t *n, copysel_t *c) {
-    if (!c->targets.n) return;
+    if (!copysel_on_turn(c)) return;
     const ui_tx_target_t *t = &c->targets.v[c->selected];
     const copy_blocks_t *blocks = copysel_blocks(c, c->selected);
     if (c->descended) {
@@ -263,7 +263,7 @@ static void pick_row(copysel_t *c, const char *item, bool activate) {
     }
     for (size_t i = 0; i < c->targets.n; i++) {
         if (strcmp(c->targets.v[i].turn_id, item) != 0) continue;
-        c->selected = i;
+        copysel_select(c, i);
         /* one tap can activate a row: it must not skip the choice of blocks */
         if (activate && !copysel_blocks(c, i)->n) copysel_pick(c);
         return;
@@ -290,6 +290,13 @@ static bool copysel_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     else if (!strcmp(a, "back")) copysel_ascend(c);
     else if (!strcmp(a, "open") || !strcmp(a, "open-link")) copysel_open_link(c);
     else if (!strcmp(a, "earlier")) copysel_load_all(c);
+    else if (!strcmp(a, "filter")) copysel_filter_open(c);
+    else if (!strcmp(a, "clear")) { /* Tern's own "Clear search", shown when nothing matches */
+        if (c->filtering && *ui_input_value(&c->filter)) {
+            ui_input_set(&c->filter, "");
+            copysel_filter_changed(c);
+        }
+    }
     else if (!strcmp(a, "close")) copysel_escape(c);
     else return false;
     return true;
@@ -299,12 +306,15 @@ static bool copysel_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
 
 static json_t *actions(copysel_t *c) {
     json_t *bar = json_arr();
-    const copy_blocks_t *blocks = c->targets.n ? copysel_blocks(c, c->selected) : NULL;
+    const copy_blocks_t *blocks = copysel_on_turn(c) ? copysel_blocks(c, c->selected) : NULL;
     json_push(bar, ov_action("pick", "Copy", "enter"));
     json_set_bool(json_at(bar, 0), "primary", true);
-    if (!c->descended && blocks && blocks->n) json_push(bar, ov_action("blocks", "Blocks", "right"));
-    if (c->descended && c->block_sel < blocks->n && blocks->v[c->block_sel].href) json_push(bar, ov_action("open-link", "Open link", "o"));
-    if (!c->descended && c->truncated) json_push(bar, ov_action("earlier", "Earlier turns", "a"));
+    if (!c->descended && blocks && blocks->n) json_push(bar, ov_action("blocks", "Blocks", "tab"));
+    if (c->descended && blocks && c->block_sel < blocks->n && blocks->v[c->block_sel].href) json_push(bar, ov_action("open-link", "Open link", "o"));
+    if (!c->descended && !c->filtering) { /* while the field is up letters are its text, no action may claim one */
+        json_push(bar, ov_action("filter", "Filter", "f"));
+        if (c->truncated) json_push(bar, ov_action("earlier", "Earlier turns", "a"));
+    }
     if (c->descended) {
         json_t *back = ov_close_action("Back"), *keys = json_arr(), *cancel = json_get(back, "keys"), *k;
         json_set_str(back, "id", "back");
@@ -312,7 +322,7 @@ static json_t *actions(copysel_t *c) {
         json_arr_foreach(cancel, i, k) json_push_str(keys, json_sv(k));
         json_set(back, "keys", keys);
         json_push(bar, back);
-    } else json_push(bar, ov_close_action(NULL));
+    } else json_push(bar, ov_close_action(c->filtering ? "Show all" : NULL));
     return bar;
 }
 
@@ -320,10 +330,16 @@ tui_node_t *copysel_describe(tui_component_t *comp) {
     copysel_t *c = (copysel_t *)comp;
     if (!tui_native_rendering()) return NULL;
     static const char *const FIXED[][2] = {{"title", "Copy"}, {"subtitle", "Pick what to put on the clipboard"}, {"icon", "clipboard"}, {"size", "lg"},
-                                           {"preview", "side"}, {"empty", "Nothing to copy"}, {"focus", "list"}};
+                                           {"preview", "side"}, {"placeholder", "words\xe2\x80\xa6"}, {"focus", "list"}};
     tui_node_t *n = msg_node(NULL, "picker", NULL, NULL);
     ov_handle(n, comp, copysel_event);
     for (size_t i = 0; i < ARRAY_LEN(FIXED); i++) tui_node_set_str(n, FIXED[i][0], FIXED[i][1]);
+    if (c->filtering) {
+        char *typed = str_trim(ui_input_value(&c->filter)), *none = xasprintf("No turns match \"%s\"", typed);
+        tui_node_set(n, "empty", msg_str(none));
+        if (!c->descended) ov_input_props(n, "query", &c->filter);
+        free(none), free(typed);
+    } else tui_node_set_str(n, "empty", "Nothing to copy");
     tui_node_set_str(n, "noun", c->descended ? "blocks" : "turns");
     tui_node_set_str(n, "layout", c->descended ? "rows" : "timeline");
     json_t *columns = json_arr();
@@ -341,8 +357,16 @@ tui_node_t *copysel_describe(tui_component_t *comp) {
             c->items = json_arr();
             for (size_t i = 0; i < c->targets.n; i++) add_turn(c->items, c->replayed, &c->targets.v[i]);
         }
-        tui_node_set(n, "items", json_ref(c->items));
-        if (total) tui_node_set_str(n, "selected", c->targets.v[c->selected].turn_id);
+        bool *hit;
+        if (copysel_shown(c, &hit) == total) tui_node_set(n, "items", json_ref(c->items));
+        else {
+            json_t *items = json_arr();
+            for (size_t i = 0; i < total; i++)
+                if (hit[i]) json_push(items, json_ref(json_at(c->items, i)));
+            tui_node_set(n, "items", items);
+        }
+        if (total && hit[c->selected]) tui_node_set_str(n, "selected", c->targets.v[c->selected].turn_id);
+        free(hit);
     }
     tui_node_set_int(n, "total", (int64_t)total);
     tui_node_set(n, "actions", actions(c));

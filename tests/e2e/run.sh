@@ -2005,6 +2005,9 @@ if script --version 2>/dev/null | grep -q util-linux; then
     }
     tui_signals "$T/sig1.out" "bash:echo signals"
     check "turn signals"  "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig1.out" turn
+    # the run's activity, a background job's record, and a paused run that settles only once its job is delivered
+    tui_signals "$T/sig4.out" 'calls:[["bash",{"command":"sleep 3.6; echo ok","timeout":4,"i":"Running it"}]]'
+    check "job signals"   "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig4.out" job
     printf 'error:\n  notify: "on"\n' > "$T/agent/config.yml"
     tui_signals "$T/sig2.out" "fail:400:bad things" TERM_PROGRAM=WezTerm
     rm -f "$T/agent/config.yml"
@@ -2022,7 +2025,7 @@ CHECK_TIMEOUT=280 check "native tern" "native ok"  env MOCK_LOG="$T/req.jsonl" p
 CHECK_TIMEOUT=280 check "native outline" "outlines: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" TSPD_DIR="$T/tspd" \
     bash "$ROOT/tests/parity/tsp_diff.sh" outline
 # the dock: a turn, a queue, a retry, a compaction (dock-jobs takes longer: by hand)
-for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approval dock-settings-change dock-hook-editor; do
+for tsp in dock-turn dock-queue dock-retry dock-compaction dock-hook dock-approval dock-settings-change dock-hook-editor dock-ask-form dock-ask-more dock-ask-timeout dock-ask-draft dock-ask-deck dock-ask-deck-draft; do
     CHECK_TIMEOUT=280 check "native $tsp" "docks: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd" bash "$ROOT/tests/parity/tsp_diff.sh" dock $tsp
 done
@@ -2038,7 +2041,7 @@ for tsp in session restart term hup; do
 done
 # the transcript itself, props included: a resumed session with every kind of entry, then what live turns and notices leave,
 # a cancelled retry with a prompt queued behind it, and a prompt sent while a handoff runs
-for tsp in resumed messages retry-cancel handoff-prompt main-ask-form main-ask-more main-ask-timeout main-ask-draft main-ask-deck main-ask-deck-draft mcp-output btw; do
+for tsp in resumed messages retry-cancel handoff-prompt mcp-output btw; do
     CHECK_TIMEOUT=280 check "native $tsp" "transcripts: identical"  env -u OMC_CODING_AGENT_DIR -u PI_EDIT_VARIANT -u PI_INTENT_TRACING OMC_BIN="$B" \
         TSPD_DIR="$T/tspd-$tsp" bash "$ROOT/tests/parity/tsp_diff.sh" main $tsp
 done

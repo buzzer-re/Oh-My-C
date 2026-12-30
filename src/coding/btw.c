@@ -153,7 +153,25 @@ static const char *last_of(const char *s, const char *needle, const char *limit)
     return found;
 }
 
-bool btw_split_inject(const char *answer, btw_inject_parts_t *out) {
+/* the last `<inject/>` (blanks may precede the slash), its length in *len; NULL: none */
+static const char *last_self_closing(const char *s, size_t *len) {
+    const char *found = NULL;
+    for (const char *p = strstr(s, "<inject"); p; p = strstr(p + 1, "<inject")) {
+        const char *e = p + strlen("<inject");
+        while (isspace((unsigned char)*e)) e++;
+        if (e[0] != '/' || e[1] != '>') continue;
+        found = p;
+        *len = (size_t)(e + 2 - p);
+    }
+    return found;
+}
+
+static bool blank_text(const char *s, size_t n) {
+    while (n && isspace((unsigned char)s[n - 1])) n--;
+    return !n;
+}
+
+bool btw_split_inject(const char *answer, const char *question, btw_inject_parts_t *out) {
     memset(out, 0, sizeof *out);
     const char *a = answer ? answer : "";
     const char *last_close = last_of(a, INJECT_CLOSE, NULL);
@@ -161,10 +179,20 @@ bool btw_split_inject(const char *answer, btw_inject_parts_t *out) {
     /* the last opener that has a close after it, paired with the first close after it: a tag merely mentioned
      * in prose cannot capture the block */
     const char *open = last_close && (size_t)(last_close - a) >= ol ? last_of(a, INJECT_OPEN, last_close - ol) : NULL;
+    size_t self_len = 0;
+    const char *self = last_self_closing(a, &self_len);
+    if (self && (!open || self > open)) {
+        out->before = xstrndup(a, (size_t)(self - a));
+        out->inject = xstrdup(question ? question : "");
+        out->after = xstrdup(self + self_len);
+        out->closed = true;
+        return true;
+    }
     if (open) {
         const char *close = strstr(open + ol, INJECT_CLOSE);
+        size_t n = (size_t)(close - open - ol);
         out->before = xstrndup(a, (size_t)(open - a));
-        out->inject = xstrndup(open + ol, (size_t)(close - open - ol));
+        out->inject = question && blank_text(open + ol, n) ? xstrdup(question) : xstrndup(open + ol, n);
         out->after = xstrdup(close + cl);
         out->closed = true;
         return true;
@@ -211,9 +239,9 @@ char *btw_sanitize_display(const char *text) {
     return r;
 }
 
-char *btw_inject_of(const char *answer) {
+char *btw_inject_of(const char *answer, const char *question) {
     btw_inject_parts_t p;
-    if (!btw_split_inject(answer, &p)) return NULL;
+    if (!btw_split_inject(answer, question, &p)) return NULL;
     char *t = p.closed ? btw_format_inject_text(p.inject) : NULL;
     btw_inject_parts_free(&p);
     if (t && !*t) {
@@ -225,7 +253,8 @@ char *btw_inject_of(const char *answer) {
 
 char *btw_record_inject(const json_t *record) {
     if (!str_eq(btw_latest_status(record), "complete")) return NULL;
-    return btw_inject_of(json_get_str(btw_latest_turn(record), "answer"));
+    const json_t *turn = btw_latest_turn(record);
+    return btw_inject_of(json_get_str(turn, "answer"), json_get_str(turn, "question"));
 }
 
 char *btw_turn_key(const json_t *record, int turn_index) {

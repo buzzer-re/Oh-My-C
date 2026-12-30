@@ -240,6 +240,8 @@ static const char *language_id(const char *path) {
         {"js", "javascript"}, {"jsx", "javascriptreact"}, {"mjs", "javascript"}, {"cjs", "javascript"},
         {"rs", "rust"}, {"go", "go"}, {"c", "c"}, {"h", "c"}, {"cpp", "cpp"}, {"cc", "cpp"}, {"cxx", "cpp"},
         {"hh", "cpp"}, {"hpp", "cpp"}, {"hxx", "cpp"}, {"cu", "cpp"}, {"cuh", "cpp"}, {"ino", "cpp"}, {"zig", "zig"},
+        {"glsl", "glsl"}, {"comp", "glsl"}, {"vert", "glsl"}, {"frag", "glsl"}, {"geom", "glsl"}, {"tesc", "glsl"}, {"tese", "glsl"}, {"mesh", "glsl"},
+        {"task", "glsl"}, {"rgen", "glsl"}, {"rchit", "glsl"}, {"rahit", "glsl"}, {"rmiss", "glsl"}, {"rint", "glsl"}, {"rcall", "glsl"}, {"vsh", "glsl"}, {"fsh", "glsl"},
         {"py", "python"}, {"pyi", "python"}, {"rb", "ruby"}, {"rbw", "ruby"}, {"gemspec", "ruby"}, {"erb", "erb"}, {"lua", "lua"},
         {"sh", "shellscript"}, {"bash", "shellscript"}, {"zsh", "shellscript"}, {"ksh", "shellscript"},
         {"bats", "shellscript"}, {"tmux", "shellscript"}, {"cgi", "shellscript"}, {"fcgi", "shellscript"},

@@ -7,6 +7,7 @@
  * queued-messages band (ui/queue.c) until the agent delivers them, when their user message_start draws
  * them in the transcript. `!cmd`, /compact and /handoff run on their own threads so the UI keeps
  * painting and Esc cancels them; input typed meanwhile queues behind the compaction. */
+#include "coding/agents.h"
 #include "coding/compaction.h"
 #include "coding/goal.h"
 #include "coding/slashcmd.h"
@@ -183,7 +184,7 @@ static void bg_done(void *p) {
             free(m);
         }
     } else if (b->kind != BG_COMPACT || b->in_place) {
-        ui_chat_rebuild(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
+        ui_chat_rebuild_in_place(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
         if (b->kind != BG_COMPACT) add_notice(u, "state", "Compaction complete");
     }
     if (b->kind == BG_COMPACT && u->after_compact) {
@@ -802,6 +803,28 @@ static void restore_all(ui_t *u) {
     u->yield_compaction = NULL;
     restore_to_editor(u, &texts);
     strvec_free(&texts);
+}
+
+void ui_stop_agent(ui_t *u, const char *id) {
+    app_t *a = agents_pin(id);
+    if (!a) return;
+    /* before the abort: a steer left queued would start the agent again */
+    json_t *taken = agent_take_user_queued(a->agent), *m;
+    agents_stop_turn(id);
+    strvec_t texts = {0};
+    json_arr_foreach(json_get_arr(taken, "steering"), i, m) strvec_push_own(&texts, agent_queued_text(m));
+    json_arr_foreach(json_get_arr(taken, "followUp"), i, m) strvec_push_own(&texts, agent_queued_text(m));
+    json_free(taken);
+    if (str_eq(u->focus_id, id)) {
+        restore_to_editor(u, &texts);
+    } else if (texts.n) { /* this view's editor would send it elsewhere */
+        for (size_t i = 0; i < texts.n; i++) tui_editor_add_history(u->editor, texts.v[i]);
+        char *w = xasprintf("A message to %s was not sent. Press Up in an empty editor to recall it.", id);
+        add_notice(u, "warning", w);
+        free(w);
+    }
+    strvec_free(&texts);
+    agents_unpin(a);
 }
 
 /* ---------- Esc (app.interrupt) ---------- */

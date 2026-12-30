@@ -134,6 +134,15 @@ static void test_ssh_writer(const char *dir) {
     free(path);
 }
 
+/* the user's lists over an entry's own flag (omp 01d6c6477b, a3bec042dc) */
+static void test_enable_lists(void) {
+    json_t *user = json_parse_str("{\"disabledServers\":[\"off\",\"both\"],\"enabledServers\":[\"on\",\"both\"]}");
+    json_t *no = json_parse_str("{\"enabled\":false}"), *plain = json_parse_str("{}");
+    CHECK(mcp_config_enabled(user, "on", no) && mcp_config_enabled(user, "other", plain) && mcp_config_enabled(NULL, "x", plain));
+    CHECK(!mcp_config_enabled(user, "off", plain) && !mcp_config_enabled(user, "both", no) && !mcp_config_enabled(user, "other", no));
+    json_free(user), json_free(no), json_free(plain);
+}
+
 static void test_registry(void) {
     const slash_cmd_t *m = slash_lookup("mcp"), *s = slash_lookup("ssh");
     CHECK(m && s && m->tui && s->tui && m->handle && s->handle && m->allow_args);
@@ -666,6 +675,7 @@ int main(void) {
     test_prompt_args();
     test_config_writer(dir);
     test_ssh_writer(dir);
+    test_enable_lists();
     test_registry();
     test_manager();
     char *rm = xasprintf("rm -rf '%s'", dir);

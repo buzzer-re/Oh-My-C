@@ -52,6 +52,10 @@ typedef struct {
     char *model_label;
 } cdata_t;
 
+/* computeSessionContextCategories: the numbers of the Overview, `{contextWindow, usedTokens, autoCompactBufferTokens, freeTokens,
+ * thresholdTokens?, categories: [{id, label, tokens}]}` (owned); NULL without a model or when its window is unknown */
+json_t *context_breakdown(app_t *a);
+
 typedef struct {
     int offset, height;
     char *anchor; /* last revealed range signature */

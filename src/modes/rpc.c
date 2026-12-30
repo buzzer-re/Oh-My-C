@@ -6,6 +6,7 @@
 #include "coding/postmortem.h"
 #include "coding/agents.h"
 #include "coding/modelctl.h"
+#include "coding/modelpreset.h"
 #include "coding/advisor.h"
 #include "coding/btw.h"
 #include "coding/goal.h"
@@ -27,6 +28,7 @@
 #include "text/htmlform.h"
 #include "tui/fuzzy.h"
 #include "ui/modelbrowser.h"
+#include "ui/overlays/context.h"
 #include "tui/ansi.h"
 #include "tui/symbols.h"
 #include "ui/ui.h"
@@ -3070,6 +3072,16 @@ static json_t *state_json(rpc_t *r) {
     json_set(s, "dumpTools", tools);
     json_t *cu = context_usage_json(a);
     if (cu) json_set(s, "contextUsage", cu);
+    json_t *presets = json_obj(), *names = json_arr(); /* modelPresetsState */
+    strvec_t saved = mp_names();
+    for (size_t i = 0; i < saved.n; i++) json_push_str(names, saved.v[i]);
+    strvec_free(&saved);
+    char *active = mp_active();
+    json_set(presets, "names", names);
+    json_set(presets, "active", active ? json_str(active) : json_null());
+    free(active);
+    json_set(s, "modelPresets", presets);
+    json_set(s, "compactionBoundaries", cmp_boundaries(a));
     json_set(s, "goal", goal_state_json(app_goal(a)));
     pthread_mutex_lock(&r->mu);
     json_set(s, "loop", loop_state_locked(r));
@@ -3865,9 +3877,19 @@ static void sub_frame(rpc_t *r, const char *type, const json_t *payload) {
     json_free(f);
 }
 
+/* where a running subagent's own session compacts (owned); NULL: it is not there to say */
+static json_t *sub_boundaries(const char *id) {
+    app_t *child = agents_pin(id);
+    if (!child) return NULL;
+    json_t *b = cmp_boundaries(child);
+    agents_unpin(child);
+    return b;
+}
+
 /* handleLifecycle / handleProgress / handleEvent, on the reporting agent's thread */
 static void rpc_sub_observe(void *ud, const char *channel, const json_t *payload) {
     rpc_t *r = ud;
+    json_t *bounds = str_eq(channel, "progress") ? sub_boundaries(json_get_str(json_get(payload, "progress"), "id")) : NULL;
     pthread_mutex_lock(&r->sub_mu);
     int level = r->sub_level;
     bool out = false;
@@ -3898,6 +3920,7 @@ static void rpc_sub_observe(void *ud, const char *channel, const json_t *payload
         if (ptc) json_set_str(snap, "parentToolCallId", ptc);
         json_set_int(snap, "lastUpdate", now_ms());
         if (json_get(existing, "progress")) json_set(snap, "progress", json_clone(json_get(existing, "progress")));
+        if (json_get(existing, "compactionBoundaries")) json_set(snap, "compactionBoundaries", json_clone(json_get(existing, "compactionBoundaries")));
         if (sf) sub_add_pruned(r->sub_files, id, json_str(sf), RPC_SUB_RETAINED);
         if (!str_eq(st, "started")) {
             json_del(r->subs, id);
@@ -3910,6 +3933,7 @@ static void rpc_sub_observe(void *ud, const char *channel, const json_t *payload
         json_t *existing = id ? json_get(r->subs, id) : NULL;
         if (!id || json_get(r->sub_stale, id) || !existing || !sub_same_owner(payload, existing)) {
             pthread_mutex_unlock(&r->sub_mu);
+            json_free(bounds);
             return;
         }
         const char *sf = json_get_str(payload, "sessionFile");
@@ -3932,15 +3956,20 @@ static void rpc_sub_observe(void *ud, const char *channel, const json_t *payload
         if (!ptc) ptc = json_get_str(existing, "parentToolCallId");
         if (ptc) json_set_str(snap, "parentToolCallId", ptc);
         json_set(snap, "progress", json_clone(pr));
+        if (bounds) json_set(snap, "compactionBoundaries", json_clone(bounds));
         json_set(r->subs, id, snap);
         out = level > 0;
     } else if (str_eq(channel, "event")) {
         out = level == 2 && !json_get(r->sub_stale, json_get_str(payload, "id"));
     }
     pthread_mutex_unlock(&r->sub_mu);
+    json_t *with = out && bounds ? json_clone(payload) : NULL;
+    if (with) json_set(with, "compactionBoundaries", json_clone(bounds));
+    json_free(bounds);
     if (out)
         sub_frame(r, str_eq(channel, "lifecycle") ? "subagent_lifecycle" : str_eq(channel, "progress") ? "subagent_progress" : "subagent_event",
-                  payload);
+                  with ? with : payload);
+    json_free(with);
 }
 
 /* session changed: every known subagent is stale (its late frames are dropped) */
@@ -5262,6 +5291,10 @@ static void handle(rpc_t *r, json_t *cmd) {
         login_command(r, cmd, id, type);
     } else if (!strcmp(type, "get_session_stats")) {
         respond(r, id, type, true, session_stats_json(a), NULL);
+    } else if (!strcmp(type, "get_context_breakdown")) {
+        json_t *breakdown = context_breakdown(a);
+        respond(r, id, type, breakdown != NULL, breakdown,
+                breakdown ? NULL : "Context usage is unavailable: no model is selected or its context window is unknown");
     } else if (!strcmp(type, "set_steering_mode") || !strcmp(type, "set_follow_up_mode") || !strcmp(type, "set_interrupt_mode")) {
         const char *key = !strcmp(type, "set_steering_mode") ? "steeringMode" : !strcmp(type, "set_follow_up_mode") ? "followUpMode" : "interruptMode";
         settings_set_runtime(key, json_str(json_get_str(cmd, "mode")));

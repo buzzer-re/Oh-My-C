@@ -119,6 +119,25 @@ static void test_resets(void) {
           s.unavailable_reason);
     usage_reset_summary_free(&s);
     json_free(rc);
+    /* purchased credits: what they hold, whether they pay, and the cap that stops them (omp d2d973a042, 04babeabea) */
+    static const char *const CREDITS[][3] = {
+        {"{\"balance\":\"1234.567\",\"hasCredits\":true,\"funding\":\"credits\"}", "1,234.57 credits \xc2\xb7 paying for requests", "1,234.57 credits \xc2\xb7 paying"},
+        {"{\"balance\":\"0.004\",\"hasCredits\":true,\"funding\":\"included\"}", "<0.01 credits", "<0.01 credits"},
+        {"{\"balance\":null,\"unlimited\":true,\"spendCapReached\":true,\"funding\":\"blocked\"}", "unlimited credits \xc2\xb7 spend cap reached", "unlimited credits \xc2\xb7 capped"},
+        {"{\"balance\":\"0\",\"hasCredits\":false,\"overageLimitReached\":true,\"funding\":\"blocked\"}", "0 credits", "0 credits"},
+        {"{\"balance\":null,\"funding\":\"blocked\"}", "credit balance unknown", "credit balance unknown"},
+        {"{\"balance\":\"0\",\"hasCredits\":false,\"funding\":\"included\"}", NULL, NULL},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(CREDITS); i++) {
+        usage_credits_summary_t cs;
+        json_t *c = json_parse_str(CREDITS[i][0]);
+        bool shown = usage_credits_summary(c, &cs);
+        CHECK(shown == (CREDITS[i][1] != NULL) && (!shown || (!strcmp(cs.text, CREDITS[i][1]) && !strcmp(cs.brief, CREDITS[i][2]))), "credits %zu: %s / %s", i,
+              cs.text, cs.brief);
+        CHECK(cs.paying == (i == 0) && cs.stopped == (i == 2), "credits %zu tone", i);
+        usage_credits_summary_free(&cs);
+        json_free(c);
+    }
     /* reset-usage.ts rows and messages */
     json_t *st = json_parse_str("[{\"provider\":\"openai-codex\",\"credentialId\":3,\"email\":\"a@b.c\",\"active\":false,"
                                 "\"availableCount\":2,\"credits\":[{\"id\":\"rc_1\",\"status\":\"available\"}]}]");
@@ -262,6 +281,20 @@ static void test_report_text(void) {
                        "\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91] 12%\n  resets in 3h\n```";
     CHECK(!strcmp(t, want), "report text:\n%s", t);
     free(t);
+    json_t *paid = json_parse_str("[{\"provider\":\"openai-codex\",\"limits\":[],\"credits\":{\"balance\":\"12.5\",\"hasCredits\":true,"
+                                  "\"funding\":\"credits\"},\"metadata\":{\"email\":\"a@b.c\"}}]");
+    t = usage_report_text(paid, now, NULL, NULL, NULL);
+    CHECK(strstr(t, "\n- a@b.c: 12.5 credits \xc2\xb7 paying for requests"), "credits in the report:\n%s", t);
+    free(t);
+    t = ui_usage_detail(paid, (double)now, 116, NULL, NULL, NULL, NULL);
+    char *shown = tui_strip_ansi(t);
+    CHECK(strstr(shown, "  Purchased credits\n    \xe2\x80\xa2 a@b.c: 12.5 credits \xc2\xb7 paying for requests"), "credits in the details:\n%s", shown);
+    free(shown), free(t);
+    ucards_t cards = {0};
+    usage_cards(paid, (double)now, NULL, true, &cards);
+    CHECK(cards.n == 1 && cards.v[0].credits.n == 1 && !cards.v[0].idle && !strcmp(cards.v[0].credits.v[0].account, "a@b.c"), "credits on the card");
+    usage_cards_free(&cards);
+    json_free(paid);
     /* classic detail report (plain text of the themed lines) */
     char *d = ui_usage_detail(reports, (double)now, 116, NULL, NULL, NULL, NULL);
     char *plain = tui_strip_ansi(d);

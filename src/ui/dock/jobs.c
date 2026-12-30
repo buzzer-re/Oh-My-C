@@ -6,6 +6,7 @@
  * job widgets and no minimized consoles. */
 #include "ui/dock/dock.h"
 #include "ui/overlays/jobs.h"
+#include "ui/signals.h"
 
 #include "tools/jobs.h"
 #include "tui/native/backend.h"
@@ -174,6 +175,7 @@ static tui_node_t *jobs_describe(tui_component_t *c) {
     joblines_t *j = (joblines_t *)c;
     ui_t *u = j->u;
     dock_looks_init();
+    ui_signals_jobs();
     size_t more;
     json_t *lines = job_lines(u, &more);
     bool native = tui_native_rendering(), any = json_len(lines) > 0;

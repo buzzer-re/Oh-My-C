@@ -174,6 +174,7 @@ typedef VEC(block_mark_t) block_marks_t;
 
 struct tui {
     tui_term_t *term;
+    bool (*on_response)(const char *seq, size_t n);
     tui_container_t *root;
     tui_component_t *focus;
     VEC(overlay_t) overlays;
@@ -183,7 +184,7 @@ struct tui {
     tui_lay_fn lay;
     bool (*compact)(tui_component_t *c); /* tui_set_transcript_compact */
     VEC(tui_slot_t) slots;   /* tui_set_native_slots */
-    tui_node_t *composer, *dialog; /* natively: the column of the composer and the box of what stands over it, NULL: none yet */
+    tui_node_t *composer, *boxes[3]; /* natively: the column of the composer and the boxes of what stands over it, NULL: none yet */
     size_t base;             /* tui_frame_base */
     struct mount *mounting;  /* the component being drawn: a hold keeps its node unsettled */
     unsigned mount_pass;
@@ -357,6 +358,22 @@ tui_t *tui_new(tui_term_t *term) {
     return t;
 }
 
+/* what can stand over the composer, top to bottom; the last takes every dialog without a box of its own */
+static const char *const BOXES[] = {"ask", "approval", "dialog"};
+_Static_assert(ARRAY_LEN(BOXES) == ARRAY_LEN(((tui_t *)0)->boxes), "a node for each");
+
+static void composer_free(tui_t *t) {
+    if (!t->composer) return;
+    for (size_t b = 0; b < ARRAY_LEN(BOXES); b++) {
+        tui_node_clear(t->boxes[b]);
+        tui_node_unref(t->boxes[b]);
+        t->boxes[b] = NULL;
+    }
+    tui_node_clear(t->composer);
+    tui_node_unref(t->composer);
+    t->composer = NULL;
+}
+
 void tui_free(tui_t *t) {
     if (!t) return;
     tui_shutdown(t);
@@ -369,8 +386,7 @@ void tui_free(tui_t *t) {
     tui_surface_free(t->surface);
     tui_component_destroy(&t->root->base);
     tui_paint_env_free(t->paint);
-    if (t->dialog) tui_node_unref(t->dialog);
-    if (t->composer) tui_node_unref(t->composer);
+    composer_free(t);
     vec_free(&t->slots);
     strvec_free(&t->prev);
     strvec_free(&t->normal.prev);
@@ -752,23 +768,30 @@ static tui_node_t *slot_box(const char *key) {
 /* the dock and the end of `main` as the slots order them, once every node is up to date */
 static void slots_place(tui_t *t, tui_component_t *const *after, size_t n, size_t main_at) {
     tui_node_t *main_ = tui_surface_region(t->surface, TUI_REGION_MAIN), *dock = tui_surface_region(t->surface, TUI_REGION_DOCK);
-    size_t dock_at = 0, over = 0, at = 0;
+    size_t dock_at = 0, at = 0;
     if (!t->composer) {
         t->composer = slot_box("composer");
         tui_node_set_str(t->composer, "transition", "layout");
-        t->dialog = slot_box("dialog");
-        tui_node_set_str(t->dialog, "role", "omp.dock.dialog");
-        tui_node_set_str(t->dialog, "motionKey", "dialog");
+        for (size_t b = 0; b < ARRAY_LEN(BOXES); b++) {
+            t->boxes[b] = slot_box(BOXES[b]);
+            tui_node_set_str(t->boxes[b], "role", "omp.dock.dialog");
+            tui_node_set_str(t->boxes[b], "motionKey", BOXES[b]);
+        }
     }
+    size_t over[ARRAY_LEN(BOXES)] = {0};
     for (size_t i = 0; i < n; i++) {
         bool dialog = false;
         slot_of(t, after[i], &dialog);
         if (!dialog) continue;
+        size_t b = 0;
+        while (b + 1 < ARRAY_LEN(BOXES) && !str_eq(BOXES[b], after[i]->box)) b++;
         if (tui_component_floats(after[i])) at = slot_put(t->composer, at, after[i], false);
-        else over = slot_put(t->dialog, over, after[i], false);
+        else over[b] = slot_put(t->boxes[b], over[b], after[i], false);
     }
-    slots_cut(t->dialog, over);
-    if (over) node_put(t->composer, at++, t->dialog, true);
+    for (size_t b = 0; b < ARRAY_LEN(BOXES); b++) {
+        slots_cut(t->boxes[b], over[b]);
+        if (over[b]) node_put(t->composer, at++, t->boxes[b], true);
+    }
     for (size_t i = 0; i < t->slots.n; i++) {
         tui_component_t *c = t->slots.v[i].comp;
         if (t->slots.v[i].at == TUI_SLOT_NONE || !has_child(t->root, c)) continue;
@@ -1006,7 +1029,7 @@ static bool native_describe(tui_t *t, tui_component_t *c, int width) {
 }
 
 /* brings a mounted component's node up to date at `width`. A transcript block settles once it is final; what stands above
- * the transcript (the welcome) never does, as in omp. */
+ * the transcript (the welcome) is final from the start: Tern animates its mark itself. */
 static void native_mount(tui_t *t, tui_component_t *c, int width) {
     mount_t *m = mount_of(c->node);
     bool transcript = m->flow, settled = tui_node_settled(c->node), stale = m->width != width, off = c->hidden && !(m->stays && c->describe);
@@ -1070,7 +1093,10 @@ static void native_sync(tui_t *t) {
     tui_component_t *const *root = t->root->children.v;
     int main_cols = tui_host_cols(t->host, TUI_PLACE_MAIN), dock_cols = tui_host_cols(t->host, TUI_PLACE_DOCK);
     size_t n = t->root->children.n, at = 0;
-    while (at < n && !(t->flow && root[at] == &t->flow->base)) native_mount(t, root[at++], main_cols);
+    for (; at < n && !(t->flow && root[at] == &t->flow->base); at++) {
+        native_mount(t, root[at], main_cols);
+        if (t->flow) tui_node_settle(root[at]->node);
+    }
     for (size_t i = 0; t->flow && i < t->flow->children.n; i++) native_mount(t, t->flow->children.v[i], main_cols);
     size_t after = at < n ? at + 1 : n;
     for (int dialogs = 1; dialogs >= 0; dialogs--) /* the dialogs first: the composer folds under one that is no sheet */
@@ -1107,13 +1133,7 @@ static void surface_remount(tui_t *t) {
     }
     tui_node_clear(tui_surface_region(t->surface, TUI_REGION_MAIN));
     tui_node_clear(tui_surface_region(t->surface, TUI_REGION_DOCK));
-    if (t->composer) {
-        tui_node_clear(t->dialog);
-        tui_node_clear(t->composer);
-        tui_node_unref(t->dialog);
-        tui_node_unref(t->composer);
-        t->dialog = t->composer = NULL;
-    }
+    composer_free(t);
     for (size_t i = 0; i < t->root->children.n; i++) { /* a slot that showed nothing had a node all the same */
         tui_component_t *c = t->root->children.v[i];
         if (c->node && !tui_node_parent(c->node)) tui_node_unref(c->node);
@@ -2891,11 +2911,12 @@ static bool component_key(tui_t *t, const tui_key_t *k) {
 }
 
 bool tui_component_key(tui_t *t, const tui_key_t *k) { return component_key(t, k); }
+void tui_set_response_hook(tui_t *t, bool (*fn)(const char *seq, size_t n)) { t->on_response = fn; }
 
 void tui_dispatch_key(tui_t *t, const tui_key_t *k) {
     if (k->kind == TUI_KEY_RESPONSE) {
         bool changed = false;
-        if (k->text && !tui_termcaps_response(k->text, k->text_len, &changed))
+        if (k->text && !tui_termcaps_response(k->text, k->text_len, &changed) && !(t->on_response && t->on_response(k->text, k->text_len)))
             tui_term_handle_response(t->term, k->text, k->text_len);
         if (changed) { /* a new image protocol or cell size: images re-render (onSixelSupport / cell size) */
             if (tui_image_protocol() == TUI_IMG_SIXEL) {
@@ -3019,6 +3040,19 @@ void tui_set_host(tui_t *t, const tui_host_opts_t *opts) {
 
 void tui_release_first_frame(tui_t *t) {
     if (t->native) tui_host_release(t->host);
+}
+
+void tui_restore_evicted(tui_t *t) {
+    if (t->native) tui_host_restore_evicted(t->host);
+}
+
+void tui_component_take_place(tui_component_t *to, tui_component_t *from) {
+    if (to->node || !from->node) return;
+    mount_t *m = mount_of(from->node);
+    to->node = from->node;
+    from->node = NULL;
+    m->comp = to;
+    m->version = 0;
 }
 
 void tui_renew(tui_t *t) {

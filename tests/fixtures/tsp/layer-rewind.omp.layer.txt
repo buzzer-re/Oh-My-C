@@ -1116,7 +1116,7 @@
 == filtered
   page title=omp role=omp.rewind
   main
-    card omp.user {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"mark":"pick","tone":"user"}
+    card omp.user {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
       row omp.user.tools {"align":"center","gap":"xs"}
         icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
         icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
@@ -1124,7 +1124,7 @@
         text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
       md {"text":"Add tests for it"}
     col omp.assistant {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
-      md {"actions":{"click":"rewind-pick"},"text":"Three tests."}
+      md {"actions":{"click":"rewind-pick"},"mark":"pick","text":"Three tests."}
       row omp.turn.usage {"align":"center","gap":"xs","title":"This turn: 240 tokens (200 in · 40 out)"}
         icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
         text {"text":"·"}
@@ -1133,7 +1133,7 @@
     row omp.rewind.bar {"align":"center","gap":"md","wrap":true}
       text {"spans":[{"s":"accent icon","t":""},{"s":"strong","t":"Rewind"}],"wrap":"none"}
       input {"cursor":5,"placeholder":"words…","prompt":"filter: ","sendable":false,"text":"tests"}
-      text {"spans":[{"s":"dim","t":"1/2"}],"wrap":"none"}
+      text {"spans":[{"s":"dim","t":"2/2"}],"wrap":"none"}
       row omp.overlay.hints {"gap":"md","wrap":true}
         row {"align":"center","gap":"xs"}
           kbd {"keys":["up"]}
@@ -1174,14 +1174,14 @@
 == all
   page title=omp role=omp.rewind
   main
-    card omp.user {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
+    card omp.user {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"mark":"pick","tone":"user"}
       row omp.user.tools {"align":"center","gap":"xs"}
         icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
         icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
         text {"text":"·"}
         text omp.user.time {"spans":[{"s":"dim mono","t":"<time>"}],"title":"<date>"}
       md {"text":"Write the parser\nwith a second line"}
-    col omp.assistant {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>"}
+    col omp.assistant {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-answer","label":"Copy reply"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"at":"<n>","mark":"drop"}
       section omp.thinking {"actions":{"click":"rewind-pick"},"collapsed":true,"collapsible":true,"head":"@text"}
         text {"spans":[{"s":"muted","t":"Thought"}]}
         md {"text":"Think it over."}
@@ -1190,7 +1190,7 @@
         icon omp.turn.copy {"actions":{"click":"copy-answer"},"aria":"Copy answer","name":"copy","title":"Copy answer"}
         text {"text":"·"}
         text {"text":"120 tok this turn"}
-    card omp.user {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"mark":"pick","tone":"user"}
+    card omp.user {"actions":{"click":"rewind-pick","hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"mark":"drop","tone":"user"}
       row omp.user.tools {"align":"center","gap":"xs"}
         icon omp.user.tool {"actions":{"click":"copy-message"},"aria":"Copy message","name":"copy","title":"Copy message"}
         icon omp.user.tool {"actions":{"click":"edit-turn"},"aria":"Edit & resend","name":"edit","title":"Edit & resend: rewind to before this message and put it in the composer"}
@@ -1251,7 +1251,7 @@
   dock
     row omp.rewind.bar {"align":"center","gap":"md","wrap":true}
       text {"spans":[{"s":"accent icon","t":""},{"s":"strong","t":"Rewind"}],"wrap":"none"}
-      text {"spans":[{"s":"dim","t":"4/13"}],"wrap":"none"}
+      text {"spans":[{"s":"dim","t":"1/13"}],"wrap":"none"}
       row omp.overlay.hints {"gap":"md","wrap":true}
         row {"align":"center","gap":"xs"}
           kbd {"keys":["up"]}

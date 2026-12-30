@@ -12,6 +12,7 @@
 #define NATIVE_PLACEHOLDER "What are we cooking?"
 #define NATIVE_ASK_PLACEHOLDER "Answer above, or type here to skip the questions"
 #define FOCUS_ACTION "focus:"
+#define BACK_ACTION "composer.back" /* a mode chip's way back to the chat: what the interrupt key does there */
 #define MAIN_AGENT_ID "Main"
 /* the field's keys go to the global shortcuts and the editor before any widget: this role has none of its own */
 #define FIELD_ROLE "omp.composer.input"
@@ -100,7 +101,7 @@ static void btw_chip(tui_node_t *line) {
     tui_node_t *chip = msg_node(line, "row", "mode", "omp.composer.mode");
     centered(chip, title);
     tui_node_set_str(chip, "tone", "accent");
-    msg_click(chip, "interrupt");
+    msg_click(chip, BACK_ACTION);
     msg_icon(chip, "icon", NULL, "question");
     free(title);
 }
@@ -151,7 +152,10 @@ static void submit_control(tui_node_t *bar, ui_t *u, bool running) {
     } else if (running) {
         tui_node_t *stop = msg_text(bar, "stop", "omp.composer.stop", "Stop");
         msg_click(stop, "interrupt");
-        tui_node_set_str(stop, "title", "Stop  esc");
+        /* Esc leaves a viewed subagent instead of stopping it: there the title names the agent, not the key */
+        char *title = u->focus_id ? xasprintf("Stop %s", u->focus_id) : xstrdup("Stop  esc");
+        tui_node_set_str(stop, "title", title);
+        free(title);
         tui_node_set_str(stop, "tone", "error");
     } else {
         tui_node_t *send = dock_kbd(bar, "send", "enter");
@@ -184,7 +188,8 @@ static bool on_event(tui_node_t *n, const tui_event_t *ev, void *ud) {
     case TUI_EV_ACTION:
         if (str_eq(ev->act, "submit")) tui_editor_submit(u->editor);
         else if (str_eq(ev->act, "composer.to.clear")) composer_clear_address(u);
-        else if (str_eq(ev->act, "interrupt")) ui_interrupt(u);
+        else if (str_eq(ev->act, "interrupt")) ui_stop(u);
+        else if (str_eq(ev->act, BACK_ACTION)) ui_interrupt(u);
         else if (ev->act && str_starts(ev->act, FOCUS_ACTION)) focus_agent(u, ev->act + strlen(FOCUS_ACTION));
         else if (!ev->act || !composer_bar_action(u, ev->act, ev->value)) return false;
         break;
@@ -218,7 +223,9 @@ static tui_node_t *describe(tui_component_t *c) {
     char *text = tui_editor_get_text(ed);
     tui_editor_atoms_t atoms = {0};
     tui_editor_atoms(ed, text, &atoms);
-    bool excluded, running = u->worker_running || u->dock.row != UI_ROW_NONE || ui_working_busy(u);
+    /* Stop acts on the viewed session: over an idle subagent main's work shows none */
+    bool excluded, running = u->view ? u->dock.row != UI_ROW_NONE || agent_is_running(u->view->agent)
+                                     : u->worker_running || u->dock.row != UI_ROW_NONE || ui_working_busy(u);
     int mode = ui_draft_mode(text, &excluded, NULL, NULL);
     composer_slots_t slots = {0};
     composer_facts(u, &slots);

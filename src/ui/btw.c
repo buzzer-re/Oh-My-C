@@ -402,8 +402,8 @@ static char *panel_footer(btw_ctl_t *c, panel_t *p) {
     return r;
 }
 
-static bool panel_inject_parts(const panel_t *p, btw_inject_parts_t *parts) {
-    if (!p->inject_on || !btw_split_inject(p->visible, parts)) return false;
+static bool panel_inject_parts(const panel_t *p, const char *question, btw_inject_parts_t *parts) {
+    if (!p->inject_on || !btw_split_inject(p->visible, question, parts)) return false;
     if (parts->closed || p->state == PS_RUNNING) return true;
     btw_inject_parts_free(parts); /* an unclosed block in a finished answer stays plain text */
     return false;
@@ -446,7 +446,7 @@ static void panel_render(btw_ctl_t *c, panel_t *p, const json_t *images, int wid
         char *e = btw_error_line(p->error ? p->error : "Unknown error"), *s = sfg(TUI_TC_ERROR, e);
         ui_push_text(&body, s, inner);
         free(e), free(s);
-    } else if (*p->visible && panel_inject_parts(p, &ip)) {
+    } else if (*p->visible && panel_inject_parts(p, json_get_str(btw_latest_turn(c->active->record), "question"), &ip)) {
         /* the block displays apart from the prose only while streaming or once the tag closed */
         inject_answer_lines(&ip, p->injected, NULL, inner, &body);
         btw_inject_parts_free(&ip);
@@ -1513,14 +1513,20 @@ static void h_set_selected(hist_t *h, const char *id) {
     h->selected_id = id ? xstrdup(id) : NULL;
 }
 
+/* a newly selected question reads from its top; a Tern terminal's reader keeps its offset unless told */
+static void h_jump_to_start(hist_t *h) {
+    h->follow_latest = false;
+    h->detail_scroll = 0;
+    h->scrolled = (tui_scroll_req_t){"start", h->scrolled.n + 1};
+}
+
 static void h_select(hist_t *h, int index) {
     if (!h_count(h)) return;
     index = MAX(0, MIN(index, (int)h_count(h) - 1));
     const char *id = json_get_str(json_at(h->records, (size_t)index), "id");
     if (str_eq(id, h->selected_id)) return;
     h_set_selected(h, id);
-    h->follow_latest = false;
-    h->detail_scroll = 0;
+    h_jump_to_start(h);
     h->detail_dirty = true;
 }
 
@@ -1551,8 +1557,7 @@ static void h_update(hist_t *h, json_t *records) {
     if (!has_sel) {
         h_set_selected(h, h_count(h) ? json_get_str(json_at(records, 0), "id") : NULL);
         h->list_scroll = 0;
-        h->follow_latest = false;
-        h->detail_scroll = 0;
+        h_jump_to_start(h);
     }
     /* one side question has nothing to pick: its answer keeps the arrow keys */
     if (h_count(h) == 1) h->focus = 1;
@@ -1920,7 +1925,7 @@ static void h_render_detail(hist_t *h, int width) {
                                                              json_get(turns[i], "images"));
             /* #injectBlock: the turn's block to show apart from its prose, if any */
             btw_inject_parts_t parts;
-            bool split = h->inject_on && btw_split_inject(json_get_str(turns[i], "answer"), &parts);
+            bool split = h->inject_on && btw_split_inject(json_get_str(turns[i], "answer"), q, &parts);
             const char *block = !split ? NULL
                                 : str_eq(json_get_str(turns[i], "status"), "running") ? "pending"
                                 : parts.closed ? inject_state(h->c, rec, i)

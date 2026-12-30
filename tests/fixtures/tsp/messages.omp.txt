@@ -2,7 +2,7 @@ hello {"app": "omp", "features": ["edit", "undo", "send", "live-audio"], "q": "h
 
 == start
 surface inline title=omp role=omp.session
-  focus=editor settled=... sheets=omp-btw-aside
+  focus=editor settled=xxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -26,7 +26,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"10%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 10% used\n10K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10474}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10513}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -42,7 +42,7 @@ surface inline title=omp role=omp.session
 
 == thinking
 surface inline title=omp role=omp.session
-  focus=editor settled=...x. sheets=omp-btw-aside
+  focus=editor settled=xxxx. sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -90,7 +90,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor {"tone":"pending"}
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10607}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10646000000000001}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -106,7 +106,7 @@ surface inline title=omp role=omp.session
 
 == table row held
 surface inline title=omp role=omp.session
-  focus=editor settled=...x. sheets=omp-btw-aside
+  focus=editor settled=xxxx. sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -152,7 +152,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor {"tone":"pending"}
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10607}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10646000000000001}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -168,7 +168,7 @@ surface inline title=omp role=omp.session
 
 == math closed
 surface inline title=omp role=omp.session
-  focus=editor settled=...x. sheets=omp-btw-aside
+  focus=editor settled=xxxx. sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -214,7 +214,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor {"tone":"pending"}
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10607}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10646000000000001}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -230,7 +230,7 @@ surface inline title=omp role=omp.session
 
 == link closed
 surface inline title=omp role=omp.session
-  focus=editor settled=...x. sheets=omp-btw-aside
+  focus=editor settled=xxxx. sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -276,7 +276,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor {"tone":"pending"}
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10607}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nAuto-compact at 84%","total":"100K","value":0.10646000000000001}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -292,7 +292,7 @@ surface inline title=omp role=omp.session
 
 == reply
 surface inline title=omp role=omp.session
-  focus=editor settled=...xx sheets=omp-btw-aside
+  focus=editor settled=xxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -348,7 +348,7 @@ surface inline title=omp role=omp.session
 
 == markdown
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -417,7 +417,7 @@ surface inline title=omp role=omp.session
 
 == keyword
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -499,7 +499,7 @@ surface inline title=omp role=omp.session
 
 == failed
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -603,7 +603,7 @@ surface inline title=omp role=omp.session
 
 == hidden thinking
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxxxxx. sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxxxxx. sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -726,7 +726,7 @@ surface inline title=omp role=omp.session
 
 == hidden reply
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -840,7 +840,7 @@ surface inline title=omp role=omp.session
 
 == shown again
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -960,7 +960,7 @@ surface inline title=omp role=omp.session
 
 == interrupted
 surface inline title=omp role=omp.session
-  focus=editor settled=...xxxxxxxxxxxx sheets=omp-btw-aside
+  focus=editor settled=xxxxxxxxxxxxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -1089,7 +1089,7 @@ surface inline title=omp role=omp.session
 
 == compacted
 surface inline title=omp role=omp.session
-  focus=editor settled=...xx sheets=omp-btw-aside
+  focus=editor settled=xxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -1118,7 +1118,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.10525000000000001}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.10564}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -1134,7 +1134,7 @@ surface inline title=omp role=omp.session
 
 == expanded
 surface inline title=omp role=omp.session
-  focus=editor settled=...xx sheets=omp-btw-aside
+  focus=editor settled=xxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -1163,7 +1163,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.10525000000000001}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.10564}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}
@@ -1179,7 +1179,7 @@ surface inline title=omp role=omp.session
 
 == exit
 surface inline title=omp role=omp.session
-  focus=editor settled=...xx sheets=omp-btw-aside
+  focus=editor settled=xxxxx sheets=omp-btw-aside
   col
     col
       spacer {"size":"sm"}
@@ -1208,7 +1208,7 @@ surface inline title=omp role=omp.session
       col omp.tray {"hidden":true,"hub":true}
       col {"transition":"layout"}
         col omp.editor
-          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.10525000000000001}
+          meter omp.composer.context {"actions":{"click":"status.context"},"label":"11%","marks":[{"at":0.7316400000000001,"icon":"context.speculation","title":"Compaction summary starts at 73%"},{"at":0.83616,"icon":"context.compaction","title":"Auto-compact at 84%"}],"style":"bar","thresholds":{"bad":0.9,"warn":0.5},"title":"Context 11% used\n11K of 100K tokens\nCompacted once\nAuto-compact at 84%","total":[{"t":"100K"},{"s":"dim","t":" ×1"}],"value":0.10564}
           row omp.composer.chips {"gap":"sm","hidden":true,"wrap":true}
           row omp.composer.line {"align":"start","gap":"sm"}
             editor {"cursor":0,"maxLines":18,"placeholder":"What are we cooking?","sendable":true,"text":""}

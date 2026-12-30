@@ -24,6 +24,12 @@ typedef struct {
     json_t *allowance; /* natively: a pooled allowance, one account's own limit */
 } uquota_t;
 
+/* purchased credits of an account where they pay or a cap stops them */
+typedef struct {
+    char *account;
+    usage_credits_summary_t s;
+} ucredits_t;
+
 typedef struct {
     char *provider, *name;
     int accounts;
@@ -36,12 +42,16 @@ typedef struct {
     bool has_exp;
     double exp_ms;
     strvec_t reasons;
+    VEC(ucredits_t) credits;
     strvec_t daybreak;
     double worst;
 } ucard_t;
 typedef VEC(ucard_t) ucards_t;
 
 typedef struct udash udash_t;
+
+/* creditAccountLabel: whose credits a row names; Codex workspaces that share an email carry their workspace (owned) */
+char *usage_credit_account(const json_t *report, const json_t *peers, size_t index);
 
 typedef struct {
     int refs;   /* the dashboard's and the worker's (handed to the posted callback) */

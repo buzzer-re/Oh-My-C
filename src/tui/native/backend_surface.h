@@ -50,6 +50,7 @@ int tsp_backend_flush(tsp_backend_t *b);
 bool tsp_backend_key(tsp_backend_t *b, const tui_key_t *k);
 bool tsp_backend_paste(tsp_backend_t *b, const char *text, size_t len);
 void tsp_backend_renew(tsp_backend_t *b);
+void tsp_backend_restore_evicted(tsp_backend_t *b);
 void tsp_backend_redescribe(tsp_backend_t *b, const tui_node_t *n);
 const char *tsp_backend_id(const tsp_backend_t *b);
 const char *tsp_backend_role(const tsp_backend_t *b);

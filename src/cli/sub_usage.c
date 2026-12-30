@@ -381,6 +381,13 @@ static char *account_header(const json_t *r, const json_t *peers, size_t index, 
         sb_append(&b, c);
         free(c);
     }
+    usage_credits_summary_t cs;
+    if (usage_credits_summary(json_get_obj(r, "credits"), &cs)) {
+        char *t = xasprintf(" \xc2\xb7 %s", cs.text), *c = cs.paying ? cli_yellow(t) : cs.stopped ? cli_red(t) : cli_dim(t);
+        sb_append(&b, c);
+        free(t), free(c);
+    }
+    usage_credits_summary_free(&cs);
     usage_reset_summary_t rs;
     if (usage_reset_summary(json_get_obj(r, "resetCredits"), now, &rs) && rs.banked > 0) {
         char *t = xasprintf(" \xc2\xb7 \xe2\x9c\xa6 %lld saved reset%s", (long long)rs.banked, rs.banked == 1 ? "" : "s"), *c = cli_cyan(t);

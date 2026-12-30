@@ -3,10 +3,11 @@
  *
  * A fullscreen page on the alternate screen over the transcript itself: the current branch replayed as the
  * transcript renders it (the rewind selector's engine, ui_tx_* in rewind.c), with a green dotted outline
- * on the turn Enter would copy. The outline's top rule advertises Right's descent into the turn's inner
- * blocks (`3 blocks →`): fenced code, `>`-quotes, bash/eval commands, tool output and http(s) links, each
- * shown as a captioned, highlighted 12-row preview whose outline steps per block. Enter copies the
- * outlined turn or block, `o` opens a link block, Left/Esc ascend, Esc closes. Captions carry clickable
+ * on the turn Enter would copy. The outline's top rule advertises Tab's descent into the turn's inner
+ * blocks (`3 blocks ⇥`): fenced code, `>`-quotes, bash/eval commands, tool output and http(s) links, each
+ * shown as a captioned, highlighted 12-row preview whose outline steps per block. Left/Right jump between
+ * user turns and `f` filters the turns by words, as in /rewind (omp e9a492a637). Enter copies the
+ * outlined turn or block, `o` opens a link block, Tab/Left/Esc ascend, Esc closes. Captions carry clickable
  * `⧉ copy` / `↗ open` controls (SGR mouse on the alternate screen). `a` replays turns older than the
  * 600-entry window, the expand key toggles tool output, PgUp/PgDn/Home/End/Shift+arrows and the wheel
  * scroll without moving the selection. A Tern terminal draws the same state as a picker (overlays/copy_selector.c).
@@ -15,6 +16,8 @@
 #include "ui/copysel.h"
 
 #include "ui/overlays/common.h"
+#include "ui/overlays/select_sheet.h"
+#include "ui/rewind.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -387,14 +390,31 @@ void copy_turn(const json_t *entries, const size_t *ents, size_t n, const copy_b
     *label = xstrdup("turn content");
 }
 
+char *copy_search_text(const json_t *entries, const size_t *ents, size_t n) {
+    copy_blocks_t blocks = {0};
+    char *content, *label;
+    copy_blocks(entries, ents, n, &blocks);
+    copy_turn(entries, ents, n, &blocks, &content, &label);
+    sb_t b = SB_INIT;
+    sb_append(&b, content);
+    for (size_t i = 0; i < blocks.n; i++) sb_appendf(&b, "\n%s", blocks.v[i].content);
+    char *text = str_lower(sb_cstr(&b));
+    sb_free(&b);
+    copy_blocks_free(&blocks);
+    free(content), free(label);
+    return text;
+}
+
 /* ---------- the selector ---------- */
 
 static void cache_free(copysel_t *c) {
-    for (size_t i = 0; c->cache && i < c->targets.n; i++) copy_blocks_free(&c->cache[i]);
+    for (size_t i = 0; c->cache && i < c->targets.n; i++) copy_blocks_free(&c->cache[i]), free(c->texts[i]);
     free(c->cache);
     free(c->collected);
+    free(c->texts);
     c->cache = NULL;
     c->collected = NULL;
+    c->texts = NULL;
 }
 
 /* a target for each message of `entries`, tool results folded into the one before them */
@@ -433,13 +453,14 @@ static void load(copysel_t *c, json_t *entries) {
         ui_tx_replay(c->u, c->main, entries, &c->targets);
     }
     /* targetsOf: an assistant message with neither prose nor tool calls (a cancelled reply, one with only thinking) has
-     * nothing to copy, so it is no target (omp 541b7c4662, 27a4a7cd0c) */
+     * nothing to copy, and a hidden message (context for the model) never showed, so neither is a target */
     size_t keep = 0;
     for (size_t i = 0; i < c->targets.n; i++) {
         ui_tx_target_t *t = &c->targets.v[i];
-        const json_t *m = t->ents.n ? json_get(json_at(entries, t->ents.v[0]), "message") : NULL;
-        bool empty = false;
-        if (str_eq(json_get_str(m, "role"), "assistant")) {
+        const json_t *e = t->ents.n ? json_at(entries, t->ents.v[0]) : NULL, *m = e ? copy_entry_message(e) : NULL;
+        const char *role = e ? copy_entry_role(e) : NULL;
+        bool empty = str_eq(role, "custom") && !json_bool(json_get(m, "display"));
+        if (str_eq(role, "assistant")) {
             bool prose = false, calls = false;
             const json_t *b;
             json_arr_foreach(json_get_arr(m, "content"), k, b) {
@@ -460,6 +481,7 @@ static void load(copysel_t *c, json_t *entries) {
     c->targets.n = keep;
     c->cache = xcalloc(MAX(1, c->targets.n), sizeof *c->cache);
     c->collected = xcalloc(MAX(1, c->targets.n), sizeof *c->collected);
+    c->texts = xcalloc(MAX(1, c->targets.n), sizeof *c->texts);
     free(c->visible);
     c->visible = NULL;
 }
@@ -470,15 +492,68 @@ copy_blocks_t *copysel_blocks(copysel_t *c, size_t i) {
     return &c->cache[i];
 }
 
+size_t copysel_shown(copysel_t *c, bool **out) {
+    strvec_t words = {0};
+    if (c->filtering) words = turn_filter_words(ui_input_value(&c->filter));
+    bool *hit = xcalloc(MAX(1, c->targets.n), sizeof *hit);
+    size_t n = 0;
+    for (size_t i = 0; i < c->targets.n; i++) {
+        if (c->visible && !c->visible[i]) continue;
+        const ui_tx_target_t *t = &c->targets.v[i];
+        if (words.n && !c->texts[i]) c->texts[i] = copy_search_text(c->replayed, t->ents.v, t->ents.n);
+        hit[i] = !words.n || turn_filter_match(c->texts[i], &words);
+        n += hit[i];
+    }
+    strvec_free(&words);
+    *out = hit;
+    return n;
+}
+
+bool copysel_on_turn(copysel_t *c) {
+    if (!c->filtering || !c->targets.n) return c->targets.n > 0;
+    bool *hit;
+    copysel_shown(c, &hit);
+    bool on = hit[c->selected];
+    free(hit);
+    return on;
+}
+
+void copysel_select(copysel_t *c, size_t turn) {
+    c->selected = turn;
+    free(c->typed_from);
+    c->typed_from = NULL;
+}
+
+static ssize_t turn_at(const copysel_t *c, const char *id) {
+    for (size_t i = 0; id && i < c->targets.n; i++)
+        if (str_eq(c->targets.v[i].turn_id, id)) return (ssize_t)i;
+    return -1;
+}
+
+void copysel_filter_open(copysel_t *c) {
+    if (c->filtering || c->descended) return;
+    ui_input_set(&c->filter, "");
+    c->filtering = true;
+    copysel_select(c, c->selected);
+}
+
+void copysel_filter_changed(copysel_t *c) {
+    if (!c->typed_from && c->targets.n) c->typed_from = xstrdup(c->targets.v[c->selected].turn_id);
+    if (!blank(ui_input_value(&c->filter))) copysel_load_all(c); /* a query searches the whole branch */
+    ssize_t from = turn_at(c, c->typed_from);
+    bool *hit;
+    copysel_shown(c, &hit);
+    c->selected = turn_filter_rest(hit, c->targets.n, from < 0 ? c->selected : (size_t)from);
+    free(hit);
+}
+
 /* loadFullHistory: replay the whole branch, keeping the outline on the same turn */
 void copysel_load_all(copysel_t *c) {
     if (!c->truncated) return;
     char *sel = c->targets.n ? xstrdup(c->targets.v[c->selected].turn_id) : NULL;
     load(c, json_clone(c->entries));
     c->truncated = false;
-    ssize_t found = -1;
-    for (size_t i = 0; sel && i < c->targets.n; i++)
-        if (str_eq(c->targets.v[i].turn_id, sel)) found = (ssize_t)i;
+    ssize_t found = turn_at(c, sel);
     c->selected = found >= 0 ? (size_t)found : c->targets.n ? c->targets.n - 1 : 0;
     c->descended = false;
     c->block_sel = 0;
@@ -583,11 +658,31 @@ static char *header_line(void) {
 static void drawn_as_cells(copysel_t *c) {
     char *at = c->targets.n ? xstrdup(c->targets.v[c->selected].turn_id) : NULL;
     load(c, json_clone(c->replayed));
-    c->selected = c->targets.n ? c->targets.n - 1 : 0;
-    for (size_t i = 0; at && i < c->targets.n; i++)
-        if (str_eq(c->targets.v[i].turn_id, at)) c->selected = i;
+    ssize_t found = turn_at(c, at);
+    c->selected = found >= 0 ? (size_t)found : c->targets.n ? c->targets.n - 1 : 0;
     c->descended = false;
     free(at);
+}
+
+/* the rows and targets of the turns the filter shows, moved out of `rows`; the outlined one, or -1 */
+static ssize_t only_shown(const copysel_t *c, const bool *hit, ui_tx_rows_t *rows, ui_tx_targets_t *targets) {
+    ui_tx_rows_t out = {0};
+    ssize_t sel = -1;
+    for (size_t i = 0; i < c->targets.n; i++) {
+        if (!hit[i]) continue;
+        const ui_tx_target_t *t = &c->targets.v[i];
+        ui_tx_target_t shown = {.user = t->user, .start = out.n};
+        for (size_t k = t->start; k < t->end && k < rows->n; k++) {
+            vec_push(&out, rows->v[k]);
+            memset(&rows->v[k], 0, sizeof rows->v[k]);
+        }
+        shown.end = out.n;
+        if (i == c->selected) sel = (ssize_t)targets->n;
+        vec_push(targets, shown);
+    }
+    ui_tx_rows_free(rows);
+    *rows = out;
+    return sel;
 }
 
 static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
@@ -613,9 +708,20 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
             c->block_sel = 0;
         }
     }
-    const ui_tx_target_t *t = c->targets.n ? &c->targets.v[c->selected] : NULL;
+    ui_tx_targets_t filtered = {0};
+    const ui_tx_targets_t *targets = &c->targets;
+    ssize_t sel = c->targets.n ? (ssize_t)c->selected : -1;
+    if (c->filtering) {
+        bool *hit;
+        copysel_shown(c, &hit);
+        sel = only_shown(c, hit, &rows, &filtered);
+        targets = &filtered;
+        free(hit);
+    }
+    const ui_tx_target_t *t = sel >= 0 ? &targets->v[sel] : NULL;
     copy_blocks_t *blocks = t ? copysel_blocks(c, c->selected) : NULL;
     size_t nblocks = blocks ? blocks->n : 0;
+    bool field = c->filtering && !c->descended;
     c->regions.n = c->region_lines.n = 0;
     ui_tx_composed_t comp;
     if (c->descended && t) {
@@ -623,7 +729,7 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
         ui_tx_composed_t before, stack, after;
         ui_tx_compose(&rows, 0, 0, t->start, NULL, -1, content_w, NULL, OUTLINE_TC, NULL, &before);
         compose_blocks(c, blocks, content_w, (int)before.lines.n, &stack);
-        ui_tx_compose(&rows, 0, t->end, c->main->children.n, NULL, -1, content_w, NULL, OUTLINE_TC, NULL, &after);
+        ui_tx_compose(&rows, 0, t->end, rows.n, NULL, -1, content_w, NULL, OUTLINE_TC, NULL, &after);
         comp = before;
         comp.sel_start = stack.sel_start >= 0 ? (int)before.lines.n + stack.sel_start : -1;
         comp.sel_end = stack.sel_end >= 0 ? (int)before.lines.n + stack.sel_end : -1;
@@ -633,13 +739,17 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     } else {
         char *caption = NULL;
         if (nblocks) {
-            char *kr = tui_key_hint("right");
-            caption = xasprintf("%zu block%s %s", nblocks, nblocks == 1 ? "" : "s", kr);
-            free(kr);
+            char *kt = tui_key_hint("tab");
+            caption = xasprintf("%zu block%s %s", nblocks, nblocks == 1 ? "" : "s", kt);
+            free(kt);
         }
-        ui_tx_compose(&rows, 0, 0, c->main->children.n, c->targets.v, t ? (ssize_t)c->selected : -1, content_w, NULL,
-                      OUTLINE_TC, caption, &comp);
+        ui_tx_compose(&rows, 0, 0, rows.n, targets->v, sel, content_w, NULL, OUTLINE_TC, caption, &comp);
         free(caption);
+        if (c->filtering && !targets->n) {
+            char *typed = str_trim(ui_input_value(&c->filter)), *none = xasprintf("  No turns match \"%s\"", typed);
+            strvec_push_own(&comp.lines, S(TUI_TC_MUTED, none));
+            free(none), free(typed);
+        }
     }
     ui_tx_rows_free(&rows);
 
@@ -651,22 +761,36 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
                          "\xe2\xa7\x89/\xe2\x86\x97",
                          c->block_sel + 1, blocks->n, b && b->href ? "  o open" : "");
     } else {
-        char *pos = c->targets.n ? xasprintf("%zu/%zu  ", c->selected + 1, c->targets.n) : xstrdup("");
-        char *kx = ui_editor_key("app.tools.expand");
+        char *pos = targets->n ? xasprintf("%zd/%zu  ", sel + 1, targets->n) : xstrdup(field ? "no matches  " : "");
+        char *kt = tui_key_hint("tab"), *kx = ui_editor_key("app.tools.expand");
         if (!*kx) free(kx), kx = tui_key_hint("ctrl+o");
-        hint = xasprintf("%s\xe2\x86\x91/\xe2\x86\x93 step  %s\xe2\x8f\x8e copy  %s%s expand  \xe2\x8e\x8b close", pos,
-                         nblocks ? "\xe2\x86\x92 blocks  " : "", c->truncated ? "a earlier turns  " : "", kx);
-        free(pos), free(kx);
+        sb_t h = SB_INIT;
+        sb_appendf(&h, "%s\xe2\x86\x91/\xe2\x86\x93 step  \xe2\x86\x90/\xe2\x86\x92 user turns  ", pos);
+        if (nblocks) sb_appendf(&h, "%s blocks  ", kt);
+        sb_appendf(&h, "%s\xe2\x8f\x8e copy  ", field ? "" : "f filter  ");
+        if (field) sb_append(&h, "\xe2\x8e\x8b show all");
+        else sb_appendf(&h, "%s%s expand  \xe2\x8e\x8b close", c->truncated ? "a earlier turns  " : "", kx);
+        hint = sb_detach(&h);
+        free(pos), free(kt), free(kx);
     }
     char *footer = S(TUI_TC_DIM, hint);
+    if (field) {
+        char *prompt = S(TUI_TC_ACCENT, "filter:"), *lead = xasprintf("%s ", prompt), *status = footer;
+        int field_w = tui_visible_width("filter: ") + tui_visible_width(ui_input_value(&c->filter)) + 1;
+        char *in = ui_input_render(&c->filter, lead, field_w, c->base.focused);
+        footer = xasprintf("%s  %s", in, status);
+        free(prompt), free(lead), free(status), free(in);
+    }
     char *anchor = NULL;
     if (t && comp.sel_start >= 0)
-        anchor = c->descended ? xasprintf("copy:%s:block:%zu", t->turn_id, c->block_sel) : xasprintf("copy:%s", t->turn_id);
+        anchor = c->descended ? xasprintf("copy:%s:block:%zu", c->targets.v[c->selected].turn_id, c->block_sel)
+                              : xasprintf("copy:%s", c->targets.v[c->selected].turn_id);
     char *hdr = header_line();
     ui_tx_frame(&c->view, width, term_rows(c), hdr, footer, &comp.lines, anchor, comp.sel_start, comp.sel_end, out);
     c->body_top = 3;
     c->body_rows = ui_tx_body_height(term_rows(c));
     c->body_total = (int)comp.lines.n;
+    ui_tx_targets_free(&filtered);
     free(hdr), free(anchor), free(footer), free(hint);
     strvec_free(&comp.lines);
 }
@@ -686,7 +810,7 @@ static void finish_open(copysel_t *c, const char *href, const char *label) {
 }
 
 void copysel_pick_part(copysel_t *c, ssize_t block) {
-    if (!c->targets.n) return;
+    if (!copysel_on_turn(c)) return;
     const ui_tx_target_t *t = &c->targets.v[c->selected];
     copy_blocks_t *blocks = copysel_blocks(c, c->selected);
     if (block >= 0) {
@@ -709,7 +833,7 @@ void copysel_open_link(copysel_t *c) {
 }
 
 void copysel_descend(copysel_t *c) {
-    if (c->descended || !c->targets.n || !copysel_blocks(c, c->selected)->n) return;
+    if (c->descended || !copysel_on_turn(c) || !copysel_blocks(c, c->selected)->n) return;
     c->descended = true;
     c->block_sel = 0;
 }
@@ -724,27 +848,53 @@ void copysel_escape(copysel_t *c) {
         copysel_ascend(c);
         return;
     }
+    if (c->filtering) {
+        c->filtering = false;
+        return;
+    }
     c->done = true;
     if (c->cb.on_cancel) c->cb.on_cancel(c->cb.ud);
 }
 
-void copysel_move(copysel_t *c, int delta) {
+/* the nearest turn that shows; above the replayed tail, the earlier history loads first */
+static void step(copysel_t *c, int delta, bool users) {
+    bool *hit;
+    copysel_shown(c, &hit);
+    ssize_t n = (ssize_t)c->targets.n, i = (ssize_t)c->selected + delta;
+    while (i >= 0 && i < n && !(hit[i] && (!users || c->targets.v[i].user))) i += delta;
+    free(hit);
+    copysel_select(c, i >= 0 && i < n ? (size_t)i : c->selected);
+    if (i < 0 && c->truncated) {
+        copysel_load_all(c);
+        step(c, delta, users);
+    }
+}
+
+static void move(copysel_t *c, int delta) {
     if (c->descended) {
         copy_blocks_t *blocks = copysel_blocks(c, c->selected);
         ssize_t next = (ssize_t)c->block_sel + delta;
         if (next >= 0 && (size_t)next < blocks->n) c->block_sel = (size_t)next;
         return;
     }
-    for (ssize_t i = (ssize_t)c->selected + delta; i >= 0 && i < (ssize_t)c->targets.n; i += delta) {
-        if (!c->visible || c->visible[i]) {
-            c->selected = (size_t)i;
-            return;
-        }
-    }
-    /* stepping above the replayed tail continues into the earlier history */
-    if (delta < 0 && c->truncated) {
-        copysel_load_all(c);
-        copysel_move(c, delta);
+    step(c, delta, false);
+}
+
+/* handleTurnFilterKey: the field takes every key; in a text terminal the scroll keys it has no use for scroll the view */
+static void filter_key(copysel_t *c, const tui_key_t *k) {
+    if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "escape")) c->filtering = false;
+    else if (tui_kb(k, "app.tools.expand")) c->expanded = !c->expanded;
+    else if (tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "ctrl+j")) copysel_pick(c);
+    else if (tui_kb(k, "tui.select.up")) step(c, -1, false);
+    else if (tui_kb(k, "tui.select.down")) step(c, 1, false);
+    else if (tui_key_matches(k, "left")) step(c, -1, true);
+    else if (tui_key_matches(k, "right")) step(c, 1, true);
+    else if (tui_key_matches(k, "backspace") && !*ui_input_value(&c->filter)) c->filtering = false;
+    else {
+        char *before = xstrdup(ui_input_value(&c->filter));
+        if (!sheet_line_key(&c->filter, k)) ui_tx_scroll_key(&c->view, term_rows(c), k);
+        else if (strcmp(before, ui_input_value(&c->filter)) != 0) copysel_filter_changed(c);
+        free(before);
     }
 }
 
@@ -773,17 +923,25 @@ static bool copysel_key(tui_component_t *cp, const tui_key_t *k) {
     if (k->kind == TUI_KEY_MOUSE) {
         int row, col;
         if (ui_tx_mouse(&c->view, k, &row, &col)) click(c, row, col);
+    } else if (tui_key_matches(k, "tab") && !tui_kb(k, "tui.select.cancel") && !tui_kb(k, "app.tools.expand")) {
+        if (c->descended) copysel_ascend(c);
+        else copysel_descend(c);
+    } else if (c->filtering && !c->descended) {
+        filter_key(c, k);
+        if (c->done) return true;
     } else if (tui_kb(k, "tui.select.cancel") || tui_key_matches(k, "escape")) {
         copysel_escape(c);
         if (c->done) return true;
     } else if (tui_kb(k, "app.tools.expand")) c->expanded = !c->expanded;
-    else if (tui_kb(k, "tui.select.up")) copysel_move(c, -1);
-    else if (tui_kb(k, "tui.select.down")) copysel_move(c, 1);
+    else if (tui_kb(k, "tui.select.up")) move(c, -1);
+    else if (tui_kb(k, "tui.select.down")) move(c, 1);
     else if (tui_key_matches(k, "right")) {
-        copysel_descend(c);
+        if (!c->descended) step(c, 1, true);
     } else if (tui_key_matches(k, "left")) {
-        copysel_ascend(c);
-    } else if ((str_eq(txt, "a") || str_eq(txt, "A")) && !c->descended) copysel_load_all(c);
+        if (c->descended) copysel_ascend(c);
+        else step(c, -1, true);
+    } else if (str_eq(txt, "f")) copysel_filter_open(c);
+    else if ((str_eq(txt, "a") || str_eq(txt, "A")) && !c->descended) copysel_load_all(c);
     else if (str_eq(txt, "o") || str_eq(txt, "O")) {
         copysel_open_link(c);
         return true;
@@ -804,6 +962,8 @@ static void copysel_destroy(tui_component_t *cp) {
     vec_free(&c->regions);
     vec_free(&c->region_lines);
     ui_tx_view_free(&c->view);
+    ui_input_free(&c->filter);
+    free(c->typed_from);
     json_free(c->entries);
     json_free(c->replayed);
     json_free(c->items);

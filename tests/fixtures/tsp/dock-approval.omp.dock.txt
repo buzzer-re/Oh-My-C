@@ -14,7 +14,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -48,7 +48,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -82,7 +82,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -116,7 +116,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -150,7 +150,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -184,7 +184,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -218,7 +218,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -257,7 +257,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -296,7 +296,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -350,7 +350,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -404,7 +404,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}
@@ -443,7 +443,7 @@
           kbd {"keys":["escape"]}
           text {"text":"Stop"}
   col {"transition":"layout"}
-    col omp.dock.dialog {"motionKey":"dialog"}
+    col omp.dock.dialog {"motionKey":"approval"}
       col omp.approval {"gap":"md"}
         col omp.approval.term
           row omp.approval.bar {"align":"center","gap":"sm"}

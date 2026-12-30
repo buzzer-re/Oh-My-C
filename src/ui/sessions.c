@@ -458,7 +458,7 @@ static char *head_text(const char *path) {
  * search of a Tern terminal reads */
 static void sess_scan(bool all_projects, const char *dir, bool texts, session_list_t *list, smeta_t **meta) {
     memset(list, 0, sizeof *list);
-    if (all_projects) session_list_all(list);
+    if (all_projects) session_list_store(dir, false, list);
     else session_list(dir, list);
     *meta = xcalloc(list->n + 1, sizeof **meta);
     for (size_t i = 0; i < list->n; i++) {
@@ -558,12 +558,14 @@ static void *sess_scan_main(void *p) {
  * finishes. Preliminary rows are never empty while the full scan has sessions: with nothing titled, the listing waits for
  * the scan. */
 static void sess_load(sess_view_t *v) {
-    char *dir = v->all_projects ? NULL : session_dir_for_cwd(v->u->app->cwd);
+    /* `dir`: of the folder, or the store of all projects; both follow `--session-dir` */
+    const char *own = v->u->app->opts.session_dir;
+    char *dir = v->all_projects ? session_store_of(own) : own ? xstrdup(own) : session_dir_for_cwd(v->u->app->cwd);
     v->scroll_start = -1;
     v->gen = ++g_sess_gen;
     session_list_t titled;
     memset(&titled, 0, sizeof titled);
-    if (v->all_projects) session_list_all_titled(&titled);
+    if (v->all_projects) session_list_store(dir, true, &titled);
     else session_list_titled(dir, &titled);
     bool started = false;
     if (titled.n) {

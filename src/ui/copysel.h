@@ -19,6 +19,8 @@ void copy_blocks(const json_t *entries, const size_t *ents, size_t n, copy_block
 void copy_blocks_free(copy_blocks_t *b);
 /* targetCopy: the clipboard text of the whole turn and what it is, its blocks when it has no prose (owned) */
 void copy_turn(const json_t *entries, const size_t *ents, size_t n, const copy_blocks_t *blocks, char **content, char **label);
+/* turnSearchText: everything the turn says, lowercase: its text, commands and tool output (owned) */
+char *copy_search_text(const json_t *entries, const size_t *ents, size_t n);
 /* transcriptEntryMessage: a `custom_message` entry reads as a custom message */
 const char *copy_entry_role(const json_t *entry);
 const json_t *copy_entry_message(const json_t *entry);
@@ -46,6 +48,10 @@ typedef struct {
     bool expanded;
     copy_blocks_t *cache; /* per target */
     bool *collected;
+    char **texts; /* per target: what the filter searches; NULL: not made */
+    bool filtering;
+    ui_input_t filter;
+    char *typed_from; /* the turn outlined when typing began, until a step or click moves on; each edit rests from it */
     bool descended;
     size_t block_sel;
     VEC(copy_region_t) regions;
@@ -57,8 +63,13 @@ typedef struct {
 } copysel_t;
 
 copy_blocks_t *copysel_blocks(copysel_t *c, size_t turn);
-void copysel_load_all(copysel_t *c); /* the turns before the replayed tail, too */
-void copysel_move(copysel_t *c, int delta);
+/* whether each turn shows and holds the filter's words; the count, `out` per target (owned) */
+size_t copysel_shown(copysel_t *c, bool **out);
+bool copysel_on_turn(copysel_t *c);       /* a turn is outlined: not while the filter matches nothing */
+void copysel_load_all(copysel_t *c);      /* the turns before the replayed tail, too */
+void copysel_select(copysel_t *c, size_t turn);
+void copysel_filter_open(copysel_t *c);
+void copysel_filter_changed(copysel_t *c); /* the outline rests where typing began, or on the newest match above it */
 void copysel_descend(copysel_t *c);
 void copysel_ascend(copysel_t *c);
 void copysel_pick(copysel_t *c);                     /* what is selected; the picker closes */

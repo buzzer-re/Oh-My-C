@@ -1,7 +1,7 @@
 == start
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -11,12 +11,12 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 == thinking
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -26,7 +26,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -45,9 +45,9 @@ live
         elapsed {"age":"<n>","format":"short"}
       md {"stream":true,"text":"Weigh the **options**."}
 == table row held
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -57,7 +57,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -74,9 +74,9 @@ live
       md {"text":"Weigh the **options**. Then choose."}
     md {"stream":true,"text":"| a | b |\n|---|---|\n| 1 | 2 |"}
 == math closed
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -86,7 +86,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -103,9 +103,9 @@ live
       md {"text":"Weigh the **options**. Then choose."}
     md {"stream":true,"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x$"}
 == link closed
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -115,7 +115,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -132,9 +132,9 @@ live
       md {"text":"Weigh the **options**. Then choose."}
     md {"stream":true,"text":"| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAnd $x^2$ is a [li"}
 == reply
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -144,7 +144,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -165,9 +165,9 @@ settled
       text {"text":"·"}
       text {"text":"<duration> · 120 tok this turn"}
 == markdown
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -177,7 +177,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -213,9 +213,9 @@ settled
       text {"text":"·"}
       text {"text":"<duration> · 120 tok this turn"}
 == keyword
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -225,7 +225,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -276,9 +276,9 @@ settled
       text {"text":"·"}
       text {"text":"<duration> · 120 tok this turn"}
 == failed
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -288,7 +288,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -363,9 +363,9 @@ settled
           text {"text":"Switch model"}
           kbd {"keys":["⌥P"]}
 == hidden thinking
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -375,7 +375,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -461,9 +461,9 @@ live
       text {"spans":[{"s":"muted","t":"Thinking…"}]}
       elapsed {"age":"<n>","format":"short"}
 == hidden reply
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -473,7 +473,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -560,9 +560,9 @@ settled
       text {"text":"·"}
       text {"text":"<duration> · 120 tok this turn"}
 == shown again
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -572,7 +572,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -665,9 +665,9 @@ settled
       text {"text":"·"}
       text {"text":"<duration> · 120 tok this turn"}
 == interrupted
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -677,7 +677,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   card omp.user {"actions":{"hold":[{"icon":"copy","id":"copy-message","label":"Copy message"},{"detail":"To composer","icon":"edit","id":"edit-turn","label":"Edit & resend"},{"icon":"refresh","id":"retry-turn","label":"Retry turn"},{"icon":"rewind","id":"rewind-turn","label":"Rewind to here…"},{"detail":"New session","icon":"branch","id":"fork-turn","label":"Fork from here"}]},"tone":"user"}
@@ -781,9 +781,9 @@ settled
   col omp.assistant {"at":"<n>","interrupted":true}
     md {"text":"A partial answer"}
 == compacted
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -793,7 +793,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   col omp.assistant {"at":"<n>","interrupted":true}
@@ -803,9 +803,9 @@ settled
     text omp.compaction.caption {"key":"caption","spans":[{"s":"dim","t":"Summary of the earlier conversation"}]}
     md {"key":"summary","text":"plain answer\n\n---\n\n**Turn Context (split turn):**\n\nplain answer"}
 == expanded
-live
+settled
   spacer {"size":"sm"}
-live
+settled
   card omp.welcome
     row omp.welcome.lockup {"align":"center","gap":"md"}
       image omp.welcome.logo {"alt":"omp","builtin":"omp","w":128}
@@ -815,7 +815,7 @@ live
     row omp.welcome.tip {"align":"start","gap":"sm"}
       icon omp.welcome.tip-icon {"name":"lightbulb"}
       text omp.welcome.tip-text {"text":"<tip>"}
-live
+settled
   spacer {"size":"sm"}
 settled
   col omp.assistant {"at":"<n>","interrupted":true}

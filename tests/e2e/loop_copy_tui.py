@@ -205,7 +205,7 @@ def copy_part():
     if not got or not os.path.isdir(got) or not wait_out("to clipboard", 3, mark):
         fail("copy local", got)
 
-    # the picker: the last turn is outlined; Enter copies it, Right descends into its blocks, `o` opens a link
+    # the picker: the last turn is outlined; Enter copies it, Tab descends into its blocks, `o` opens a link
     mark = len(out)
     send("/copy\r", 0.8)
     if not wait_out("pick what to put on the clipboard", 3, mark) or not wait_out("4 blocks", 3, mark):
@@ -216,7 +216,7 @@ def copy_part():
         fail("picker whole turn", got)
     mark = len(out)
     send("/copy\r", 0.8)
-    send("\x1b[C", 0.4)
+    send("\t", 0.4)
     if not wait_out("1/4 · sh code · 2 lines", 3, mark):
         fail("picker blocks", out[-500:])
     send("\x1b[B", 0.2)
@@ -226,13 +226,33 @@ def copy_part():
         fail("picker link block", clipboard_since(mark))
     mark = len(out)
     send("/copy\r", 0.8)
-    send("\x1b[C", 0.3)
+    send("\t", 0.3)
     send("\x1b[B", 0.2)
     send("\x1b[B", 0.2)
     send("\x1b[B", 0.2)
     send("o", 1.0)
     if not wait_out("Opening link: https://example.org/plain-link", 3, mark):
         fail("picker open", out[-500:])
+
+    # Left jumps to the user turn; `f` filters by words, Escape shows all turns again (omp e9a492a637)
+    mark = len(out)
+    send("/copy\r", 0.8)
+    send("\x1b[D", 0.3)
+    send("\r", 0.8)
+    if clipboard_since(mark) != "md:copy" or not wait_out("Copied user message to clipboard", 3, mark):
+        fail("picker user turn", clipboard_since(mark))
+    mark = len(out)
+    send("/copy\r", 0.8)
+    send("f", 0.2)
+    send("zzqq", 0.3)
+    if not wait_out('No turns match "zzqq"', 3, mark) or not wait_out("show all", 3, mark):
+        fail("picker filter without a match", out[-500:])
+    send("\x1b", 0.6)
+    send("f", 0.2)
+    send("md", 0.3)
+    send("\r", 0.8)
+    if clipboard_since(mark) != "md:copy":
+        fail("picker filter", clipboard_since(mark))
 
     # /open: the latest link of the conversation
     mark = len(out)

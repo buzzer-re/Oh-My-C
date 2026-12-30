@@ -48,6 +48,8 @@ bool tui_native_paste(tui_native_t *n, const char *text, size_t len);
 
 /* a new document in main (another session): fresh ids, and the view starts at its end */
 void tui_native_renew(tui_native_t *n);
+/* main was cut short enough to fit: the blocks of it the terminal evicted over its budget are sent again */
+void tui_native_restore_evicted(tui_native_t *n);
 /* sends a node again though it looks the same */
 void tui_native_redescribe(tui_native_t *n, tui_node_t *node);
 

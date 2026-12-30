@@ -291,7 +291,7 @@ static void cache_fact(tui_node_t *n, const status_facts_t *f) {
     tui_node_set_str(n, "title", title);
     json_t *p = json_obj(), *head = json_obj(), *next = json_obj(), *rows = json_arr();
     json_set_str(p, "role", "omp.composer.cache.card");
-    if (f->cache.cold) json_set(head, "spans", msg_span(NULL, brief[0], "warning"));
+    if (ui_prompt_cache_look(&f->cache) == CACHE_LOOK_UNCACHED) json_set(head, "spans", msg_span(NULL, brief[0], "warning"));
     else json_set_str(head, "text", brief[0]);
     json_set(next, "spans", msg_span(NULL, brief[1], "muted"));
     json_push(rows, msg_prop_node("text", head));

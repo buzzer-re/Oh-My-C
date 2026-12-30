@@ -358,6 +358,10 @@ void ui_bg_compaction_stop(ui_t *u);
 /* interruptFromPointer (modes/interactive.c): what the interrupt key does, from a Stop button: an explicit stop, so it skips
  * input.confirmInterrupt. The key itself keeps asking. */
 void ui_interrupt(ui_t *u);
+/* the Stop control (InputController.handleStop): viewing a subagent it stops that agent's turn and nothing else */
+void ui_stop(ui_t *u);
+/* stopAgent: ends subagent `id`'s turn; the messages still queued for it come back unsent, ahead of the draft */
+void ui_stop_agent(ui_t *u, const char *id);
 /* syncRetryHintRow: mount the idle "F5 to retry" row when the last turn died on a tool call and the status row is
  * free, unmount it when stale. Runs at turn end and after every transcript replay; a working row replaces it. */
 void ui_sync_retry_hint(ui_t *u);
@@ -381,6 +385,7 @@ int ui_draft_mode(const char *text, bool *excluded, size_t *sigil_at, size_t *si
 /* the draft's sigil in its mode's color on the composer's first row (omp d31d06cda7); NULL when nothing changes */
 char *ui_draft_sigil_deco(tui_editor_t *ed, size_t line, size_t seg_start, const char *row);
 void ui_chat_rebuild(ui_t *u); /* replay the transcript from the session tree (resume, branch, reload) */
+void ui_chat_rebuild_in_place(ui_t *u); /* the same after a compaction: in Tern the rows that did not change stay as they are */
 /* detectCacheInvalidation(prev usage, current usage): reprocessed prompt tokens, 0 = no invalidation */
 int64_t ui_detect_cache_invalidation(const json_t *prev, const json_t *cur);
 char *ui_cache_miss_divider(int64_t tokens, int width); /* the marker's rule row (owned) */

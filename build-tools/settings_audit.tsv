@@ -281,6 +281,6 @@ dev.perfPush.endpoint	oos	JS CPU sampling (added in omp v19.9.0)
 dev.perfPush.token	oos	JS CPU sampling (added in omp v19.9.0)
 spotlight.experiment.find	oos	omp-hosted spotlight service
 task.agentSpotlightOverrides	oos	omp-hosted spotlight service
-btw.ternActions	inert	stream ce (added in omp v19.9.0)
+btw.ternActions	oos	omc's asides run no Tern commands, so nothing to allow; not offered in /settings
 compaction.snapcompactReminder	inert	snapcompact is not implemented (added in omp v19.9.0; its snapcompact-recovery.md prompt is not embedded)
 media.enabled	partial	images only (media.image.gen / edit): omp's speech, audio, video, meshes and hosted jobs are not in omc; the description says so

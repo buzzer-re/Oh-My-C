@@ -269,11 +269,14 @@ static strvec_t g_stream_ids; /* tool call ids previewed by the assistant messag
  * group) from the stream on, so their execution never evicts a prior turn's card with the same id */
 static strvec_t g_run_streamed_reads;
 
+static void note_streamed_read(const char *id, const char *name, const json_t *args) {
+    if (!id || !*id || !str_eq(name, "read")) return;
+    const char *path = json_get_str(args, "path");
+    if (path && *path && !strvec_contains(&g_run_streamed_reads, id)) strvec_push(&g_run_streamed_reads, id);
+}
+
 void toolcard_preview(ui_t *u, const char *id, const char *name, const json_t *args) {
-    if (id && *id && str_eq(name, "read")) {
-        const char *path = json_get_str(args, "path");
-        if (path && *path && !strvec_contains(&g_run_streamed_reads, id)) strvec_push(&g_run_streamed_reads, id);
-    }
+    note_streamed_read(id, name, args);
     if (!id || !*id || !name || !*name || str_eq(name, "read")) return;
     msgview_t *v = hmap_get(&g_preview, id);
     if (v && !view_attached(v)) {
@@ -335,6 +338,8 @@ void toolcard_args_complete(ui_t *u, const json_t *msg) {
     json_t *blk;
     json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
         const char *id = str_eq(json_get_str(blk, "type"), "toolCall") ? json_get_str(blk, "id") : NULL;
+        /* partials coalesce: a read's path may only arrive with the finished message */
+        note_streamed_read(id, json_get_str(blk, "name"), json_get(blk, "arguments"));
         msgview_t *v = id ? hmap_get(&g_preview, id) : NULL;
         if (!v || !view_attached(v)) continue;
         json_set_bool(state_of(v), "argsComplete", true);
@@ -460,8 +465,11 @@ void toolcard_result(ui_t *u, msgview_t *v, const char *id, json_t *result, bool
         v->done = true;
         v->is_error = is_error;
         if (!parked && v->tool_id) hmap_del(&g_bg, v->tool_id);
-        /* remember an open wait so the next `wait` call can take its place */
-        if (!g_single && str_eq(v->tool_name, "wait") && wait_open(v)) g_open_wait = v;
+        /* remember an open wait so the next `wait` call can take its place; a parallel one of the same message seals */
+        if (!g_single && str_eq(v->tool_name, "wait") && wait_open(v)) {
+            if (g_open_wait != v) toolcard_wait_resolve(g_ui);
+            g_open_wait = v;
+        }
     }
     v->dirty = true;
 }

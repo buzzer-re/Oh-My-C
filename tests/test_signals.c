@@ -90,7 +90,28 @@ int main(void) {
 
     /* ---- OSC 7501 (formatReport) ---- */
     CHECK(eq_free(ui_program_status_report(RUN_IDLE, NULL, NULL), "\x1b]7501;state=idle:app=omc\x1b\\"));
-    CHECK(eq_free(ui_program_status_report(RUN_WORKING, NULL, "ignored"), "\x1b]7501;state=working:app=omc\x1b\\"));
+    CHECK(eq_free(ui_program_status_report(RUN_WORKING, NULL, NULL), "\x1b]7501;state=working:app=omc\x1b\\"));
+    CHECK(eq_free(ui_program_status_report(RUN_WORKING, NULL, "Reading it"), "\x1b]7501;state=working:app=omc:msg=UmVhZGluZyBpdA==\x1b\\"));
+    CHECK(eq_free(ui_program_status_report(RUN_DONE, NULL, "ignored"), "\x1b]7501;state=done:app=omc\x1b\\"));
+    /* a job's record; an id the grammar rejects gets a stable hashed segment */
+    CHECK(eq_free(ui_program_status_job("bash_1", "Run it"), "\x1b]7501;state=working:id=jobs/bash_1:app=omc:title=UnVuIGl0\x1b\\"));
+    char *odd = ui_program_status_job("a b:c/é", NULL);
+    static const char SEGMENT[] = "\x1b]7501;state=working:id=jobs/a-b-c--.";
+    CHECK(!strncmp(odd, SEGMENT, sizeof SEGMENT - 1) && strcspn(odd + sizeof SEGMENT - 1, ":") >= 6 && strcspn(odd + sizeof SEGMENT - 1, ":") <= 9);
+    free(odd);
+    /* the answer to the `?` query */
+    static const struct {
+        const char *seq;
+        bool taken, supported;
+    } ANSWERS[] = {{"\x1b]7501;?\x1b\\", true, true},
+                   {"\x1b]7501;?:v=1:states=idle, working,blocked\x07", true, true},
+                   {"\x1b]7501;?:states=idle,working\x07", true, false},
+                   {"\x1b]7501;state=idle\x07", true, false},
+                   {"\x1b]11;rgb:0/0/0\x07", false, false}};
+    for (size_t i = 0; i < sizeof ANSWERS / sizeof *ANSWERS; i++) {
+        bool supported = false;
+        CHECK(ui_program_status_supported(ANSWERS[i].seq, strlen(ANSWERS[i].seq), &supported) == ANSWERS[i].taken && supported == ANSWERS[i].supported);
+    }
     CHECK(eq_free(ui_program_status_report(RUN_DONE, NULL, NULL), "\x1b]7501;state=done:app=omc\x1b\\"));
     CHECK(eq_free(ui_program_status_report(RUN_BLOCKED, "question", "Pick one?"),
                   "\x1b]7501;state=blocked:kind=question:app=omc:msg=UGljayBvbmU/\x1b\\"));

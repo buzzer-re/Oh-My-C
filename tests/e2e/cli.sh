@@ -22,6 +22,8 @@ check "cli no tty"        "Error: interactive mode requires a terminal, but stdi
 check "cli rpc @file"     "Error: @file arguments are not supported in RPC mode"  "$B" --mode rpc @x
 check "cli reserved word" '`omc list` is not a top-level command. Run `omc launch list` if you meant to send "list" as a prompt.'  "$B" list
 check "cli unported cmd"  'error: `omc stats` is not available in omc'  "$B" stats
+check "cli model miss"     'Model "mock/zzqq:high" not found'  "$B" --provider mock --model zzqq:high --no-session -p hi
+check "cli provider miss"  'Unknown provider "zz". Run "omc models" to see available providers/models.'  "$B" --provider zz --model q --no-session -p hi
 check "cli -- literal"    "Tool said: --dash"    "$B" --model mock/mock-1 --no-session -p -- "bash:echo --dash"
 check "cli version"       "omc/"                 "$B" --version
 check "cli root help"     $'COMMANDS\n  acp '    "$B" --help
@@ -73,7 +75,7 @@ check "cli template hbs rc" "rc=1"  bash -c "'$B' --system-prompt-template '$T/t
 # --system-prompt path that cannot be inspected fails the launch (omp 2bddecdb0b)
 mkdir -p "$T/stpl/.omc" && cp "$T/tpl-hbs.md" "$T/stpl/.omc/SYSTEM_TEMPLATE.md"
 check "cli disc template bad" "You are omc's trusted coding assistant."  bash -c "cd '$T/stpl' && '$B' render-system"
-check "cli prompt files"  $'first True\nreloaded True\nkept True\noutputs Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context.'  python3 -I "$ROOT/tests/e2e/prompt_files_rpc.py" "$B" "$T/req.jsonl" "$T/pfiles"
+check "cli prompt files"  $'first True\nreloaded True\nkept True\noutputs Reloaded. The next request rewrites the cached prompt (one cache break). | Reloaded; the model already has the current context.'  python3 -I "$ROOT/tests/e2e/prompt_files_rpc.py" "$B" "$T/req.jsonl" "$T/pfiles"
 if [ "$(id -u)" != 0 ]; then
     mkdir -p "$T/noperm" && chmod 000 "$T/noperm"
     check "cli prompt eacces" "EACCES: permission denied, stat '$T/noperm/sp.md'"  "$B" --system-prompt "$T/noperm/sp.md" -p x

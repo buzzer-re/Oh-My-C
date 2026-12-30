@@ -40,16 +40,20 @@ void cachewarm_on_response(cache_warmer_t *w, const json_t *message);
 
 /* What the next request finds in the prompt cache (PromptCacheStatus): the `cache` segment's marker and /session's rows */
 typedef struct {
-    bool cold;
+    bool cold;           /* with no reason: no entry is confirmed, there is only the last reply's report */
     const char *reason;  /* "expired", "refresh-missed", "model", "thinking", "tools", "system-prompt", "retention", "compaction"; NULL when warm */
     char *reason_from, *reason_to; /* model and thinking changes */
     int64_t reason_at;   /* expired */
     bool inferred;       /* read off the transcript of a reopened session, not a response this process saw */
     const char *tier;    /* "short" | "long" */
     int64_t touched_at;  /* send time of the last request that read or wrote the entry */
-    int64_t ttl_ms;      /* lifetime after the last touch; -1: the provider never expires the entry */
-    int64_t expires_at;  /* when the entry lapses (later while a keepalive holds it); -1: never */
+    int64_t ttl_ms;      /* lifetime after the last touch; -1: not tracked for the provider */
+    int64_t expires_at;  /* when the entry lapses (later while a keepalive holds it); -1: unknown */
     int64_t cached_tokens, next_tokens;
+    /* PromptCacheReport of the branch's newest reply, where the provider's cache lifetime is not tracked and that reply came from
+     * the entry's model: what it read of its prompt. Without `reported` no cache count came with it */
+    bool reported;
+    int64_t read_tokens, prompt_tokens;
     bool has_warming;
     const char *warming_state; /* "scheduled" | "refreshing" | "inactive" */
     int64_t next_warm_at, stops_at; /* -1: absent */

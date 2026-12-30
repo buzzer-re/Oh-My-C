@@ -39,18 +39,23 @@ static char *native_label(const ui_dock_t *d, const dock_working_t *w) {
 
 /* workingMessage: the line of a retry or a compaction in a text terminal */
 static char *maintenance_message(const ui_dock_t *d, const dock_working_t *w) {
-    if (w->kind != UI_ROW_RETRY) return xasprintf("%s (%s to cancel)", w->label, tui_sym("key.esc"));
-    char *left = fmt_duration((double)(d->retry.delay - w->elapsed)), *why = retry_reason(d, w->elapsed);
-    char *r = why ? xasprintf("Retrying (%d/%d) in %s \xc2\xb7 %s (%s to cancel)", d->retry.attempt, d->retry.max, left, why, tui_sym("key.esc"))
-                  : xasprintf("Retrying (%d/%d) in %s" PT_ELLIPSIS " (%s to cancel)", d->retry.attempt, d->retry.max, left, tui_sym("key.esc"));
-    free(why);
-    free(left);
+    char *cancel = w->key ? xasprintf(" (%s to cancel)", tui_sym("key.esc")) : xstrdup(""), *r;
+    if (w->kind != UI_ROW_RETRY) {
+        r = xasprintf("%s%s", w->label, cancel);
+    } else {
+        char *left = fmt_duration((double)(d->retry.delay - w->elapsed)), *why = retry_reason(d, w->elapsed);
+        r = why ? xasprintf("Retrying (%d/%d) in %s \xc2\xb7 %s%s", d->retry.attempt, d->retry.max, left, why, cancel)
+                : xasprintf("Retrying (%d/%d) in %s" PT_ELLIPSIS "%s", d->retry.attempt, d->retry.max, left, cancel);
+        free(why);
+        free(left);
+    }
+    free(cancel);
     return r;
 }
 
 /* ---------- the nodes ---------- */
 
-static void stop_turn(void *ud) { ui_interrupt(ud); }
+static void stop_turn(void *ud) { ui_stop(ud); }
 
 static bool on_working(tui_node_t *n, const tui_event_t *ev, void *ud) {
     if (!dock_click(ev, "interrupt")) return false;
@@ -92,15 +97,15 @@ static void native_row(tui_node_t *row, ui_t *u, dock_working_t w) {
     }
     tui_node_set_int(msg_node(row, "row", "fill", NULL), "grow", 1);
     if (w.kind == UI_ROW_COMPACTION) msg_node(row, "progress", "progress", NULL); /* without a value: indeterminate */
-    if (!w.key) return;
+    if (!w.key && !w.stoppable) return;
     const char *verb = retry ? "Cancel" : "Stop";
-    char *hint = dock_tooltip(verb, w.key);
+    char *hint = w.key ? dock_tooltip(verb, w.key) : xstrdup(verb);
     tui_node_t *stop = msg_node(row, "row", "stop", "omp.working.stop");
     tui_node_set_str(stop, "gap", "xs");
     tui_node_set_str(stop, "align", "center");
     tui_node_set_str(stop, "title", hint);
     msg_click(stop, "interrupt");
-    dock_kbd(stop, NULL, w.key);
+    if (w.key) dock_kbd(stop, NULL, w.key);
     msg_text(stop, NULL, NULL, verb);
     free(hint);
 }
@@ -116,6 +121,7 @@ static json_t *working_term(ui_t *u, const dock_working_t *w) {
     }
     const char *title = ui_session_title(u);
     json_set_str(term, "label", w->label);
+    if (w->key) json_set_bool(term, "key", true);
     json_set_int(term, "now", now_ms());
     if (title && *title && settings_bool("statusLine.sessionAccent", true)) json_set_int(term, "accent", tui_session_accent(title, TH()));
     if (w->trailer) json_set_str(term, "trailer", w->trailer);
@@ -220,7 +226,7 @@ static const char *turn_row(tui_node_t *n, tui_paint_t *cx, int width) {
     const char *label = json_sv(pt_term(n, "label")), *trailer = json_sv(pt_term(n, "trailer"));
     char mb[32], db[32], *key = ui_editor_key("app.interrupt");
     const char *low = tui_fg_seq(TH(), TUI_TC_DIM), *mid = tui_fg_seq(TH(), TUI_TC_MUTED), *high = tui_fg_seq(TH(), TUI_TC_ACCENT);
-    const char *glyph = pt_fmt(cx, " %s", key), *lead;
+    const char *glyph = pt_term(n, "key") ? pt_fmt(cx, " %s", key) : "", *lead;
     free(key);
     if (accent) {
         uint32_t a = (uint32_t)accent->u.num.d;

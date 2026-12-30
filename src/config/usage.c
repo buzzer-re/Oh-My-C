@@ -806,6 +806,40 @@ static bool banked_expiry(const json_t *credit, double *ms) {
     return true;
 }
 
+bool usage_credits_summary(const json_t *c, usage_credits_summary_t *s) {
+    memset(s, 0, sizeof *s);
+    if (!json_is_obj(c)) return false;
+    const char *funding = json_get_str(c, "funding"), *text = json_get_str(c, "balance");
+    char *end = NULL;
+    double v = text ? strtod(text, &end) : 0;
+    bool known = end && end != text && !*end && isfinite(v), unlimited = json_get_bool(c, "unlimited", false);
+    bool has = json_get_bool(c, "hasCredits", false), holds = unlimited || has || (known && v > 0);
+    bool pays = str_eq(funding, "credits"), blocked = str_eq(funding, "blocked");
+    if (!holds && !pays && !blocked) return false;
+    if (unlimited) s->balance = xstrdup("unlimited credits");
+    else if (known && v > 0 && v < 0.01) s->balance = xstrdup("<0.01 credits");
+    else if (known && v < 0 && v > -0.01) s->balance = xstrdup(">-0.01 credits");
+    else if (known) {
+        char *n = usage_fmt_grouped(v, 2);
+        s->balance = xasprintf("%s credits", n);
+        free(n);
+    } else s->balance = xstrdup(has ? "credits available" : json_is_bool(json_get(c, "hasCredits")) ? "no credits" : "credit balance unknown");
+    const char *cap = !holds                                              ? NULL
+                      : json_get_bool(c, "overageLimitReached", false) ? "overage cap reached"
+                      : json_get_bool(c, "spendCapReached", false)     ? "spend cap reached"
+                                                                       : NULL;
+    s->paying = pays;
+    s->stopped = !pays && cap && blocked; /* a cap only stops requests once the included allowance is gone */
+    s->text = pays ? xasprintf("%s \xc2\xb7 paying for requests", s->balance) : cap ? xasprintf("%s \xc2\xb7 %s", s->balance, cap) : xstrdup(s->balance);
+    s->brief = pays || cap ? xasprintf("%s \xc2\xb7 %s", s->balance, pays ? "paying" : "capped") : xstrdup(s->balance);
+    return true;
+}
+
+void usage_credits_summary_free(usage_credits_summary_t *s) {
+    free(s->balance), free(s->text), free(s->brief);
+    memset(s, 0, sizeof *s);
+}
+
 bool usage_reset_summary(const json_t *rc, int64_t now, usage_reset_summary_t *s) {
     memset(s, 0, sizeof *s);
     if (!json_is_obj(rc)) return false;
@@ -1219,6 +1253,16 @@ static char *ascii_bar(bool has, double f) {
 
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+/* reportLabel: an account's label for its account-wide lines (credits, saved resets) */
+static char *report_label(const json_t *r, const json_t *peers) {
+    const char *id = meta_str(r, "email") ? meta_str(r, "email") : meta_str(r, "accountId") ? meta_str(r, "accountId") : "account";
+    if (str_eq(json_get_str(r, "provider"), "openai-codex")) return usage_codex_label(r, peers, id, true);
+    const char *org = meta_str(r, "orgName") ? meta_str(r, "orgName") : json_get_str(json_get_obj(r, "metadata"), "orgId");
+    char *raw = org && strcmp(org, id) ? xasprintf("%s (%s)", id, org) : xstrdup(id), *label = usage_one_line(raw);
+    free(raw);
+    return label;
+}
+
 char *usage_report_text(const json_t *reports, int64_t now, const char *active_provider, const json_t *active_identity,
                         const json_t *selectors) {
     json_t *disp = usage_collapse_shared(reports), *r;
@@ -1265,17 +1309,16 @@ char *usage_report_text(const json_t *reports, int64_t now, const char *active_p
         const json_t *active = str_eq(prov, active_provider) ? active_identity : NULL;
         json_arr_foreach(peers, ri, r) {
             bool in_use = active && identity_matches(r, active);
+            usage_credits_summary_t cs;
+            if (usage_credits_summary(json_get_obj(r, "credits"), &cs)) {
+                char *label = report_label(r, peers);
+                sb_appendf(&b, "\n- %s: %s", label, cs.text);
+                free(label);
+            }
+            usage_credits_summary_free(&cs);
             usage_reset_summary_t rs;
             if (usage_reset_summary(json_get_obj(r, "resetCredits"), now, &rs) && rs.banked > 0) {
-                const char *idv = meta_str(r, "email") ? meta_str(r, "email") : meta_str(r, "accountId") ? meta_str(r, "accountId") : "account";
-                char *label;
-                if (str_eq(prov, "openai-codex")) label = usage_codex_label(r, peers, idv, true);
-                else {
-                    const char *org = meta_str(r, "orgName") ? meta_str(r, "orgName") : json_get_str(json_get_obj(r, "metadata"), "orgId");
-                    char *raw = org && strcmp(org, idv) ? xasprintf("%s (%s)", idv, org) : xstrdup(idv);
-                    label = usage_one_line(raw);
-                    free(raw);
-                }
+                char *label = report_label(r, peers);
                 char *avail = rs.redeemable == rs.banked ? xstrdup("available") : xasprintf("%lld usable now", (long long)rs.redeemable);
                 sb_appendf(&b, "\n- %s: %lld saved rate-limit reset%s \xe2\x80\x94 %s \xe2\x80\x94 /usage reset to spend", label,
                            (long long)rs.banked, rs.banked == 1 ? "" : "s", avail);

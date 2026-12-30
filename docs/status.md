@@ -98,7 +98,16 @@ executable metadata, audio or archives beyond zip, tar and gz, which omc doesn't
 - Calls of a reply cut at the output limit never run; length stops continue or compact. A usage-limit wait ends when another account signs in. A user's effort
   choice for a subagent may exceed its cap and survives a revive. `/btw` reads with more tools under the approval rules; its cost and the recap's are booked.
 
-@@CE@@
+**Terminal, Tern and hosts:**
+
+- Headline-only thinking runs together as one paragraph with the current headline highlighted. A paste over `paste.autoFileThreshold` opens the menu with
+  "Attach as local file" selected. `/copy`: Left/Right jump between user turns, `f` filters by words, Tab opens blocks. `/usage` shows Codex purchased credits; the
+  cache marker shows the last Codex read, `?` without a count.
+- Tern: questions stand over the composer with the answer count, unchanged rows stay across a compaction, `/btw` notes fold, background cards stay live until their job
+  ends, Stop acts on the viewed subagent. `tests/fixtures/tsp` is recorded with omp 19.9.0; questions are `dock-ask-*`.
+- OSC 7501 reports run activity, thinking titles and background jobs. RPC: `get_context_breakdown`, `compactionBoundaries`, `modelPresets` (its `active` names any preset
+  that matches the current roles; omp says `null` unless the session chose one).
+- All projects in `/resume` is the `--session-dir` store when one is given. A card of an earlier turn no longer disappears when a call id is used again (omc's own bug).
 
 ## omc v19.8.12: Tern support (2026-12-27)
 

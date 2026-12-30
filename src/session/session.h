@@ -268,12 +268,16 @@ bool session_drop_if_metadata_only(const char *file);
  * process could claim it in (SessionManager commitSessionClaim); a no-op for another session */
 void session_hand_over_lease(session_t *from, session_t *to);
 int session_list_all(session_list_t *out);                /* all projects */
+/* allProjectsRootFor: the store `all projects` means under `--session-dir <dir>` (owned); NULL: the default one, which a
+ * directory of its own keeps (omp 6eb3256cda) */
+char *session_store_of(const char *session_dir);
+/* every session of a store (NULL: the default one); `titled`: the resume picker's first pass */
+int session_list_store(const char *store, bool titled, session_list_t *out);
 void session_list_free(session_list_t *l);
 /* the resume picker's first pass: titled sessions only, from each file's header, without a content scan */
 int session_list_titled(const char *dir, session_list_t *out);
-int session_list_all_titled(session_list_t *out);
 bool session_dir_has_sessions(const char *dir); /* stops at the first valid session */
-bool session_any_sessions(void);                /* any project */
+bool session_any_sessions(const char *store);   /* any project of a store (NULL: the default one) */
 void session_list_remove(session_list_t *l, size_t i);
 /* sessionDisplayName: the title, else the first message, else `Untitled · <time>` (owned; tools/session_url.c) */
 char *session_info_display_name(const session_info_t *s);

@@ -92,6 +92,16 @@ r, _ = call({"id": "st", "type": "get_state"})
 if r["data"].get("loop", "absent") is not None:
     fail("get_state.loop: %s" % r["data"].get("loop"))
 
+# what the app shows of the session: presets, where compaction runs, and the /context numbers (omp e2bb32ccda, 9ca01c22bb)
+if r["data"].get("modelPresets") != {"names": [], "active": None} or "compactionBoundaries" not in r["data"]:
+    fail("get_state presets, boundaries: %s" % {k: r["data"].get(k, "absent") for k in ("modelPresets", "compactionBoundaries")})
+used = r["data"]["contextUsage"]["tokens"]
+r, _ = call({"id": "cb", "type": "get_context_breakdown"})
+b = r.get("data") or {}
+if (b.get("usedTokens") != used or sum(c["tokens"] for c in b.get("categories", [])) != used or [c["id"] for c in b["categories"]][:3] != ["system-prompt", "instruction-files", "skills"]
+        or b["usedTokens"] + b["autoCompactBufferTokens"] + b["freeTokens"] != b["contextWindow"] or not b.get("thresholdTokens")):
+    fail("get_context_breakdown: %s" % r)
+
 # a bare /loop waits for the next prompt; /loop off ends it
 r, mark = call({"id": "l2", "type": "prompt", "message": "/loop"})
 time.sleep(0.5)

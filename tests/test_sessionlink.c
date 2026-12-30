@@ -88,6 +88,34 @@ int main(void) {
     CHECK(text && strstr(text, moved)); /* rewritten to the new place */
     free(text);
 
+    /* `--session-dir`: "all projects" is that store, its own transcripts and its projects', without a session's artifacts
+     * (omp 6eb3256cda, 753493ba93); the default store and a directory of it are the default one */
+    {
+        char *store = path_join(root, "store"), *project = path_join(store, "project"), *def = omc_agent_path("sessions");
+        session_t *top = session_create(a, store), *sub = session_create(a, project);
+        session_t *made[] = {top, sub};
+        json_t *u = json_obj();
+        json_set_str(u, "role", "user");
+        json_set_str(u, "content", "hi");
+        for (size_t i = 0; i < ARRAY_LEN(made); i++) {
+            session_append_message(made[i], u);
+            CHECK(session_ensure_on_disk(made[i]) == 0);
+        }
+        json_free(u);
+        char *artifacts = xstrndup(top->file, strlen(top->file) - strlen(".jsonl")), *agent_file = path_join(artifacts, "Agent.jsonl");
+        size_t len;
+        char *bytes = fs_read(top->file, &len);
+        fs_mkdir_p(artifacts, 0700);
+        CHECK(bytes && fs_write_atomic(agent_file, bytes, len, 0600) == 0);
+        char *named = session_store_of(store);
+        CHECK(str_eq(named, store) && !session_store_of(def) && !session_store_of(dir_a) && !session_store_of(NULL));
+        CHECK(session_list_store(store, false, &l) == 0 && l.n == 2 && count_id(&l, session_id(top), &linked) == 1 && count_id(&l, session_id(sub), &linked) == 1);
+        session_list_free(&l);
+        CHECK(session_any_sessions(store) && !session_any_sessions(agent_file));
+        free(store), free(project), free(def), free(artifacts), free(agent_file), free(bytes), free(named);
+        session_free(top), session_free(sub);
+    }
+
     /* the session is deleted: its link goes with it */
     unlink(moved);
     CHECK(session_list(dir_b, &l) == 0 && l.n == 0);

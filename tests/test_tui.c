@@ -4,6 +4,7 @@
 #include "core/embed.h"
 #include "core/fs.h"
 #include "core/json.h"
+#include "tui/lang.h"
 #include "tui/ansi.h"
 #include "tui/components.h"
 #include "tui/editor.h"
@@ -950,6 +951,7 @@ static void test_golden(void) {
     strvec_free(&hl);
     /* zig / zon blocks get colors (omp 3411531f39): keyword, string and comment spans differ from the source */
     CHECK(tui_highlight_supported("zig") && tui_highlight_supported("zon"));
+    CHECK(str_eq(tui_lang_from_path("shaders/sky.frag"), "glsl") && tui_highlight_supported("glsl"));
     hl = (strvec_t){0};
     tui_highlight_code("const std = @import(\"std\"); // greet", "zig", tui_theme(), &hl);
     CHECK(hl.n == 1 && strstr(hl.v[0], "mconst\x1b[39m") && strstr(hl.v[0], "mstd\x1b[39m") && strstr(hl.v[0], " greet"));

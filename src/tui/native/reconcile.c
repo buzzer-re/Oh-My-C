@@ -58,6 +58,7 @@ struct rec {
     uint64_t rev, tree_rev;  /* the node's, when last described */
     int64_t reveal_n, scroll_n;
     uint64_t placed; /* frame it was last placed in */
+    uint64_t settle_sent; /* frame its last `settle` went out in */
     size_t canvas_at; /* 1 + its place in the reconciler's list of live canvases */
     bool textual;
     bool child_refs;  /* its props name a child by wire id */
@@ -67,7 +68,7 @@ struct rec {
     bool has_sent;    /* `sent` holds: the terminal has it as described */
     bool force;       /* look at it again though its node did not change */
     bool force_below; /* a descendant has `force` */
-    bool has_reveal, has_scroll;
+    bool has_reveal;
     bool gone;     /* its node was disposed */
     bool detached; /* left its parent this frame and not placed again (yet) */
     bool released;
@@ -904,7 +905,6 @@ static void build(tsp_recon_t *r, rec_t *rec, bool settling) {
     static const char *const AT[] = {NULL, "start", "end", "nearest"};
     if (reveal.at != TUI_REVEAL_NONE && reveal.n == 0) push_word(&r->late, TSP_OP_REVEAL, rec->id, AT[reveal.at]);
     tui_scroll_req_t scroll = tui_node_scroll(node);
-    rec->has_scroll = true;
     rec->scroll_n = scroll.by ? scroll.n : 0;
 }
 
@@ -1007,9 +1007,8 @@ static void rebind(tsp_recon_t *r, rec_t *rec, tui_node_t *node) {
     canvas_forget(r, rec);
     rec_bind(r, rec, node);
     rec->rev = rec->tree_rev = 0;
-    /* It scrolls from its request on, as a new node does. It reveals when its request differs from the one this record last
-     * had: a node rebuilt with the same request leaves the scroll alone. */
-    rec->has_scroll = false;
+    /* it reveals or scrolls when its request differs from the one this record last had: a node rebuilt with the same request
+     * leaves the scroll alone */
     rec->force = rec->force_below = true;
     rec->detached = false;
     if (rec->live) canvas_track(r, rec);
@@ -1078,10 +1077,7 @@ static void update_node(tsp_recon_t *r, rec_t *rec) {
         push_word(&r->late, TSP_OP_REVEAL, rec->id, AT[reveal.at]);
     }
     tui_scroll_req_t scroll = tui_node_scroll(rec->node);
-    if (!rec->has_scroll) {
-        rec->has_scroll = true;
-        rec->scroll_n = scroll.by ? scroll.n : 0;
-    } else if (scroll.by && scroll.n != rec->scroll_n) {
+    if (scroll.by && scroll.n != rec->scroll_n) {
         int64_t steps = scroll.n > rec->scroll_n ? MIN(MAX_SCROLL_STEPS, scroll.n - rec->scroll_n) : 0;
         rec->scroll_n = scroll.n;
         if (r->env.feature(r->env.ud, "scroll"))
@@ -1244,6 +1240,8 @@ static void update_children(tsp_recon_t *r, rec_t *rec, const tsp_view_t *src) {
         } else if (!stable[i]) {
             kid->parent = rec;
             push_placed(r->ops, TSP_OP_MOVE, kid->id, rec->id, before, NULL);
+            /* a move clears the terminal's settle hint, and an unsettled block stops eviction at its place */
+            if (kid->settled && r->env.feature(r->env.ud, "settle")) vec_push(&r->settles, kid);
         }
         before = kid->id;
     }
@@ -1460,8 +1458,13 @@ void tsp_recon_frame(tsp_recon_t *r, tsp_ops_t *ops, strvec_t *blobs) {
         release(r, rec, NULL);
     }
     /* deleting even a nested child clears the settle hint of its whole block, so settles go last */
-    for (size_t i = 0; i < r->settles.n; i++)
-        if (!r->settles.v[i]->released) push_op(ops, TSP_OP_SETTLE, r->settles.v[i]->id, NULL);
+    for (size_t i = 0; i < r->settles.n; i++) {
+        rec_t *rec = r->settles.v[i];
+        /* one that moved may be live again, or have been described anew as well */
+        if (!rec->settled || rec->released || rec->settle_sent == r->frame) continue;
+        rec->settle_sent = r->frame;
+        push_op(ops, TSP_OP_SETTLE, rec->id, NULL);
+    }
     flush_dead(r);
     r->ops = NULL;
     r->blobs = NULL;
@@ -1610,14 +1613,21 @@ void tsp_recon_redescribe(tsp_recon_t *r, const tui_node_t *n) {
     mark_dirty(rec);
 }
 
-void tsp_recon_forget(tsp_recon_t *r, const strvec_t *ids, hmap_t *gone) {
+void tsp_recon_restore_evicted(tsp_recon_t *r) {
+    if (!r->evicted) return;
+    r->evicted = false;
+    r->epoch = ++g_epoch;
+    r->regions[TUI_REGION_MAIN]->force = true;
+}
+
+void tsp_recon_forget(tsp_recon_t *r, const strvec_t *ids, bool covered, hmap_t *gone) {
     rec_t *main = r->regions[TUI_REGION_MAIN];
     bool lost = false;
     for (size_t i = 0; i < ids->n; i++) {
         rec_t *rec = hmap_get(&r->by_id, ids->v[i]);
         if (!rec || rec->parent != main || !rec->settled) continue;
         lost = true;
-        if (rec->node) {
+        if (rec->node && !covered) {
             r->evicted = true;
             tui_node_set_slot(rec->node, &r->evicted_slot, (void *)(uintptr_t)r->epoch, NULL);
         }

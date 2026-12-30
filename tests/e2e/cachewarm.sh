@@ -67,7 +67,7 @@ roster-notice True
 folded-tools True
 notice-once True
 goal-declared True
-outputs Reloaded. Changes are held for the warm prompt cache; \`/reload\` applies them now. | Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context.
+outputs Reloaded. Changes are held for the warm prompt cache; \`/reload\` applies them now. | Reloaded. The next request rewrites the cached prompt (one cache break). | Reloaded; the model already has the current context.
 No live subagents to reload. | Usage: /reload [tree] [keep]"  cat "$T/hh.out"
 
 # a fork sends its parent's prompt-cache key until its model or thinking changes (omp b221b079a3)

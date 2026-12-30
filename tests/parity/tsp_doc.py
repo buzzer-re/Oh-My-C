@@ -38,6 +38,7 @@ STRINGS = [
     (re.compile(r"\b(state|code_challenge)=[\w-]+"), r"\1=<random>"),
     (re.compile(r"^~[\d.]+[km]? / [\d.]+[km]$"), "<context>"),  # a plan's keep-context meter: each program counts its own prompt
     (re.compile(r"\bomc\b"), "omp"),  # the product's name; roles are omp's in both
+    (re.compile(r"^Reload extensions and everything"), "Reload everything"),  # omc has no extensions
 ]
 RANDOM_ROLES = {"omp.welcome.tip-text": "<tip>"}
 
@@ -79,9 +80,9 @@ def joined(spans):
     return out
 
 
-# settings, choices and pages only one has (omc has no plugins, release channels, side conversations or per-session presets, but a choice
-# of the context icon and no live calls), and rows omp 19.8.14 words otherwise than the 19.8.11 omc follows
-OWN_SETTINGS = {"update.channel", "steeringTarget", "statusLine.contextIcon",
+# settings, choices and pages only one has (omc has no plugins, release channels, side conversations, Tern acts of theirs or per-session
+# presets, but a choice of the context icon and no live calls), one with a default of its own (textVerbosity), and rows worded otherwise
+OWN_SETTINGS = {"update.channel", "steeringTarget", "btw.ternActions", "textVerbosity", "statusLine.contextIcon",
                 "speech.speed", "speech.voice", "tts.localSpeed", "tts.localVoice", "tools.textToolCalls", "edit.recoverInlineEdits", "isolation.backend"}
 OWN_CHOICES = {"modelRoleStorage": {"session"}}
 LAST_SECTIONS = {}
@@ -118,7 +119,7 @@ def calendar(p):
 
 
 # omc has no links of extensions, dictation, live calls or asides
-OWN_SHORTCUTS = ("Pick an extension link", "Speech-to-text", "Start/stop live voice", "Minimize", "Fold")
+OWN_SHORTCUTS = ("Pick an extension link", "Speech-to-text", "Start/stop live voice", "Fold")
 
 
 def shortcuts(rows):
@@ -137,14 +138,15 @@ def estimates(v):
 
 
 def side_answer(n):
-    """a /btw note's head or its one line: omp 19.8.14 folds with a chevron of its own beside the question, and says so; omc has no key for
-    that and steers with an answer's request only, not with the whole conversation"""
-    gone = lambda x: x["k"] == "icon" and ((x["p"].get("actions") or {}).get("click") in ("btw-steer", "btw-fold") or x["p"].get("name", "").startswith("chev"))
+    """a /btw note's head or its one line: omc has no key that folds a note, and steers with an answer's request only, not with the whole
+    conversation"""
+    steers = lambda x: x["k"] == "icon" and ((x["p"].get("actions") or {}).get("click") == "btw-steer")
     acts = n["p"].get("actions") or {}
     for menu in ("hold", "menu"):
-        if menu in acts: acts[menu] = [dict(x, label="Minimize") if x != "-" and x["id"] == "btw-fold" else x for x in acts[menu] if x == "-" or x["id"] != "btw-steer"]
-    n["p"].pop("title", None)
-    n["c"] = [dict(x, c=[y for y in x.get("c") or [] if not gone(y)]) for x in n.get("c") or [] if not gone(x)]
+        if menu in acts: acts[menu] = [x for x in acts[menu] if x == "-" or x["id"] != "btw-steer"]
+    n["c"] = [dict(x, c=[y for y in x.get("c") or [] if not steers(y)]) for x in n.get("c") or []]
+    for x in [n] + n["c"]:
+        if "title" in x["p"]: x["p"]["title"] = x["p"]["title"].split("  ")[0]
 
 
 def copies_only(n):

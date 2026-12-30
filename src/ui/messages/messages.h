@@ -51,6 +51,15 @@ typedef struct {
     int8_t fold; /* a Tern terminal folded (-1) or opened (1) it */
 } msg_thought_t;
 
+/* A live headline run in a text terminal, for its idle dots. */
+typedef struct {
+    bool on;       /* the run was described live: its dots move by themselves */
+    int first;     /* content index of its first item */
+    size_t titles; /* finished ones */
+    int64_t since; /* mono ms the last one finished */
+    double gap;    /* running mean of the ms between them, 0: not started */
+} msg_pace_t;
+
 /* what a reply remembers of its thinking (msgview_t.live) */
 struct msg_live {
     VEC(msg_thought_t) thoughts;
@@ -58,11 +67,14 @@ struct msg_live {
     double last_tokens;
     int64_t last_time;
     bool sampled, streams;   /* the rate meter has a sample; it saw tokens stream */
+    msg_pace_t pace;
 };
 
 bool msg_visible(const char *text);      /* canonicalizeMessage: more than dots and blanks */
 char *msg_trim(const char *s);           /* owned */
 char *msg_thinking(const char *raw);     /* the displayable thinking (owned), NULL when the block shows nothing */
+/* the headlines of a displayed thought that holds nothing else, appended to `titles`; `open`: the last one is being typed */
+bool msg_headlines(const char *text, strvec_t *titles, bool *open);
 int msg_thinking_tail(const json_t *content); /* the thinking block the model is writing, -1: it is not thinking */
 int msg_live_thought(const msgview_t *v);     /* the one that shows as live */
 double msg_thinking_tokens(const json_t *msg);

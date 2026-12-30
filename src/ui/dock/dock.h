@@ -39,7 +39,8 @@ typedef struct {
     const char *label;     /* of a turn or a compaction; a retry names its attempt */
     int64_t elapsed;       /* ms since it began, for a retry's countdown */
     int64_t age;           /* ms when the row came up */
-    const char *key;       /* the interrupt key's name, NULL: nothing to stop */
+    const char *key;       /* the interrupt key's name, NULL: it does not stop this */
+    bool stoppable;        /* natively a click stops it even so (a viewed subagent's turn, which Esc leaves) */
     int frame;             /* cells: the spinner's of a retry or a compaction */
     char *trailer;         /* cells, a turn: docked right, styled; may be NULL */
 } dock_working_t;

@@ -1,0 +1,677 @@
+== deck
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Badge","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"k1.0","w":40}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Badge count lags"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.media {"gap":"sm"}
+                md omp.ask.figure {"motionKey":"k0.0","text":"```mermaid\nflowchart LR\n a --> b\n```"}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"N+1 queries in "},{"s":"code","t":"/orders"}],"wrap":"word"}
+                text omp.ask.text {"motionKey":"k0.2","spans":[{"t":"Seen on every page."}],"wrap":"word"}
+                col omp.ask.bullets {"gap":"xs","motionKey":"k0.3"}
+                  text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"slow"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"disabled":"This is the first card","text":"↺","title":"Back  ↓","tone":"muted"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Ignore  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Fix  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== fixed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Badge","blob":"<id>","h":20,"max":{"h":"14lines"},"motionKey":"k1.0","w":40}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Badge count lags"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.gone {"tone":"success"}
+              col omp.swipe.media {"gap":"sm"}
+                md omp.ask.figure {"motionKey":"g0.0","text":"```mermaid\nflowchart LR\n a --> b\n```"}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"N+1 queries in "},{"s":"code","t":"/orders"}],"wrap":"word"}
+                text omp.ask.text {"motionKey":"g0.2","spans":[{"t":"Seen on every page."}],"wrap":"word"}
+                col omp.ask.bullets {"gap":"xs","motionKey":"g0.3"}
+                  text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"slow"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Ignore  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Fix  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== thrown
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Drop  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Keep  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== note-open
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Drop  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Keep  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+          col omp.field
+            editor {"cursor":0,"maxLines":3,"placeholder":"Note on this card","sendable":false,"text":""}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.ask.note {"text":"blank removes the note"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"keep-note"},"keys":["escape"],"text":"Keep","title":"Keep  esc"}
+          button omp.btn {"actions":{"click":"save-note"},"keys":["enter"],"text":"Save","title":"Save  ⏎","tone":"accent","variant":"primary"}
+== note-typed
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Drop  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Keep  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+          col omp.field
+            editor {"cursor":10,"maxLines":3,"placeholder":"Note on this card","sendable":false,"text":"too much é"}
+        row omp.actions {"align":"center","gap":"sm"}
+          text omp.ask.note {"text":"blank removes the note"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"keep-note"},"keys":["escape"],"text":"Keep","title":"Keep  esc"}
+          button omp.btn {"actions":{"click":"save-note"},"keys":["enter"],"text":"Save","title":"Save  ⏎","tone":"accent","variant":"primary"}
+== note-saved
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+                text omp.ask.note {"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Drop  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Keep  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== skipped
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.gone {"tone":"muted"}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+                text omp.ask.note {"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Ignore  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Fix  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== back
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"Log noise"}],"wrap":"word"}
+                text omp.ask.note {"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}]}
+                text omp.ask.note {"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Keep","tone":"success"}
+              text omp.swipe.stamp {"text":"Drop","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Drop  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Keep  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== pip
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.next
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.media {"gap":"sm"}
+                md omp.ask.figure {"motionKey":"k0.0","text":"```mermaid\nflowchart LR\n a --> b\n```"}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"N+1 queries in "},{"s":"code","t":"/orders"}],"wrap":"word"}
+                text omp.ask.text {"motionKey":"k0.2","spans":[{"t":"Seen on every page."}],"wrap":"word"}
+                col omp.ask.bullets {"gap":"xs","motionKey":"k0.3"}
+                  text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"slow"}],"wrap":"word"}
+                text omp.ask.note {"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}]}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"dim","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"disabled":"This is the first card","text":"↺","title":"Back  ↓","tone":"muted"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Ignore  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Fix  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== decided-with-note
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.card {"actions":{"swipe":{"left":"no","right":"yes","up":"skip"}}}
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"k3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+            col omp.swipe.gone {"tone":"success"}
+              col omp.swipe.media {"gap":"sm"}
+                md omp.ask.figure {"motionKey":"g0.0","text":"```mermaid\nflowchart LR\n a --> b\n```"}
+              col omp.swipe.copy {"gap":"xs"}
+                text omp.swipe.title {"spans":[{"t":"N+1 queries in "},{"s":"code","t":"/orders"}],"wrap":"word"}
+                text omp.ask.text {"motionKey":"g0.2","spans":[{"t":"Seen on every page."}],"wrap":"word"}
+                col omp.ask.bullets {"gap":"xs","motionKey":"g0.3"}
+                  text omp.ask.text {"spans":[{"s":"muted","t":"•"},{"t":" "},{"t":"slow"}],"wrap":"word"}
+                text omp.ask.note {"spans":[{"s":"em","t":"✎ now"}],"wrap":"word"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ now"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"dim","t":"Not answered yet"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"accent","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"text":"✕","title":"Ignore  ←","tone":"error","variant":"danger"}
+            button omp.btn {"actions":{"click":"note"},"text":"✎","title":"Note  ↑","tone":"accent","variant":"primary"}
+            button omp.btn {"actions":{"click":"yes"},"text":"♥","title":"Fix  →","tone":"success"}
+            button omp.btn {"actions":{"click":"skip"},"icon":"frame-next","text":"","title":"Skip  s","tone":"info"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"text":"Submit","title":"Submit the cards so far"}
+== tally
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.done {"align":"center","gap":"sm"}
+              text omp.swipe.done.title {"text":"That's every card"}
+              text omp.swipe.done.tally {"spans":[{"s":"success","t":"1 Yes"},{"s":"muted","t":" · "},{"s":"error","t":"1 No"},{"s":"muted","t":" · "},{"s":"muted","t":"2 skipped"}]}
+              col omp.swipe.done.keys {"align":"center"}
+                text omp.ask.text {"spans":[{"s":"muted","t":"⏎ sends your answers"}]}
+                text omp.ask.text {"spans":[{"s":"muted","t":"↺ or a dot goes back to a card"}]}
+            col omp.swipe.gone {"tone":"muted"}
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"g3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ now"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"disabled":"Every card is decided","text":"✕","title":"No  ←","tone":"muted"}
+            button omp.btn {"actions":{"click":"note"},"disabled":"Every card is decided","text":"✎","title":"Note  ↑","tone":"muted"}
+            button omp.btn {"actions":{"click":"yes"},"disabled":"Every card is decided","text":"♥","title":"Yes  →","tone":"muted"}
+            button omp.btn {"actions":{"click":"skip"},"disabled":"Every card is decided","icon":"frame-next","text":"","title":"Skip  s","tone":"muted"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== draft-skips
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row omp.hud.activity {"align":"center","gap":"sm"}
+    col omp.hud.status
+      row omp.working {"align":"center","gap":"sm"}
+        spinner {"style":"starburst","tone":"accent"}
+        elapsed {"age":"<n>","format":"short"}
+        text omp.working.sep {"text":"·"}
+        shimmer omp.working.label {"mode":"classic","palette":{"high":"accent","low":"dim","mid":"muted"},"spans":[{"s":"muted","t":"Working…"}]}
+        row {"grow":1}
+        row omp.working.stop {"actions":{"click":"interrupt"},"align":"center","gap":"xs","title":"Stop  esc"}
+          kbd {"keys":["escape"]}
+          text {"text":"Stop"}
+  col {"transition":"layout"}
+    col omp.dock.dialog {"motionKey":"ask"}
+      col omp.ask.card {"gap":"md"}
+        col omp.ask.card.body {"gap":"lg","mark":"drop"}
+          col omp.ask.intro {"gap":"md"}
+            text omp.ask.heading {"motionKey":"c0.0","spans":[{"t":"Triage"}],"wrap":"word"}
+            text omp.ask.text {"motionKey":"c0.1","spans":[{"t":"Which findings should I fix?"}],"wrap":"word"}
+          col omp.swipe.deck
+            col omp.swipe.done {"align":"center","gap":"sm"}
+              text omp.swipe.done.title {"text":"That's every card"}
+              text omp.swipe.done.tally {"spans":[{"s":"success","t":"1 Yes"},{"s":"muted","t":" · "},{"s":"error","t":"1 No"},{"s":"muted","t":" · "},{"s":"muted","t":"2 skipped"}]}
+              col omp.swipe.done.keys {"align":"center"}
+                text omp.ask.text {"spans":[{"s":"muted","t":"⏎ sends your answers"}]}
+                text omp.ask.text {"spans":[{"s":"muted","t":"↺ or a dot goes back to a card"}]}
+            col omp.swipe.gone {"tone":"muted"}
+              col omp.swipe.media {"gap":"sm"}
+                image {"alt":"Dot","blob":"<id>","max":{"h":"14lines"},"motionKey":"g3.0"}
+              col omp.swipe.copy {"gap":"xs"}
+              text omp.swipe.stamp {"text":"Fix","tone":"success"}
+              text omp.swipe.stamp {"text":"Ignore","tone":"error"}
+              text omp.swipe.stamp {"text":"Skip","tone":"muted"}
+          col {"align":"center"}
+            row {"align":"center","gap":"sm"}
+              text omp.swipe.pips {"actions":{"click":"go:0"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"N+1 queries in /orders"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"flowchart LR a --> b Seen on every page. - slow"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"success","t":"Fix"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ now"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"success","t":"●"}],"title":"1. N+1 queries in /orders"}
+              text omp.swipe.pips {"actions":{"click":"go:1"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Badge count lags"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"error","t":"Ignore"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"error","t":"●"}],"title":"2. Badge count lags"}
+              text omp.swipe.pips {"actions":{"click":"go:2"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Log noise"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"em","t":"✎ too much é"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"3. Log noise"}
+              text omp.swipe.pips {"actions":{"click":"go:3"},"hovercard":{"c":[{"k":"text","p":{"spans":[{"s":"strong","t":"Dot"}],"wrap":"word"}},{"k":"text","p":{"spans":[{"s":"muted","t":"Answered "},{"s":"muted","t":"Skip"}],"wrap":"word"}}],"k":"col","p":{"gap":"xs"}},"spans":[{"s":"muted","t":"●"}],"title":"4. Dot"}
+          row omp.swipe.buttons {"align":"center","gap":"md"}
+            button omp.btn {"actions":{"click":"undo"},"text":"↺","title":"Back  ↓","tone":"warning"}
+            button omp.btn {"actions":{"click":"no"},"disabled":"Every card is decided","text":"✕","title":"No  ←","tone":"muted"}
+            button omp.btn {"actions":{"click":"note"},"disabled":"Every card is decided","text":"✎","title":"Note  ↑","tone":"muted"}
+            button omp.btn {"actions":{"click":"yes"},"disabled":"Every card is decided","text":"♥","title":"Yes  →","tone":"muted"}
+            button omp.btn {"actions":{"click":"skip"},"disabled":"Every card is decided","icon":"frame-next","text":"","title":"Skip  s","tone":"muted"}
+        text omp.ask.skip {"spans":[{"s":"warning icon","t":""},{"s":"warning","t":"Sending your message skips these questions ·"},{"s":"warning icon","t":"󰘶"},{"s":"warning icon","t":"󰌒"},{"s":"warning","t":"answers them"}],"wrap":"word"}
+        row omp.actions {"align":"center","gap":"sm"}
+          spacer {"grow":1}
+          button omp.btn {"actions":{"click":"cancel"},"text":"Cancel","title":"Cancel"}
+          button omp.btn {"actions":{"click":"submit"},"keys":["enter"],"text":"Submit","title":"Submit  ⏎","tone":"accent","variant":"primary"}
+== answered
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}
+== refused
+  row omp.hud {"hidden":true,"justify":"end"}
+  col
+    col omp.hud.compaction
+  row {"align":"center","gap":"sm"}
+  col {"transition":"layout"}

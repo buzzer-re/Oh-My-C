@@ -175,7 +175,7 @@ void ui_dock_mount(ui_t *u) {
         {pills, TUI_SLOT_DOCK},     {btw, TUI_SLOT_DOCK},      {report, TUI_SLOT_DOCK}, {error, TUI_SLOT_DOCK},
         {cycle, TUI_SLOT_DOCK},     {queue, TUI_SLOT_DOCK},    {progress, TUI_SLOT_DOCK}, {status, TUI_SLOT_DOCK},
         {jobs, TUI_SLOT_DOCK},      {tray, TUI_SLOT_DOCK},     {&u->editor->base, TUI_SLOT_COMPOSER},
-        {shell, TUI_SLOT_TAIL},     {ask, TUI_SLOT_TAIL},
+        {shell, TUI_SLOT_TAIL}, /* an ask rises over the composer (tui_component_t.box) */
         {todo, TUI_SLOT_NONE},      /* in the status row */
         {agents, TUI_SLOT_NONE},    /* the tray's or the pills' */
         {chips, TUI_SLOT_NONE},     /* the composer's own */

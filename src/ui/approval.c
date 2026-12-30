@@ -732,6 +732,7 @@ static void show_request(void *ud) {
     v->strict = str_eq(settings_str("tools.approvalKeys", "default"), "strict");
     v->steered = agent_steering_count(u->app->agent);
     g_view = v;
+    v->base.box = "approval";
     ui_show_selector(u, &v->base, &v->base);
     v->hold = ui_signals_hold_blocked("permission", compact);
     ui_signals_approval_requested(id, tool, status);

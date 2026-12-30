@@ -353,11 +353,12 @@ void form_countdown(tui_node_t *actions, int remaining) {
     tui_node_set_int(msg_node(actions, "spacer", NULL, NULL), "grow", 1);
 }
 
-static void add_actions(fd_t *v, tui_node_t *card) {
+static void add_actions(fd_t *v, tui_node_t *card, const char *progress) {
     tui_node_t *row = msg_node(card, "row", "actions", "omp.actions");
     motion(row, "actions");
     tui_node_set_str(row, "align", "center");
     tui_node_set_str(row, "gap", "sm");
+    if (progress) msg_spans(row, NULL, "omp.ask.card.progress", msg_span(NULL, progress, "muted"));
     form_countdown(row, v->remaining);
     ov_button(row, "cancel", "Cancel", NULL);
     ov_button_t submit = {.tone = "accent"};
@@ -370,20 +371,9 @@ static void add_actions(fd_t *v, tui_node_t *card) {
     free(tip);
 }
 
-tui_node_t *form_card(const char *progress, bool moves) {
-    tui_node_t *card = msg_node(NULL, "col", NULL, "omp.ask.card"), *head;
+tui_node_t *form_card(void) {
+    tui_node_t *card = msg_node(NULL, "col", NULL, "omp.ask.card");
     tui_node_set_str(card, "gap", "md");
-    tui_node_set_reveal(card, (tui_reveal_t){TUI_REVEAL_START, 0});
-    head = msg_node(card, "row", "head", "omp.ask.card.head");
-    if (moves) {
-        tui_node_set_str(card, "transition", "layout");
-        motion(head, "head");
-    }
-    tui_node_set_str(head, "align", "baseline");
-    tui_node_set_str(head, "gap", "sm");
-    tui_node_set_str(head, "justify", "between");
-    msg_spans(head, NULL, "omp.ask.card.tag", msg_span(NULL, "ask", "accent"));
-    if (progress) msg_spans(head, NULL, "omp.ask.card.progress", msg_span(NULL, progress, "muted"));
     return card;
 }
 
@@ -523,7 +513,8 @@ tui_node_t *html_form_describe(fd_t *v, tui_component_t *slot) {
     }
     v->hidden = v->peek = v->view.valid = false; /* what only the cells have: the card hides nothing here, and Tern scrolls */
     char *progress = fd_progress(v), *notice = v->o.skip_notice ? v->o.skip_notice(v->o.hook_ud) : NULL;
-    tui_node_t *card = form_card(progress, true), *body = msg_node(card, "col", "body", "omp.ask.card.body");
+    tui_node_t *card = form_card(), *body = msg_node(card, "col", "body", "omp.ask.card.body");
+    tui_node_set_str(card, "transition", "layout");
     ov_handle(card, slot, on_event);
     tui_node_set_str(body, "gap", "lg");
     if (v->intro.n) {
@@ -534,7 +525,7 @@ tui_node_t *html_form_describe(fd_t *v, tui_component_t *slot) {
     }
     for (size_t g = 0; g < v->groups.n; g++) add_group(v, body, g, (int)g == group);
     form_skip_notice(card, body, notice, true);
-    if (!v->note_ed) add_actions(v, card);
+    if (!v->note_ed) add_actions(v, card, progress);
     free(progress);
     free(notice);
     return card;

@@ -103,18 +103,48 @@ static void push_warming(const cache_status_t *st, int64_t now, strvec_t *out) {
     push_row(out, "Warming", sb_detach(&b), false);
 }
 
+/* `read ~300K of ~310K from cache`; a miss is a plain `0`, which is exact (reportText) */
+static char *report_text(const cache_status_t *st) {
+    char *read = fmt_number((double)st->read_tokens, -1), *all = fmt_number((double)st->prompt_tokens, -1);
+    char *r = xasprintf("read %s%s of ~%s from cache", st->read_tokens ? "~" : "", read, all);
+    free(read), free(all);
+    return r;
+}
+
+/* a known invalidation or a tracked lifetime decides, not the last reply's report */
+static bool known_state(const cache_status_t *st) { return st->reason || st->expires_at >= 0; }
+
+cache_look_t ui_prompt_cache_look(const cache_status_t *st) {
+    if (known_state(st)) return st->cold ? CACHE_LOOK_UNCACHED : CACHE_LOOK_CACHED;
+    if (!st->reported) return CACHE_LOOK_UNVERIFIED;
+    return st->read_tokens > 0 ? CACHE_LOOK_CACHED : CACHE_LOOK_UNCACHED;
+}
+
+/* without a tracked lifetime only the next reply says what it read */
+static char *unknown_text(const cache_status_t *st) {
+    char *n = fmt_number((double)st->next_tokens, -1), *r = xasprintf("sends ~%s; cache reads unknown until it replies", n);
+    free(n);
+    return r;
+}
+
 void ui_prompt_cache_brief(const cache_status_t *st, int64_t now, char *out[2]) {
-    if (st->cold) {
+    if (st->cold && known_state(st)) {
         char *why = st->reason ? cold_reason_text(st, 0) : NULL, *resend = resend_text(st);
         out[0] = xasprintf("Not cached%s%s", why ? " \xe2\x80\x94 " : "", why ? why : "");
         out[1] = xasprintf("Next message %s", resend);
         free(why), free(resend);
         return;
     }
+    if (st->expires_at < 0) {
+        char *report = st->reported ? report_text(st) : NULL, *next = unknown_text(st);
+        out[0] = report ? xasprintf("Last reply %s", report) : xstrdup("Cache unverified \xe2\x80\x94 no cache count for the last reply");
+        out[1] = xasprintf("Next message %s", next);
+        free(report), free(next);
+        return;
+    }
     sb_t b = SB_INIT;
-    sb_append(&b, st->inferred ? "Likely cached" : "Cached");
-    if (st->expires_at < 0) sb_append(&b, ", no expiry");
-    else sb_append(&b, " until "), month_day_time(st->expires_at, now, &b);
+    sb_append(&b, st->inferred ? "Likely cached until " : "Cached until ");
+    month_day_time(st->expires_at, now, &b);
     out[0] = sb_detach(&b);
     char *reads = fmt_number((double)MIN(st->cached_tokens, st->next_tokens), -1);
     out[1] = xasprintf("Next message reads ~%s from cache", reads);
@@ -123,32 +153,38 @@ void ui_prompt_cache_brief(const cache_status_t *st, int64_t now, char *out[2]) 
 
 /* promptCacheDetails: label, value, tone triples, in display order */
 void ui_prompt_cache_details(const cache_status_t *st, int64_t now, strvec_t *out) {
-    char *tier = st->ttl_ms < 0 ? xstrdup("no expiry") : fmt_duration((double)st->ttl_ms);
-    if (st->cold) {
+    char *tier = st->ttl_ms < 0 ? xstrdup("untracked") : fmt_duration((double)st->ttl_ms);
+    bool untracked = st->expires_at < 0;
+    bool cold = st->cold && known_state(st);
+    if (cold) {
         push_row(out, "State", xstrdup("Not cached"), true);
         if (st->reason) push_row(out, "Why not cached", cold_reason_text(st, now), true);
-        push_row(out, "Tier", tier, false);
-        push_warming(st, now, out);
-        char *rs = resend_text(st);
-        push_row(out, "Next message", xasprintf("%s uncached", rs), false);
-        free(rs);
-        return;
-    }
-    push_row(out, "State", xstrdup(st->inferred ? "Likely cached" : "Cached"), false);
-    if (st->ttl_ms < 0) push_row(out, "Expires", xstrdup("never (the provider keeps it)"), false);
-    else {
+    } else if (untracked) {
+        cache_look_t look = ui_prompt_cache_look(st);
+        push_row(out, "State", xstrdup(look == CACHE_LOOK_UNCACHED ? "Not cached on last reply" : look == CACHE_LOOK_CACHED ? "Cached on last reply" : "Unverified"),
+                 look == CACHE_LOOK_UNCACHED);
+    } else push_row(out, "State", xstrdup(st->inferred ? "Likely cached" : "Cached"), false);
+    /* without a tracked lifetime the last reply is the only evidence, so it is always listed */
+    if (st->reported) push_row(out, "Last reply", report_text(st), untracked && !st->read_tokens);
+    else if (untracked) push_row(out, "Last reply", xstrdup("cache count unavailable"), false);
+    if (!cold && untracked) push_row(out, "Expires", xstrdup("unknown; only replies show what the provider kept"), false);
+    else if (!cold) {
         sb_t b = SB_INIT;
-        int64_t at = st->expires_at;
-        month_day_time(at, now, &b);
-        relative_span(at, now, &b);
+        month_day_time(st->expires_at, now, &b);
+        relative_span(st->expires_at, now, &b);
         push_row(out, "Expires", sb_detach(&b), false);
     }
     push_row(out, "Tier", tier, false);
     push_warming(st, now, out);
-    int64_t reads = MIN(st->cached_tokens, st->next_tokens);
-    char *r = fmt_number((double)reads, -1), *n = fmt_number((double)(st->next_tokens - reads), -1);
-    push_row(out, "Next message", xasprintf("reads ~%s from cache, sends ~%s new", r, n), false);
-    free(r);
-    free(n);
+    if (cold) {
+        char *rs = resend_text(st);
+        push_row(out, "Next message", xasprintf("%s uncached", rs), false);
+        free(rs);
+    } else if (untracked) push_row(out, "Next message", unknown_text(st), false);
+    else {
+        int64_t reads = MIN(st->cached_tokens, st->next_tokens);
+        char *r = fmt_number((double)reads, -1), *n = fmt_number((double)(st->next_tokens - reads), -1);
+        push_row(out, "Next message", xasprintf("reads ~%s from cache, sends ~%s new", r, n), false);
+        free(r), free(n);
+    }
 }
-

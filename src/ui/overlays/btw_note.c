@@ -1,8 +1,8 @@
 /* btw_note.c - a `/btw` topic as a note in a Tern terminal's transcript (port of omp coding-agent/src/ui/overlays/panels/btw-note.tsx,
  * btw-answer.tsx, btw-question.tsx and the frame of ui/transcript/btw-aside.tsx): behind an accent rail the head with the question and
- * its tools, a column per turn and how the last one ended; minimized, one line. The style is btw-aside.css.
+ * a chevron that folds it, how its turn ended and its tools, then a column per turn; folded, one line. The style is btw-aside.css.
  *
- * omc has no messages answered aside while the agent works, no key that minimizes a note and no steering with a whole conversation, so
+ * omc has no messages answered aside while the agent works, no key that folds a note and no steering with a whole conversation, so
  * those are left out. */
 #include "ui/overlays/btw.h"
 
@@ -72,7 +72,7 @@ static void prose(tui_node_t *parent, const char *role, const char *text, bool s
     if (*t) {
         tui_node_t *md = msg_md(parent, NULL, t);
         if (role) tui_node_set_str(md, "role", role);
-        tui_node_set_bool(md, "stream", stream);
+        if (stream) tui_node_set_bool(md, "stream", true);
     }
     free(clean), free(t);
 }
@@ -107,7 +107,7 @@ void btw_answer(tui_node_t *parent, const char *role, const json_t *turn, const 
     const char *answer = json_get_str(turn, "answer");
     bool stream = str_eq(json_get_str(turn, "status"), "running");
     btw_inject_parts_t parts;
-    if (state && btw_split_inject(answer, &parts)) {
+    if (state && btw_split_inject(answer, json_get_str(turn, "question"), &parts)) {
         bool apart = parts.closed || stream;
         if (apart) inject_card(parent, role, &parts, str_eq(state, "sent"), stream, send, send_key);
         btw_inject_parts_free(&parts);
@@ -165,7 +165,7 @@ static json_t *note_menu(const btw_note_view_t *v, bool copyable) {
     entry(menu, "btw-history", "Open in BTW history", "history");
     json_push_str(menu, "-");
     if (v->folded) entry(menu, "btw-expand", "Expand", NULL);
-    else entry(menu, "btw-fold", "Minimize", NULL);
+    else entry(menu, "btw-fold", "Fold", NULL);
     return menu;
 }
 
@@ -212,10 +212,14 @@ static void turn_col(tui_node_t *col, const btw_note_view_t *v, const json_t *tu
     }
 }
 
-/* the request the topic's latest turn passed to the main chat (owned), NULL: none */
-static char *sent_steer(const btw_note_view_t *v) {
-    size_t n = btw_turn_count(v->topic.record);
-    return n && str_eq(v->topic.inject_state(v->topic.ud, v->topic.record, n - 1), "sent") ? btw_record_inject(v->topic.record) : NULL;
+/* the last request a turn of the topic passed to the main chat (owned), NULL: none */
+static char *sent_steer(const btw_note_view_t *v, const json_t *const *turns, size_t n) {
+    for (size_t i = n; i-- > 0;) {
+        if (!str_eq(v->topic.inject_state(v->topic.ud, v->topic.record, i), "sent")) continue;
+        char *sent = btw_inject_of(json_get_str(turns[i], "answer"), json_get_str(turns[i], "question"));
+        if (sent) return sent;
+    }
+    return NULL;
 }
 
 static void one_line(char *s) {
@@ -232,7 +236,8 @@ tui_node_t *btw_note(const btw_note_view_t *v) {
     const json_t *rec = v->topic.record, *turns[512];
     const char *status = btw_latest_status(rec);
     bool running = str_eq(status, "running");
-    char *steer = sent_steer(v), *copy = btw_copy_text(rec), *question = json_get_str(rec, "title") ? xstrdup(json_get_str(rec, "title")) : btw_question_text(rec);
+    size_t n = btw_turns(rec, turns, ARRAY_LEN(turns));
+    char *steer = sent_steer(v, turns, n), *copy = btw_copy_text(rec), *question = json_get_str(rec, "title") ? xstrdup(json_get_str(rec, "title")) : btw_question_text(rec);
     tui_node_t *col = msg_node(NULL, "col", NULL, "omp.btw.aside"), *row, *text;
     if (steer) tui_node_set_str(col, "tone", "success");
     tui_node_set_str(col, "gap", v->folded ? "none" : "sm");
@@ -246,37 +251,43 @@ tui_node_t *btw_note(const btw_note_view_t *v) {
         row = msg_node(col, "row", "folded", "omp.btw.aside.folded");
         row_actions(row, "btw-expand", menu);
         tui_node_set_str(row, "title", "Show this btw");
-        tui_node_set_int(msg_icon(row, "chev", NULL, "chev-r"), "shrink", 0);
         one_line(question);
         json_t *spans = question_spans(question, true);
-        if (steer) {
+        if (steer) one_line(steer);
+        bool told = steer && !strcmp(steer, question); /* the question went to the main chat as it stands: the line has it already */
+        if (steer && !told) {
             char *clean = btw_sanitize_display(steer);
-            one_line(clean);
-            spans = msg_span(msg_span(spans, "  \xe2\x86\x92 ", "accent"), clean, "muted");
+            json_t *topic = btw_topic_spans(clean, "muted"), *s;
+            spans = msg_span(spans, "  \xe2\x86\x92 ", "accent");
+            json_arr_foreach(topic, i, s) spans = msg_span(spans, json_get_str(s, "t"), json_get_str(s, "s"));
+            json_free(topic);
             free(clean);
         }
         text = msg_spans(row, "question", "omp.btw.aside.question", spans);
         tui_node_set_int(text, "lines", 1);
         tui_node_set_str(text, "truncate", "end");
+        tui_node_set_int(msg_icon(row, "chev", NULL, "chev-r"), "shrink", 0);
         if (running) msg_node(row, "spinner", "spinner", NULL);
-        json_t *note = steer ? NULL : ended(status);
+        json_t *note = told ? msg_span(NULL, "Sent to main", "success") : steer ? NULL : ended(status);
         if (!note && !steer && v->topic.can_inject) note = msg_span(NULL, "Steer ready", "accent");
         if (note) tui_node_set_int(msg_spans(row, "note", "omp.btw.aside.note", note), "shrink", 0);
     } else {
         row = msg_node(col, "row", "head", "omp.btw.aside.head");
         row_actions(row, "btw-focus", menu);
         tui_node_set_str(msg_spans(row, NULL, "omp.btw.aside.question", question_spans(question, true)), "wrap", "word");
+        tui_node_t *chev = msg_icon(row, "chev", NULL, "chev");
+        tui_node_set_int(chev, "shrink", 0);
+        tui_node_set_str(chev, "title", "Fold");
+        msg_click(chev, "btw-fold");
         if (running) msg_node(row, "spinner", "spinner", NULL);
+        json_t *note = n > 1 || str_eq(status, "error") ? NULL : ended(status); /* a failed turn says so with its error */
+        if (note) tui_node_set_int(msg_spans(row, "note", "omp.btw.aside.note", note), "shrink", 0);
         tui_node_t *tools = msg_node(row, "row", "tools", "omp.btw.aside.tools");
         tui_node_set_str(tools, "align", "center");
         tui_node_set_str(tools, "gap", "xs");
-        if (!v->active && !running) tool(tools, "reply", "corner-down-right", "Follow up in this note");
+        if (!v->active && !running) tool(tools, "reply", "corner-down-right", "Follow up in this thread");
         if (copy) tool(tools, "copy", "copy", "Copy answer");
-        tool(tools, "fold", "minus", "Minimize");
-        size_t n = btw_turns(rec, turns, ARRAY_LEN(turns));
         for (size_t i = 0; i < n; i++) turn_col(col, v, turns[i], i, i + 1 == n);
-        json_t *note = str_eq(status, "error") ? NULL : ended(status);
-        if (note) msg_spans(col, "status", "omp.btw.aside.note", note);
         if (v->active) msg_spans(col, "active", "omp.btw.aside.note", msg_span(NULL, "Your next message goes to this side chat", "dim"));
     }
     free(steer), free(copy), free(question);
