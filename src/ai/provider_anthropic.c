@@ -1532,9 +1532,9 @@ static bool claude_property_name(const char *s) {
 /* claudeServesTool: one parameter name Claude refuses would fail the whole request, so the tool is left out; its omission
  * is logged once. Other hosts of this API set their own name rules. */
 static bool claude_serves_tool(const char *name, const json_t *schema) {
-    const char *k;
-    json_t *v;
-    json_obj_foreach(json_get_obj(schema, "properties"), i, k, v) {
+    const json_t *props = json_get_obj(schema, "properties");
+    for (size_t i = 0; props && i < props->u.obj.n; i++) {
+        const char *k = props->u.obj.keys[i];
         if (claude_property_name(k)) continue;
         static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
         static strvec_t logged;

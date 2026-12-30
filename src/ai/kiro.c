@@ -703,9 +703,9 @@ static const json_t *newest_roster(const json_t *cache, const kiro_cred_t *c) {
     char *base = kiro_runtime_base_url(c->region);
     const json_t *best = NULL;
     double newest = 0;
-    const char *k;
-    json_t *e, *x;
-    json_obj_foreach(cache, i, k, e) {
+    json_t *x;
+    for (size_t i = 0; i < cache->u.obj.n; i++) {
+        const json_t *e = cache->u.obj.vals[i];
         double at = json_get_num(e, "fetchedAt", 0);
         if (at > newest) newest = at, best = e;
     }

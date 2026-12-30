@@ -83,3 +83,25 @@ check "inline hashline"    'hello'  cat "$T/swork/inl.txt"
 rm -f "$T/sagent/config.yml"
 cp "$T/agent/models.yml" "$T/sagent/models.yml"
 cd "$T/work"
+
+# the first edit payload written as text asks, once; enabled, it is saved for the model and the payload in question still
+# fails. The same launch warns about a Claude login that ends within three days
+mkdir -p "$T/ttagent" "$T/ttwork"; printf 'hello\n' > "$T/ttwork/inl.txt"
+TTENV=(env -u PI_EDIT_VARIANT HOME="$T/ttwork" OMC_CODING_AGENT_DIR="$T/ttagent")
+TTPROMPT='think:hm|Fixing it.\n\n\x40\x40:open inl.txt\n\x40\x40:find\nhello\n\x40\x40:rep\nworld\n*** End Patch\n\nDone.'
+tt_reset() {
+    rm -rf "$T/ttagent"; mkdir -p "$T/ttagent"
+    sed 's/^\(      - id: mock-1\)$/\1\n        compat:\n          streamMarkupHealingPattern: qwen/' "$T/agent/models.yml" > "$T/ttagent/models.yml"
+    printf 'edit:\n  mode: sloppy\ncomposer:\n  predictions: false\n' > "$T/ttagent/config.yml"
+    local now=$(($(date +%s) * 1000))
+    printf '{"anthropic":{"type":"oauth","access":"a","refresh":"r","expires":%s,"authorizedAt":%s}}' $((now + 3600000)) $((now - 28 * 86400000)) > "$T/ttagent/auth.json"
+}
+pushd "$T/ttwork" >/dev/null
+tt_reset
+check "text tools enabled"  "text tools ok"  "${TTENV[@]}" python3 -I "$ROOT/tests/e2e/text_tools_tui.py" "$B" "$TTPROMPT" '\x1b[B,\r' "Nothing ran"
+check "text tools saved"    "mock/mock-1: true"  cat "$T/ttagent/config.yml"
+check "text tools file"     "hello"  cat "$T/ttwork/inl.txt"
+tt_reset
+check "text tools kept off" "text tools ok"  "${TTENV[@]}" python3 -I "$ROOT/tests/e2e/text_tools_tui.py" "$B" "$TTPROMPT" '\r' "Done."
+check "text tools unsaved"  "0"  grep -c textToolCallModels "$T/ttagent/config.yml"
+popd >/dev/null
