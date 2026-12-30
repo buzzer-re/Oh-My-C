@@ -1494,7 +1494,7 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     char *key = mr_model_key(cand);
     session_append_fallback_change(a->session, key, "fallback", from, trigger, reason);
     mr_usage_record(key);
-    if (next != a->thinking) app_set_thinking(a, next);
+    if (next != a->thinking) app_set_thinking_within_ceiling(a, next);
     if (!a->fallback.active) {
         a->fallback.active = true;
         free(a->fallback.role);
@@ -2722,19 +2722,19 @@ static const ai_model_t *restore_session_model(const session_context_t *sc, cons
 /* capEffortCeilingAtParent: a subagent never thinks harder than its spawner did (omp 2a37f428c5); on a model whose
  * lowest effort is above that, the cap is the floor, so the child runs as low as its model allows */
 ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e) {
-    if (a->effort_ceiling < 0 || e == EFFORT_OFF) return e;
-    if (e == EFFORT_PERSISTENT) {
-        if (!m) return e;
+    ai_effort_t cap = (ai_effort_t)a->effort_ceiling;
+    if (a->effort_ceiling < 0 || e == EFFORT_OFF || (e == EFFORT_PERSISTENT && !m)) return e;
+    if (m && m->reasoning) {
         e = model_clamp_effort(m, e);
-        if (e == EFFORT_OFF) return e;
+        cap = model_clamp_effort(m, cap);
     }
-    ai_effort_t sup[6], cap = (ai_effort_t)a->effort_ceiling;
-    size_t n = m ? autothink_supported(m, sup) : 0;
-    if (n && sup[0] > cap) cap = sup[0];
-    if (e <= cap) return e;
-    for (size_t i = n; i-- > 0;)
-        if (sup[i] <= cap) return sup[i];
-    return n ? e : cap;
+    return e <= cap ? e : cap;
+}
+
+void app_set_thinking_within_ceiling(app_t *a, ai_effort_t e) { app_set_thinking(a, app_cap_effort(a, a->model, e)); }
+
+void app_enforce_effort_ceiling(app_t *a) {
+    if (!a->auto_thinking && app_cap_effort(a, a->model, a->thinking) != a->thinking) app_set_thinking_within_ceiling(a, a->thinking);
 }
 
 /* auto thinking's provisional level before the first classified turn */
@@ -2754,8 +2754,8 @@ static void restore_thinking_selector(app_t *a, const char *level) {
     } else if (level && effort_parse(level, &e) == 0) {
         a->auto_thinking = false;
         a->auto_resolved = -1;
-        a->thinking = app_cap_effort(a, a->model, e);
-        a->agent->thinking = a->thinking;
+        a->thinking = e; /* as saved: a level the user picked above a subagent's ceiling survives a revive */
+        a->agent->thinking = e;
     }
 }
 
@@ -2812,6 +2812,7 @@ void app_refresh_skills_and_commands(app_t *a) {
         discovery_t fresh = {0};
         discover_all(a->cwd, &fresh, true, false, true);
         discovery_add_explicit_skills(&fresh, &a->skill_paths); /* a reload keeps the --skill ones */
+        if (a->skill_allow) discovery_keep_skills(&fresh, a->skill_allow);
         autolearn_adopt_skills(a, &fresh);
         discovery_free(&fresh);
     }
@@ -3255,6 +3256,7 @@ void app_free(app_t *a) {
     strvec_free(&a->demoted_refused_models);
     strvec_free(&a->fit_rejections);
     free(a->fixed_dead_end_session);
+    json_free(a->skill_allow);
     free(a->failed_spec_key);
     free(a->failed_compaction_key);
     free(a->plan_file);
@@ -3338,7 +3340,6 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 void app_set_thinking(app_t *a, ai_effort_t e) {
     if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
     e = model_resolve_off(a->model, e);
-    e = app_cap_effort(a, a->model, e);
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
     a->auto_thinking = false;
@@ -3483,7 +3484,7 @@ static void reapply_thinking(app_t *a, const ai_model_t *prev) {
     ai_effort_t base = prev ? model_clamp_effort(prev, a->thinking) : a->thinking, d;
     const char *dl = json_get_str(m->thinking, "defaultLevel");
     if (prev && !prev->reasoning && dl && effort_parse(dl, &d) == 0) base = d;
-    ai_effort_t eff = base == EFFORT_OFF ? model_resolve_off(m, EFFORT_OFF) : app_cap_effort(a, m, model_clamp_effort(m, base));
+    ai_effort_t eff = base == EFFORT_OFF ? model_resolve_off(m, EFFORT_OFF) : model_clamp_effort(m, base);
     if (eff == a->thinking) return;
     if (prev && eff == model_clamp_effort(prev, a->thinking)) {
         /* omp already stores the level clamped to the previous model: nothing changes there */
@@ -5808,6 +5809,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     o.service_tiers = &child_tiers;
     strvec_t roots = session_additional_dirs(parent->session); /* forwarded to subagents (ToolSession) */
     o.add_dirs = &roots;
+    bool revived = session_file && fs_exists(session_file);
     app_t *child = app_create(&o, err);
     strvec_free(&roots);
     free(label);
@@ -5822,7 +5824,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     if (allow) { /* executor.ts subagentSkills: the child lists only what the agent's allowlist admits */
         discovery_keep_skills(&child->disc, allow);
         discovery_keep_skills(&child->prompt_skills, allow);
-        json_free(allow);
+        child->skill_allow = allow;
         app_rebuild_system_prompt(child);
     }
     postmortem_set_spawner(child, parent);
@@ -5837,6 +5839,11 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     bool cap = settings_bool("task.capEffortAtParent", true);
     bool parent_off = cap && parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
     if (cap && parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
+    bool saved = false; /* a revived one keeps the level its transcript restored, also one the user set above the ceiling */
+    json_t *path = revived ? session_current_path(child->session) : NULL, *pe;
+    json_arr_foreach(path, i, pe) saved |= str_eq(json_get_str(pe, "type"), "thinking_level_change");
+    json_free(path);
+    if (saved) return child;
     child->thinking = app_cap_effort(child, child->model, parent->thinking);
     child->agent->thinking = child->thinking;
     child->auto_thinking = parent->auto_thinking && !parent_off;

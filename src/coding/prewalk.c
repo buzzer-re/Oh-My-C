@@ -139,13 +139,14 @@ static bool switch_model(app_t *a, const ai_model_t *m, const char *level) {
     if (rc != 0) {
         app_notice(a, "warning", "Prewalk: %s", err ? err : "switch failed");
         free(err);
-    }
+    } else app_enforce_effort_ceiling(a);
     return rc == 0;
 }
 
 static void set_level(app_t *a, const char *level) {
+    ai_effort_t e;
     if (str_eq(level, "auto")) app_set_thinking_auto(a);
-    else if (level && strcmp(level, "inherit")) app_set_thinking_level(a, level);
+    else if (level && strcmp(level, "inherit") && effort_parse(level, &e) == 0) app_set_thinking_within_ceiling(a, e);
 }
 
 /* reconcileBuiltinTools: `todo` follows todo.enabled or the claim; an exact --tools list without it stays without it */

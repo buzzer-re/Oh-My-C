@@ -1013,6 +1013,9 @@ session_t *session_open(const char *path, char **err) {
                 free(s->title);
                 s->title = xstrdup(json_get_str(j, "title"));
             }
+            /* normalizeAssistantMessage: the id the foreign-session importers record for a turn whose model is not known */
+            json_t *m = str_eq(type, "message") ? json_get_obj(j, "message") : NULL;
+            if (str_eq(json_get_str(m, "role"), "assistant") && !json_get(m, "model")) json_set_str(m, "model", "unknown");
             json_push(s->entries, j);
         } else {
             json_free(j);

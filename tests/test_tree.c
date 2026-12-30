@@ -546,6 +546,8 @@ static void test_session_file_deleted(void) {
     session_append_message(s, u); /* the entry that finds it missing republishes all three */
     char *err = NULL;
     session_t *r = session_open(s->file, &err);
+    /* a turn imported without a model loads with one (omp 31c6ee2019) */
+    CHECK(r && str_eq(json_get_str(json_get(json_at(r->entries, 1), "message"), "model"), "unknown"));
     CHECK(r && json_len(r->entries) == 3);
     session_free(r);
     free(err);

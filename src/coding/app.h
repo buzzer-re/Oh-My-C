@@ -258,6 +258,7 @@ struct app {
     bool auto_thinking;
     int auto_resolved;      /* last classified effort, -1 before the first turn */
     int effort_ceiling;     /* a subagent's cap: its spawner's effective effort (omp parentThinkingLevel); -1 none */
+    json_t *skill_allow;    /* a subagent's `skills` allowlist, applied again on a reload (owned; NULL: every skill) */
     int abort_gen;          /* bumped by app_abort: a prompt superseded during auto-thinking setup is dropped */
     struct guards *guards;  /* loop guard, todo reminders, stop recovery (guards.c) */
     /* outermost permission gate (ACP client permission, omp #wrapToolForAcpPermission), run before the approval
@@ -376,8 +377,14 @@ int app_prompt_notice(app_t *a, const char *text);
 int app_resume(app_t *a, char **err); /* the `.`/`c` continue shortcut; -1 + *err "Nothing to resume" */
 bool app_has_unanswered_prompt(app_t *a); /* the history ends in a prompt the model has not answered (omp unansweredPrompt) */
 int app_set_model(app_t *a, const char *pattern, char **err);
+/* setThinkingLevel: an explicit choice of the user, which a subagent's effort ceiling does not limit */
 void app_set_thinking(app_t *a, ai_effort_t e);
-/* clampThinkingLevelToCeiling at a->effort_ceiling on model m (the ceiling never below m's lowest effort) */
+/* setThinkingLevelWithinCeiling: an automatic or agent-originated change (agent:// writes, prewalk, retry fallback) */
+void app_set_thinking_within_ceiling(app_t *a, ai_effort_t e);
+/* bring the level a model change just carried over back under the ceiling (an agent-originated one) */
+void app_enforce_effort_ceiling(app_t *a);
+/* clampThinkingLevelToCeiling at a->effort_ceiling on model m: level and ceiling go through m's effort aliases first (the
+ * ceiling never below m's lowest effort) */
 ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e);
 /* `auto`: classify each user turn (provisional level until the first); persists configured "auto" */
 void app_set_thinking_auto(app_t *a);

@@ -41,6 +41,8 @@ struct guards {
     int todo_mutations;
     int todo_nudges;
     bool stop_reminders_off;
+    bool goal_is_paused;   /* the goal's state, for the transitions */
+    bool goal_paused;      /* it was paused in this prompt cycle */
     /* TurnRecovery */
     int empty_retries;
     int unexpected_retries;
@@ -70,6 +72,7 @@ void guards_reset_cycle(app_t *a) {
     g->todo_awaiting = false;
     g->todo_mutations = 0;
     g->todo_nudges = 0;
+    g->goal_paused = false;
     g->empty_retries = 0;
     g->unexpected_retries = 0;
     g->length_retries = 0;
@@ -563,6 +566,12 @@ static bool non_ws(const char *s) {
     return false;
 }
 
+void guards_set_goal_paused(app_t *a, bool paused) {
+    guards_t *g = a->guards;
+    if (!g || g->goal_is_paused == paused) return;
+    g->goal_is_paused = g->goal_paused = paused;
+}
+
 /* assistantTurnDelivered: text, a tool call or an image; signed reasoning alone delivers nothing */
 static bool turn_delivered(const json_t *msg, bool *calls) {
     bool out = false;
@@ -920,7 +929,8 @@ static char *assistant_text(const json_t *msg) {
 /* TodoTracker.checkCompletion: true when a reminder was appended */
 static bool todo_check_completion(app_t *a, const json_t *msg) {
     guards_t *g = a->guards;
-    if (a->plan_mode || app_goal_budget_limited(a)) return false; /* the goal runtime told the model to stop new work */
+    /* the goal runtime told the model to stop new work, or waits for the user */
+    if (a->plan_mode || app_goal_budget_limited(a) || g->goal_paused) return false;
     if (g->todo_awaiting) return false;
     if (!settings_bool("todo.reminders", true) || !todo_active(a)) {
         g->todo_reminders = 0;

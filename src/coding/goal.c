@@ -2,6 +2,7 @@
  * accounting, budget limits, the `goal` tool, hidden per-turn context, persistence and auto-continuation. */
 #include "goal.h"
 
+#include "coding/guards.h"
 #include "coding/head.h"
 #include "config/settings.h"
 #include "prompt/template.h"
@@ -84,6 +85,7 @@ json_t *goal_state_json(const goal_t *g) {
 }
 
 static void persist(app_t *a, const char *mode) {
+    guards_set_goal_paused(a, a->goal && a->goal->present && !strcmp(a->goal->status, "paused"));
     if (!a->session) return;
     json_t *e = json_obj();
     json_set_str(e, "type", "mode_change");

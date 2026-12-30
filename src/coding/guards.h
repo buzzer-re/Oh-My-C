@@ -21,6 +21,9 @@ void guards_free(guards_t *g);
 void guards_reset_cycle(struct app *a);
 /* print mode: stop-time todo reminders never start extra turns (omp disableStopTimeTodoReminders) */
 void guards_disable_stop_reminders(struct app *a);
+/* the goal entered or left `paused`: a pause stops continuation while the agent is blocked on the user, so the todo
+ * reminders stay silent until a resume or the next prompt */
+void guards_set_goal_paused(struct app *a, bool paused);
 /* agent events: tool results feed the todo tracker; turn ends run the tool-call loop guard (redirect steered in) */
 void guards_on_event(struct app *a, const agent_event_t *ev);
 /* turn end after background-job delivery: the hidden mid-run todo nudge (steered in) */

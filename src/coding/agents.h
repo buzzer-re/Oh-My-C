@@ -75,6 +75,14 @@ void agents_wait_enter(tool_env_t *env, const strvec_t *asked, const strvec_t *w
 void agents_wait_leave(tool_env_t *env);
 /* a dialog of this agent's waits on the user (`ask`, a tool approval): AgentSession.waitForUser */
 void agents_user_wait(tool_env_t *env, bool on);
+/* AgentAwaits.#waiters: whether only `target` can unblock `agent`, given every open wait (the agents each one's end depends
+ * on). An agent counts as blocked while everyone it awaits is `target` or blocked too, so agents that wait on each other in
+ * a ring are no way out for one another. */
+typedef struct {
+    const char *id;
+    const strvec_t *awaited;
+} agents_hold_t;
+bool agents_awaits_blocked(const agents_hold_t *holds, size_t n, const char *agent, const char *target);
 /* pendingReplies (tools/wait.ts): agents messaged this run that have not answered, by whether a reply can still come */
 typedef struct {
     strvec_t from;    /* can still answer */

@@ -605,6 +605,14 @@ int main(void) {
         ca.effort_ceiling = EFFORT_MINIMAL;
         CHECK(app_cap_effort(&ca, &mm, EFFORT_HIGH) == EFFORT_LOW);
         json_free(th);
+        /* level and ceiling go through the model's aliases (omp 1c861b4b27) */
+        th = json_parse_str("{\"efforts\":[\"low\",\"high\",\"max\"],\"effortMap\":{\"medium\":\"high\",\"xhigh\":\"max\"}}");
+        mm.thinking = th;
+        ca.effort_ceiling = EFFORT_MEDIUM;
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_MAX) == EFFORT_HIGH);
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_MEDIUM) == EFFORT_HIGH);
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_LOW) == EFFORT_LOW);
+        json_free(th);
     }
 
     /* todo tracker: does the stop hand control back to the user? */
