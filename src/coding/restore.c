@@ -640,7 +640,13 @@ json_t *restore_unsettled_bash_jobs(const json_t *branch) {
             continue;
         }
         if (has_role(m, "toolResult")) {
-            const json_t *d = json_get(m, "details"), *as = json_get_obj(d, "async");
+            const json_t *d = json_get(m, "details"), *as = json_get_obj(d, "async"), *bj;
+            /* shell children a call published, and bash jobs an eval cell started (omp 5248027098) */
+            if (str_eq(json_get_str(m, "toolName"), "bash") || str_eq(json_get_str(m, "toolName"), "eval"))
+                json_arr_foreach(json_get_arr(d, "backgroundJobs"), k, bj) {
+                    const char *bid = json_get_str(bj, "id"), *label = json_get_str(bj, "label");
+                    if (bid) running_set(&run, bid, label && *label ? label : bid);
+                }
             if (str_eq(json_get_str(m, "toolName"), "bash") && as && str_eq(json_get_str(as, "type"), "bash") && json_get_str(as, "jobId")) {
                 const char *jid = json_get_str(as, "jobId"), *state = json_get_str(as, "state");
                 if (str_eq(state, "running")) {

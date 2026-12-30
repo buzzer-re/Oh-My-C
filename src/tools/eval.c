@@ -13,6 +13,7 @@
  * returns. */
 #define _GNU_SOURCE
 #include "tools.h"
+#include "jobs.h"
 #include "artifacts.h"
 #include "outsink.h"
 #include "shell.h"
@@ -94,6 +95,7 @@ struct eval_state {
     agent_t *agent;
     void *app;
     char *tool_call_id;
+    strvec_t bash_jobs; /* bash jobs the cell's tool calls left running */
     /* outstanding worker threads */
     int workers;
     pthread_cond_t wcv;
@@ -225,6 +227,36 @@ static bool bridge_admit(bcall_t *c, agent_t *ag, agent_tool_t *t, const char *c
 }
 
 /* run one session tool for the kernel: {text, images?} or *err (tool error text) */
+/* summarizeToolResult backgroundJobIds: the bash jobs a call left running, recorded with the cell */
+static void note_bash_jobs(eval_state_t *st, const json_t *d) {
+    const json_t *x, *async = json_get_obj(d, "async");
+    pthread_mutex_lock(&st->cmu);
+    json_arr_foreach(json_get_arr(d, "backgroundJobs"), i, x)
+        if (json_get_str(x, "id")) strvec_push(&st->bash_jobs, json_get_str(x, "id"));
+    if (str_eq(json_get_str(async, "type"), "bash") && str_eq(json_get_str(async, "state"), "running") && json_get_str(async, "jobId"))
+        strvec_push(&st->bash_jobs, json_get_str(async, "jobId"));
+    pthread_mutex_unlock(&st->cmu);
+}
+
+/* the rows [{id, label}] of those still running (owned; NULL when none), so a resumed session knows of them (omp 5248027098) */
+static json_t *running_bash_jobs(eval_state_t *st) {
+    json_t *rows = NULL;
+    pthread_mutex_lock(&st->cmu);
+    for (size_t i = 0; i < st->bash_jobs.n && st->env->jobs; i++) {
+        json_t *j = jobs_get(st->env->jobs, st->bash_jobs.v[i]);
+        if (str_eq(json_get_str(j, "status"), "running")) {
+            json_t *o = json_obj();
+            json_set_str(o, "id", st->bash_jobs.v[i]);
+            json_set_str(o, "label", json_get_str(j, "label") ? json_get_str(j, "label") : "");
+            if (!rows) rows = json_arr();
+            json_push(rows, o);
+        }
+        json_free(j);
+    }
+    pthread_mutex_unlock(&st->cmu);
+    return rows;
+}
+
 static json_t *run_tool(bcall_t *c, char **err) {
     eval_state_t *st = c->st;
     pthread_mutex_lock(&st->cmu);
@@ -262,6 +294,7 @@ static json_t *run_tool(bcall_t *c, char **err) {
                       .programmatic = true};
     tool_result_t tr = {0};
     t->execute(t, &sub, targs, &tr);
+    note_bash_jobs(st, tr.details);
     json_free(targs);
     free(call_id);
     char *txt = tool_result_joined_text(&tr);
@@ -887,6 +920,7 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     st->app = ctx->app;
     free(st->tool_call_id);
     st->tool_call_id = ctx->tool_call_id ? xstrdup(ctx->tool_call_id) : NULL;
+    strvec_free(&st->bash_jobs);
     pthread_mutex_unlock(&st->cmu);
     int64_t cell = __atomic_add_fetch(&g_cell_serial, 1, __ATOMIC_SEQ_CST);
     pthread_mutex_lock(&k->ch->mu);
@@ -1042,6 +1076,8 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_push_str(langs, "python");
     json_set(out->details, "languages", langs);
     if (out->is_error) json_set_bool(out->details, "isError", true);
+    json_t *left = running_bash_jobs(st);
+    if (left) json_set(out->details, "backgroundJobs", left);
     if (tnotice) json_set_str(out->details, "notice", tnotice);
     free(tnotice);
     /* summarizeFinal: shown = the trimmed cell output; totals add what the raw capture lost */
@@ -1069,6 +1105,7 @@ static void eval_destroy(agent_tool_t *t) {
     pthread_mutex_lock(&st->mu);
     kernel_stop(st);
     strvec_free(&st->served);
+    strvec_free(&st->bash_jobs);
     pthread_mutex_unlock(&st->mu);
     /* bridge workers reference the session: wait for the (cancelled) calls to return */
     pthread_mutex_lock(&st->cmu);

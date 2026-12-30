@@ -1771,11 +1771,14 @@ static bool parse_help_url(const char *url, char **tool, char **topic) {
     return ok;
 }
 
+static json_t *read_doc_topics(agent_tool_t *self);
+
 /* a session tool's doc topics; a session without eval still serves the eval docs its assignments link */
 static json_t *help_topics(agent_t *agent, const char *name, char **err) {
     agent_tool_t *t = agent ? agent_find_tool(agent, name) : NULL;
     json_t *topics = t && t->doc_topics ? t->doc_topics(t) : NULL;
     if (!topics && !t && str_eq(name, "eval")) topics = eval_default_doc_topics();
+    if (!topics && !agent && str_eq(name, "read")) topics = read_doc_topics(NULL); /* `omc read` runs outside any session */
     if (!topics) *err = t ? xasprintf("Tool '%s' has no doc topics.", name) : xasprintf("No tool '%s' in this session.", name);
     return topics;
 }

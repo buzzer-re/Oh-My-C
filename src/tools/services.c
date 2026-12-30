@@ -792,8 +792,8 @@ static void kill_service(const char *dir, json_t *spec, int64_t wait_ms) {
         free(ep);
         return;
     }
-    kill(-(pid_t)pid, SIGTERM);
-    kill((pid_t)pid, SIGTERM);
+    /* one TERM each: a second would reach the service's shell inside the cleanup its trap started (omp 9c77e1e69e) */
+    if (kill(-(pid_t)pid, SIGTERM) != 0) kill((pid_t)pid, SIGTERM);
     int64_t deadline = mono_ms() + wait_ms;
     while (mono_ms() < deadline) {
         if (read_exit(dir, &code, &at) || !pid_alive(pid)) return;

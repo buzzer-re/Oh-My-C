@@ -793,7 +793,8 @@ static int cmp_order(const void *x, const void *y) {
     return a->index < b->index ? -1 : a->index > b->index; /* a stable sort */
 }
 
-/* dropToFit: blocks nearest the middle go first, prompts after agent work; each dropped run becomes one marker */
+/* dropToFit: blocks too large for `room` alone go first (one would evict every other message, then itself), then those nearest
+ * the middle, prompts after agent work; each dropped run becomes one marker */
 static int drop_to_fit(const blocks_t *blocks, double room, double marker_chars, strvec_t *lines) {
     size_t count = blocks->n;
     double size = 0;
@@ -803,8 +804,11 @@ static int drop_to_fit(const blocks_t *blocks, double room, double marker_chars,
     if (size > room) {
         double middle = ((double)count - 1) / 2;
         order_t *order = xcalloc(count, sizeof *order);
-        for (size_t i = 0; i < count; i++)
-            order[i] = (order_t){i, fabs((double)i - middle) / (double)count + (blocks->v[i].prompt < 0 ? 0 : PROMPT_KEEP_BIAS)};
+        for (size_t i = 0; i < count; i++) {
+            /* too large to show even alone, between markers for the rest */
+            bool never = (double)js_len(blocks->v[i].text) + 1 + ((i > 0) + (i + 1 < count)) * marker_chars > room;
+            order[i] = (order_t){i, never ? -1 : fabs((double)i - middle) / (double)count + (blocks->v[i].prompt < 0 ? 0 : PROMPT_KEEP_BIAS)};
+        }
         xqsort(order, count, sizeof *order, cmp_order);
         double gaps = 0;
         for (size_t o = 0; o < count; o++) {
@@ -845,7 +849,7 @@ static char *caption_of(const int *detail, int omitted, double budget) {
     if (omitted) {
         sb_append(&b, " \xc2\xb7 ");
         sb_count(&b, "record", omitted);
-        sb_appendf(&b, " dropped from the middle to fit %.0f chars", budget);
+        sb_appendf(&b, " dropped to fit %.0f chars", budget);
     }
     return sb_detach(&b);
 }

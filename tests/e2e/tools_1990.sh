@@ -53,3 +53,9 @@ printf 'tools:\n  approval:\n    write: prompt\n' > "$T/agent/config.yml"
 check "eval bridge prompt"  'ERR Tool "write" requires approval but no interactive UI available.'  "${O90[@]}" 'call:eval:{"language":"py","code":"try: await tool.write({\"path\":\"nope90.txt\",\"content\":\"x\"})\nexcept RuntimeError as e: print(\"ERR\", e)"}'
 check "eval bridge wrote nothing"  "absent"  bash -c '[ -e "$1" ] || echo absent' _ "$T/work/nope90.txt"
 rm -f "$T/agent/config.yml"
+# a bash job an eval cell leaves running is recorded with the cell, so a resumed session knows of it (omp 5248027098)
+rm -rf "$T/evjobs" && mkdir -p "$T/evjobs"
+timeout 60 "$B" --model mock/mock-1 --session-dir "$T/evjobs" -p "call:eval:$(python3 -I -c 'import json; print(json.dumps({"language": "py", "code": "print(await tool.bash({\"command\": \"sleep 7 & echo\"}))"}))')" </dev/null >/dev/null 2>&1
+check "eval background job recorded" '"label":"sleep 7"}]'  grep -rho '"backgroundJobs":\[{[^]]*\]' "$T/evjobs"
+# help://read outside a session (omp 837ea4b94b)
+check "read help standalone" "- proc://<id>/streams lists a bash job's pipes"  bash -c '"$0" read help://read/urls | head -c 4000' "$B"
