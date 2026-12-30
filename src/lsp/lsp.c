@@ -2949,9 +2949,9 @@ static int resolve_symbol_column(const char *path, int64_t line, const char *spe
         find_matches(target, symb, false, &idx);
         if (!idx.n) find_matches(target, symb, true, &idx);
         if (!idx.n) {
-            size_t near = 0;
-            char *at = nearest_symbol_lines(&lines, ln, symb, &near);
-            *err = near ? xasprintf("Symbol \"%s\" not found on line %lld; nearest: %s %s", symb, (long long)ln, near == 1 ? "line" : "lines", at)
+            size_t hits = 0;
+            char *at = nearest_symbol_lines(&lines, ln, symb, &hits);
+            *err = hits ? xasprintf("Symbol \"%s\" not found on line %lld; nearest: %s %s", symb, (long long)ln, hits == 1 ? "line" : "lines", at)
                         : xasprintf("Symbol \"%s\" not found on line %lld; occurs nowhere in the file", symb, (long long)ln);
             free(at);
             rc = -1;
