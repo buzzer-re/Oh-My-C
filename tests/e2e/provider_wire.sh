@@ -132,3 +132,15 @@ lim=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1])["reports"][0]
 print([(l["id"], l["label"], l["scope"]["windowId"], l["window"]["id"], l["amount"]["used"], l["status"], [(s["modelId"], s["usedPercentage"]) for s in l["modelUsages"]]) for l in r["limits"]])' "$out" 2>&1)
 [[ "$lim" == "[('monthly', 'Monthly allowance', 'monthly', 'monthly', 37.5, 'ok', [('gemini-4-neon', 30), ('gemini-3.5-flash-lite', 7.5)])]" ]] \
     && echo "   ok  ultra usage" || { echo "   FAIL ultra usage: $lim"; fail=1; }
+
+# a gateway in front of Claude refuses thinking bound to a changed prefix: the refused thinking is stripped and the request
+# goes out once more (omp e459aa5092)
+PFXPORT=$((PORT + 487)); mkdir -p "$T/pfxagent"
+python3 -I "$ROOT/tests/e2e/mock_prefix_binding.py" $PFXPORT "$T/pfx.log" & PFXPID=$!
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PFXPORT) 2>/dev/null && break; sleep 0.1; done
+printf 'providers:\n  gate:\n    baseUrl: http://127.0.0.1:%s/v1\n    apiKey: K\n    api: openai-completions\n    models:\n      - id: claude-gate\n        reasoning: true\n' $PFXPORT > "$T/pfxagent/models.yml"
+PFX=(env OMC_CODING_AGENT_DIR="$T/pfxagent" "$B" --model gate/claude-gate)
+timeout 30 "${PFX[@]}" -p one >/dev/null 2>&1 </dev/null
+check "prefix binding retry"  "second"  "${PFX[@]}" -c -p two
+check "prefix binding wire"   "1 0"    bash -c "tr '\n' ' ' < '$T/pfx.log'"
+kill $PFXPID 2>/dev/null
