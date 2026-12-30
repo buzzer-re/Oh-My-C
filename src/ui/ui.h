@@ -358,6 +358,10 @@ void ui_bg_compaction_stop(ui_t *u);
 /* interruptFromPointer (modes/interactive.c): what the interrupt key does, from a Stop button: an explicit stop, so it skips
  * input.confirmInterrupt. The key itself keeps asking. */
 void ui_interrupt(ui_t *u);
+/* the Stop control (InputController.handleStop): viewing a subagent it stops that agent's turn and nothing else */
+void ui_stop(ui_t *u);
+/* stopAgent: ends subagent `id`'s turn; the messages still queued for it come back unsent, ahead of the draft */
+void ui_stop_agent(ui_t *u, const char *id);
 /* syncRetryHintRow: mount the idle "F5 to retry" row when the last turn died on a tool call and the status row is
  * free, unmount it when stale. Runs at turn end and after every transcript replay; a working row replaces it. */
 void ui_sync_retry_hint(ui_t *u);

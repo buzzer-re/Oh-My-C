@@ -475,6 +475,24 @@ def composer_viewing():
 
 
 @case
+def stop_viewed():
+    """Stop over a subagent's view ends its turn alone; what was queued for it comes back ahead of the draft"""
+    r = Run("stop_viewed")
+    r.ready()
+    r.do(*prompt("batch:" + json.dumps([spawn(("Anna", "slow:20:child here")), ["bash", {"command": "sleep 25"}]]), {"wait": card("Anna", status="running"), "timeout": 20}))
+    r.do(tray("tray.open", "Anna"), {"wait": {"node": {"role": "omp.composer.stop", "title": "Stop Anna"}}})
+    stop = r.t.find({"role": "omp.working.stop"})
+    r.expect(stop and stop[1]["p"]["title"] == "Stop" and "esc" not in json.dumps(stop[0].doc.tree(stop[1]["id"])), "the row's Stop: %s" % (stop,))
+    r.do({"keys": "queued for her"}, {"key": "enter"}, {"sleep": 0.5}, {"keys": "draft"}, act("interrupt", {"role": "omp.composer.stop"}),
+         {"wait": {"no_node": {"role": "omp.composer.stop"}}, "timeout": 8})
+    r.expect(r.draft() == "queued for her\n\ndraft", "the draft: %r" % r.draft())
+    r.do({"sleep": 1})
+    r.expect(not r.t.holds({"node": {"role": "omp.working"}}), "main's work, or the queued message, holds the row")
+    r.do({"key": "ctrl+u"}, {"key": "backspace"}, {"key": "ctrl+u"}, act("focus:Main", {"role": "omp.composer.exit"}), {"wait": {"node": {"role": "omp.composer.stop", "title": "Stop  esc"}}, "timeout": 8})
+    r.quit()
+
+
+@case
 def replies():
     """folds, copies and the error card's actions"""
     r = Run("replies", config="setupVersion: 3\n")

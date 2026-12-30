@@ -424,7 +424,7 @@ static void batch(tray_feed_t *f, const char *act, const char *value) {
         else if (!strcmp(act, "model") && switches) ui_agent_model_picker(f->u, &ids);
         else
             for (size_t i = 0; i < ids.n; i++) {
-                if (!strcmp(act, "stop")) agents_stop_turn(ids.v[i]);
+                if (!strcmp(act, "stop")) ui_stop_agent(f->u, ids.v[i]);
                 else if (!strcmp(act, "kill")) kill_agent(f->u, ids.v[i], row_of(f->fleet, ids.v[i]));
             }
     }
@@ -472,7 +472,7 @@ void tray_act(ui_t *u, const char *act, const char *value) {
         } else if (str_eq(json_get_str(job, "status"), "failed")) retry_job(u, ref, json_get_str(job, "command"));
     } else if (str_eq(name, "tray.kill") || str_eq(name, "tray.stop")) {
         if (agent && str_eq(name, "tray.kill")) kill_agent(u, ref, agent);
-        else if (agent && tray_active(status)) agents_stop_turn(ref);
+        else if (agent && tray_active(status)) ui_stop_agent(u, ref);
         else if (job_runs) jobs_cancel(u->app->env->jobs, ref);
         tray_schedule(u);
     } else if (str_eq(name, "tray.open")) {

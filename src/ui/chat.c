@@ -669,6 +669,12 @@ void ui_retry_ended(ui_t *u, int attempts, const char *final_error) {
     free(m);
 }
 
+/* A pass of the main session ended: the row goes back to the turn it ran beside. Over a subagent's view it is that agent's. */
+static void row_after_maintenance(ui_t *u, bool main_runs) {
+    if (u->view ? agent_is_running(u->view->agent) : u->worker_running && main_runs) ui_working_start(u);
+    else ui_working_stop(u);
+}
+
 /* event-controller.ts #handleAutoCompactionStart / #handleAutoCompactionEnd (the event JSON from compaction.c) */
 static void auto_compaction_event(ui_t *u, bool start, const char *text) {
     ui_title_busy(u, UI_BUSY_COMPACTION, start);
@@ -696,8 +702,7 @@ static void auto_compaction_event(ui_t *u, bool start, const char *text) {
         return;
     }
     /* a mid-turn pass hands the row back to the running turn; a post-turn pass ends it */
-    if (u->worker_running && u->app && agent_is_running(u->app->agent)) ui_working_start(u);
-    else ui_working_stop(u);
+    row_after_maintenance(u, u->app && agent_is_running(u->app->agent));
     const char *em = json_get_str(ev, "errorMessage");
     bool skipped = json_get_bool(ev, "skipped", false);
     if (json_get_bool(ev, "aborted", false)) {
@@ -797,8 +802,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
     }
     if (status && !strcmp(text, "Context compacted")) {
         /* the transcript is rebuilt around the compaction divider */
-        if (u->worker_running) ui_working_start(u);
-        else ui_working_stop(u);
+        row_after_maintenance(u, true);
         ui_chat_rebuild_in_place(u);
         tui_request_replay_keep_dock(u->tui); /* the dock stays at the bottom (omp c1b4efa086) */
         return;

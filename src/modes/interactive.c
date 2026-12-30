@@ -4587,6 +4587,11 @@ void ui_interrupt(ui_t *u) {
     iq_stop_confirmed = false;
 }
 
+void ui_stop(ui_t *u) {
+    if (u->focus_id) ui_stop_agent(u, u->focus_id);
+    else ui_interrupt(u);
+}
+
 static void clear_confirmed(void *ud, bool yes) {
     if (yes) clear_editor_draft(ud);
 }

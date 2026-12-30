@@ -204,7 +204,8 @@ static tui_node_t *current_row(status_t *s, bool native) {
     if (background) w.label = label = xasprintf("%s" PT_ELLIPSIS, native ? d->background.native : d->background.label);
     else if (d->row == UI_ROW_COMPACTION) w.label = native ? d->compaction_native : d->compaction;
     else w.label = d->message ? d->message : "Working" PT_ELLIPSIS;
-    if (w.kind != UI_ROW_TURN && u->focus_id) w.key = NULL; /* Esc returns to main instead */
+    if (u->focus_id) w.key = NULL; /* Esc returns to main instead */
+    w.stoppable = !background; /* the viewed session's own; the background compaction is main's */
     if (w.kind == UI_ROW_TURN && !native) w.trailer = row_trailer(u);
     tui_node_t *row = dock_working_row(u, &w);
     free(w.trailer);
