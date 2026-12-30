@@ -26,6 +26,7 @@
 /* ---------- constants (diagnostics.ts / client.ts) ---------- */
 
 #define SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS 3000
+#define CODE_ACTION_REQUEST_RESERVE_MS 1000
 #define DIAGNOSTICS_POLL_MS 100
 #define BUILD_STATUS_POLL_MS 20
 #define DIAGNOSTICS_SETTLE_MS 250
@@ -118,6 +119,7 @@ struct lsp_manager {
      * {servers, unresolved}, built on first lookup), so one external project's server never serves another (omp
      * 6f4dbf5fd2) */
     json_t *candidates, *external;
+    strvec_t activated; /* files that activated a nested server, replayed when the config is refreshed */
     VEC(lsp_client_t *) clients;
     json_t *init_failures; /* name -> message */
     json_t *ledger;        /* path -> [identities] (diagnostics-ledger.ts) */
@@ -725,6 +727,7 @@ static void activate_nested(lsp_manager_t *m, const char *path) {
         else free(dir);
     }
     for (size_t i = 0; i < done.n; i++) json_del(m->nested, done.v[i]);
+    if (done.n && !strvec_contains(&m->activated, path)) strvec_push(&m->activated, path);
     strvec_free(&done);
     if (project) {
         select_typescript_server(activated, project);
@@ -1310,24 +1313,27 @@ static json_t *request_once(lsp_client_t *c, const char *method, json_t *params,
 }
 
 /* sendRequest (takes `params`): a ContentModified (-32801) cancellation, sent when the server's state changed under the
- * request (another document synced, a watched file changed, a project still loading), is retried once after the project
- * load, within what is left of the first attempt's budget; a command is never re-run, the server may have acted on it
- * (omp b9eb1112ef) */
+ * request (another document synced, a watched file changed, a project still loading), is retried after a pause and the project
+ * load, within what is left of the first attempt's budget. The first retry starts right after the change and usually beats the
+ * next one; the rest outlast a burst. A command is never re-run, the server may have acted on it (omp b9eb1112ef, e84c98c927) */
 static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
                           char **err, int *code, json_t **err_data, int64_t *err_code) {
+    static const int64_t pauses[] = {0, 50, 100, 200, 400, 800};
     int64_t started = mono_ms(), ecode = 0;
+    int64_t deadline = timeout_ms > 0 ? started + timeout_ms : bg && bg->deadline ? 0 : started + 30000;
     json_t *data = NULL;
     json_t *r = request_once(c, method, params, timeout_ms, bg, err, code, &data, &ecode);
-    if (!r && ecode == -32801 && strcmp(method, "workspace/executeCommand") != 0) {
-        int64_t deadline = timeout_ms > 0 ? started + timeout_ms : bg && bg->deadline ? 0 : started + 30000;
+    for (size_t i = 0; !r && ecode == -32801 && i < ARRAY_LEN(pauses) && strcmp(method, "workspace/executeCommand") != 0; i++) {
+        for (int64_t until = mono_ms() + pauses[i]; mono_ms() < until && !budget_expired(bg) && !(bg && bg->cancel && *bg->cancel);)
+            sleep_ms(MIN((int64_t)20, until - mono_ms()));
         wait_loaded(c, bg, deadline);
-        if ((!deadline || mono_ms() < deadline) && !budget_expired(bg)) {
-            free(*err);
-            json_free(data);
-            data = NULL;
-            ecode = 0;
-            r = request_once(c, method, params, deadline ? MAX((int64_t)1, deadline - mono_ms()) : 0, bg, err, code, &data, &ecode);
-        }
+        if ((deadline && mono_ms() >= deadline) || budget_expired(bg)) break;
+        free(*err);
+        *err = NULL;
+        json_free(data);
+        data = NULL;
+        ecode = 0;
+        r = request_once(c, method, params, deadline ? MAX((int64_t)1, deadline - mono_ms()) : 0, bg, err, code, &data, &ecode);
     }
     json_free(params);
     if (err_data) *err_data = data;
@@ -1487,12 +1493,45 @@ static void venv_overlay(const char *dir, strvec_t *out) {
     }
 }
 
+/* behindRustupProxy (omp bc91f3a9c9): rustup's `rust-analyzer` is a proxy (a link to the `rustup` next to it) that exports
+ * RUSTUP_TOOLCHAIN, which ties every Cargo the server runs to the toolchain of `cwd`: a checkout that pins another one fails to
+ * load. The program behind it leaves the choice to each checkout. Owned, or NULL to start `command` itself */
+static char *behind_rustup_proxy(const char *command, const char *cwd) {
+#ifdef _WIN32
+    const char *exe = "rustup.exe";
+#else
+    const char *exe = "rustup";
+#endif
+    char *dir = path_dirname(command), *rustup = path_join(dir, exe), *res = NULL;
+    free(dir);
+    struct stat a, b;
+    if (stat(command, &a) == 0 && stat(rustup, &b) == 0 && a.st_ino && a.st_ino == b.st_ino && a.st_dev == b.st_dev) {
+        const char *base = path_basename(command);
+        char *tool = xstrndup(base, strlen(base) - (str_ends(base, ".exe") ? 4 : 0));
+        const char *argv[] = {rustup, "which", tool, NULL};
+        const char *const env[] = {"RUSTUP_AUTO_INSTALL=0", NULL}; /* the proxy itself installs or reports a missing toolchain */
+        proc_opts_t o = {.cwd = cwd, .env_extra = env, .timeout_ms = 5000};
+        proc_result_t r;
+        if (proc_run(argv, &o, &r) == 0) {
+            char *t = r.exit_code == 0 && !r.term_signal && !r.timed_out && r.out ? str_trim(r.out) : NULL;
+            if (t && *t) res = t;
+            else free(t);
+            proc_result_free(&r);
+        }
+        free(tool);
+    }
+    free(rustup);
+    return res;
+}
+
 /* getOrCreateClient body: spawn + initialize; NULL with *err on failure */
 static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err, bool *transient) {
     const char *bin = json_get_str(cfg, "resolvedCommand");
     if (!bin) bin = json_get_str(cfg, "command");
     strvec_t argv = {0};
-    strvec_push(&argv, bin);
+    char *behind = behind_rustup_proxy(bin, cwd);
+    strvec_push(&argv, behind ? behind : bin);
+    free(behind);
     json_t *a;
     json_arr_foreach(json_get_arr(cfg, "args"), i, a) {
         if (!json_is_str(a)) continue;
@@ -1632,6 +1671,7 @@ void lsp_manager_free(lsp_manager_t *m) {
     json_free(m->unresolved);
     json_free(m->candidates);
     json_free(m->external);
+    strvec_free(&m->activated);
     json_free(m->init_failures);
     json_free(m->ledger);
     free(m->cwd);
@@ -2138,11 +2178,9 @@ static bool provisional_cold_publish(lsp_client_t *c, const char *uri, const jso
     if (expected < 0) return false;
     int64_t now = mono_ms();
     openf_t *o = open_find(c, uri);
+    if (pub_version >= 0 && pub_version < expected) return true; /* a report on older text */
     size_t nitems = json_len(json_get(pub, "items"));
-    if (o && o->reopened_at && now - o->reopened_at < DEFERRED_DIAGNOSTICS_WAIT_TIMEOUT_MS) {
-        if (nitems == 0) return true;
-        if (pub_version >= 0 && pub_version < expected) return true;
-    }
+    if (o && o->reopened_at && now - o->reopened_at < DEFERRED_DIAGNOSTICS_WAIT_TIMEOUT_MS && nitems == 0) return true;
     if (nitems > 0) return false;
     return pub_version < 0 && now - c->started_at < DEFERRED_DIAGNOSTICS_WAIT_TIMEOUT_MS;
 }
@@ -2852,6 +2890,25 @@ static void find_matches(const char *line, const char *sym_, bool icase, sizes_t
     }
 }
 
+/* findNearestSymbolLines: up to three lines holding `symbol`, nearest to `line` first (the lower one on a tie), else those holding
+ * it in another case; owned ", "-joined numbers, "" when none */
+static char *nearest_symbol_lines(const strvec_t *lines, int64_t line, const char *symbol, size_t *count) {
+    sb_t b = SB_INIT;
+    *count = 0;
+    for (int icase = 0; icase < 2 && !*count; icase++) {
+        int64_t n = (int64_t)lines->n, before = MIN(n, line - 1), after = line + 1;
+        while (*count < 3 && (before >= 1 || after <= n)) {
+            bool lower = after > n || (before >= 1 && line - before <= after - line);
+            int64_t at = lower ? before-- : after++;
+            sizes_t idx = {0};
+            find_matches(lines->v[at - 1], symbol, icase, &idx);
+            if (idx.n) sb_appendf(&b, "%s%lld", (*count)++ ? ", " : "", (long long)at);
+            vec_free(&idx);
+        }
+    }
+    return sb_detach(&b);
+}
+
 /* returns 0 and the UTF-16 column, or -1 with *err (owned; plain Error message) */
 static int resolve_symbol_column(const char *path, int64_t line, const char *spec, int64_t *col, char **err) {
     int64_t ln = MAX(line, (int64_t)1);
@@ -2892,7 +2949,11 @@ static int resolve_symbol_column(const char *path, int64_t line, const char *spe
         find_matches(target, symb, false, &idx);
         if (!idx.n) find_matches(target, symb, true, &idx);
         if (!idx.n) {
-            *err = xasprintf("Symbol \"%s\" not found on line %lld", symb, (long long)ln);
+            size_t near = 0;
+            char *at = nearest_symbol_lines(&lines, ln, symb, &near);
+            *err = near ? xasprintf("Symbol \"%s\" not found on line %lld; nearest: %s %s", symb, (long long)ln, near == 1 ? "line" : "lines", at)
+                        : xasprintf("Symbol \"%s\" not found on line %lld; occurs nowhere in the file", symb, (long long)ln);
+            free(at);
             rc = -1;
         } else if (occ > (int64_t)idx.n) {
             *err = xasprintf("Symbol \"%s\" occurrence %lld is out of bounds on line %lld (found %zu)", symb, (long long)occ,
@@ -3790,6 +3851,7 @@ static void do_diagnostics(call_t *k) {
     strvec_t results = {0};
     strvec_t all_servers = {0};
     int attempts = 0, failures = 0;
+    size_t without_server = 0;
     if (truncated)
         strvec_push_own(&results, xasprintf("%s Pattern matched more than %d files; showing first %d. Narrow the glob or use "
                                             "workspace diagnostics.",
@@ -3812,6 +3874,7 @@ static void do_diagnostics(call_t *k) {
         names_t servers = {0};
         file_servers(m, resolved, &servers, false);
         if (!servers.n) {
+            without_server++;
             char *why = describe_missing(m, resolved);
             strvec_push_own(&results, xasprintf("%s %s: %s", sym("status.error", "x"), targets.v[t], why));
             free(why);
@@ -3978,7 +4041,8 @@ static void do_diagnostics(call_t *k) {
     {
         char *text = strvec_join(&results, "\n");
         char *sv = strvec_join(&all_servers, ", ");
-        reply(k->out, text, k->action, sv, !(attempts > 0 && failures == attempts), NULL);
+        /* no attempts alone is not a failure: the deadline can expire before the first target */
+        reply(k->out, text, k->action, sv, !(attempts > 0 && failures == attempts) && without_server < targets.n, NULL);
         free(sv);
         free(text);
     }
@@ -4460,7 +4524,7 @@ static void do_capabilities(call_t *k) {
     {
         char *text = strvec_join(&sections, "\n");
         char *rs = strvec_join(&responding, ", ");
-        reply(k->out, text, k->action, rs, true, k->args);
+        reply(k->out, text, k->action, rs, responding.n > 0, k->args);
         free(rs);
         free(text);
     }
@@ -4761,49 +4825,67 @@ static char *reload_server(lsp_manager_t *m, lsp_client_t *c, const char *server
     return xasprintf("Reloaded %s", server);
 }
 
-static void do_reload_all(call_t *k) {
-    lsp_manager_t *m = k->lt->m;
+/* whether a refreshed configuration still names the server a client runs */
+static bool same_server(const json_t *a, const json_t *b) {
+    return a && json_equal(json_get(a, "args"), json_get(b, "args")) &&
+           json_equal(json_get(a, "initOptions"), json_get(b, "initOptions")) &&
+           json_equal(json_get(a, "settings"), json_get(b, "settings")) &&
+           str_eq(json_get_str(a, "resolvedCommand"), json_get_str(b, "resolvedCommand"));
+}
+
+/* refreshConfig + shutdownStaleClients (omp c59733b1a2): `reload` rereads the config and finds binaries installed or removed since,
+ * then stops each client whose server changed. The projects files led to before are resolved again first, so their servers
+ * are neither lost nor mistaken for removed ones; `path` (NULL: none) is the file being reloaded. The stopped commands go to
+ * `stopped` */
+static void refresh_config(lsp_manager_t *m, const char *path, strvec_t *stopped) {
     pthread_mutex_lock(&m->mu);
-    json_t *fresh_nested = NULL, *fresh_unresolved = NULL;
-    json_t *fresh = load_config(m->cwd, &fresh_nested, &fresh_unresolved, NULL);
-    strvec_t stopped = {0};
+    json_free(m->servers), json_free(m->nested), json_free(m->candidates), json_free(m->unresolved);
+    m->nested = m->unresolved = NULL;
+    m->servers = load_config(m->cwd, &m->nested, &m->unresolved, NULL);
+    m->candidates = m->nested ? json_clone(m->nested) : json_obj();
+    json_t *external = m->external;
+    m->external = json_obj();
+    for (size_t i = 0; i < m->activated.n; i++) activate_nested(m, m->activated.v[i]);
+    const char *dir;
+    json_t *v, *name;
+    json_obj_foreach(external, i, dir, v) json_arr_foreach(json_get_arr(v, "considered"), q, name) project_servers(m, dir, json_sv(name));
+    json_free(external);
+    if (path) {
+        names_t found = {0};
+        file_servers(m, path, &found, true);
+        vec_free(&found);
+    }
     for (size_t i = 0; i < m->clients.n;) {
         lsp_client_t *c = m->clients.v[i];
-        json_t *nc = json_get(fresh, c->name);
-        bool same = nc && json_equal(json_get(nc, "args"), json_get(c->cfg, "args")) &&
-                    json_equal(json_get(nc, "initOptions"), json_get(c->cfg, "initOptions")) &&
-                    json_equal(json_get(nc, "settings"), json_get(c->cfg, "settings")) &&
-                    str_eq(json_get_str(nc, "resolvedCommand"), json_get_str(c->cfg, "resolvedCommand"));
+        bool same = same_server(json_get(m->servers, c->name), c->cfg);
+        json_obj_foreach(m->external, q, dir, v) same = same || same_server(json_get(json_get(v, "servers"), c->name), c->cfg);
         if (same) {
             i++;
             continue;
         }
-        strvec_push(&stopped, json_get_str(c->cfg, "command"));
+        strvec_push(stopped, json_get_str(c->cfg, "command"));
         m->clients.v[i] = m->clients.v[--m->clients.n];
         client_stop(c, true);
     }
-    json_free(m->servers);
-    m->servers = fresh;
-    json_free(m->nested);
-    m->nested = fresh_nested;
-    json_free(m->candidates);
-    m->candidates = m->nested ? json_clone(m->nested) : json_obj();
-    json_free(m->external);
-    m->external = json_obj();
-    json_free(m->unresolved);
-    m->unresolved = fresh_unresolved;
     pthread_mutex_unlock(&m->mu);
+}
+
+static void do_reload_all(call_t *k) {
+    lsp_manager_t *m = k->lt->m;
+    strvec_t stopped = {0};
+    refresh_config(m, NULL, &stopped);
     names_t servers = {0};
     const char *sk;
     json_t *sv;
     json_obj_foreach(m->servers, i, sk, sv) if (!has_custom_client(sk)) vec_push(&servers, sk);
-    if (!servers.n) {
+    if (!servers.n && !stopped.n) {
         reply(k->out, "No language server found for this action", k->action, NULL, false, k->args);
         strvec_free(&stopped);
         vec_free(&servers);
         return;
     }
     strvec_t outputs = {0};
+    bool reloaded = !servers.n; /* with no server left in the config, stopping the old ones was the whole reload */
     if (stopped.n) {
         char *j = strvec_join(&stopped, ", ");
         strvec_push_own(&outputs, xasprintf("Stopped %zu server(s) with superseded configuration: %s", stopped.n, j));
@@ -4823,12 +4905,13 @@ static void do_reload_all(call_t *k) {
             continue;
         }
         strvec_push_own(&outputs, reload_server(m, c, servers.v[s], &k->bg));
+        reloaded = true;
     }
     {
         char *text = strvec_join(&outputs, "\n");
         sb_t names = SB_INIT;
         for (size_t s = 0; s < servers.n; s++) sb_appendf(&names, "%s%s", s ? ", " : "", servers.v[s]);
-        reply(k->out, text, k->action, sb_cstr(&names), true, k->args);
+        reply(k->out, text, k->action, sb_cstr(&names), reloaded, k->args);
         sb_free(&names);
         free(text);
     }
@@ -4971,6 +5054,11 @@ static void do_file_action(call_t *k, const char *resolved) {
     const char *cwd = k->lt->env->cwd;
     const char *action = k->action;
     names_t l = {0};
+    if (!strcmp(action, "reload")) {
+        strvec_t stopped = {0};
+        refresh_config(m, resolved, &stopped);
+        strvec_free(&stopped);
+    }
     file_servers(m, resolved, &l, true);
     if (!l.n) {
         char *why = describe_missing(m, resolved);
@@ -4991,7 +5079,7 @@ static void do_file_action(call_t *k, const char *resolved) {
     const char *mnf_method = !strcmp(action, "code_actions") && json_get_bool(k->args, "apply", false) ? NULL : pmethod;
     char *err = NULL;
     char *output = NULL;
-    bool useless = false;
+    bool useless = false, empty_lookup = false, success = true; /* success: false when a requested code action was not applied */
     char *uri = NULL;
     /* selectClientForAction: the first server for the file that advertises the action, starting each candidate in
      * rank order; when none does, the first that started still gets the request */
@@ -5112,7 +5200,7 @@ static void do_file_action(call_t *k, const char *resolved) {
         json_free(r);
         if (!json_len(locs)) {
             output = xasprintf("No %s found", what);
-            useless = true;
+            useless = empty_lookup = true;
         } else {
             sb_t b = SB_INIT;
             sb_appendf(&b, "Found %zu %s(s):", json_len(locs), what);
@@ -5144,7 +5232,7 @@ static void do_file_action(call_t *k, const char *resolved) {
         }
         if (!json_is_arr(r) || !json_len(r)) {
             output = xstrdup("No references found");
-            useless = true;
+            useless = empty_lookup = true;
         } else {
             sb_t b = SB_INIT;
             size_t n = json_len(r);
@@ -5179,18 +5267,28 @@ static void do_file_action(call_t *k, const char *resolved) {
         char *key = uri_key(uri);
         int64_t pv = -1;
         json_t *pub = published_get(c, key, &pv);
-        json_t *diags = pub ? json_take(pub, "items") : json_arr();
+        /* a report older than the open document, or none from a server that has reported this file or answers pulls: its fresh
+         * diagnostics are on their way, and quick fixes need them */
+        int64_t open_at = open_version(c, resolved);
+        bool stale = pub && pv >= 0 && open_at >= 0 && pv < open_at;
+        pthread_mutex_lock(&c->mu);
+        bool reported = json_get(c->pub_diags, key) != NULL;
+        pthread_mutex_unlock(&c->mu);
+        bool missing = !pub && (reported || supports_pull(c));
+        json_t *diags = pub && !stale ? json_take(pub, "items") : json_arr();
         json_free(pub);
         free(key);
-        if (reconciled) {
+        /* actions that need no diagnostics still return, so the wait leaves part of the call's deadline for the request */
+        int64_t left = k->bg.deadline - mono_ms();
+        int64_t tmo = MIN(pa ? k->wait_ms : (int64_t)SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS, MIN(left - CODE_ACTION_REQUEST_RESERVE_MS, left / 2));
+        if ((reconciled || stale || missing) && tmo > 0) {
             char *pfail = NULL;
-            int64_t tmo = MIN(pa ? k->wait_ms : (int64_t)SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS, k->timeout_sec * 1000);
             json_t *rep = wait_for_diagnostics(c, uri, tmo, &k->bg, -1, open_version(c, resolved), false, &pfail);
             json_free(diags);
             if (pfail) {
                 key = uri_key(uri);
                 pub = published_get(c, key, &pv);
-                diags = pub ? json_take(pub, "items") : json_arr();
+                diags = pub && !(pv >= 0 && pv < open_version(c, resolved)) ? json_take(pub, "items") : json_arr();
                 json_free(pub);
                 free(key);
                 json_free(rep);
@@ -5274,13 +5372,20 @@ static void do_file_action(call_t *k, const char *resolved) {
             r = r1;
         }
         size_t n = json_is_arr(r) ? json_len(r) : 0;
-        if (!n) output = xstrdup("No code actions available");
-        else if (apply && query && *query) {
-            char *nq = str_trim(query);
+        if (!n) {
+            output = xstrdup("No code actions available");
+            success = !apply;
+        } else if (apply) {
+            char *nq = str_trim(query ? query : "");
             const json_t *sel = NULL;
-            if (!*nq) output = xstrdup("Error: query parameter required when apply=true for code_actions");
-            else {
-                if (strspn(nq, "0123456789") == strlen(nq)) {
+            {
+                if (!*nq) { /* without a query, the one action there is, or the server's one preferred action */
+                    size_t preferred = 0;
+                    json_t *x;
+                    json_arr_foreach(r, i, x) if (json_get_bool(x, "isPreferred", false) && ++preferred) sel = x;
+                    if (n == 1) sel = json_at(r, 0);
+                    else if (preferred != 1) sel = NULL;
+                } else if (strspn(nq, "0123456789") == strlen(nq)) {
                     size_t idx = (size_t)strtoull(nq, NULL, 10);
                     sel = idx < n ? json_at(r, idx) : NULL;
                 } else {
@@ -5298,7 +5403,9 @@ static void do_file_action(call_t *k, const char *resolved) {
                 }
                 if (!sel) {
                     sb_t b = SB_INIT;
-                    sb_appendf(&b, "No code action matches \"%s\". Available actions:", nq);
+                    if (*nq) sb_appendf(&b, "No code action matches \"%s\". Available actions:", nq);
+                    else sb_append(&b, "apply=true needs query (an action's title or index) to choose among");
+                    success = false;
                     json_t *x;
                     json_arr_foreach(r, i, x) {
                         char *s = format_code_action(x, i);
@@ -5360,8 +5467,10 @@ static void do_file_action(call_t *k, const char *resolved) {
                             title_c = xstrdup(json_get_str(resolved_action, "title"));
                         }
                     }
-                    if (!edits.n && !cmds.n) output = xasprintf("Action \"%s\" has no workspace edit or command to apply", title);
-                    else {
+                    if (!edits.n && !cmds.n) {
+                        output = xasprintf("Action \"%s\" has no workspace edit or command to apply", title);
+                        success = false;
+                    } else {
                         sb_t b = SB_INIT;
                         sb_appendf(&b, "Applied \"%s\":", title_c);
                         bool first = true;
@@ -5471,7 +5580,24 @@ static void do_file_action(call_t *k, const char *resolved) {
         output = xasprintf("Unknown action: %s", action);
     }
 #undef REQ
-    reply(k->out, output, action, server, true, k->args);
+    if (ra && empty_lookup) {
+        /* lacksRustCrate (omp 77dd31060f); no answer in time only costs the note: the lookup is done */
+        json_t *p = json_obj(), *td = json_obj();
+        json_set_str(td, "uri", uri);
+        json_set(p, "textDocument", td);
+        char *serr = NULL;
+        json_t *st = request_ex(c, "rust-analyzer/analyzerStatus", p, 1000, &k->bg, &serr, NULL, NULL, NULL);
+        free(serr);
+        if (json_is_str(st) && strstr(json_sv(st), "Does not belong to any crate")) {
+            char *noted = xasprintf("%s\nnote: rust-analyzer loaded no crate that contains this file, so it cannot resolve its symbols; "
+                                    "check `cargo metadata` in its checkout and whether a `mod` declares the file", output);
+            free(output);
+            output = noted;
+            useless = false;
+        }
+        json_free(st);
+    }
+    reply(k->out, output, action, server, success, k->args);
     k->out->useless = useless;
 done:
     free(output);
@@ -5504,6 +5630,8 @@ static int lsp_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, 
     lsp_enter(lt->m);
     int rc = lsp_execute_inner(self, ctx, args, out);
     lsp_leave(lt->m);
+    /* a failed lookup is a tool error (omp 4001c697f4) */
+    if (!json_get_bool(out->details, "success", true)) out->is_error = true;
     return rc;
 }
 

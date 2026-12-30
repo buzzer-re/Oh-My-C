@@ -2,8 +2,9 @@
 """A fake rust-analyzer for tests/e2e/lsp_reload.py: answers initialize, logs each message's method and params to
 $FAKE_LSP_LOG, and echoes request params back (with FAKE_LSP_ACTIONS, answers code actions and document symbols; with
 FAKE_LSP_RENAME, renames in the requested file and in c.rs beside it, whose range comes from a stale index while c.rs is
-not open; with FAKE_LSP_DIAGS, publishes three diagnostics for each opened or changed document; with FAKE_LSP_MODIFIED,
-cancels the first hover with ContentModified)."""
+not open; with FAKE_LSP_DIAGS, publishes three diagnostics for each opened or changed document; with FAKE_LSP_MODIFIED=N,
+cancels the first N hovers with ContentModified; with FAKE_LSP_NOCRATE, definitions are empty and the file is in no crate; with
+FAKE_LSP_PREFERRED, answers two code actions of which the second is preferred and editless)."""
 import json, os, sys
 
 log = os.environ.get("FAKE_LSP_LOG")
@@ -57,9 +58,17 @@ while True:
         continue
     if m.get("method") == "initialize":
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {"textDocumentSync": 1}}})
-    elif m.get("method") == "textDocument/hover" and os.environ.get("FAKE_LSP_MODIFIED") and hovers == 0:
+    elif m.get("method") == "textDocument/hover" and hovers < int(os.environ.get("FAKE_LSP_MODIFIED") or 0):
         hovers += 1
         send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32801, "message": "content modified"}})
+    elif m.get("method") == "textDocument/definition" and os.environ.get("FAKE_LSP_NOCRATE"):
+        send({"jsonrpc": "2.0", "id": m["id"], "result": []})
+    elif m.get("method") == "rust-analyzer/analyzerStatus" and os.environ.get("FAKE_LSP_NOCRATE"):
+        whole = not (m.get("params") or {}).get("textDocument")
+        send({"jsonrpc": "2.0", "id": m["id"], "result": "Loaded 1 packages" if whole else "Does not belong to any crate"})
+    elif m.get("method") == "textDocument/codeAction" and os.environ.get("FAKE_LSP_PREFERRED"):
+        acts = [{"title": "One", "kind": "quickfix"}, {"title": "Two", "kind": "quickfix", "isPreferred": os.environ["FAKE_LSP_PREFERRED"] == "2"}]
+        send({"jsonrpc": "2.0", "id": m["id"], "result": acts})
     elif m.get("method") == "textDocument/codeAction" and os.environ.get("FAKE_LSP_ACTIONS"):
         # like typescript-language-server: source actions only when `context.only` asks for them
         only = m["params"]["context"].get("only")
