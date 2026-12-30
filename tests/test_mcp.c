@@ -324,6 +324,24 @@ static void test_prompt_args(void) {
     json_free(m);
     strvec_free(&t);
     json_free(decl);
+    /* `=` in a value; a declared name of any shape; an unknown name stays visible */
+    decl = json_parse_str("[{\"name\":\"path\",\"required\":true},{\"name\":\"a/b\"},{\"name\":\"q\",\"required\":true}]");
+    strvec_push(&t, "/tmp/a=b/app");
+    strvec_push(&t, "a/b=1");
+    strvec_push(&t, "pth=x");
+    m = mcp_map_prompt_arguments(decl, &t);
+    s = json_dump(m, 0);
+    CHECK(str_eq(s, "{\"a/b\":\"1\",\"pth\":\"x\",\"path\":\"/tmp/a=b/app\"}"));
+    free(s);
+    s = mcp_prompt_missing("srv:p", decl, m);
+    CHECK(str_eq(s, "Missing required argument(s) for /srv:p: q \xE2\x80\x94 usage: /srv:p <path> [a/b=value] <q> (positional values or "
+                    "name=value; quote values containing spaces)"));
+    free(s);
+    json_set_str(m, "q", "v");
+    CHECK(mcp_prompt_missing("srv:p", decl, m) == NULL);
+    json_free(m);
+    strvec_free(&t);
+    json_free(decl);
 }
 
 /* omp mcp/errors.ts: sanitizeDiagnosticText, serializeData bounds, normalizeMCPTransportError, formatMCPToolFailure */

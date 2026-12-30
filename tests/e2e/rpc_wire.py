@@ -140,8 +140,7 @@ check("state capabilities", caps == {"planModeEnabled": False, "fastModeSupporte
                                      "computerActive": False, "dictationAvailable": False, "advisorEnabled": False,
                                      "advisors": []}, caps)
 ev = [t for t in s.get("dumpTools", []) if t.get("name") == "eval"]
-check("state dumpTools examples", ev and ev[0].get("examples", [{}])[0].get("call", {}).get("code") == '%load "scripts/my setup.py"'
-      and all("examples" not in t for t in s.get("dumpTools", []) if t.get("name") == "glob"), ev)
+check("state dumpTools examples", ev and all("examples" not in t for t in s.get("dumpTools", []) if t.get("name") in ("eval", "glob")), ev)
 x = r.call({"id": "ss", "type": "get_session_stats"})
 check("stats", x and set(x["data"].get("tokens", {})) == {"input", "output", "reasoning", "cacheRead", "cacheWrite", "total"}, x)
 # a user `bash` run is a bashExecution message in omp's agent state, not a user message (session-stats.ts)

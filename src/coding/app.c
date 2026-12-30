@@ -5149,8 +5149,9 @@ char *app_expand_input(app_t *a, const char *text, bool mcp) {
             strvec_t av = commands_parse_args(args);
             json_t *pa = mcp_map_prompt_arguments(json_get(c, "arguments"), &av);
             strvec_free(&av);
-            char *err = NULL;
-            char *r = mcp_run_prompt(a->mcp, json_get_str(c, "server"), json_get_str(c, "prompt"), pa, &err);
+            char *err = mcp_prompt_missing(json_get_str(c, "name"), json_get(c, "arguments"), pa), *r = NULL;
+            if (err) json_free(pa); /* the server would only answer with an error of its own (omp 684da147f3) */
+            else r = mcp_run_prompt(a->mcp, json_get_str(c, "server"), json_get_str(c, "prompt"), pa, &err);
             if (err) notice(a, "error", "Extension \"custom-command:%s\" error: %s", json_get_str(c, "name"), err);
             free(err);
             free(args);

@@ -203,6 +203,8 @@ int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **
 
 /* prompt-args.ts mapPromptArguments over the tokens typed after a prompt command (owned object) */
 json_t *mcp_map_prompt_arguments(const json_t *declared, const strvec_t *tokens);
+/* the error (owned) for declared required arguments `args` leaves out or empty, with the command's usage; NULL when none */
+char *mcp_prompt_missing(const char *command, const json_t *declared, const json_t *args);
 /* buildMCPPromptCommands: [{name: "<server>:<prompt>", description, server, prompt, arguments?}] for every
  * connected server's prompts/list catalog (owned) */
 json_t *mcp_prompt_commands(mcp_manager_t *m);

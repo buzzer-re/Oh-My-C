@@ -3274,21 +3274,26 @@ int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **
 
 /* ---------- prompts as slash commands (sdk.ts buildMCPPromptCommands) ---------- */
 
-/* prompt-args.ts mapPromptArguments: a `key=value` token lands under its own name; the positional tokens fill the
- * declared arguments in declaration order, skipping names a `key=value` token already set; positionals past the
- * last free declared argument are ignored */
+/* /^[A-Za-z_][A-Za-z0-9_-]*$/ */
+static bool argument_name(const char *s) {
+    return *s && !isdigit((unsigned char)*s) && *s != '-' &&
+           strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == strlen(s);
+}
+
+/* prompt-args.ts mapPromptArguments: a `key=value` token lands under its own name when `key` is declared or could be an
+ * argument name (a typo stays visible); any other `=` is part of a value (a path, a URL). The positional tokens fill the
+ * declared arguments in declaration order, skipping names already set; positionals past the last free one are ignored */
 json_t *mcp_map_prompt_arguments(const json_t *declared, const strvec_t *tokens) {
     json_t *named = json_obj();
     strvec_t positional = {0};
     for (size_t i = 0; i < tokens->n; i++) {
         const char *t = tokens->v[i], *eq = strchr(t, '=');
-        if (eq && eq > t) {
-            char *k = xstrndup(t, (size_t)(eq - t));
-            json_set_str(named, k, eq + 1);
-            free(k);
-        } else if (*t) {
-            strvec_push(&positional, t);
-        }
+        char *k = eq && eq > t ? xstrndup(t, (size_t)(eq - t)) : NULL;
+        bool own = k && argument_name(k);
+        for (size_t d = 0; k && !own && d < json_len(declared); d++) own = str_eq(json_get_str(json_at(declared, d), "name"), k);
+        if (own) json_set_str(named, k, eq + 1);
+        else if (*t) strvec_push(&positional, t);
+        free(k);
     }
     size_t slot = 0, nslots = json_len(declared);
     for (size_t i = 0; i < positional.n; i++) {
@@ -3307,6 +3312,24 @@ json_t *mcp_map_prompt_arguments(const json_t *declared, const strvec_t *tokens)
     }
     strvec_free(&positional);
     return named;
+}
+
+char *mcp_prompt_missing(const char *command, const json_t *declared, const json_t *args) {
+    sb_t missing = SB_INIT, usage = SB_INIT;
+    for (size_t i = 0; i < json_len(declared); i++) {
+        const json_t *d = json_at(declared, i);
+        const char *name = json_get_str(d, "name") ? json_get_str(d, "name") : "";
+        bool required = json_get_bool(d, "required", false);
+        const char *v = json_get_str(args, name);
+        if (required && !(v && *v)) sb_appendf(&missing, "%s%s", missing.len ? ", " : "", name);
+        sb_appendf(&usage, required ? " <%s>" : " [%s=value]", name);
+    }
+    char *err = missing.len ? xasprintf("Missing required argument(s) for /%s: %s \xE2\x80\x94 usage: /%s%s (positional values or "
+                                        "name=value; quote values containing spaces)", command, sb_cstr(&missing), command, sb_cstr(&usage))
+                            : NULL;
+    sb_free(&missing);
+    sb_free(&usage);
+    return err;
 }
 
 json_t *mcp_prompt_commands(mcp_manager_t *m) {
