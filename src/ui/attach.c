@@ -571,7 +571,10 @@ typedef struct {
     ui_t *u;
     char *text;
     size_t lines;
+    bool file_first;
 } paste_menu_t;
+
+enum { PASTE_WRAPPED, PASTE_FILE, PASTE_INLINE, PASTE_EDITABLE };
 
 static int g_paste_counter; /* InputController #pasteCounter */
 
@@ -604,13 +607,14 @@ static void attach_paste_as_file(ui_t *u, const char *text, size_t lines) {
 static void paste_menu_done(void *ud, int choice) {
     paste_menu_t *m = ud;
     ui_t *u = m->u;
-    if (choice == 0) { /* wrapPasteInAttachmentBlock */
+    if (m->file_first && (choice == 0 || choice == 1)) choice = choice ? PASTE_WRAPPED : PASTE_FILE;
+    if (choice == PASTE_WRAPPED) { /* wrapPasteInAttachmentBlock */
         char *wrapped = xasprintf("<attachment>\n%s\n</attachment>", m->text);
         insert_text_chip(u, m->text, wrapped);
         free(wrapped);
-    } else if (choice == 1) {
+    } else if (choice == PASTE_FILE) {
         attach_paste_as_file(u, m->text, m->lines);
-    } else if (choice == 3) { /* the raw text, uncollapsed (omp 6402bd438e) */
+    } else if (choice == PASTE_EDITABLE) { /* the raw text, uncollapsed (omp 6402bd438e) */
         tui_editor_insert_text(u->editor, m->text);
     } else { /* "Paste inline" and Esc both stage the text-attachment chip */
         insert_text_chip(u, m->text, NULL);
@@ -620,30 +624,32 @@ static void paste_menu_done(void *ud, int choice) {
     free(m);
 }
 
-/* handleLargePaste / #resolveLargePaste: over paste.autoFileThreshold lines the paste saves straight to local://, from
- * paste.largeMenuThreshold lines the menu decides, below it the paste becomes a chip */
+/* handleLargePaste: from paste.largeMenuThreshold lines the menu decides, below it the paste becomes a chip. Over
+ * paste.autoFileThreshold lines the menu leads with the file: it opens on its first option */
 static bool large_paste_hook(void *ud, tui_editor_t *ed, const char *text, size_t lines) {
     ui_t *u = ud;
     if (ed != u->editor) return false;
-    double auto_file = settings_num("paste.autoFileThreshold", 2000);
-    if (auto_file > 0 && (double)lines > auto_file) {
-        attach_paste_as_file(u, text, lines);
-        tui_request_render(u->tui);
-        return true;
-    }
     double threshold = settings_num("paste.largeMenuThreshold", 100);
     if (!(threshold > 0) || (double)lines < threshold) {
         insert_text_chip(u, text, NULL);
         return true;
     }
-    static const char *const labels[] = {"Attach as a wrapped block", "Attach as local file", "Paste inline",
-                                         "Insert as editable text"};
-    static const char *const descs[] = {"Wrap the text in <attachment> tags, collapsed to a chip",
-                                        "Save the text to a local://paste file",
-                                        "Collapse the text to an inline chip",
-                                        "Insert the raw text into the editor, uncollapsed"};
-    static const char *const icons[] = {"code", "file", "tag", "pen"};
+    static const struct {
+        const char *label, *desc, *icon;
+    } OPTIONS[] = {
+        [PASTE_WRAPPED] = {"Attach as a wrapped block", "Wrap the text in <attachment> tags, collapsed to a chip", "code"},
+        [PASTE_FILE] = {"Attach as local file", "Save the text to a local://paste file", "file"},
+        [PASTE_INLINE] = {"Paste inline", "Collapse the text to an inline chip", "tag"},
+        [PASTE_EDITABLE] = {"Insert as editable text", "Insert the raw text into the editor, uncollapsed", "pen"},
+    };
+    double prefers = settings_num("paste.autoFileThreshold", 2000);
     paste_menu_t *m = xcalloc(1, sizeof *m);
+    m->file_first = prefers > 0 && (double)lines > prefers;
+    const char *labels[ARRAY_LEN(OPTIONS)], *descs[ARRAY_LEN(OPTIONS)], *icons[ARRAY_LEN(OPTIONS)];
+    for (size_t i = 0; i < ARRAY_LEN(OPTIONS); i++) {
+        size_t at = m->file_first && i < 2 ? 1 - i : i;
+        labels[i] = OPTIONS[at].label, descs[i] = OPTIONS[at].desc, icons[i] = OPTIONS[at].icon;
+    }
     m->u = u;
     m->text = xstrdup(text);
     m->lines = lines;
