@@ -867,9 +867,10 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (picker) {
         /* existence only: the picker opens at once and scans on its own */
         char *dir = A->session_dir ? xstrdup(A->session_dir) : session_dir_for_cwd(cwd);
-        bool any = session_dir_has_sessions(dir);
-        free(dir);
-        if (!any && !session_any_sessions()) {
+        char *store = session_store_of(A->session_dir);
+        bool any = session_dir_has_sessions(dir) || session_any_sessions(store);
+        free(dir), free(store);
+        if (!any) {
             char *d = cli_dim("No sessions found");
             printf("%s\n", d);
             free(d);

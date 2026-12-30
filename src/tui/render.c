@@ -1029,7 +1029,7 @@ static bool native_describe(tui_t *t, tui_component_t *c, int width) {
 }
 
 /* brings a mounted component's node up to date at `width`. A transcript block settles once it is final; what stands above
- * the transcript (the welcome) never does, as in omp. */
+ * the transcript (the welcome) is final from the start: Tern animates its mark itself. */
 static void native_mount(tui_t *t, tui_component_t *c, int width) {
     mount_t *m = mount_of(c->node);
     bool transcript = m->flow, settled = tui_node_settled(c->node), stale = m->width != width, off = c->hidden && !(m->stays && c->describe);
@@ -1093,7 +1093,10 @@ static void native_sync(tui_t *t) {
     tui_component_t *const *root = t->root->children.v;
     int main_cols = tui_host_cols(t->host, TUI_PLACE_MAIN), dock_cols = tui_host_cols(t->host, TUI_PLACE_DOCK);
     size_t n = t->root->children.n, at = 0;
-    while (at < n && !(t->flow && root[at] == &t->flow->base)) native_mount(t, root[at++], main_cols);
+    for (; at < n && !(t->flow && root[at] == &t->flow->base); at++) {
+        native_mount(t, root[at], main_cols);
+        if (t->flow) tui_node_settle(root[at]->node);
+    }
     for (size_t i = 0; t->flow && i < t->flow->children.n; i++) native_mount(t, t->flow->children.v[i], main_cols);
     size_t after = at < n ? at + 1 : n;
     for (int dialogs = 1; dialogs >= 0; dialogs--) /* the dialogs first: the composer folds under one that is no sheet */

@@ -2412,26 +2412,53 @@ out:
     return rc;
 }
 
-int session_list_all_titled(session_list_t *out) {
-    memset(out, 0, sizeof(*out));
-    char *root = omc_agent_path("sessions");
+/* a store's project directories: not the artifact directory beside a transcript `<name>.jsonl`, whose files are the
+ * session's subagents (omp 753493ba93); the default store has no such pairs. `v` names them (freed by the caller) */
+static char *store_projects(const char *store, strvec_t *v) {
+    char *root = store ? xstrdup(store) : omc_agent_path("sessions");
     dirlist_t dl;
-    if (fs_list_dir(root, &dl) == 0) {
-        for (size_t i = 0; i < dl.n; i++) {
-            if (!dl.v[i].is_dir) continue;
-            char *d = path_join(root, dl.v[i].name);
-            session_list_t sub = {0};
-            list_dir(d, &sub, true, false);
-            for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
-            vec_free(&sub);
-            free(d);
-        }
-        dirlist_free(&dl);
+    if (fs_list_dir(root, &dl) != 0) return root;
+    for (size_t i = 0; i < dl.n; i++) {
+        if (!dl.v[i].is_dir) continue;
+        char *own = xasprintf("%s.jsonl", dl.v[i].name);
+        bool artifacts = false;
+        for (size_t k = 0; store && k < dl.n && !artifacts; k++) artifacts = !strcmp(dl.v[k].name, own);
+        if (!artifacts) strvec_push_own(v, path_join(root, dl.v[i].name));
+        free(own);
     }
+    dirlist_free(&dl);
+    return root;
+}
+
+char *session_store_of(const char *session_dir) {
+    if (!session_dir || !*session_dir) return NULL;
+    char *all = omc_agent_path("sessions"), *root = path_abs(all, NULL), *dir = path_abs(session_dir, NULL), *up = path_dirname(dir);
+    if (!strcmp(dir, root) || !strcmp(up, root)) {
+        free(dir);
+        dir = NULL;
+    }
+    free(all), free(root), free(up);
+    return dir;
+}
+
+int session_list_store(const char *store, bool titled, session_list_t *out) {
+    memset(out, 0, sizeof(*out));
+    strvec_t projects = {0};
+    char *root = store_projects(store, &projects);
+    if (store) list_dir(root, out, titled, false); /* the transcripts of the launch directory itself */
+    for (size_t i = 0; i < projects.n; i++) {
+        session_list_t sub = {0};
+        list_dir(projects.v[i], &sub, titled, false);
+        for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
+        vec_free(&sub);
+    }
+    strvec_free(&projects);
     free(root);
     if (out->n > 1) xqsort(out->v, out->n, sizeof(session_info_t), cmp_info);
     return 0;
 }
+
+int session_list_all(session_list_t *out) { return session_list_store(NULL, false, out); }
 
 bool session_dir_has_sessions(const char *dir) {
     dirlist_t dl;
@@ -2455,19 +2482,12 @@ bool session_dir_has_sessions(const char *dir) {
     return found;
 }
 
-bool session_any_sessions(void) {
-    char *root = omc_agent_path("sessions");
-    dirlist_t dl;
-    bool found = false;
-    if (fs_list_dir(root, &dl) == 0) {
-        for (size_t i = 0; i < dl.n && !found; i++) {
-            if (!dl.v[i].is_dir) continue;
-            char *d = path_join(root, dl.v[i].name);
-            found = session_dir_has_sessions(d);
-            free(d);
-        }
-        dirlist_free(&dl);
-    }
+bool session_any_sessions(const char *store) {
+    strvec_t projects = {0};
+    char *root = store_projects(store, &projects);
+    bool found = store && session_dir_has_sessions(root);
+    for (size_t i = 0; i < projects.n && !found; i++) found = session_dir_has_sessions(projects.v[i]);
+    strvec_free(&projects);
     free(root);
     return found;
 }
@@ -2477,27 +2497,6 @@ void session_list_remove(session_list_t *l, size_t i) {
     session_info_free(&l->v[i]);
     memmove(&l->v[i], &l->v[i + 1], (l->n - i - 1) * sizeof l->v[0]);
     l->n--;
-}
-
-int session_list_all(session_list_t *out) {
-    memset(out, 0, sizeof(*out));
-    char *root = omc_agent_path("sessions");
-    dirlist_t dl;
-    if (fs_list_dir(root, &dl) == 0) {
-        for (size_t i = 0; i < dl.n; i++) {
-            if (!dl.v[i].is_dir) continue;
-            char *d = path_join(root, dl.v[i].name);
-            session_list_t sub = {0};
-            list_dir(d, &sub, false, false);
-            for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
-            vec_free(&sub);
-            free(d);
-        }
-        dirlist_free(&dl);
-    }
-    free(root);
-    if (out->n > 1) xqsort(out->v, out->n, sizeof(session_info_t), cmp_info);
-    return 0;
 }
 
 session_t *session_continue_recent(const char *cwd, const char *session_dir) {
