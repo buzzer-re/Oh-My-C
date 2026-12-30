@@ -11,7 +11,9 @@
  *
  * Program status (`terminal.programStatus`): `ESC]7501;state=<idle|working|blocked|done|error>[:kind=…]
  * :app=omc[:msg=<base64>]ESC\`, repeated statuses write nothing, `state=clear` at teardown or when the
- * setting turns off.
+ * setting turns off. `msg` of a `working` run says what it does: what a paused run waits for, else the newest executing
+ * call's intent or thinking title. Each running background job is a `working` child record under `jobs/`. A terminal that
+ * answers the `?` query with a receiver of these states shows them itself, so the title drops its run state.
  *
  * Everything here runs on the UI thread.
  */
@@ -42,6 +44,18 @@ void ui_signals_settle_startup(void);
 void ui_signals_hold_accepted(void);
 /* setRunStatus; kind ("question" | "permission") and msg only for blocked / error */
 void ui_signals_run_status(run_state_t state, const char *kind, const char *msg);
+/* What the main run is doing (event-controller.ts #trackMainRun): an executing call's intent (NULL: none stated) and its
+ * end, a thinking title, a finished reply (`calls`: it asks for tools), and what a paused run waits for (NULL: over).
+ * Dropped when the run leaves `working`. */
+void ui_signals_activity_call(const char *id, const char *intent);
+void ui_signals_activity_call_end(const char *id);
+void ui_signals_activity_title(const char *title);
+void ui_signals_activity_reply(bool calls);
+void ui_signals_activity_wait(const char *label);
+/* setProgramStatusJobs: the running background jobs of the main session, called with every frame */
+void ui_signals_jobs(void);
+/* a terminal's answer to `ESC]7501;?`; false: some other response */
+bool ui_signals_response(const char *seq, size_t n);
 /* back from a suspend (Ctrl+Z / fg): re-send an idle / working / blocked record */
 void ui_signals_resumed(void);
 /* the UI is drawn natively by a Tern terminal from now on, or by omc again (tui_native_rendering()) */
@@ -76,6 +90,7 @@ void ui_signals_run_settled(const json_t *run_messages, bool interrupted);
  * stop recoveries, plan reminders — are non-terminal settles in omp) */
 void ui_signals_agent_end(const json_t *run_messages);
 bool ui_signals_settle(void); /* true when the run settled done (#settledRunStatus) */
+void ui_signals_stopped_waiting(void); /* the user ended a paused run's wait: it settles as interrupted, idle */
 /* Warp CLI-agent events (WARP_CLI_AGENT_PROTOCOL_VERSION >= 1): `\x1b]777;notify;warp://cli-agent;{json}\x07`
  * for session_start (also after a session switch), prompt_submit (user-authored message_start), question_asked,
  * tool_complete and the run's stop / stop_failure */
@@ -97,6 +112,8 @@ bool ui_recap_generated(const json_t *messages);   /* priorMessageWasGenerated *
 /* pure helpers (tests) */
 char *ui_title_compose(const char *label, run_state_t state, int frame, bool enabled, const char *style, bool static_host);
 char *ui_program_status_report(run_state_t state, const char *kind, const char *msg);
+char *ui_program_status_job(const char *id, const char *title); /* a job's record */
+bool ui_program_status_supported(const char *seq, size_t n, bool *supported); /* parses the answer to the query */
 char *ui_title_sanitize(const char *s); /* control characters dropped, trimmed; NULL when empty */
 size_t ui_title_spinner_frames(const char *style, const char *const **frames);
 

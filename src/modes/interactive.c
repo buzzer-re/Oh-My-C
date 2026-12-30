@@ -529,28 +529,62 @@ typedef struct {
     agent_event_type_t type;
     json_t *messages; /* agent_end's run messages (owned) */
     char *id, *tool;  /* a call's, for the tray */
+    char *text;       /* a starting call's intent, or a thinking title */
+    bool calls;       /* a finished reply asks for tools */
 } main_run_ev_t;
 
 static void main_run_apply(void *p) {
     main_run_ev_t *e = p;
     if (e->type == AGENT_EV_AGENT_START) ui_signals_agent_start();
     else if (e->type == AGENT_EV_AGENT_END) ui_signals_agent_end(e->messages); /* settled when the worker ends (worker_done) */
-    if (e->type != AGENT_EV_TOOL_START && e->type != AGENT_EV_TOOL_END) ui_title_session_changed(); /* the turn may have written the session */
-    if (g_ui) tray_follow_main(g_ui, e->type, e->id, e->tool);
+    else if (e->type == AGENT_EV_TOOL_START) ui_signals_activity_call(e->id, e->text);
+    else if (e->type == AGENT_EV_TOOL_END) ui_signals_activity_call_end(e->id);
+    else if (e->type == AGENT_EV_MESSAGE_UPDATE) ui_signals_activity_title(e->text);
+    else ui_signals_activity_reply(e->calls);
+    if (e->type == AGENT_EV_AGENT_START || e->type == AGENT_EV_AGENT_END) ui_title_session_changed(); /* the turn may have written the session */
+    if (g_ui && e->type != AGENT_EV_MESSAGE_UPDATE && e->type != AGENT_EV_MESSAGE_END) tray_follow_main(g_ui, e->type, e->id, e->tool);
     json_free(e->messages);
     free(e->id);
     free(e->tool);
+    free(e->text);
     free(e);
 }
 
 static void main_run_listener(void *ud, const agent_event_t *ev) {
     ui_t *u = ud;
-    bool run = ev->type == AGENT_EV_AGENT_START || ev->type == AGENT_EV_AGENT_END;
-    if (!run && ev->type != AGENT_EV_TOOL_START && ev->type != AGENT_EV_TOOL_END) return;
+    char *text = NULL;
+    bool calls = false;
+    switch (ev->type) {
+    case AGENT_EV_AGENT_START:
+    case AGENT_EV_AGENT_END:
+    case AGENT_EV_TOOL_END: break;
+    case AGENT_EV_TOOL_START: {
+        const json_t *stated = json_get(ev->args, "i");
+        text = working_intent_label(ev->intent ? ev->intent : json_is_str(stated) ? json_sv(stated) : NULL);
+        break;
+    }
+    case AGENT_EV_MESSAGE_UPDATE: { /* blocks stream in order, so only the last one can carry a new title */
+        const json_t *content = json_get_arr(ev->message, "content");
+        const json_t *b = json_len(content) ? json_at(content, json_len(content) - 1) : NULL;
+        if (!str_eq(json_get_str(b, "type"), "thinking") || !json_get_bool(b, "titles", false)) return;
+        if (!(text = thinking_title(json_get_str(b, "thinking")))) return;
+        break;
+    }
+    case AGENT_EV_MESSAGE_END: {
+        const char *stop = json_get_str(ev->message, "stopReason");
+        if (!str_eq(json_get_str(ev->message, "role"), "assistant") || str_eq(stop, "aborted") || str_eq(stop, "error")) return;
+        const json_t *b;
+        json_arr_foreach(json_get_arr(ev->message, "content"), i, b) calls |= str_eq(json_get_str(b, "type"), "toolCall");
+        break;
+    }
+    default: return;
+    }
     main_run_ev_t *e = xcalloc(1, sizeof *e);
     e->type = ev->type;
+    e->text = text;
+    e->calls = calls;
     if (ev->type == AGENT_EV_AGENT_END && ev->messages) e->messages = json_clone(ev->messages);
-    if (!run) {
+    if (ev->type == AGENT_EV_TOOL_START || ev->type == AGENT_EV_TOOL_END) {
         e->id = xstrdup(ev->tool_call_id ? ev->tool_call_id : "");
         e->tool = xstrdup(ev->tool_name ? ev->tool_name : "");
     }
@@ -813,6 +847,7 @@ static void goal_continue_cb(void *ud) {
     else if (u->async_hold && !u->worker_running) {
         ui_chrome_turn(u, false);
         u->async_hold = false;
+        ui_signals_settle();
     }
     free(c);
 }
@@ -848,6 +883,7 @@ void ix_async_wait_restore(ui_t *u) {
 static void async_wait_end(ui_t *u) {
     if (!u->async_wait) return;
     u->async_wait = false;
+    ui_signals_activity_wait(NULL);
     if (u->async_wait_timer) tui_remove_timer(u->tui, u->async_wait_timer);
     u->async_wait_timer = 0;
     ui_working_set_message(u, NULL);
@@ -864,11 +900,13 @@ static void async_wait_tick(void *ud) {
     if (!u->async_wait || u->worker_running) return;
     if (!app_pending_async_work(u->app)) {
         async_wait_end(u);
+        ui_signals_settle(); /* nothing is left to wake the run: it ends here */
         return;
     }
     if (!ui_working_shown(u) && !ui_working_busy(u)) ui_working_start(u); /* restoreAsyncWait */
     char *l = async_wait_label(u->app);
     ui_working_set_message(u, l);
+    ui_signals_activity_wait(l);
     free(l);
 }
 
@@ -879,6 +917,7 @@ static void async_wait_begin(ui_t *u) {
     u->async_wait = true;
     char *l = async_wait_label(u->app);
     ui_working_set_message(u, l);
+    ui_signals_activity_wait(l);
     free(l);
     ui_working_start(u);
     if (!u->async_wait_timer) u->async_wait_timer = tui_add_timer(u->tui, 250, true, async_wait_tick, u);
@@ -890,6 +929,7 @@ static bool async_wait_stop(ui_t *u) {
     if (!u->async_wait || u->worker_running) return false;
     u->wake_suppressed = true;
     async_wait_end(u);
+    ui_signals_stopped_waiting();
     size_t running = jobs_running(u->app->env->jobs);
     if (running > 0) {
         char *m = xasprintf("Stopped waiting \xc2\xb7 %zu background %s still running (/jobs)", running, running == 1 ? "job" : "jobs");
@@ -1261,7 +1301,8 @@ static void worker_done(void *ud) {
     u->worker_running = false;
     wt_hook_turn_end(u);
     u->wake_suppressed = false; /* a turn ended on its own since the interrupt */
-    bool settled_done = ui_signals_settle();
+    /* a run paused on background work is still open: it settles when nothing can wake it any more (async_wait_tick) */
+    bool settled_done = !u->async_hold && ui_signals_settle();
     ui_signals_settle_startup(); /* a startup prompt whose run reported nothing goes back to idle */
     if (g_fork_pending) {
         g_fork_pending = false;
@@ -1286,6 +1327,7 @@ static void worker_done(void *ud) {
     if (u->async_hold && !u->async_wait && !u->worker_running && !u->goal_cont) {
         ui_chrome_turn(u, false);
         u->async_hold = false;
+        ui_signals_settle();
     } else if (!u->worker_running && !u->async_hold && !u->compact_pending) {
         ui_chrome_turn(u, false); /* a run can settle before its agent_end lands, or without one (omp b7aefb42b2) */
     }
@@ -5115,7 +5157,10 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
     return false;
 }
 
-static void signals_init_cb(void *ud) { ui_signals_init(ud); }
+static void signals_init_cb(void *ud) {
+    tui_set_response_hook(((ui_t *)ud)->tui, ui_signals_response);
+    ui_signals_init(ud);
+}
 
 /* the resumed transcript is part of the UI from the start; what startup posted ahead of this has been added to it (main.ts
  * releaseFirstFrame) */

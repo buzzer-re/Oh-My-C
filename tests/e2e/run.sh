@@ -1997,6 +1997,9 @@ if script --version 2>/dev/null | grep -q util-linux; then
     }
     tui_signals "$T/sig1.out" "bash:echo signals"
     check "turn signals"  "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig1.out" turn
+    # the run's activity, a background job's record, and a paused run that settles only once its job is delivered
+    tui_signals "$T/sig4.out" 'calls:[["bash",{"command":"sleep 3.6; echo ok","timeout":4,"i":"Running it"}]]'
+    check "job signals"   "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig4.out" job
     printf 'error:\n  notify: "on"\n' > "$T/agent/config.yml"
     tui_signals "$T/sig2.out" "fail:400:bad things" TERM_PROGRAM=WezTerm
     rm -f "$T/agent/config.yml"

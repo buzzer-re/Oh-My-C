@@ -9,14 +9,21 @@
 #include "config/settings.h"
 #include "tui/ansi.h"
 #include "tui/native/backend.h"
+#include "tools/jobs.h"
+#include "tools/jobtext.h"
 #include "tui/notify.h"
+#include "ui/dock/dock.h"
 #include "ui/ui.h"
 
 #include <ctype.h>
 
 /* Plain π, not the nerd-font glyph: window/tab titles render in the OS UI font */
 #define DEFAULT_TITLE "\xcf\x80"
+/* the protocol's decoded limits */
 #define MSG_MAX_BYTES 2048
+#define TITLE_MAX_BYTES 192
+#define JOBS_ID "jobs" /* parent of the job records */
+#define MAX_JOB_RECORDS 32 /* a terminal past its cap drops the least recently updated record, which could be the root */
 
 static const char *const BRAILLE[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 /* tui.titleSpinner `centered` (the default since omp 67f933919b): a three-dot snake around the full 8-dot cell */
@@ -103,9 +110,9 @@ char *ui_title_compose(const char *label, run_state_t state, int frame, bool ena
     return label ? xasprintf(DEFAULT_TITLE " %s %s", sep, label) : xasprintf(DEFAULT_TITLE " %s", sep);
 }
 
-/* sanitizeText (control characters but \t \n, ANSI sequences) + whitespace runs collapsed + trim, capped at the
- * protocol's decoded `msg` limit (truncateLineBytes: head + "…"), base64; NULL when nothing printable remains */
-static char *encode_msg(const char *text) {
+/* sanitizeText (control characters but \t \n, ANSI sequences) + whitespace runs collapsed + trim, capped at `max` bytes
+ * (truncateLineBytes: head + "…"), base64; NULL when nothing printable remains */
+static char *encode_text(const char *text, size_t max) {
     if (!text || !*text) return NULL;
     char *plain = strchr(text, '\x1b') ? tui_strip_ansi(text) : xstrdup(text);
     sb_t b = SB_INIT;
@@ -136,8 +143,8 @@ static char *encode_msg(const char *text) {
         free(line);
         return NULL;
     }
-    if (strlen(line) > MSG_MAX_BYTES) {
-        size_t cut = MSG_MAX_BYTES - 3;
+    if (strlen(line) > max) {
+        size_t cut = max - 3;
         while (cut > 0 && ((unsigned char)line[cut] & 0xc0) == 0x80) cut--;
         char *t = xasprintf("%.*s…", (int)cut, line);
         free(line);
@@ -164,11 +171,73 @@ char *ui_program_status_report(run_state_t state, const char *kind, const char *
     sb_appendf(&b, "\x1b]7501;state=%s", state_name(state));
     if (state == RUN_BLOCKED) sb_appendf(&b, ":kind=%s", kind ? kind : "question");
     sb_append(&b, ":app=" TUI_NOTIFY_APP_NAME);
-    char *m = state == RUN_BLOCKED || state == RUN_ERROR ? encode_msg(msg) : NULL;
+    char *m = state == RUN_BLOCKED || state == RUN_ERROR || state == RUN_WORKING ? encode_text(msg, MSG_MAX_BYTES) : NULL;
     if (m) sb_appendf(&b, ":msg=%s", m);
     free(m);
     sb_append(&b, "\x1b\\");
     return sb_detach(&b);
+}
+
+/* jobSegment: a job id as one id segment (1-32 of [A-Za-z0-9_.+-]); another id gets a stable hashed form */
+static char *job_segment(const char *id) {
+    size_t n = strlen(id);
+#define SEGMENT_CHAR(c) (isalnum((unsigned char)(c)) || ((c) && strchr("_.+-", (c))))
+    bool ok = n >= 1 && n <= 32;
+    for (size_t i = 0; i < n && ok; i++) ok = SEGMENT_CHAR(id[i]);
+    if (ok) return xstrdup(id);
+    char prefix[23], hash[16];
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < 22;) { /* a character, however many bytes, is one `-` */
+        uint32_t cp;
+        int len = utf8_decode(id + i, n - i, &cp);
+        prefix[k++] = SEGMENT_CHAR(id[i]) ? id[i] : '-';
+        i += (size_t)len;
+    }
+#undef SEGMENT_CHAR
+    prefix[k] = 0;
+    dock_stable_key(id, hash);
+    return xasprintf("%s.%.9s", prefix, hash);
+}
+
+/* formatJobReport */
+char *ui_program_status_job(const char *id, const char *title) {
+    char *segment = job_segment(id), *t = encode_text(title, TITLE_MAX_BYTES);
+    char *r = xasprintf("\x1b]7501;state=working:id=" JOBS_ID "/%s:app=" TUI_NOTIFY_APP_NAME "%s%s\x1b\\", segment, t ? ":title=" : "", t ? t : "");
+    free(segment);
+    free(t);
+    return r;
+}
+
+/* #probeProgramStatus: `ESC]7501;?[:states=a,b][:...]`; a terminal that names no states takes them all */
+bool ui_program_status_supported(const char *seq, size_t n, bool *supported) {
+    static const char HEAD[] = "\x1b]7501;";
+    if (n < sizeof HEAD - 1 || memcmp(seq, HEAD, sizeof HEAD - 1)) return false;
+    seq += sizeof HEAD - 1, n -= sizeof HEAD - 1;
+    if (n && seq[n - 1] == '\x07') n--;
+    else if (n > 1 && seq[n - 2] == '\x1b' && seq[n - 1] == '\\') n -= 2;
+    else return true;
+    if (!n || seq[0] != '?' || (n > 1 && seq[1] != ':')) return true;
+    char *fields = xstrndup(seq + 1, n - 1), *save = NULL;
+    *supported = true;
+    for (char *f = strtok_r(fields, ":", &save); f; f = strtok_r(NULL, ":", &save)) {
+        char *eq = strchr(f, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *key = str_trim(f), *inner = NULL;
+        if (!strcmp(key, "states")) {
+            bool working = false, blocked = false;
+            for (char *s = strtok_r(eq + 1, ",", &inner); s; s = strtok_r(NULL, ",", &inner)) {
+                char *state = str_trim(s);
+                working |= !strcmp(state, "working");
+                blocked |= !strcmp(state, "blocked");
+                free(state);
+            }
+            *supported = working && blocked;
+        }
+        free(key);
+    }
+    free(fields);
+    return true;
 }
 
 /* ---------- runtime ---------- */
@@ -181,6 +250,11 @@ typedef struct {
     char *msg;
     const char *kind; /* "question" | "permission" */
 } hold_t;
+
+typedef struct {
+    char *id, *text;
+} named_t;
+typedef VEC(named_t) named_list_t;
 
 static struct {
     ui_t *u;
@@ -200,6 +274,11 @@ static struct {
     run_state_t status;
     char *kind, *msg;
     char *reported;
+    bool supported;         /* the terminal keeps these records and shows the states */
+    named_list_t calls;     /* #mainToolIntents: intents of the main run's executing calls, the newest started last */
+    char *intent, *call;    /* #mainIntent and the call it names, NULL for a thinking title */
+    char *wait;             /* #mainWait */
+    named_list_t jobs;      /* reportedJobs: the job records the terminal holds, by record id */
     VEC(hold_t) holds; /* open dialogs, newest last */
     int next_hold;
     json_t *ended; /* the last agent_end's messages, not yet settled */
@@ -220,8 +299,9 @@ static void write_seq(const char *seq) {
     tui_term_flush(t);
 }
 
-static bool title_state_enabled(void) { return settings_bool("tui.titleState", true); }
 static bool program_status_enabled(void) { return settings_bool("terminal.programStatus", true); }
+/* titleShowsState: a confirmed receiver of omc's record shows the run state, so the title leaves it out */
+static bool title_state_enabled(void) { return settings_bool("tui.titleState", true) && !(S.supported && program_status_enabled()); }
 /* isStaticTitleHost: WSL (ConPTY cost) and VS Code (each title change redraws its tab list, dropping close clicks)
  * keep the working title static (`:`) */
 static bool static_host(void) {
@@ -303,8 +383,49 @@ static run_state_t shown_state(const char **kind, const char **msg) {
         return RUN_BLOCKED;
     }
     *kind = S.kind;
-    *msg = S.msg;
+    *msg = S.status == RUN_WORKING ? (S.wait ? S.wait : S.intent) : S.msg;
     return S.status;
+}
+
+static void named_free(named_list_t *l) {
+    for (size_t i = 0; i < l->n; i++) free(l->v[i].id), free(l->v[i].text);
+    vec_free(l);
+}
+
+static ssize_t named_find(const named_list_t *l, const char *id) {
+    for (size_t i = 0; i < l->n; i++)
+        if (!strcmp(l->v[i].id, id)) return (ssize_t)i;
+    return -1;
+}
+
+/* reportJobs: the job records that changed, and `clear` for those whose job ended */
+static void report_jobs(void) {
+    named_list_t next = {0};
+    jobs_t *jobs = S.u && S.u->app && S.u->app->env ? S.u->app->env->jobs : NULL;
+    json_t *snap = jobs_running(jobs) ? jobs_snapshot(jobs) : NULL, *j;
+    json_arr_foreach(snap, i, j) {
+        if (!str_eq(json_get_str(j, "status"), "running")) continue;
+        if (next.n == MAX_JOB_RECORDS) break;
+        const char *id = json_get_str(j, "id"), *stated = json_get_str(j, "intent");
+        char *title = stated && *stated ? tool_intent_label(stated) : xstrdup(json_get_str(j, "label"));
+        char *segment = job_segment(id);
+        vec_push(&next, ((named_t){xasprintf(JOBS_ID "/%s", segment), ui_program_status_job(id, title)}));
+        free(segment);
+        free(title);
+    }
+    json_free(snap);
+    for (size_t i = 0; i < S.jobs.n; i++) {
+        if (named_find(&next, S.jobs.v[i].id) >= 0) continue;
+        char *seq = xasprintf("\x1b]7501;state=clear:id=%s\x1b\\", S.jobs.v[i].id);
+        write_seq(seq);
+        free(seq);
+    }
+    for (size_t i = 0; i < next.n; i++) {
+        ssize_t at = named_find(&S.jobs, next.v[i].id);
+        if (at < 0 || strcmp(S.jobs.v[at].text, next.v[i].text)) write_seq(next.v[i].text);
+    }
+    named_free(&S.jobs);
+    S.jobs = next;
 }
 
 /* run-status.ts report / clear */
@@ -315,15 +436,22 @@ static void report(void) {
     char *next = ui_program_status_report(st, kind, msg);
     if (S.reported && !strcmp(next, S.reported)) {
         free(next);
-        return;
+    } else {
+        write_seq(next);
+        free(S.reported);
+        S.reported = next;
     }
-    write_seq(next);
-    free(S.reported);
-    S.reported = next;
+    report_jobs();
+}
+
+void ui_signals_jobs(void) {
+    if (!S.u || S.disposed || !program_status_enabled() || !term()) return;
+    if (S.jobs.n || (S.u->app && S.u->app->env && jobs_running(S.u->app->env->jobs))) report_jobs();
 }
 
 static void clear_report(void) {
-    if (!S.reported) return;
+    if (!S.reported && !S.jobs.n) return;
+    named_free(&S.jobs);
     free(S.reported);
     S.reported = NULL;
     write_seq("\x1b]7501;state=clear\x1b\\");
@@ -337,8 +465,73 @@ static void publish(void) {
     report();
 }
 
+/* ---------- what the main run is doing (setRunActivity) ---------- */
+
+static void drop_activity(void) {
+    named_free(&S.calls);
+    free(S.intent), free(S.call), free(S.wait);
+    S.intent = S.call = S.wait = NULL;
+}
+
+/* #setMainIntent */
+static void set_intent(const char *call, const char *intent) {
+    char *c = call ? xstrdup(call) : NULL, *t = intent ? xstrdup(intent) : NULL;
+    free(S.call), free(S.intent);
+    S.call = c, S.intent = t;
+    report();
+}
+
+void ui_signals_activity_call(const char *id, const char *intent) {
+    if (S.status != RUN_WORKING || !id || !intent) return;
+    ssize_t at = named_find(&S.calls, id);
+    if (at >= 0) {
+        free(S.calls.v[at].id), free(S.calls.v[at].text);
+        memmove(&S.calls.v[at], &S.calls.v[at + 1], (S.calls.n - (size_t)at - 1) * sizeof S.calls.v[0]);
+        S.calls.n--;
+    }
+    vec_push(&S.calls, ((named_t){xstrdup(id), xstrdup(intent)}));
+    set_intent(id, intent);
+}
+
+void ui_signals_activity_call_end(const char *id) {
+    ssize_t at = id ? named_find(&S.calls, id) : -1;
+    if (at < 0) return;
+    bool named = str_eq(S.call, id);
+    free(S.calls.v[at].id), free(S.calls.v[at].text);
+    memmove(&S.calls.v[at], &S.calls.v[at + 1], (S.calls.n - (size_t)at - 1) * sizeof S.calls.v[0]);
+    S.calls.n--;
+    if (named && S.calls.n) set_intent(vec_last(&S.calls).id, vec_last(&S.calls).text);
+}
+
+void ui_signals_activity_title(const char *title) {
+    if (S.status == RUN_WORKING && title) set_intent(NULL, title);
+}
+
+void ui_signals_activity_reply(bool calls) {
+    if (!calls && !S.calls.n && S.intent) set_intent(NULL, NULL);
+}
+
+void ui_signals_activity_wait(const char *label) {
+    if ((label && S.status != RUN_WORKING) || str_eq(label, S.wait) || (!label && !S.wait)) return;
+    char *l = label ? xstrdup(label) : NULL;
+    free(S.wait);
+    S.wait = l;
+    report();
+}
+
+bool ui_signals_response(const char *seq, size_t n) {
+    bool supported = S.supported;
+    if (!ui_program_status_supported(seq, n, &supported)) return false;
+    if (S.u && !S.disposed && supported != S.supported) {
+        S.supported = supported;
+        set_title_state(S.title_state);
+    }
+    return true;
+}
+
 void ui_signals_run_status(run_state_t state, const char *kind, const char *msg) {
     S.startup_hold = false;
+    if (state != RUN_WORKING) drop_activity();
     S.status = state;
     free(S.kind);
     free(S.msg);
@@ -396,9 +589,9 @@ void ui_signals_session_title(void) {
     ui_title_session_changed();
 }
 
-/* omp reports `idle` in every terminal here; outside Tern omc's output stays what it was */
+/* omp reports `idle` in every terminal here; outside Tern omc's output stays what it was, unless a paused run was open */
 void ui_signals_session_replaced(void) {
-    if (!S.u || !tui_tern_pane()) return;
+    if (!S.u || (!tui_tern_pane() && !S.ended)) return;
     json_free(S.ended);
     S.ended = NULL;
     ui_signals_run_status(RUN_IDLE, NULL, NULL);
@@ -431,8 +624,9 @@ void ui_signals_resumed(void) {
     if (st != RUN_DONE && st != RUN_ERROR) {
         free(S.reported);
         S.reported = NULL;
-        report();
     }
+    named_free(&S.jobs);
+    report();
     program_resume_resend();
 }
 
@@ -503,6 +697,7 @@ void ui_signals_init(ui_t *u) {
         emit_title();
     }
     report(); /* setProgramStatusEnabled */
+    if (!tui_inside_multiplexer()) write_seq("\x1b]7501;?\x1b\\"); /* a multiplexer leaks replies */
     ui_title_session_init(u);
     ui_signals_session_title();
     ui_recap_init(u);
@@ -530,6 +725,9 @@ void ui_signals_dispose(ui_end_t how) {
     free(S.prefix);
     free(S.session);
     S.label = S.session = S.kind = S.msg = S.prefix = NULL;
+    drop_activity();
+    named_free(&S.jobs);
+    S.supported = false;
     drop_holds();
     free(S.holds.v);
     memset(&S.holds, 0, sizeof S.holds);
@@ -673,6 +871,7 @@ void ui_signals_agent_start(void) {
     ui_recap_invalidate();
     json_free(S.ended);
     S.ended = NULL;
+    drop_activity();
     ui_signals_run_status(RUN_WORKING, NULL, NULL);
     if (S.u) ui_title_busy(S.u, UI_BUSY_RUN, true);
 }
@@ -779,6 +978,13 @@ bool ui_signals_settle(void) {
     ui_recap_settled(m);
     json_free(m);
     return done;
+}
+
+void ui_signals_stopped_waiting(void) {
+    if (!S.ended) return;
+    json_free(S.ended);
+    S.ended = NULL;
+    ui_signals_run_settled(NULL, true);
 }
 
 void ui_signals_ask_waiting(void) {
