@@ -35,6 +35,7 @@ Eval helper side requests (omc eval completion()/judge()):
     `respond` call whose fields echo the prompt (strings) / 42 (numbers) / true (booleans)
   - judgment (user text "State:\n...") -> keyword answers: choice = first option label named in the state (else the
     first option), yes/no = YES when the state contains "yes", score = first digit in the state (else 0); a state
+    containing YIELDASK is a decision left to the user (yield-to-ask), whose form asks Which db? Postgres | SQLite; one
     containing SLOWJUDGE answers after 1.5 s, FAILJUDGE answers gibberish (unparseable even on retries)
 $MOCK_DELAY (seconds, default 0) is slept between streamed chunks.
 $MOCK_SLOT_SECS / $MOCK_THINK_SECS model a single-slot local server (llama.cpp with one slot): requests run one at a
@@ -101,6 +102,8 @@ def judge_reply(system, user):
     if "SLOWJUDGE" in state: time.sleep(1.5)
     if "STALLVERIFY" in state and "This passage contains" in state: time.sleep(6)  # find's verification wave only
     if "FAILJUDGE" in state: return "I cannot decide"
+    if "YIELDASK" in state and "asks_greenlight" in system:  # judge/yield-to-ask.json: a decision left to the user in prose
+        return "asks_greenlight: YES\naction_kind: decision\nend_of_work_wrapup: NO\ntrigger_phrase: NO\nmultiple_items: YES\nneeds_user_prereq: NO"
     low = state.lower()
     def answer(section):
         labels = _re.findall(r"^- `([^`]+)`", section, _re.M)
@@ -304,6 +307,9 @@ class H(BaseHTTPRequestHandler):
             q = lu_all
             if "SLOWVISION" in q: time.sleep(3)
             side = ("say", "" if "EMPTYVISION" in q else f"vision says: {q} ({len(imgs)} image {imgs[0] if imgs else ''}) model={body.get('model')}")
+        elif last.get("role") == "user" and sysc.startswith("Extract a succinct interactive `ask` form"):  # features.yieldToAsk
+            side = ("say", json.dumps({"kind": "form", "fields": [{"name": "db", "legend": "Which `db`?", "options": [
+                {"value": "pg", "label": "Postgres", "checked": True}, {"value": "sqlite", "label": "SQLite"}]}]}))
         elif last.get("role") == "user" and sysc == "You are a helpful assistant.":
             side = ("say", "completion says: " + lu_all)
         elif last.get("role") == "user" and lu_all.startswith("State:\n"):

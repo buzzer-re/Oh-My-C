@@ -21,6 +21,8 @@ Scenarios, each a fresh `omc --model mock/mock-1 --no-session call:ask:{html}`:
            highlight, so Enter still answers the first (omp e66fa405da, e889b1ec05)
   deck     a <booldeck>: yes, a note, no, back to change it, a skip; the tally shows and Enter sends the cards
   deckskip sending a draft skips a deck, and the cards swiped so far go along
+  yield    features.yieldToAsk: a reply that leaves a decision to the user in prose opens a form, and its answer is the next
+           user message (omp d41c2831cd)
 Prints "ask form tui ok" or the first failing step."""
 import json, os, pty, re, select, sys, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
@@ -179,4 +181,17 @@ run("deck", DECK, [RIGHT, ("\u2665 Fix", "new"), UP, "why", ENTER, LEFT, DOWN, R
     expect_tool='User answers:\n{\n  "c0": true,\n  "c1": true\n}\nOption notes:\n- Card1: Fix [c1=true] \u2014 why')
 run("deckskip", DECK, [RIGHT, ESC, "go on", ("Sending your message skips these questions",), ENTER], ready="Ask \u00b7 1 of 3",
     expect_tool='Ask interrupted by message. Answers the user gave before it:\n{\n  "c0": true\n}')
+yagent = os.path.join(scratch, "agent-yield")
+os.makedirs(yagent, exist_ok=True)
+with open(os.path.join(agent, "models.yml")) as src, open(os.path.join(yagent, "models.yml"), "w") as dst:
+    dst.write(src.read())
+with open(os.path.join(yagent, "config.yml"), "w") as f:
+    f.write("features:\n  yieldToAsk: \"on\"\nmodelRoles:\n  default: mock/mock-1\n  smol: mock/mock-1\n  judge: mock/mock-1\n")
+run("yield", None, [DOWN, ENTER, ("Which db? \u2192 SQLite",)], agent=yagent, prompt="say:Postgres or SQLite? Your call. YIELDASK", ready="Which db?",
+    expect_screen="Which db? \u2192 SQLite")
+with open(reqlog) as f:
+    asked = [json.loads(line).get("messages", [])[-1] for line in f]
+if not any(m.get("role") == "user" and "Which db? \u2192 SQLite" in json.dumps(m.get("content"), ensure_ascii=False) for m in asked):
+    print("yield: the answer never reached the model")
+    sys.exit(1)
 print("ask form tui ok")

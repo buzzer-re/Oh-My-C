@@ -231,6 +231,8 @@ void tools_finalize(agent_t *a, const strvec_t *requested);
 /* reconcileBuiltinTools for one settings-gated built-in: register or drop `name` as builtin_allowed now says (and the
  * explicit `enabled` list allows); true when the tool set changed (then tools_finalize and rebuild the prompt) */
 bool tools_sync_builtin(agent_t *a, tool_env_t *env, const char *name, const strvec_t *enabled);
+/* judgeGateOpen: an auto|on|off setting of a judge-gated feature; `auto` follows whether the judge role has a native backend */
+bool tools_judge_gate_open(const char *setting);
 bool tools_scout_available(void);                     /* `scout` not in task.disabledAgents */
 bool tools_eager_delegation(const tool_env_t *env);   /* model delegation bias is "eager" */
 

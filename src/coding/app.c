@@ -11,6 +11,7 @@
 #include "coding/power.h"
 #include "coding/goal.h"
 #include "coding/guards.h"
+#include "coding/yieldask.h"
 #include "coding/prewalk.h"
 #include "coding/keywords.h"
 #include "coding/title.h"
@@ -4850,7 +4851,7 @@ static void begin_turn_budget(app_t *a, const char *text) {
 }
 
 /* run the agent, then the settle passes in omp's agent_end order: empty/unexpected-stop retries, the plan-mode
- * decision reminder, the stop-time todo reminder; each may append a hidden message and continue the agent */
+ * decision reminder, the stop-time todo reminder, the yield-to-ask form; each may append a message and continue the agent */
 static int run_guarded_inner(app_t *a, json_t *msgs);
 
 /* run state idle: idle cache warming takes over (or streaming warming stops), paid warms are recorded */
@@ -4879,6 +4880,7 @@ static bool leftover_yield_ok(app_t *a) {
 }
 
 static int run_guarded_inner(app_t *a, json_t *msgs) {
+    int asked = 0; /* forms put to the user for prose questions of this prompt */
     int rc = agent_prompt(a->agent, msgs);
     while (rc == 0 && !a->agent->cancel) {
         int rec = guards_stop_recovery(a);
@@ -4890,8 +4892,17 @@ static int run_guarded_inner(app_t *a, json_t *msgs) {
         size_t before = json_len(a->agent->messages);
         rc = app_plan_settle(a, rc);
         if (rc != 0 || json_len(a->agent->messages) != before) continue; /* the plan reminder ran a turn */
-        if (cmp_blocks_follow_up(a) || (!guards_todo_reminder(a) && !(leftover_yield_ok(a) && leftovers_remind(a)))) break;
-        rc = agent_continue(a->agent);
+        if (cmp_blocks_follow_up(a)) break;
+        if (guards_todo_reminder(a) || (leftover_yield_ok(a) && leftovers_remind(a))) {
+            rc = agent_continue(a->agent);
+            continue;
+        }
+        json_t *answer = asked < YIELD_TO_ASK_MAX_PER_TURN ? yieldask_run(a) : NULL;
+        if (!answer) break;
+        asked++;
+        json_t *next = json_arr();
+        json_push(next, answer);
+        rc = agent_prompt(a->agent, next);
     }
     return rc;
 }

@@ -422,6 +422,19 @@ const char *const *tools_default_names(void) { return BUILTIN_ORDER; }
 static bool setting_on(const char *path, bool def) { return settings_bool(path, def); }
 
 /* upstream resolveBuiltinToolPlan().isToolAllowed for the tools constructed here */
+bool tools_judge_gate_open(const char *setting) {
+    json_t *v = settings_get(setting);
+    if (json_is_bool(v)) return v->u.b;
+    const char *mode = json_sv(v);
+    if (mode && !str_eq(mode, "auto")) return str_eq(mode, "on");
+    /* hasNativeJudge: the judge role resolves first to a native judgment backend */
+    mr_chain_t chain;
+    mr_role_chain("judge", NULL, &chain);
+    bool native = chain.n && chain.v[0].model && ai_is_judgment_api(chain.v[0].model->api);
+    mr_chain_free(&chain);
+    return native;
+}
+
 static bool builtin_allowed(tool_env_t *env, const char *name) {
     /* without an edit tool, bash is the remaining way to modify existing files */
     bool no_edit = str_eq(tool_edit_mode_setting(), "none");
@@ -434,18 +447,7 @@ static bool builtin_allowed(tool_env_t *env, const char *name) {
     if (!strcmp(name, "ast_edit")) return setting_on("astEdit.enabled", true);
     if (!strcmp(name, "web_search")) return setting_on("web_search.enabled", true);
     if (!strcmp(name, "ask")) return setting_on("ask.enabled", true) && (env->can_prompt_user || env->ask_ui);
-    if (!strcmp(name, "find")) {
-        json_t *v = settings_get("find.enabled");
-        if (json_is_bool(v)) return v->u.b;
-        const char *mode = json_sv(v);
-        if (mode && !str_eq(mode, "auto")) return str_eq(mode, "on");
-        /* hasNativeJudge: the judge role resolves first to a native judgment backend */
-        mr_chain_t chain;
-        mr_role_chain("judge", NULL, &chain);
-        bool native = chain.n && chain.v[0].model && ai_is_judgment_api(chain.v[0].model->api);
-        mr_chain_free(&chain);
-        return native;
-    }
+    if (!strcmp(name, "find")) return tools_judge_gate_open("find.enabled");
     if (!strcmp(name, "wait")) return env->jobs != NULL;
     if (!strcmp(name, "task"))
         return env->subagent_depth < (int)settings_int("task.maxRecursionDepth", 1) ||

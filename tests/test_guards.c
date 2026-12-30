@@ -3,6 +3,7 @@
  * markdown-prose.ts, tiny/message-preproc.ts, pi-tui thinking.ts, session/todo-tracker.ts, utils/tool-call-loop-guard.ts,
  * web/scrapers/types.ts botWallOf) */
 #include "agent/agent.h"
+#include "coding/yieldask.h"
 #include "coding/app.h"
 #include "coding/autothink.h"
 #include "coding/guards.h"
@@ -519,7 +520,52 @@ static void noop_poll_streak(void) {
     guards_free(g);
 }
 
+/* omp session/yield-to-ask.ts: the gate, the @smol reply's form, the answer handed back */
+static void test_yield_to_ask(void) {
+    json_t *a = json_parse_str("{\"asks_greenlight\":{\"bool\":0.9},\"action_kind\":{\"choice\":\"remainder\"},"
+                               "\"end_of_work_wrapup\":{\"bool\":0.1},\"needs_user_prereq\":{\"bool\":0.2}}");
+    CHECK(yieldask_gate(a));
+    json_set_str(json_get(a, "action_kind"), "choice", "commit_ship"); /* "should I push?" stays prose */
+    CHECK(!yieldask_gate(a));
+    json_set_str(json_get(a, "action_kind"), "choice", "decision");
+    json_set_num(json_get(a, "needs_user_prereq"), "bool", 0.7);
+    CHECK(!yieldask_gate(a));
+    json_free(a);
+    bool bad;
+    CHECK(!yieldask_form_html("no json here", &bad) && bad);
+    CHECK(!yieldask_form_html("{\"kind\":\"none\"}", &bad) && !bad);
+    char *h = yieldask_form_html("```json\n{\"kind\":\"form\",\"fields\":[{\"name\":\"DB engine!\",\"legend\":\"Which  `db`?\",\"options\":["
+                                 "{\"value\":\"pg\",\"label\":\"Postgres <15>\",\"checked\":true},{\"value\":\"pg\",\"label\":\"SQLite\",\"checked\":true},"
+                                 "{\"value\":\"other\",\"label\":\"Other (say)\"}]},"
+                                 "{\"name\":\"x\",\"legend\":\"Lone\",\"options\":[{\"value\":\"a\",\"label\":\"A\"}]}]}\n```", &bad);
+    CHECK(str_eq(h, "<form><fieldset><legend>Which <code>db</code>?</legend>"
+                 "<label><input type=\"radio\" name=\"db_engine\" value=\"pg\" checked> Postgres &lt;15&gt;</label>"
+                 "<label><input type=\"radio\" name=\"db_engine\" value=\"pg_2\"> SQLite</label></fieldset></form>"));
+    hf_form_t *f = hf_parse(h);
+    json_t *data = json_parse_str("{\"db_engine\":\"pg_2\"}");
+    char *t = yieldask_answer_text(f, data, NULL);
+    CHECK(str_eq(t, "Which db? \xe2\x86\x92 SQLite"));
+    free(t);
+    json_t *notes = json_parse_str("[{\"question\":\"Which db?\",\"option\":\"SQLite\",\"text\":\"in WAL\\nmode\"}]");
+    t = yieldask_answer_text(f, data, notes);
+    CHECK(str_eq(t, "- Which db? \xe2\x86\x92 SQLite\n- Note on Which db? [SQLite]: in WAL\n  mode"));
+    free(t);
+    json_free(data);
+    data = json_obj();
+    CHECK(!yieldask_answer_text(f, data, NULL));
+    json_free(data), json_free(notes);
+    hf_form_free(f);
+    free(h);
+    h = yieldask_form_html("{\"kind\":\"booldeck\",\"yes\":\"Do\",\"no\":\"Skip\",\"cards\":[{\"name\":\"t\",\"text\":\"Run tests?\"}]}", &bad);
+    CHECK(h && strstr(h, "value=\"yes\" checked> Do</label>") && !strstr(h, "booldeck"));
+    free(h);
+    h = yieldask_form_html("{\"kind\":\"booldeck\",\"cards\":[{\"name\":\"t\",\"text\":\"Run tests?\"},{\"name\":\"t\",\"text\":\"Lint?\"}]}", &bad);
+    CHECK(h && strstr(h, "<booldeck yes=\"Yes\" no=\"No\"><card name=\"t\"><p>Run tests?</p></card><card name=\"t_2\">"));
+    free(h);
+}
+
 int main(void) {
+    test_yield_to_ask();
     noop_poll_streak();
     explicit_nulls();
     expected_parameters();

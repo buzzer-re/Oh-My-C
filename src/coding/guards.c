@@ -1135,8 +1135,7 @@ static void *watchdog(void *p) {
     return NULL;
 }
 
-/* latest operator request: the newest user-typed message's text */
-static char *latest_request(app_t *a) {
+char *guards_latest_request(app_t *a) {
     char *out = NULL;
     pthread_mutex_lock(&a->agent->mu);
     for (size_t i = json_len(a->agent->messages); i > 0 && !out; i--) {
@@ -1167,7 +1166,7 @@ static int classify_unexpected(app_t *a, const char *message) {
     json_set(qs, "stopped", q);
     json_free(file);
     json_t *state = json_obj();
-    char *req = latest_request(a);
+    char *req = guards_latest_request(a);
     char *rt = str_trim(req ? req : "");
     free(req);
     if (*rt) {
