@@ -6,7 +6,9 @@
  *   itself and types the text out; a text terminal reveals it at omc's own pace (below).
  * - Thinking: a collapsible `section`, live with a spinner, a clock and tok/s, then "Thought for 12s", folded natively unless
  *   expandThinkingBlocks. Natively a run of thinking items shares one section, and hidden thinking shows its live
- *   head only; a text terminal draws each item as italic Markdown, and hidden thinking as a pulsing row.
+ *   head only; a text terminal draws each item as italic Markdown, except neighbours that hold only bold headlines (OpenAI
+ *   reasoning summaries): those run together as one paragraph, the current one bold while the thought is live. Hidden
+ *   thinking is a pulsing row there.
  * - Then the images its grouped reads showed, the turn-ending error (or the abort label, or the note of a recovered retry),
  *   the connection line, the markers and the turn's usage line.
  *
@@ -25,6 +27,11 @@
 #include <math.h>
 
 #define ERROR_PREVIEW_ROWS 8 /* wrapped rows an error keeps while collapsed */
+#define HEADLINE_DOTS 3      /* most idle dots after a live thought's last headline */
+/* ms between headlines until a thought has shown its own, and the bounds of one measured gap */
+#define HEADLINE_GAP_MS 2200
+#define HEADLINE_GAP_MIN_MS 900
+#define HEADLINE_GAP_MAX_MS 6000
 
 static bool hides_thinking(void) { return g_ui && g_ui->hide_thinking; }
 
@@ -119,7 +126,14 @@ static json_t *revealed_content(const msgview_t *v) {
         char *cut = remaining >= units ? xstrdup(src) : cp_slice(src, remaining);
         remaining = remaining > units ? remaining - units : 0;
         json_set_str(b, key, cut);
-        if (!strcmp(key, "thinking")) json_set_bool(b, "displayFormatted", true);
+        if (!strcmp(key, "thinking")) {
+            json_set_bool(b, "displayFormatted", true);
+            /* the whole block decides whether it is headlines, not the prefix that shows */
+            strvec_t titles = {0};
+            bool open;
+            if (!msg_headlines(src, &titles, &open)) json_set_bool(b, "prose", true);
+            strvec_free(&titles);
+        }
         free(cut);
         free(src);
     }
@@ -202,7 +216,56 @@ typedef struct {
     sb_t text;
     int64_t start;       /* 0: not seen streaming */
     double took, tokens; /* took < 0: unknown */
+    bool headlines, open; /* every item holds only headlines (text terminal); the last title is being typed */
+    strvec_t titles;
 } thinking_run_t;
+
+/* How many idle dots follow a live run's last headline; none while it is typed. They start a third of the mean gap after the
+ * title and are all there as the next title comes due, then cycle. */
+static int headline_dots(msgview_t *v, const thinking_run_t *run) {
+    if (!tui_motion_effects_enabled() || !tui_spinner_animated()) return run->open ? 0 : HEADLINE_DOTS;
+    if (!v->live) v->live = xcalloc(1, sizeof *v->live);
+    int64_t now = mono_ms();
+    size_t done = run->titles.n - (run->open && run->titles.n);
+    msg_pace_t *p = &v->live->pace;
+    if (!p->gap || p->first != run->first) *p = (msg_pace_t){.first = run->first, .titles = done, .since = now, .gap = HEADLINE_GAP_MS};
+    p->on = true;
+    if (done != p->titles) {
+        if (p->titles > 0 && done > p->titles) {
+            double gap = (double)(now - p->since) / (double)(done - p->titles);
+            p->gap = (p->gap + MIN(HEADLINE_GAP_MAX_MS, MAX(HEADLINE_GAP_MIN_MS, gap))) / 2;
+        }
+        p->titles = done;
+        p->since = now;
+    }
+    if (run->open) return 0;
+    int beat = (int)((double)(now - p->since) * HEADLINE_DOTS / p->gap);
+    return beat <= 0 ? 0 : (beat - 1) % HEADLINE_DOTS + 1;
+}
+
+/* Headlines as one paragraph: `A... B... C...` once the thought is over, `A... B... **C**` while it is live. */
+static void headline_text(msgview_t *v, thinking_run_t *run, bool live) {
+    sb_t *b = &run->text;
+    size_t plain = run->titles.n - (live && run->titles.n);
+    sb_free(b);
+    for (size_t i = 0; i < plain; i++) {
+        const char *t = run->titles.v[i];
+        if (i) sb_putc(b, ' ');
+        else { /* without its `**`, a first title like `1. Reading files` would open a list, heading, quote or HTML block */
+            size_t d = strspn(t, "0123456789");
+            sb_appendn(b, t, d);
+            if (t[d] && strchr("#<>+-.)", t[d])) sb_putc(b, '\\');
+            t += d;
+        }
+        sb_append(b, t);
+        sb_append(b, "...");
+    }
+    if (!live || !run->titles.n) return;
+    int dots = headline_dots(v, run);
+    /* dots not shown yet keep their cells, so the last word never wraps back and forth as they cycle */
+    sb_appendf(b, "%s**%s%.*s**", plain ? " " : "", vec_last(&run->titles), dots, "...");
+    for (int i = dots; i < HEADLINE_DOTS; i++) sb_append(b, "\xc2\xa0");
+}
 
 static bool on_reply(tui_node_t *n, const tui_event_t *ev, void *ud);
 
@@ -211,6 +274,14 @@ static void end_run(tui_node_t *col, msgview_t *v, thinking_run_t *run, int live
     char key[24];
     snprintf(key, sizeof key, "k%d", run->first);
     bool now = run->last == live;
+    if (run->headlines) {
+        headline_text(v, run, now);
+        strvec_free(&run->titles);
+        if (!run->text.len) { /* a headline that has typed nothing past its opening `**` */
+            run->first = -1;
+            return;
+        }
+    }
     tui_node_t *section = msg_node(col, "section", key, now ? "omp.thinking.live" : "omp.thinking");
     if (space_after) {
         json_t *term = json_obj();
@@ -261,6 +332,7 @@ static void end_run(tui_node_t *col, msgview_t *v, thinking_run_t *run, int live
 static void add_blocks(tui_node_t *col, msgview_t *v, const json_t *content, size_t n) {
     bool native = tui_native_rendering(), hide = hides_thinking();
     int live = native ? msg_live_thought(v) : -1, tail = -1;
+    if (v->live) v->live->pace.on = false;
     ssize_t last_shown = -1;
     for (size_t i = 0; i < n; i++)
         if (shows(json_at(content, i))) {
@@ -268,6 +340,7 @@ static void add_blocks(tui_node_t *col, msgview_t *v, const json_t *content, siz
             if (!str_eq(json_get_str(json_at(content, i), "type"), "image")) tail = (int)i;
         }
     if (n < json_len(content)) tail = -1; /* a tool call streams */
+    if (!native && v->streaming && msg_thinking_tail(content) >= 0) live = tail; /* of what is revealed */
     thinking_run_t run = {.first = -1};
     int hidden = -1;
     for (size_t i = 0; i < n; i++) {
@@ -284,16 +357,21 @@ static void add_blocks(tui_node_t *col, msgview_t *v, const json_t *content, siz
             const msg_thought_t *t = msg_thought(v, (int)i);
             const json_t *stamp = json_get(b, "duration");
             double took = json_is_num(stamp) ? stamp->u.num.d : t && t->end ? (double)(t->end - t->start) : -1;
-            if (run.first < 0) run = (thinking_run_t){.first = (int)i, .took = -1};
+            strvec_t titles = {0};
+            bool open = false, headlines = !native && !json_get_bool(b, "prose", false) && msg_headlines(text, &titles, &open);
+            if (!native && !(headlines && run.headlines))
+                end_run(col, v, &run, live, v->streaming && run.last == tail, last_shown > run.last);
+            if (run.first < 0) run = (thinking_run_t){.first = (int)i, .took = -1, .headlines = headlines};
             else sb_append(&run.text, "\n\n");
+            run.open = open;
+            for (size_t k = 0; k < titles.n; k++) strvec_push_own(&run.titles, titles.v[k]);
+            vec_free(&titles);
             sb_append(&run.text, text);
             free(text);
             run.last = (int)i;
             if (!run.start && t) run.start = t->start;
             if (took >= 0) run.took = MAX(0, run.took) + took;
             if (t && t->tokens > 0) run.tokens = t->tokens;
-            if (native && i + 1 < n && str_eq(json_get_str(json_at(content, i + 1), "type"), "thinking")) continue;
-            end_run(col, v, &run, live, v->streaming && (int)i == tail, last_shown > (ssize_t)i);
             continue;
         }
         if (str_eq(type, "text") && !msg_visible(json_get_str(b, "text"))) continue;

@@ -617,6 +617,98 @@ static void test_fence_settles(ui_t *u) {
     v->streaming = false;
 }
 
+/* the rows a reply of these thinking blocks draws, trimmed and joined with `|`, bold as `*` (owned) */
+static char *headline_rows(ui_t *u, msgview_t *v, const char *blocks, int width) {
+    json_free(v->msg);
+    char *msg = xasprintf("{\"role\":\"assistant\",\"content\":[%s]}", blocks);
+    v->msg = json_parse_str(msg);
+    free(msg);
+    v->dirty = true;
+    strvec_t out = {0};
+    tui_component_render(&v->base, width, &out);
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < out.n; i++) {
+        char *marked = str_replace(out.v[i], "\x1b[1m", "*"), *plain = tui_strip_ansi(marked);
+        char *t = str_replace(plain, "\xc2\xa0", " "), *row = msg_trim(t);
+        if (*row || b.len) sb_appendf(&b, "%s%s", b.len ? "|" : "", row);
+        free(marked), free(plain), free(t), free(row);
+    }
+    while (b.len && b.s[b.len - 1] == '|') sb_truncate(&b, b.len - 1);
+    strvec_free(&out);
+    return sb_detach(&b);
+}
+
+/* OpenAI's headline-only reasoning summaries run together as one paragraph, the current one bold with its idle dots
+ * (omp b0484daca6) */
+static void test_headline_thinking(ui_t *u) {
+#define THINK(t) "{\"type\":\"thinking\",\"thinking\":\"" t "\"}"
+#define SAID ",{\"type\":\"text\",\"text\":\"Answer\"}"
+    static const struct {
+        const char *blocks, *want;
+    } CASES[] = {
+        {THINK("**Locating v1.0.7 support**\\n\\n**Reviewing QUIC semantics.**\\n\\n<!-- -->") "," THINK("**Checking `ReadHandshake` states**") SAID,
+         "Locating v1.0.7 support... Reviewing QUIC semantics... Checking ReadHandshake states...||Answer"},
+        {THINK("**1. Reading files**\\n\\n**Checking tests**"), "1. Reading files... Checking tests..."},
+        {THINK("**# Heading fix**\\n\\n**Checking tests**"), "# Heading fix... Checking tests..."},
+        {THINK("**- Dashes**\\n\\n**Checking tests**"), "- Dashes... Checking tests..."},
+        {THINK("**> Quotes**"), "> Quotes..."},
+        {THINK("**<div> layout**"), "<div> layout..."},
+        {THINK("**2) Second**"), "2) Second..."},
+        {THINK("**Reading files**") "," THINK("**Weighing options**\\n\\nThe cache is cold."), "Reading files...||*Weighing options||The cache is cold."},
+        {THINK("**Reading files**") "," THINK("**Note** that the cache is cold."), "Reading files...||*Note that the cache is cold."},
+    };
+    msgview_t *v = mv_new(MV_ASSISTANT);
+    for (size_t i = 0; i < ARRAY_LEN(CASES); i++) {
+        char *got = headline_rows(u, v, CASES[i].blocks, 100);
+        CHECK(str_eq(got, CASES[i].want), "settled headlines %zu: %s", i, got);
+        free(got);
+    }
+    v->streaming = true;
+    v->revealed = (size_t)-1;
+    /* typed in place at every cut */
+    const char *second = "**Checking tests**";
+    for (size_t end = 1; end <= strlen(second); end++) {
+        char *blocks = xasprintf(THINK("**Reading files**") "," THINK("%.*s"), (int)end, second), *got = headline_rows(u, v, blocks, 100);
+        char *typed = xstrndup(second + MIN(end, 2), end - MIN(end, 2));
+        while (*typed && (typed[strlen(typed) - 1] == '*' || typed[strlen(typed) - 1] == ' ')) typed[strlen(typed) - 1] = 0;
+        char *want = *typed ? xasprintf("Reading files... *%s", typed) : xstrdup("*Reading files");
+        CHECK(str_eq(got, want), "cut at %zu: %s", end, got);
+        free(blocks), free(got), free(typed), free(want);
+    }
+    /* the dots start a third of the mean gap after a title, and the measured gap paces the next ones */
+    msg_live_free(v);
+    static const struct {
+        const char *blocks;
+        int ms;
+        const char *want;
+    } BEATS[] = {
+        {THINK("**One**"), 0, "*One"},     {THINK("**One**"), 740, "*One."},
+        {THINK("**One**"), 740, "*One.."}, {THINK("**One**"), 740, "*One..."},
+        {THINK("**One**"), 740, "*One."},  {THINK("**One**\\n\\n**Two**"), 80, "One... *Two"},
+        {THINK("**One**\\n\\n**Two**"), 840, "One... *Two"}, {THINK("**One**\\n\\n**Two**"), 60, "One... *Two."},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(BEATS); i++) {
+        if (v->live) v->live->pace.since -= BEATS[i].ms;
+        char *got = headline_rows(u, v, BEATS[i].blocks, 100);
+        CHECK(str_eq(got, BEATS[i].want), "beat %zu: %s", i, got);
+        free(got);
+    }
+    CHECK(v->base.vt && v->live->pace.on, "a live headline animates");
+    /* a title whose body waits to be revealed is not a headline */
+    v->revealed = strlen("**Reading files****Checking tests**");
+    char *got = headline_rows(u, v, THINK("**Reading files**") "," THINK("**Checking tests**\\n\\nThey fail."), 100);
+    CHECK(str_eq(got, "Reading files...||*Checking tests"), "a title with a hidden body: %s", got);
+    free(got);
+    v->revealed = (size_t)-1;
+    v->streaming = false;
+    got = headline_rows(u, v, THINK("**One**\\n\\n**Two**"), 100);
+    CHECK(str_eq(got, "One... Two..."), "settled: %s", got);
+    free(got);
+    tui_component_destroy(&v->base);
+#undef THINK
+#undef SAID
+}
+
 /* a stalled reply's connection line is not a finished block of the reply: the table being written above it stays
  * held (omp: the stable head is the reply's settled Markdown) */
 static void test_connection_line_holds(ui_t *u) {
@@ -728,6 +820,7 @@ int main(void) {
     test_recovered_note(u);
     test_todo_hud(u);
     test_dock_looks(u);
+    test_headline_thinking(u);
     test_fence_settles(u);
     test_connection_line_holds(u);
     test_user_images();

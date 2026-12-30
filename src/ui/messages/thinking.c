@@ -128,6 +128,48 @@ char *msg_thinking(const char *raw) {
     return t;
 }
 
+/* thinkingHeadlines: one bold one-line paragraph per line and nothing else (OpenAI reasoning summaries). The last line may be
+ * cut anywhere, so every streamed prefix of a headline-only thought is headline-only too. */
+bool msg_headlines(const char *text, strvec_t *titles, bool *open) {
+    size_t before = titles->n;
+    bool cut = false, ok = true;
+    *open = false;
+    strvec_t lines = str_split_lines(text, strlen(text));
+    for (size_t i = 0; i < lines.n && ok; i++) {
+        char *line = msg_trim(lines.v[i]);
+        size_t n = strlen(line);
+        if (!n) {
+            free(line);
+            continue;
+        }
+        if (cut) {
+            ok = false;
+        } else if (!strcmp(line, "*") || !strcmp(line, "**")) {
+            cut = true;
+        } else if (n < 3 || strncmp(line, "**", 2) || line[2] == '*' || isspace((unsigned char)line[2])) {
+            ok = false;
+        } else {
+            bool closed = n > 4 && !strcmp(line + n - 2, "**");
+            size_t end = closed ? n - 2 : n - (line[n - 1] == '*');
+            for (;;) {
+                if (end > 2 && (isspace((unsigned char)line[end - 1]) || (closed && line[end - 1] == '.'))) end--;
+                else if (closed && end > 4 && !strncmp(line + end - 3, "\xe2\x80\xa6", 3)) end -= 3;
+                else break;
+            }
+            char *words = xstrndup(line + 2, end - 2);
+            ok = !strstr(words, "**");
+            cut = *open = !closed;
+            if (ok && *words) strvec_push_own(titles, words);
+            else free(words);
+        }
+        free(line);
+    }
+    strvec_free(&lines);
+    if (ok && (cut || titles->n > before)) return true;
+    while (titles->n > before) free(vec_pop(titles));
+    return false;
+}
+
 int msg_thinking_tail(const json_t *content) {
     int tail = -1;
     const json_t *b;

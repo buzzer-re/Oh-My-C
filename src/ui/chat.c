@@ -269,8 +269,9 @@ static uint64_t g_view_seq = 1;
 static uint64_t mv_version(tui_component_t *c, int width) {
     const msgview_t *v = (const msgview_t *)c;
     if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return 1;
-    /* a text terminal's pulse of hidden thinking moves by itself */
-    bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking && !tui_native_rendering();
+    /* a text terminal's pulse of hidden thinking and a live headline's dots move by themselves */
+    bool animated = v->kind == MV_ASSISTANT && v->streaming && !tui_native_rendering() &&
+                    ((g_ui && g_ui->hide_thinking) || (v->live && v->live->pace.on));
     return v->dirty || animated ? 0 : v->seq;
 }
 
